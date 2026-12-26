@@ -34,7 +34,7 @@ func TestCleanupFingerprintAndOwnerValidity(t *testing.T) {
 	since := protocol.NewTimestamp(time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC))
 	addr := "addr-1"
 	status := protocol.BotRuntimeStatus{Address: &addr, CreatedAt: &created, StatusSince: &since}
-	fp := pendingTerminalCleanup{ExpectedLive: true, ExpectedAddress: addr, ExpectedCreatedAt: &created, ExpectedStatusSince: &since}
+	fp := pendingTerminalCleanup{ExpectedLive: true, ExpectedAddress: addr, ExpectedCreatedAt: &created}
 	if !statusMatchesCleanupFingerprint(status, fp) {
 		t.Fatalf("终端指纹一致时应判定为同一终端")
 	}
@@ -53,8 +53,8 @@ func TestCleanupFingerprintAndOwnerValidity(t *testing.T) {
 	laterSince := protocol.NewTimestamp(since.Add(time.Second))
 	other = status
 	other.StatusSince = &laterSince
-	if statusMatchesCleanupFingerprint(other, fp) {
-		t.Fatalf("状态时间变化时不应误杀同名新会话")
+	if !statusMatchesCleanupFingerprint(other, fp) {
+		t.Fatalf("终端状态从 working 转 idle 改变状态时间时仍应判定为同一终端")
 	}
 }
 

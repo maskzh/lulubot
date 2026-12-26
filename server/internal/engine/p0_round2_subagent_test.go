@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,8 +191,24 @@ func TestSubagentStartingAliveAdopt(t *testing.T) {
 		t.Fatalf("读取板状态失败: %v", err)
 	}
 	w, exists := st.Subagents[subID]
-	if !exists || w.Starting || w.Stopping || w.AwaitTurnAfter != 3 {
-		t.Fatalf("有投递凭据的超时 Starting 应接管为正常跟踪: %+v", w)
+	if !exists || w.Starting || w.Stopping || w.LastReportedTurn != 3 {
+		t.Fatalf("有投递凭据的超时 Starting 应接管并补报已完成轮次: %+v", w)
+	}
+	if w.AwaitTurnAfter >= 3 {
+		t.Fatalf("接管时不应把已完成轮次设为投递基线: %+v", w)
+	}
+	entries, err := h.store.LoadBoardEntries(rootID)
+	if err != nil {
+		t.Fatalf("读取板条目失败: %v", err)
+	}
+	reportCount := 0
+	for _, e := range entries {
+		if e.DedupKey == fmt.Sprintf("subagent-turn:%s:3", subID) {
+			reportCount++
+		}
+	}
+	if reportCount != 1 {
+		t.Fatalf("接管后应补报一次当前完成轮次，实际 %d", reportCount)
 	}
 }
 

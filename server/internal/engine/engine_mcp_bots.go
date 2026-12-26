@@ -338,7 +338,9 @@ func (b *engineMCPBackend) DeleteBot(_ context.Context, caller protocol.Bot, bot
 	if bot.ID == caller.ID {
 		return "", mcp.ToolError{Message: "lead 不能删除自己"}
 	}
-	b.eng.deleteBot(bot, purgeData)
+	if err := b.eng.deleteBot(bot, purgeData); err != nil {
+		return "", mcp.ToolError{Message: fmt.Sprintf("删除 Bot 失败：%v", err)}
+	}
 	if purgeData {
 		return fmt.Sprintf("已彻底删除「%s」（已一并清理工作目录与专属长期记忆）", bot.Name), nil
 	}

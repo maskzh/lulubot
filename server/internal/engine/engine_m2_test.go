@@ -35,6 +35,7 @@ type mockHerdrRunner struct {
 	killedTerms       []string
 	runCalls          [][]string
 	statusSinceMS     map[string]int64
+	liveStatus        map[string]string
 	killAttempts      int
 	killFailures      int
 	killFailRemaining int
@@ -58,6 +59,7 @@ func newMockHerdrRunner() *mockHerdrRunner {
 		finishedTerms: make(map[string]bool),
 		turns:         make(map[string]int),
 		statusSinceMS: make(map[string]int64),
+		liveStatus:    make(map[string]string),
 	}
 }
 
@@ -96,10 +98,14 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 			return `{"name":"` + term + `","state":"finished"}`, nil
 		}
 		turn := m.turns[term]
-		if since := m.statusSinceMS[term]; since > 0 {
-			return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":"idle"},"turn":%d,"status_ms":%d}`, term, turn, since), nil
+		state := m.liveStatus[term]
+		if state == "" {
+			state = "idle"
 		}
-		return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":"idle"},"turn":%d}`, term, turn), nil
+		if since := m.statusSinceMS[term]; since > 0 {
+			return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":%q},"turn":%d,"status_ms":%d}`, term, state, turn, since), nil
+		}
+		return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":%q},"turn":%d}`, term, state, turn), nil
 	case "send":
 		term := spec.Args[len(spec.Args)-2]
 		msg := spec.Args[len(spec.Args)-1]

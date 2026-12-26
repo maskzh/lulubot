@@ -106,6 +106,7 @@ type Store interface {
 	EnsureBoardDir(rootTaskID string) error
 	SubagentDeliverablePath(rootTaskID, subagentID string) string
 	AppendBoardEntry(rootTaskID string, entry BoardEntry) (BoardEntry, bool, error)
+	AppendSubagentBoardReport(rootTaskID string, entry BoardEntry, mutate func(*BoardState) bool) (bool, bool, error)
 	LoadBoardEntries(rootTaskID string) ([]BoardEntry, error)
 	LoadBoardState(rootTaskID string) (BoardState, error)
 	MarkBoardRead(rootTaskID, botID string, seq int) error

@@ -139,9 +139,13 @@ func TestColdStartPendingFollowUpKeepsOriginalPromptOnly(t *testing.T) {
 	if strings.Contains(joined, "本次追问") {
 		t.Fatalf("待答上下文不应包含本次追问本身: %q", joined)
 	}
-	// 首投场景不重复附带当前任务提示
+	// 任务首投信封已包含原问题，按发送类型不重复附加待答提示
 	first := protocol.DispatchTask{BotID: "bot-fu", Prompt: orig}
-	if in := e.coldStartHistoryInputForTask(first, ""); len(in.PendingPrompts) != 0 {
+	if in := e.coldStartHistoryInputForSend(first, coldStartEnvelopeDispatch, ""); len(in.PendingPrompts) != 0 {
 		t.Fatalf("任务首投不应把当前任务作为未答历史重复附加: %+v", in)
+	}
+	// 提醒信封不含原问题，需补注原问题
+	if in := e.coldStartHistoryInputForSend(first, coldStartEnvelopeReminder, ""); len(in.PendingPrompts) != 1 || in.PendingPrompts[0] != orig {
+		t.Fatalf("提醒投递应补注未答原问题: %+v", in)
 	}
 }

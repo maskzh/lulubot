@@ -276,6 +276,8 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 		since := st.StatusSince
 		target := bot
 		e.spawn(func(ctx context.Context) {
+			lock := e.terminalOpMutex(target.HerdrSessionName)
+			lock.Lock()
 			latest := e.runtime.QueryTerminalStatus(ctx, target.HerdrSessionName)
 			stillIdle := latest.State == protocol.BotStateIdle && sameTimestampPtr(latest.StatusSince, since)
 			if stillIdle {
@@ -295,6 +297,7 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 					}
 				}
 			}
+			lock.Unlock()
 			e.doSync(func() {
 				delete(e.reclaimingBotIDs, target.ID)
 			})

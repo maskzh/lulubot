@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -70,6 +71,8 @@ const (
 	waitExtraTimeoutPadding = 15 * time.Second
 	// maxSubagentTerminalNameLen herdr 终端名的最大字符长度限制。
 	maxSubagentTerminalNameLen = 32
+	// subagentRandomSuffixBytes 默认子代理终端名随机后缀字节数（生成 6 位十六进制，降低同名碰撞概率）。
+	subagentRandomSuffixBytes = 3
 	// eventScannerMaxBytes 读取 hc events 单行 JSON 的最大缓冲区大小（4 MiB）。
 	eventScannerMaxBytes = 4 << 20
 	// eventChannelBuffer 事件流通道默认缓冲长度。
@@ -379,7 +382,7 @@ func (h *HerdrRuntime) EnsureScheduleSession(ctx context.Context, bot protocol.B
 func MakeSubagentTerminalName(label, randomSuffix string) string {
 	rawSuffix := strings.ToLower(randomSuffix)
 	if rawSuffix == "" {
-		buf := make([]byte, 2)
+		buf := make([]byte, subagentRandomSuffixBytes)
 		_, _ = rand.Read(buf)
 		rawSuffix = hex.EncodeToString(buf)
 	}
@@ -423,13 +426,31 @@ func filterASCIISlug(s string, allowSep bool) string {
 	return b.String()
 }
 
+// SubagentRunNotAttemptedError 表示启动子代理在真正执行 run 之前失败，可确认本次未创建终端。
+type SubagentRunNotAttemptedError struct {
+	Err error
+}
+
+func (e *SubagentRunNotAttemptedError) Error() string { return e.Err.Error() }
+
+func (e *SubagentRunNotAttemptedError) Unwrap() error { return e.Err }
+
+// IsSubagentRunNotAttempted 判断错误是否发生在执行 run 之前（本次启动未创建终端）。
+func IsSubagentRunNotAttempted(err error) bool {
+	var target *SubagentRunNotAttemptedError
+	return errors.As(err, &target)
+}
+
 // StartSubagent 在目标代码目录启动编码子代理并等待就绪（父会话不存在时退化为 --no-parent）。
 func (h *HerdrRuntime) StartSubagent(ctx context.Context, name, cwd, parentSessionName, agentID string, command []string, trustPrompt *adapter.StartupTrustPrompt) error {
 	if len(command) == 0 {
-		return &ExecutionError{Kind: ErrKindBinaryNotFound, Detail: "agent"}
+		return &SubagentRunNotAttemptedError{Err: &ExecutionError{Kind: ErrKindBinaryNotFound, Detail: "agent"}}
+	}
+	if status := h.QueryTerminalStatus(ctx, name); status.State != protocol.BotStateOffline {
+		return &SubagentRunNotAttemptedError{Err: fmt.Errorf("终端名 %s 仍被活跃终端占用", name)}
 	}
 	if err := h.removeTerminalRecord(ctx, name); err != nil {
-		return err
+		return &SubagentRunNotAttemptedError{Err: fmt.Errorf("启动前清理旧终端记录失败：%w", err)}
 	}
 	labels := []string{
 		"--label", TerminalLabel,

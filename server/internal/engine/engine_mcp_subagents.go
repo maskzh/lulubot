@@ -80,19 +80,30 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 		}
 	}
 	if err := b.eng.runtime.StartSubagent(ctx, termName, resolvedCWD, caller.HerdrSessionName, agent.ID, launchCmd, adapter.StartupTrustPromptFor(agent.Integration)); err != nil {
-		// StartSubagent 报错（如超时）并不证明终端未创建：先停止并确认消失再回滚登记
-		cleanupErr := b.eng.stopSubagentWithBoundedContext(ctx, termName)
-		if params.Async && cleanupErr == nil {
-			_, _ = b.eng.rollbackAsyncSubagentWatch(asyncBoardRoot, termName, launchID)
-		} else if params.Async {
-			_ = b.eng.markAsyncSubagentStopFailed(asyncBoardRoot, termName, launchID)
+		// 尚未尝试 run（如启动前清理失败/同名活跃占用）：本次未创建终端，不得按名 kill 其他任务
+		if rt.IsSubagentRunNotAttempted(err) {
+			if params.Async {
+				if _, rbErr := b.eng.rollbackAsyncSubagentWatch(asyncBoardRoot, termName, launchID); rbErr != nil {
+					b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
+					return "", mcp.ToolError{Message: fmt.Sprintf("%v；回滚启动登记失败：%v", err, rbErr)}
+				}
+			}
+			b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
+			return "", mcp.ToolError{Message: err.Error()}
 		}
-		if cleanupErr != nil && !params.Async {
-			b.eng.recordFailedSubagentCleanup(ctx, termName, caller.ID)
+		// run 结果未知（如超时）并不证明终端未创建：确认本次归属并持久化停止意图后清理
+		var cleanupErr error
+		if params.Async {
+			cleanupErr = b.eng.cleanupFailedAsyncStart(ctx, asyncBoardRoot, termName, launchID)
+		} else if b.eng.confirmSubagentOwnership(ctx, termName, caller.HerdrSessionName, agent.ID, resolvedCWD) {
+			cleanupErr = b.eng.stopSubagentWithBoundedContext(ctx, termName)
+			if cleanupErr != nil {
+				b.eng.recordFailedSubagentCleanup(ctx, termName, caller.ID)
+			}
+		} else {
+			cleanupErr = fmt.Errorf("无法确认子代理终端归属，未执行清理")
 		}
-		b.eng.spawn(func(ctx context.Context) {
-			b.eng.refreshSubagents(ctx)
-		})
+		b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
 		if cleanupErr != nil {
 			return "", mcp.ToolError{Message: fmt.Sprintf("%v；清理未确认启动的子代理失败：%v", err, cleanupErr)}
 		}
@@ -101,21 +112,19 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 	initialTask := appendSubagentDeliverableHint(trimmedTask, deliverablePath)
 	initialTurn, err := b.eng.runtime.DispatchInitialTask(ctx, termName, initialTask, resolvedCWD, termName)
 	if err != nil {
-		// 终端已启动但首条任务投递失败：先停止终端并确认消失，再回滚登记
-		cleanupErr := b.eng.stopSubagentWithBoundedContext(ctx, termName)
+		// 终端已启动但首条任务投递失败：确认本次归属后先停止终端并确认消失，再回滚/保留待停登记
+		var cleanupErr error
 		if params.Async {
-			if cleanupErr == nil {
-				_, _ = b.eng.rollbackAsyncSubagentWatch(asyncBoardRoot, termName, launchID)
-			} else {
-				_ = b.eng.markAsyncSubagentStopFailed(asyncBoardRoot, termName, launchID)
+			cleanupErr = b.eng.cleanupFailedAsyncStart(ctx, asyncBoardRoot, termName, launchID)
+		} else if b.eng.confirmSubagentOwnership(ctx, termName, caller.HerdrSessionName, agent.ID, resolvedCWD) {
+			cleanupErr = b.eng.stopSubagentWithBoundedContext(ctx, termName)
+			if cleanupErr != nil {
+				b.eng.recordFailedSubagentCleanup(ctx, termName, caller.ID)
 			}
+		} else {
+			cleanupErr = fmt.Errorf("无法确认子代理终端归属，未执行清理")
 		}
-		if cleanupErr != nil && !params.Async {
-			b.eng.recordFailedSubagentCleanup(ctx, termName, caller.ID)
-		}
-		b.eng.spawn(func(ctx context.Context) {
-			b.eng.refreshSubagents(ctx)
-		})
+		b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
 		if cleanupErr != nil {
 			return "", mcp.ToolError{Message: fmt.Sprintf("%v；清理已启动子代理失败：%v", err, cleanupErr)}
 		}

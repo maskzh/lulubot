@@ -78,46 +78,58 @@ func (e *Engine) removeMember(bot protocol.Bot, grp protocol.BotGroup) {
 }
 
 func (e *Engine) stopGroupSessionsLocked(bot protocol.Bot, matches func(groupID string) bool) {
-	var sessions []protocol.Bot
-	names := make(map[string]struct{})
+	type groupStopTarget struct {
+		session protocol.Bot
+		groupID string
+	}
+	var targets []groupStopTarget
 	for _, grp := range e.groups {
 		if !matches(grp.ID) {
 			continue
 		}
 		sess := group.GroupSession(bot, grp.ID, false)
-		sessions = append(sessions, sess)
-		names[sess.HerdrSessionName] = struct{}{}
+		targets = append(targets, groupStopTarget{session: sess, groupID: grp.ID})
 	}
-	if len(sessions) == 0 {
+	if len(targets) == 0 {
 		return
 	}
-	if e.runtime == nil || !e.runtime.IsAvailable() {
-		_ = e.store.RemoveAgentSessions(func(name string) bool {
-			_, ok := names[name]
-			return ok
-		})
-		return
-	}
-	targets := sessions
-	e.spawn(func(ctx context.Context) {
-		stopped := make(map[string]struct{}, len(targets))
-		for _, s := range targets {
-			if err := e.runtime.StopTerminal(ctx, s.HerdrSessionName); err != nil {
-				log.Printf("[group] 停止群会话终端 %s 失败，保留会话映射待重试：%v", s.HerdrSessionName, err)
-				e.recordFailedTerminalCleanup(ctx, s.HerdrSessionName, pendingTerminalCleanup{
-					OwnerBotID:        bot.ID,
-					ExpectedSessionID: adapter.EffectiveSessionID(s),
-				})
+	if !e.runtimeAvailable() {
+		for _, t := range targets {
+			name := t.session.HerdrSessionName
+			if !e.sessionMappingExists(name) {
 				continue
 			}
-			e.clearPendingTerminalCleanup(s.HerdrSessionName)
-			stopped[s.HerdrSessionName] = struct{}{}
-		}
-		if len(stopped) > 0 {
-			_ = e.store.RemoveAgentSessions(func(name string) bool {
-				_, ok := stopped[name]
-				return ok
+			// 运行时不可用时保留映射并登记待清理，待恢复后确认停止再删除映射（当前已持有主循环锁）
+			e.recordUnavailableTerminalCleanupLocked(name, pendingTerminalCleanup{
+				ForgetConversation: true,
+				OwnerBotID:         bot.ID,
+				ExpectedSessionID:  adapter.EffectiveSessionID(t.session),
+				GroupID:            t.groupID,
 			})
+		}
+		return
+	}
+	e.spawn(func(ctx context.Context) {
+		for _, t := range targets {
+			name := t.session.HerdrSessionName
+			cleanup := pendingTerminalCleanup{
+				ForgetConversation: true,
+				OwnerBotID:         bot.ID,
+				ExpectedSessionID:  adapter.EffectiveSessionID(t.session),
+				GroupID:            t.groupID,
+			}
+			lock := e.terminalOpMutex(name)
+			lock.Lock()
+			stopErr := e.runtime.StopTerminal(ctx, name)
+			if stopErr != nil {
+				log.Printf("[group] 停止群会话终端 %s 失败，保留会话映射待重试：%v", name, stopErr)
+				e.recordFailedTerminalCleanup(ctx, name, cleanup)
+				lock.Unlock()
+				continue
+			}
+			e.clearPendingTerminalCleanup(name)
+			_ = e.store.RemoveAgentSessions(func(n string) bool { return n == name })
+			lock.Unlock()
 		}
 	})
 }

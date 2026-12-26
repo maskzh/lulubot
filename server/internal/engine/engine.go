@@ -185,6 +185,8 @@ type Engine struct {
 	stoppingBotIDs                map[string]struct{}
 	pendingTerminalCleanups       map[string]pendingTerminalCleanup
 	reclaimingTerminalCleanups    map[string]struct{}
+	terminalOpMu                  sync.Mutex
+	terminalOpLocks               map[string]*sync.Mutex
 	lastIdleReclaimCheckAt        time.Time
 	blockedAlerts                 *blockedAlertTracker
 	topicArchives                 map[string]*topicArchiveWriter
@@ -400,6 +402,7 @@ func New(st store.Store, opts Options) *Engine {
 		stoppingBotIDs:             make(map[string]struct{}),
 		pendingTerminalCleanups:    map[string]pendingTerminalCleanup{},
 		reclaimingTerminalCleanups: make(map[string]struct{}),
+		terminalOpLocks:            make(map[string]*sync.Mutex),
 		blockedAlerts:              newBlockedAlertTracker(),
 		topicArchives:              make(map[string]*topicArchiveWriter),
 		eventLog:                   transport.NewEventLog(opts.EventByteBudget),

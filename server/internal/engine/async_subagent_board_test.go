@@ -50,6 +50,8 @@ type subagentMockRunner struct {
 	failLs bool
 	// lsHook 在 ls 查询执行前回调（不持有 runner 锁，可用于构造并发栅栏）
 	lsHook func(args []string)
+	// occupiedAllSubagents 模拟任意新子代理终端名均已被其他活跃终端占用
+	occupiedAllSubagents bool
 }
 
 func newSubagentMockRunner() *subagentMockRunner {
@@ -143,6 +145,9 @@ func (m *subagentMockRunner) Run(_ context.Context, spec rt.CommandSpec) (string
 		if sub, ok := m.subagents[term]; ok {
 			raw, _ := json.Marshal(m.subagentJSONLocked(sub))
 			return string(raw), nil
+		}
+		if m.occupiedAllSubagents && strings.HasPrefix(term, "sub-") {
+			return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":"idle"}}`, term), nil
 		}
 		if !m.liveTerms[term] {
 			return `{"name":"` + term + `","state":"finished"}`, nil

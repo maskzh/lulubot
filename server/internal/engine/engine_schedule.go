@@ -73,20 +73,34 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 		Deliver: func(ctx context.Context, req schedule.DeliveryRequest) error {
 			if req.Rotated && req.PreviousSession != nil {
 				termName := req.PreviousSession.HerdrSessionName
-				if e.runtime != nil && e.runtime.IsAvailable() {
-					if err := e.runtime.StopTerminal(ctx, termName); err != nil {
-						e.recordFailedTerminalCleanup(ctx, termName, pendingTerminalCleanup{
-							OwnerBotID:        req.Bot.ID,
-							ExpectedSessionID: adapter.EffectiveSessionID(*req.PreviousSession),
-							ScheduleID:        req.Schedule.ID,
-							ScheduleEpoch:     req.PreviousEpoch,
-						})
-						return fmt.Errorf("停止轮换前定时会话终端 %s 失败：%w", termName, err)
+				cleanup := pendingTerminalCleanup{
+					ForgetConversation: true,
+					OwnerBotID:         req.Bot.ID,
+					ExpectedSessionID:  adapter.EffectiveSessionID(*req.PreviousSession),
+					ScheduleID:         req.Schedule.ID,
+					ScheduleEpoch:      req.PreviousEpoch,
+				}
+				if !e.runtimeAvailable() {
+					if e.sessionMappingExists(termName) {
+						return fmt.Errorf("herdr 运行时不可用，无法确认轮换前定时会话终端 %s 已停止，请稍后重试", termName)
+					}
+				} else {
+					lock := e.terminalOpMutex(termName)
+					lock.Lock()
+					stopErr := e.runtime.StopTerminal(ctx, termName)
+					if stopErr != nil {
+						e.recordFailedTerminalCleanup(ctx, termName, cleanup)
+						lock.Unlock()
+						return fmt.Errorf("停止轮换前定时会话终端 %s 失败：%w", termName, stopErr)
 					}
 					e.clearPendingTerminalCleanup(termName)
+					// 确认旧终端已停止后再清除会话映射，避免新任务复用旧活终端
+					_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
+					lock.Unlock()
 				}
-				// 确认旧终端已停止后再清除会话映射，避免新任务复用旧活终端
-				_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
+				if !e.runtimeAvailable() {
+					_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
+				}
 			}
 			return e.deliverDirectMessage(ctx, req.Message, req.TargetSession)
 		},
@@ -279,22 +293,30 @@ func (e *Engine) stopScheduleSessionLocked(sched protocol.BotSchedule, bot proto
 	sessionID := adapter.EffectiveSessionID(sess)
 	e.spawn(func(ctx context.Context) {
 		var stopErr error
-		if e.runtime != nil && e.runtime.IsAvailable() {
+		cleanup := pendingTerminalCleanup{
+			ForgetConversation: forgetConversation,
+			OwnerBotID:         botID,
+			ExpectedSessionID:  sessionID,
+			ScheduleID:         schedID,
+			ScheduleEpoch:      schedEpoch,
+		}
+		if e.runtimeAvailable() {
+			lock := e.terminalOpMutex(termName)
+			lock.Lock()
 			stopErr = e.runtime.StopTerminal(ctx, termName)
 			if stopErr != nil {
 				log.Printf("[schedule] 停止独立定时会话终端 %s 失败，将在下次回收检查重试：%v", termName, stopErr)
-				e.recordFailedTerminalCleanup(ctx, termName, pendingTerminalCleanup{
-					OwnerBotID:        botID,
-					ExpectedSessionID: sessionID,
-					ScheduleID:        schedID,
-					ScheduleEpoch:     schedEpoch,
-				})
+				e.recordFailedTerminalCleanup(ctx, termName, cleanup)
 			} else {
 				e.clearPendingTerminalCleanup(termName)
+				if forgetConversation {
+					_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
+				}
 			}
-		}
-		if stopErr == nil && forgetConversation {
-			_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
+			lock.Unlock()
+		} else if e.sessionMappingExists(termName) {
+			stopErr = fmt.Errorf("herdr 运行时不可用，无法确认独立定时会话终端 %s 已停止", termName)
+			e.recordUnavailableTerminalCleanup(termName, cleanup)
 		}
 		e.doAsync(func() {
 			if stopErr != nil && hadStatus && !forgetConversation && e.isScheduleStopTargetCurrentLocked(schedID, botID, schedEpoch) {

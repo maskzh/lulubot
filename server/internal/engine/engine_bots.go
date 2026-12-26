@@ -271,15 +271,20 @@ func (e *Engine) updateBot(bot protocol.Bot) {
 		target := bot
 		e.spawn(func(ctx context.Context) {
 			if e.runtime != nil && e.runtime.IsAvailable() {
-				if err := e.runtime.StopTerminal(ctx, target.HerdrSessionName); err != nil {
+				lock := e.terminalOpMutex(target.HerdrSessionName)
+				lock.Lock()
+				err := e.runtime.StopTerminal(ctx, target.HerdrSessionName)
+				if err != nil {
 					log.Printf("[bot] 停止终端 %s 失败，登记待清理重试：%v", target.HerdrSessionName, err)
 					e.recordFailedTerminalCleanup(ctx, target.HerdrSessionName, pendingTerminalCleanup{
-						OwnerBotID:        target.ID,
-						ExpectedSessionID: adapter.EffectiveSessionID(target),
+						ForgetConversation: true,
+						OwnerBotID:         target.ID,
+						ExpectedSessionID:  adapter.EffectiveSessionID(target),
 					})
 				} else {
 					e.clearPendingTerminalCleanup(target.HerdrSessionName)
 				}
+				lock.Unlock()
 			}
 			e.refreshBotStates(ctx, target.HerdrSessionName)
 		})
@@ -333,8 +338,12 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		cleanup pendingTerminalCleanup
 	}
 	targets := []stopTarget{{
-		name:    target.HerdrSessionName,
-		cleanup: pendingTerminalCleanup{OwnerBotID: target.ID, ExpectedSessionID: adapter.EffectiveSessionID(target)},
+		name: target.HerdrSessionName,
+		cleanup: pendingTerminalCleanup{
+			ForgetConversation: true,
+			OwnerBotID:         target.ID,
+			ExpectedSessionID:  adapter.EffectiveSessionID(target),
+		},
 	}}
 	var groupsSnapshot []protocol.BotGroup
 	var schedulesSnapshot []protocol.BotSchedule
@@ -345,8 +354,13 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 	for _, grp := range groupsSnapshot {
 		sess := group.GroupSession(target, grp.ID, false)
 		targets = append(targets, stopTarget{
-			name:    sess.HerdrSessionName,
-			cleanup: pendingTerminalCleanup{OwnerBotID: target.ID, ExpectedSessionID: adapter.EffectiveSessionID(sess)},
+			name: sess.HerdrSessionName,
+			cleanup: pendingTerminalCleanup{
+				ForgetConversation: true,
+				OwnerBotID:         target.ID,
+				ExpectedSessionID:  adapter.EffectiveSessionID(sess),
+				GroupID:            grp.ID,
+			},
 		})
 	}
 	for _, sc := range schedulesSnapshot {
@@ -357,23 +371,36 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		targets = append(targets, stopTarget{
 			name: sess.HerdrSessionName,
 			cleanup: pendingTerminalCleanup{
-				OwnerBotID:        target.ID,
-				ExpectedSessionID: adapter.EffectiveSessionID(sess),
-				ScheduleID:        sc.ID,
-				ScheduleEpoch:     sc.SessionEpoch,
+				ForgetConversation: true,
+				OwnerBotID:         target.ID,
+				ExpectedSessionID:  adapter.EffectiveSessionID(sess),
+				ScheduleID:         sc.ID,
+				ScheduleEpoch:      sc.SessionEpoch,
 			},
 		})
 	}
-	if e.runtime != nil && e.runtime.IsAvailable() {
+	if !e.runtimeAvailable() {
 		for _, st := range targets {
-			if err := e.runtime.StopTerminal(e.ctx, st.name); err != nil {
-				e.recordFailedTerminalCleanup(e.ctx, st.name, st.cleanup)
+			if e.sessionMappingExists(st.name) {
 				clearGuard()
-				return fmt.Errorf("删除 Bot 前停止终端 %s 失败：%w", st.name, err)
+				return fmt.Errorf("herdr 运行时不可用，无法确认终端 %s 已停止，请稍后重试", st.name)
+			}
+		}
+	} else {
+		for _, st := range targets {
+			lock := e.terminalOpMutex(st.name)
+			lock.Lock()
+			stopErr := e.runtime.StopTerminal(e.ctx, st.name)
+			if stopErr != nil {
+				e.recordFailedTerminalCleanup(e.ctx, st.name, st.cleanup)
+				lock.Unlock()
+				clearGuard()
+				return fmt.Errorf("删除 Bot 前停止终端 %s 失败：%w", st.name, stopErr)
 			}
 			e.clearPendingTerminalCleanup(st.name)
 			stoppedName := st.name
 			_ = e.store.RemoveAgentSessions(func(name string) bool { return name == stoppedName })
+			lock.Unlock()
 		}
 	}
 

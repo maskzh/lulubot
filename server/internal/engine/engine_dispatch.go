@@ -34,11 +34,27 @@ const (
 	coldStartHistoryTurnSeparator = "\n\n"
 )
 
+// coldStartEnvelopeKind 当前投递信封已包含的提问内容种类，用于决定冷启动补注哪些未答原文。
+type coldStartEnvelopeKind int
+
+const (
+	// coldStartEnvelopeDispatch 任务信封已包含原问题，补注只需追加历史追问。
+	coldStartEnvelopeDispatch coldStartEnvelopeKind = iota
+	// coldStartEnvelopeReminder 提醒信封只含提醒正文，需要补注未答原问题与全部追问。
+	coldStartEnvelopeReminder
+	// coldStartEnvelopeFollowUp 追问信封只含本次追问，需要补注原问题与历史追问（排除本次）。
+	coldStartEnvelopeFollowUp
+)
+
 // coldStartHistoryInput 冷启动补注历史所需的投递上下文；Allowed 仅在主聊单会话投递时为 true。
 type coldStartHistoryInput struct {
 	Allowed        bool
 	PendingSpeaker string
 	PendingPrompts []string
+	// DedupePendingInMessage 兼容旧调用入口时，按当前消息文本过滤已包含的待答原文，避免重复或丢失。
+	DedupePendingInMessage bool
+	// PendingAfterMessage 当前信封已包含原题（重试任务）时，把未包含的历史追问追加到当前消息之后，保持原题在前。
+	PendingAfterMessage bool
 }
 
 // ensureSessionResult 描述确保外部 Agent 会话运行的结果，用于判定是否需要冷启动补注历史。
@@ -243,6 +259,9 @@ func (e *Engine) retryTask(task protocol.DispatchTask) {
 		if !ok {
 			return
 		}
+		if _, stopping := e.stoppingBotIDs[bot.ID]; stopping {
+			return
+		}
 		var latest *protocol.DispatchTask
 		for _, tk := range e.tasks {
 			if tk.ID == task.ID {
@@ -432,7 +451,7 @@ func (e *Engine) originAttrsForTask(task protocol.DispatchTask) []group.Attr {
 func (e *Engine) deliverTaskToRuntime(ctx context.Context, task protocol.DispatchTask, bot protocol.Bot) error {
 	boardSection, maxBoardSeq := e.formatBoardContextForTask(task, bot)
 	msg := formatDispatchEnvelopeWithBoard(task, e.originAttrsForTask(task), boardSection)
-	history := e.coldStartHistoryInputForTask(task, "")
+	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeDispatch, "")
 	_, err := e.sendForTask(ctx, msg, task.ID, e.sessionForTask(bot, task.GroupID), history)
 	if err == nil && maxBoardSeq > 0 && task.GroupID == nil && task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
 		_ = e.store.MarkBoardRead(*task.RootTaskID, bot.ID, maxBoardSeq)
@@ -447,7 +466,7 @@ func (e *Engine) deliverFollowUpToRuntime(ctx context.Context, fu protocol.TaskF
 		preSendState = e.runtime.QueryTerminalStatus(ctx, bot.HerdrSessionName).State
 	}
 	msg := formatFollowUpEnvelope(fu, task, e.originAttrsForTask(task))
-	history := e.coldStartHistoryInputForTask(task, fu.ID)
+	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeFollowUp, fu.ID)
 	receipt, err := e.sendForTask(ctx, msg, task.ID, e.sessionForTask(bot, task.GroupID), history)
 	if err != nil {
 		return err
@@ -471,7 +490,7 @@ func (e *Engine) deliverFollowUpToRuntime(ctx context.Context, fu protocol.TaskF
 
 func (e *Engine) deliverReplyReminderToRuntime(ctx context.Context, task protocol.DispatchTask, bot protocol.Bot) error {
 	msg := formatReplyReminderEnvelope(task, e.originAttrsForTask(task))
-	history := e.coldStartHistoryInputForTask(task, "")
+	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeReminder, "")
 	_, err := e.sendForTask(ctx, msg, task.ID, e.sessionForTask(bot, task.GroupID), history)
 	return err
 }
@@ -490,40 +509,72 @@ func (e *Engine) deliverDirectMessage(ctx context.Context, message string, targe
 	return e.markConversationStartedIfNeeded(target)
 }
 
-// coldStartHistoryInputForTask 构造本次投递可用于冷启动补注的上下文；派生会话与群聊不补主聊历史。
-func (e *Engine) coldStartHistoryInputForTask(task protocol.DispatchTask, excludeFollowUpID string) coldStartHistoryInput {
+// followUpPromptText 返回追问面向模型的原文（优先 Prompt，其次 DisplayPrompt）。
+func followUpPromptText(fu protocol.TaskFollowUp) string {
+	text := strings.TrimSpace(fu.Prompt)
+	if text == "" && fu.DisplayPrompt != nil {
+		text = strings.TrimSpace(*fu.DisplayPrompt)
+	}
+	return text
+}
+
+// coldStartHistoryInputForSend 按当前投递信封种类构造冷启动补注上下文：只补注信封未包含的原问题/追问。
+func (e *Engine) coldStartHistoryInputForSend(task protocol.DispatchTask, kind coldStartEnvelopeKind, excludeFollowUpID string) coldStartHistoryInput {
 	allowed := task.GroupID == nil || strings.TrimSpace(*task.GroupID) == ""
 	if !allowed {
 		return coldStartHistoryInput{}
 	}
-	prompts := make([]string, 0, 1+len(task.FollowUps))
-	if p := strings.TrimSpace(task.UserFacingPrompt()); p != "" {
-		prompts = append(prompts, p)
+	pending := make([]string, 0, 1+len(task.FollowUps))
+	if kind == coldStartEnvelopeReminder || kind == coldStartEnvelopeFollowUp {
+		if p := strings.TrimSpace(task.UserFacingPrompt()); p != "" {
+			pending = append(pending, p)
+		}
 	}
 	for _, fu := range task.FollowUps {
-		if excludeFollowUpID != "" && fu.ID == excludeFollowUpID {
+		if kind == coldStartEnvelopeFollowUp && excludeFollowUpID != "" && fu.ID == excludeFollowUpID {
 			break
 		}
-		text := strings.TrimSpace(fu.Prompt)
-		if text == "" && fu.DisplayPrompt != nil {
-			text = strings.TrimSpace(*fu.DisplayPrompt)
-		}
-		if text != "" {
-			prompts = append(prompts, text)
+		if text := followUpPromptText(fu); text != "" {
+			pending = append(pending, text)
 		}
 	}
-	if excludeFollowUpID == "" && len(task.FollowUps) == 0 {
-		// 任务首投的当前消息本身已包含原问题，无需把当前任务作为未答上下文重复注入
-		prompts = nil
-	} else if task.Reply == nil {
-		// 追问或未答任务触发冷启动时保留原始问题与更早追问（排除本次追问）
-	} else {
-		prompts = nil
+	if task.Reply != nil {
+		pending = nil
 	}
 	return coldStartHistoryInput{
-		Allowed:        true,
-		PendingSpeaker: e.speakerLabelForTask(task),
-		PendingPrompts: prompts,
+		Allowed:             true,
+		PendingSpeaker:      e.speakerLabelForTask(task),
+		PendingPrompts:      pending,
+		PendingAfterMessage: kind == coldStartEnvelopeDispatch && len(pending) > 0,
+	}
+}
+
+// coldStartHistoryInputForTask 兼容既有调用与测试入口：无法获知信封种类时返回可能缺失的原问题与追问，由补注时按消息文本去重。
+func (e *Engine) coldStartHistoryInputForTask(task protocol.DispatchTask, excludeFollowUpID string) coldStartHistoryInput {
+	if excludeFollowUpID != "" {
+		return e.coldStartHistoryInputForSend(task, coldStartEnvelopeFollowUp, excludeFollowUpID)
+	}
+	allowed := task.GroupID == nil || strings.TrimSpace(*task.GroupID) == ""
+	if !allowed {
+		return coldStartHistoryInput{}
+	}
+	pending := make([]string, 0, 1+len(task.FollowUps))
+	if p := strings.TrimSpace(task.UserFacingPrompt()); p != "" {
+		pending = append(pending, p)
+	}
+	for _, fu := range task.FollowUps {
+		if text := followUpPromptText(fu); text != "" {
+			pending = append(pending, text)
+		}
+	}
+	if task.Reply != nil {
+		pending = nil
+	}
+	return coldStartHistoryInput{
+		Allowed:                true,
+		PendingSpeaker:         e.speakerLabelForTask(task),
+		PendingPrompts:         pending,
+		DedupePendingInMessage: true,
 	}
 }
 
@@ -571,6 +622,12 @@ func (e *Engine) dispatchMessageToRuntime(ctx context.Context, message string, t
 }
 
 func (e *Engine) dispatchOnceToRuntime(ctx context.Context, message string, target protocol.Bot, history coldStartHistoryInput) (rt.SendReceipt, error) {
+	lock := e.terminalOpMutex(target.HerdrSessionName)
+	lock.Lock()
+	defer lock.Unlock()
+	if err := e.verifyBotSendOwnership(target); err != nil {
+		return rt.SendReceipt{}, err
+	}
 	outcome, err := e.ensureAgentSession(ctx, target)
 	if err != nil {
 		return rt.SendReceipt{}, err
@@ -591,11 +648,33 @@ func (e *Engine) dispatchOnceToRuntime(ctx context.Context, message string, targ
 
 // augmentColdStartMessage 为无真实外部会话记录的 Codex / AGY 冷启动首条消息注入本会话最近问答原文。
 func (e *Engine) augmentColdStartMessage(bot protocol.Bot, message string, history coldStartHistoryInput) string {
-	historyText := e.recentHistoryQATextWithPending(bot.ID, history)
-	if historyText == "" {
-		return message
+	if history.DedupePendingInMessage && len(history.PendingPrompts) > 0 {
+		filtered := make([]string, 0, len(history.PendingPrompts))
+		for _, prompt := range history.PendingPrompts {
+			if prompt != "" && !strings.Contains(message, prompt) {
+				filtered = append(filtered, prompt)
+			}
+		}
+		history.PendingPrompts = filtered
 	}
-	return fmt.Sprintf(coldStartHistoryHeaderFormat, historyText, message)
+	var pendingSuffix string
+	if history.PendingAfterMessage && len(history.PendingPrompts) > 0 {
+		speaker := strings.TrimSpace(history.PendingSpeaker)
+		if speaker == "" {
+			speaker = "用户"
+		}
+		pendingSuffix = fmt.Sprintf(coldStartHistoryPendingFormat, speaker, strings.Join(history.PendingPrompts, "\n"))
+		history.PendingPrompts = nil
+	}
+	historyText := e.recentHistoryQATextWithPending(bot.ID, history)
+	body := message
+	if historyText != "" {
+		body = fmt.Sprintf(coldStartHistoryHeaderFormat, historyText, message)
+	}
+	if pendingSuffix != "" {
+		return body + coldStartHistoryTurnSeparator + pendingSuffix
+	}
+	return body
 }
 
 // recentHistoryQAText 按时间正序整理最近若干轮问答原文，并按字数预算从最新一轮向前截取。
@@ -705,6 +784,54 @@ func truncateRunesToBudget(text string, limit int) string {
 	return string(runes[:limit-len(suffix)]) + boardTruncateSuffix
 }
 
+// verifyBotSendOwnership 在真正启动/投递前复核目标 Bot 未处于停止中且会话归属仍与当前配置一致。
+func (e *Engine) verifyBotSendOwnership(target protocol.Bot) error {
+	var verifyErr error
+	e.doSync(func() {
+		if _, stopping := e.stoppingBotIDs[target.ID]; stopping {
+			verifyErr = fmt.Errorf("Bot 正在停止或重置会话，请稍后重试")
+			return
+		}
+		latest, ok := e.findBotLocked(target.ID)
+		if !ok {
+			verifyErr = fmt.Errorf("Bot 已不存在，取消本次投递")
+			return
+		}
+		if target.HerdrSessionName == latest.HerdrSessionName {
+			if adapter.EffectiveSessionID(latest) != adapter.EffectiveSessionID(target) {
+				verifyErr = fmt.Errorf("Bot 会话已变更，取消本次投递")
+			}
+			return
+		}
+		if adapter.IsScheduleSessionName(target.HerdrSessionName, latest.HerdrSessionName) {
+			for _, sc := range e.schedules {
+				if adapter.ScheduleSessionName(latest.HerdrSessionName, sc.ID) != target.HerdrSessionName {
+					continue
+				}
+				if adapter.EffectiveSessionID(adapter.ScheduleSession(latest, sc, false)) == adapter.EffectiveSessionID(target) {
+					return
+				}
+				break
+			}
+			verifyErr = fmt.Errorf("定时任务会话已轮换或失效，取消本次投递")
+			return
+		}
+		if strings.HasPrefix(target.HerdrSessionName, latest.HerdrSessionName+group.GroupSessionMarker) {
+			for _, grp := range e.groups {
+				sess := group.GroupSession(latest, grp.ID, false)
+				if sess.HerdrSessionName == target.HerdrSessionName && adapter.EffectiveSessionID(sess) == adapter.EffectiveSessionID(target) {
+					return
+				}
+			}
+			verifyErr = fmt.Errorf("群会话已失效，取消本次投递")
+			return
+		}
+		verifyErr = fmt.Errorf("无法确认目标会话归属，取消本次投递")
+	})
+	return verifyErr
+}
+
+// ensureAgentSession 确保外部 Agent 会话运行（调用方必须持有该终端的 terminalOpMutex）。
 func (e *Engine) ensureAgentSession(ctx context.Context, bot protocol.Bot) (ensureSessionResult, error) {
 	if e.runtime == nil {
 		return ensureSessionResult{}, fmt.Errorf("未配置 herdr 运行时")
@@ -734,7 +861,7 @@ func (e *Engine) ensureAgentSession(ctx context.Context, bot protocol.Bot) (ensu
 		return adapter.Wrap(raw, "")
 	}
 
-	if err := e.flushPendingTerminalCleanupFor(ctx, bot.HerdrSessionName); err != nil {
+	if err := e.flushPendingTerminalCleanupLocked(ctx, bot.HerdrSessionName); err != nil {
 		return ensureSessionResult{}, err
 	}
 	trustPrompt := adapter.StartupTrustPromptFor(agent.Integration)

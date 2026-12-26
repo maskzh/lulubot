@@ -225,6 +225,70 @@ func (s *FileStore) AppendBoardEntry(rootTaskID string, entry BoardEntry) (Board
 	return result, inserted, err
 }
 
+// AppendSubagentBoardReport 在同一 store 锁内按 DedupKey 先去重追加子代理汇报条目，再推进 watch 状态。
+// mutate 返回 false 时不追加也不推进；条目已存在（上次追加后状态写失败）时跳过追加并继续推进，
+// 返回 inserted 表示本次是否首次写入日志，updated 表示状态是否已成功写盘。
+func (s *FileStore) AppendSubagentBoardReport(rootTaskID string, entry BoardEntry, mutate func(*BoardState) bool) (inserted bool, updated bool, err error) {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return false, false, err
+	}
+	err = s.withLock(func() error {
+		entriesPath := filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName)
+		entries, maxSeq := readBoardEntriesUnlocked(entriesPath)
+		state := readBoardStateUnlocked(s.boardStatePath(rootTaskID), rootTaskID)
+		if state.ReadSeqByBot == nil {
+			state.ReadSeqByBot = map[string]int{}
+		}
+		if mutate == nil || !mutate(&state) {
+			return nil
+		}
+		exists := false
+		if entry.DedupKey != "" {
+			for _, existing := range entries {
+				if existing.DedupKey == entry.DedupKey {
+					exists = true
+					break
+				}
+			}
+		}
+		if !exists {
+			baseSeq := state.LastSeq
+			if maxSeq > baseSeq {
+				baseSeq = maxSeq
+			}
+			entry.Seq = baseSeq + 1
+			if entry.Timestamp.IsZero() {
+				entry.Timestamp = protocol.NowTimestamp()
+			}
+			dir := s.boardDir(rootTaskID)
+			if err := os.MkdirAll(dir, dirPerm); err != nil {
+				return err
+			}
+			line, err := protocol.MarshalDisk(entry, false)
+			if err != nil {
+				return err
+			}
+			if err := appendJSONLLine(entriesPath, line); err != nil {
+				return err
+			}
+			state.LastSeq = entry.Seq
+		} else if maxSeq > state.LastSeq {
+			state.LastSeq = maxSeq
+		}
+		state.RootTaskID = rootTaskID
+		if err := writeJSONAtomic(s.boardStatePath(rootTaskID), state, true); err != nil {
+			return err
+		}
+		inserted = !exists
+		updated = true
+		return nil
+	})
+	if err != nil {
+		return false, false, err
+	}
+	return inserted, updated, nil
+}
+
 // LoadBoardEntries 读取指定协作板的全部合法条目；文件不存在时返回空切片且不创建目录。
 func (s *FileStore) LoadBoardEntries(rootTaskID string) ([]BoardEntry, error) {
 	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {

@@ -410,6 +410,9 @@ func TestEnsureSessionTrustConfirmAndSendNow(t *testing.T) {
 		handler: func(_ context.Context, spec CommandSpec) (string, error) {
 			switch spec.Args[0] {
 			case "get":
+				if len(spec.Args) > 1 && spec.Args[1] == "sub-fb-01" {
+					return `{"state":"finished"}`, nil
+				}
 				mu.Lock()
 				getStep++
 				step := getStep
@@ -777,5 +780,54 @@ func TestEnsureSessionPropagatesCleanupFailures(t *testing.T) {
 	err = run(`{"state":"finished"}`, `{"terminals":[{"name":"term-ensure","state":"finished"}]}`, nil, errors.New("rm failed"))
 	if err == nil || !strings.Contains(err.Error(), "rm failed") {
 		t.Fatalf("EnsureSession 清理旧记录失败应返回错误，实际: %v", err)
+	}
+}
+
+func TestStartSubagentRunNotAttempted(t *testing.T) {
+	tmp := t.TempDir()
+	hc := makeFakeHC(t, tmp)
+	// 同名终端仍存活：应在 run 前拒绝并标记未尝试
+	occupied := &fakeRunner{handler: func(_ context.Context, spec CommandSpec) (string, error) {
+		switch spec.Args[0] {
+		case "get":
+			return `{"name":"sub-occupied","state":"live","status":{"state":"idle"}}`, nil
+		case "rm":
+			t.Errorf("占用活跃终端时不应执行 rm")
+		}
+		return "", nil
+	}}
+	rt := NewHerdrRuntime(HerdrOptions{Runner: occupied, BundledHCPath: hc, SessionName: "test-pre", Timings: fastTimings()})
+	err := rt.StartSubagent(context.Background(), "sub-occupied", tmp, "parent", "codex", []string{"codex"}, nil)
+	if err == nil || !IsSubagentRunNotAttempted(err) {
+		t.Fatalf("同名活跃终端占用应返回未尝试 run 错误，实际: %v", err)
+	}
+	if !strings.Contains(err.Error(), "占用") {
+		t.Fatalf("错误应说明终端名被占用: %v", err)
+	}
+
+	// 启动前清理旧记录失败：同样属于尚未尝试 run
+	rmFail := &fakeRunner{handler: func(_ context.Context, spec CommandSpec) (string, error) {
+		switch spec.Args[0] {
+		case "get":
+			return `{"name":"sub-stale","state":"finished"}`, nil
+		case "rm":
+			return "", errors.New("rm failed")
+		case "ls":
+			return `{"terminals":[{"name":"sub-stale","state":"finished"}]}`, nil
+		}
+		return "", nil
+	}}
+	rt2 := NewHerdrRuntime(HerdrOptions{Runner: rmFail, BundledHCPath: hc, SessionName: "test-pre", Timings: fastTimings()})
+	err = rt2.StartSubagent(context.Background(), "sub-stale", tmp, "parent", "codex", []string{"codex"}, nil)
+	if err == nil || !IsSubagentRunNotAttempted(err) {
+		t.Fatalf("启动前清理失败应返回未尝试 run 错误，实际: %v", err)
+	}
+}
+
+func TestMakeSubagentTerminalNameRandomSuffixLength(t *testing.T) {
+	name := MakeSubagentTerminalName("check", "")
+	parts := strings.Split(name, "-")
+	if len(parts) != 3 || len(parts[2]) != subagentRandomSuffixBytes*2 {
+		t.Fatalf("默认随机后缀应为 %d 位十六进制，实际: %q", subagentRandomSuffixBytes*2, name)
 	}
 }
