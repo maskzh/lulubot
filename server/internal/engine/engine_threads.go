@@ -287,7 +287,7 @@ func (e *Engine) prepareThreadWorkspace(thread protocol.Thread, bot protocol.Bot
 		memLoc = &loc
 	}
 	sharedDir := filepath.Join(e.store.RootDir(), "shared")
-	projectCtx, extraNamespaces := e.projectAdapterContextForThread(thread, bot)
+	projectCtx, memoryNamespaces := e.projectContextForThread(thread, bot)
 	return adapter.PrepareThreadWorkspace(adapter.ThreadPrepareOptions{
 		Thread:               thread,
 		Bot:                  bot,
@@ -300,7 +300,7 @@ func (e *Engine) prepareThreadWorkspace(thread protocol.Thread, bot protocol.Bot
 		HomeDir:              e.store.RootDir(),
 		InstructionsTemplate: adapter.LoadInstructionsTemplate(sharedDir),
 		Project:              projectCtx,
-		MemoryNamespaces:     extraNamespaces,
+		MemoryNamespaces:     memoryNamespaces,
 	})
 }
 
@@ -478,11 +478,7 @@ func (e *Engine) spawnStopThreadRun(threadID string, generation int) {
 }
 
 // createThread 创建用户话题：校验目标目录真实路径并按引擎能力固化启动模式。
-func (e *Engine) createThread(botID, title string, targetDir *string, projectID ...*string) (protocol.Thread, error) {
-	var projectIDPtr *string
-	if len(projectID) > 0 {
-		projectIDPtr = projectID[0]
-	}
+func (e *Engine) createThread(botID, title string, targetDir *string, projectID *string) (protocol.Thread, error) {
 	var resolvedTarget *string
 	if targetDir != nil {
 		trimmed := strings.TrimSpace(*targetDir)
@@ -503,8 +499,8 @@ func (e *Engine) createThread(botID, title string, targetDir *string, projectID 
 		}
 	}
 	var resolvedProject *string
-	if projectIDPtr != nil && strings.TrimSpace(*projectIDPtr) != "" {
-		pid := strings.TrimSpace(*projectIDPtr)
+	if projectID != nil && strings.TrimSpace(*projectID) != "" {
+		pid := strings.TrimSpace(*projectID)
 		resolvedProject = &pid
 	}
 	var (
@@ -517,26 +513,27 @@ func (e *Engine) createThread(botID, title string, targetDir *string, projectID 
 			err = fmt.Errorf("Bot 不存在：%s", botID)
 			return
 		}
-		if resolvedProject != nil {
-			project, ok := e.findProjectLocked(*resolvedProject)
+		effectiveProject := resolvedProject
+		if effectiveProject == nil && bot.ProjectID != nil && strings.TrimSpace(*bot.ProjectID) != "" {
+			pid := strings.TrimSpace(*bot.ProjectID)
+			effectiveProject = &pid
+		}
+		if effectiveProject != nil {
+			project, ok := e.findProjectLocked(*effectiveProject)
 			if !ok {
-				err = fmt.Errorf("项目不存在：%s", *resolvedProject)
+				err = fmt.Errorf("项目不存在：%s", *effectiveProject)
 				return
 			}
 			if project.Status != protocol.ProjectStatusActive {
 				err = fmt.Errorf("项目已归档或正在归档：%s", project.Name)
 				return
 			}
-			if !e.isBotProjectMember(project, bot.ID) {
+			if !isBotProjectMember(project, bot) {
 				err = fmt.Errorf("Bot「%s」不是项目成员", bot.Name)
 				return
 			}
 		}
-		if e.isBotArchivedLocked(bot) {
-			err = fmt.Errorf("Bot「%s」所属项目已归档或正在归档", bot.Name)
-			return
-		}
-		thread, err = e.createThreadRecordLocked(bot, title, protocol.ThreadKindUser, resolvedTarget, nil, resolvedProject)
+		thread, err = e.createThreadRecordLocked(bot, title, protocol.ThreadKindUser, resolvedTarget, nil, effectiveProject)
 		if err != nil {
 			return
 		}

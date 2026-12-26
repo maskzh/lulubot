@@ -66,7 +66,7 @@ type RenderCardParams struct {
 	Data       map[string]protocol.A2UIValue
 }
 
-// CreateBotParams bot_create 工具参数（全局 Lead 或项目 lead）。
+// CreateBotParams bot_create 工具参数（仅 Lead）。
 type CreateBotParams struct {
 	Name         string
 	Summary      *string

@@ -70,7 +70,7 @@ type Store interface {
 	SaveThreads(threads []protocol.Thread) error
 	UpsertThread(thread protocol.Thread) error
 
-	LoadProjects() []protocol.Project
+	LoadProjects() ([]protocol.Project, error)
 	SaveProjects(projects []protocol.Project) error
 	UpsertProject(project protocol.Project) error
 	ProjectDir(projectID string) string
@@ -78,9 +78,6 @@ type Store interface {
 	ProjectFilesDir(projectID string) string
 	ProjectBoardPath(projectID string) string
 	EnsureProjectDirs(project protocol.Project) error
-	LoadProjectBoardEntries(projectID string) ([]protocol.BoardEntry, error)
-	LoadProjectBoardState(projectID string) (ProjectBoardState, error)
-	AppendProjectBoardEntry(projectID string, entry protocol.BoardEntry) (protocol.BoardEntry, bool, error)
 
 	LoadAgents() []protocol.ExternalAgent
 	SaveAgents(agents []protocol.ExternalAgent) error
@@ -119,6 +116,7 @@ type Store interface {
 	AppendSubagentBoardReport(rootTaskID string, entry BoardEntry, mutate func(*BoardState) bool) (bool, bool, error)
 	LoadBoardEntries(rootTaskID string) ([]BoardEntry, error)
 	LoadBoardState(rootTaskID string) (BoardState, error)
+	FindBoardEntryByDedupKey(rootTaskID, dedupKey string) (BoardEntry, bool, error)
 	MarkBoardRead(rootTaskID, threadID string, seq int) error
 	UpdateBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error)
 	UpsertBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error)
@@ -166,8 +164,8 @@ type FileStore struct {
 	mu           sync.Mutex
 	historyMu    sync.Mutex
 	historyCache map[string]historyCacheEntry
-	// projectBoards 项目看板派生状态内存缓存（删除 board-state.json 时自动从 board.jsonl 重放重建）。
-	projectBoards map[string]ProjectBoardState
+	// boardsCache 看板内存投影缓存（首次访问按 board.jsonl 顺序重放重建）。
+	boardsCache map[string]*boardCache
 }
 
 // ResolveHomeDir 解析数据目录：优先取 LULUBOT_HOME，否则回退为 ~/.lulubot。
@@ -220,7 +218,7 @@ func NewFileStore(rootDir string) *FileStore {
 		agentSessionsFile:  filepath.Join(stateDir, "agent-sessions.json"),
 		sharedMCPsFile:     filepath.Join(configDir, "mcps.json"),
 		historyCache:       make(map[string]historyCacheEntry),
-		projectBoards:      make(map[string]ProjectBoardState),
+		boardsCache:        make(map[string]*boardCache),
 	}
 }
 

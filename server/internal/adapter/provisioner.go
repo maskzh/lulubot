@@ -180,9 +180,7 @@ type PrepareOptions struct {
 	InstructionsTemplate string
 	// Project 项目层指令与项目记忆命名空间上下文（nil 表示非项目）。
 	Project *ProjectContext
-	// ExtraMemoryNamespaces 追加召回的记忆命名空间（如项目命名空间 project-<id>）。
-	ExtraMemoryNamespaces []string
-	// MemoryNamespaces 完整召回顺序（非空时优先，第一项为主命名空间）。
+	// MemoryNamespaces 完整召回顺序（第一项为主命名空间）。
 	MemoryNamespaces []string
 }
 
@@ -205,9 +203,7 @@ type ThreadPrepareOptions struct {
 	InstructionsTemplate string
 	// Project 项目层指令与项目记忆命名空间上下文（nil 表示非项目）。
 	Project *ProjectContext
-	// ExtraMemoryNamespaces 追加召回的记忆命名空间（如项目命名空间 project-<id>）。
-	ExtraMemoryNamespaces []string
-	// MemoryNamespaces 完整召回顺序（非空时优先，第一项为主命名空间）。
+	// MemoryNamespaces 完整召回顺序（第一项为主命名空间）。
 	MemoryNamespaces []string
 }
 
@@ -247,18 +243,17 @@ func PrepareThreadWorkspace(opts ThreadPrepareOptions) error {
 		}
 	}
 	base := PrepareOptions{
-		Bot:                   opts.Bot,
-		Agent:                 opts.Agent,
-		Helpers:               opts.Helpers,
-		SharedMCPs:            opts.SharedMCPs,
-		SharedSkillsDir:       opts.SharedSkillsDir,
-		MemoryLocation:        opts.MemoryLocation,
-		SharedWorkspacePath:   opts.SharedWorkspacePath,
-		HomeDir:               opts.HomeDir,
-		InstructionsTemplate:  opts.InstructionsTemplate,
-		Project:               opts.Project,
-		ExtraMemoryNamespaces: opts.ExtraMemoryNamespaces,
-		MemoryNamespaces:      opts.MemoryNamespaces,
+		Bot:                  opts.Bot,
+		Agent:                opts.Agent,
+		Helpers:              opts.Helpers,
+		SharedMCPs:           opts.SharedMCPs,
+		SharedSkillsDir:      opts.SharedSkillsDir,
+		MemoryLocation:       opts.MemoryLocation,
+		SharedWorkspacePath:  opts.SharedWorkspacePath,
+		HomeDir:              opts.HomeDir,
+		InstructionsTemplate: opts.InstructionsTemplate,
+		Project:              opts.Project,
+		MemoryNamespaces:     opts.MemoryNamespaces,
 	}
 	var content *string
 	if filepath.Clean(runDir) != filepath.Clean(opts.Bot.WorkspacePath) {
@@ -318,9 +313,9 @@ func prepareWorkspaceCore(workspace string, bot protocol.Bot, agent protocol.Ext
 	if opts.Helpers.MemoryPath != "" && opts.MemoryLocation != nil && IsBotToolGroupEnabled(bot, protocol.ToolGroupMemory) {
 		memNamespaces := opts.MemoryNamespaces
 		if len(memNamespaces) == 0 {
-			memNamespaces = append([]string{bot.MemoryNamespace}, opts.ExtraMemoryNamespaces...)
+			memNamespaces = []string{bot.MemoryNamespace}
 		}
-		if err := WriteMemoryBootScript(memNamespaces[0], opts.Helpers.MemoryPath, *opts.MemoryLocation, workspace, memNamespaces[1:]...); err == nil {
+		if err := WriteMemoryBootScript(memNamespaces, opts.Helpers.MemoryPath, *opts.MemoryLocation, workspace); err == nil {
 			recallsMemory = true
 		}
 	}

@@ -114,7 +114,6 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	var targetBot protocol.Bot
 	var targetThread protocol.Thread
 	var runningTask *protocol.DispatchTask
-	var stopping bool
 	var resolveErr error
 	e.doSync(func() {
 		if latest, ok := e.findBotLocked(bot.ID); ok {
@@ -132,18 +131,8 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			return
 		}
 		targetThread = th
-		if e.isBotArchivedLocked(targetBot) {
-			resolveErr = fmt.Errorf("Bot「%s」所属项目已归档或正在归档，已停服", targetBot.Name)
-			return
-		}
-		if th.ProjectID != nil && strings.TrimSpace(*th.ProjectID) != "" {
-			if project, ok := e.findProjectLocked(strings.TrimSpace(*th.ProjectID)); !ok || project.Status != protocol.ProjectStatusActive {
-				resolveErr = fmt.Errorf("话题所属项目已归档或正在归档，不能发送消息")
-				return
-			}
-		}
-		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
-			stopping = true
+		if svcErr := e.threadServiceErrLocked(th); svcErr != nil {
+			resolveErr = svcErr
 			return
 		}
 		if imSource == nil {
@@ -173,9 +162,6 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	})
 	if resolveErr != nil {
 		return resolveErr
-	}
-	if stopping {
-		return fmt.Errorf("话题正在停止或重置，请稍后重试")
 	}
 	hasAttachments := attachments != nil && ((attachments.ScreenshotPath != nil && *attachments.ScreenshotPath != "") || len(attachments.Items) > 0)
 	if displayPrompt == "" && !hasAttachments && len(segments) == 0 {
@@ -293,35 +279,29 @@ func (e *Engine) submitNewTask(task protocol.DispatchTask, bot protocol.Bot, aft
 			submitErr = fmt.Errorf("话题已关闭：%s", task.ThreadID)
 			return
 		}
-		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
-			submitErr = fmt.Errorf("话题正在停止或重置，请稍后重试")
+		if svcErr := e.threadServiceErrLocked(th); svcErr != nil {
+			submitErr = svcErr
 			return
-		}
-		if b, ok := e.findBotLocked(bot.ID); ok && e.isBotArchivedLocked(b) {
-			submitErr = fmt.Errorf("Bot「%s」所属项目已归档或正在归档，已停服", b.Name)
-			return
-		}
-		if th.ProjectID != nil && strings.TrimSpace(*th.ProjectID) != "" {
-			if project, ok := e.findProjectLocked(strings.TrimSpace(*th.ProjectID)); !ok || project.Status != protocol.ProjectStatusActive {
-				submitErr = fmt.Errorf("话题所属项目已归档或正在归档，不能投递")
-				return
-			}
 		}
 		if err := e.store.UpsertTask(task); err != nil {
 			submitErr = err
 			return
 		}
-		if task.FromBotID == nil && task.SenderBotID == nil && task.Label == nil && th.ProjectID != nil && strings.TrimSpace(*th.ProjectID) != "" {
-			if project, ok := e.findProjectLocked(strings.TrimSpace(*th.ProjectID)); ok && !project.Implicit && project.Status == protocol.ProjectStatusActive {
-				_, _, _ = e.appendProjectBoardRawLocked(project, protocol.BoardEntry{
-					Timestamp: task.CreatedAt,
-					Kind:      protocol.BoardEntryKindRoot,
-					TurnID:    task.TurnID,
-					From:      &protocol.BoardActor{BotID: protocol.BoardUserActorID, ThreadID: task.ThreadID, Name: boardUserSenderName},
-					To:        &protocol.BoardActor{BotID: bot.ID, ThreadID: task.ThreadID, Name: bot.Name},
-					TaskID:    task.ID,
-					Text:      truncateRunes(strings.TrimSpace(task.UserFacingPrompt()), projectBoardRootEventMaxRunes),
-					DedupKey:  "root-task:" + task.ID,
+		if task.FromBotID == nil && task.SenderBotID == nil && task.Label == nil {
+			if project, ok := e.projectOfThreadLocked(th); ok && project.Status == protocol.ProjectStatusActive {
+				_, _, _ = e.appendBoardEntryLocked(project.ID, store.BoardEntry{
+					Timestamp:      task.CreatedAt,
+					Kind:           store.BoardEntryKindRoot,
+					TurnID:         task.TurnID,
+					TaskID:         task.ID,
+					FromBotID:      protocol.BoardUserActorID,
+					FromName:       boardUserSenderName,
+					FromThreadID:   task.ThreadID,
+					TargetBotID:    bot.ID,
+					TargetName:     bot.Name,
+					TargetThreadID: task.ThreadID,
+					Text:           truncateRunes(strings.TrimSpace(task.UserFacingPrompt()), projectBoardRootEventMaxRunes),
+					DedupKey:       "root-task:" + task.ID,
 				})
 			}
 		}
@@ -520,16 +500,8 @@ func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot)
 	if !ok || !th.IsOpen() {
 		return
 	}
-	if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
+	if e.threadServiceErrLocked(th) != nil {
 		return
-	}
-	if b, ok := e.findBotLocked(bot.ID); ok && e.isBotArchivedLocked(b) {
-		return
-	}
-	if th.ProjectID != nil && strings.TrimSpace(*th.ProjectID) != "" {
-		if project, ok := e.findProjectLocked(strings.TrimSpace(*th.ProjectID)); !ok || project.Status != protocol.ProjectStatusActive {
-			return
-		}
 	}
 	e.turnState.cancelPostReplyGrace(threadID)
 	e.turnState.cancelSettle(task.ID)
@@ -658,19 +630,26 @@ func (e *Engine) deliverTaskToRuntime(ctx context.Context, task protocol.Dispatc
 	}
 	var boardSection string
 	var maxBoardSeq int
-	var project protocol.Project
-	var projectOK bool
+	var boardKey string
+	var isProject bool
+	var threadOwners, threadProjects map[string]string
 	e.doSync(func() {
-		project, projectOK = e.projectForThreadLocked(threadID)
-	})
-	if projectOK && !project.Implicit {
-		boardSection, maxBoardSeq = e.formatProjectBoardContextForTask(task, bot, threadID, project)
-	} else {
-		var threadOwners map[string]string
-		if task.FromBotID == nil && task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
-			threadOwners = e.threadOwnerSnapshot()
+		if th, _, ok := e.findThreadLocked(threadID); ok {
+			if project, found := e.projectOfThreadLocked(th); found {
+				boardKey = project.ID
+				isProject = true
+			}
 		}
-		boardSection, maxBoardSeq = e.formatBoardContextForTask(task, bot, threadID, threadOwners)
+		if boardKey == "" {
+			boardKey = ptrValue(task.RootTaskID)
+		}
+		if boardKey != "" {
+			threadOwners = e.threadOwnerMapLocked()
+			threadProjects = e.threadProjectMapLocked()
+		}
+	})
+	if boardKey != "" {
+		boardSection, maxBoardSeq = e.formatBoardContextForTask(task, bot, threadID, boardKey, threadOwners, threadProjects)
 	}
 	msg := formatDispatchEnvelopeWithBoard(task, e.originAttrsForTask(task), boardSection)
 	if hint := e.sameTargetDirHintForThread(threadID); hint != "" {
@@ -679,13 +658,13 @@ func (e *Engine) deliverTaskToRuntime(ctx context.Context, task protocol.Dispatc
 	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeDispatch, "")
 	_, err := e.sendForTask(ctx, msg, task.ID, threadID, history)
 	if err == nil && maxBoardSeq > 0 {
-		if projectOK && !project.Implicit {
-			e.doSync(func() {
-				e.markProjectBoardReadLocked(project, threadID, maxBoardSeq, &protocol.BoardActor{BotID: bot.ID, ThreadID: threadID, Name: bot.Name})
-			})
-		} else if task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
-			_ = e.store.MarkBoardRead(*task.RootTaskID, threadID, maxBoardSeq)
-		}
+		e.doSync(func() {
+			if isProject {
+				e.markProjectBoardReadLocked(threadID, maxBoardSeq, bot)
+			} else if boardKey != "" {
+				_ = e.store.MarkBoardRead(boardKey, threadID, maxBoardSeq)
+			}
+		})
 	}
 	return err
 }
@@ -1044,19 +1023,9 @@ func (e *Engine) verifyThreadSendOwnershipForTask(threadID, taskID string) error
 			verifyErr = fmt.Errorf("话题已关闭，取消本次投递")
 			return
 		}
-		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
-			verifyErr = fmt.Errorf("话题正在停止或重置，请稍后重试")
+		if svcErr := e.threadServiceErrLocked(th); svcErr != nil {
+			verifyErr = fmt.Errorf("%s，取消本次投递", svcErr.Error())
 			return
-		}
-		if b, ok := e.findBotLocked(th.BotID); ok && e.isBotArchivedLocked(b) {
-			verifyErr = fmt.Errorf("Bot「%s」所属项目已归档或正在归档，已停服", b.Name)
-			return
-		}
-		if th.ProjectID != nil && strings.TrimSpace(*th.ProjectID) != "" {
-			if project, ok := e.findProjectLocked(strings.TrimSpace(*th.ProjectID)); !ok || project.Status != protocol.ProjectStatusActive {
-				verifyErr = fmt.Errorf("话题所属项目已归档或正在归档，取消本次投递")
-				return
-			}
 		}
 		if taskID == "" {
 			return

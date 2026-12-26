@@ -1,0 +1,157 @@
+package engine
+
+import (
+	"testing"
+	"time"
+
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/store"
+)
+
+func TestP2FullQueueBoardWriteNoDeadlock(t *testing.T) {
+	e, st := newAuditEngine(t)
+	project := protocol.Project{ID: "prj-queue", Name: "queue", Status: protocol.ProjectStatusActive}
+	if err := st.EnsureProjectDirs(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+	e.doSync(func() { e.reloadProjectsLocked(false) })
+
+	done := make(chan error, 1)
+	go func() {
+		e.doSync(func() {
+			for len(e.cmdCh) < cap(e.cmdCh) {
+				e.doAsync(func() {})
+			}
+			_, _, err := e.appendBoardEntryLocked(project.ID, store.BoardEntry{Kind: store.BoardEntryKindNote, Text: "full-queue"})
+			done <- err
+		})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("满队列写板失败: %v", err)
+		}
+	case <-time.After(time.Second):
+		<-e.cmdCh
+		t.Fatalf("主循环满队列时写板自锁死")
+	}
+	rows, err := st.LoadBoardEntries(project.ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("看板写入条数异常: len=%d err=%v", len(rows), err)
+	}
+}
+
+func TestP2SiblingSubagentReportsWakeIndependently(t *testing.T) {
+	e, st := newAuditEngine(t)
+	lead, err := e.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := protocol.Project{ID: "prj-siblings", Name: "siblings", LeadBotID: lead.ID, Status: protocol.ProjectStatusActive}
+	if err := st.EnsureProjectDirs(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+	var reportErr error
+	e.doSync(func() {
+		e.reloadProjectsLocked(false)
+		_, _, _ = st.UpsertBoardState(project.ID, func(state *store.BoardState) bool {
+			state.CoordinatorBotID = lead.ID
+			return true
+		})
+		th, threadErr := e.createThreadRecordLocked(lead, "项目话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+		if threadErr != nil {
+			reportErr = threadErr
+			return
+		}
+		e.tasks = append(e.tasks, protocol.DispatchTask{ID: "busy-task", BotID: lead.ID, ThreadID: th.ID, Status: protocol.TaskStatusRunning})
+		for _, child := range []string{"child-a", "child-b"} {
+			entry := store.BoardEntry{
+				Kind:         store.BoardEntryKindSubagent,
+				TaskID:       child,
+				ParentTaskID: "parent",
+				FromName:     subagentBoardSenderPrefix + child,
+				TargetBotID:  lead.ID,
+				Text:         child + " 汇报",
+				DedupKey:     "subagent-turn:" + child + ":2",
+			}
+			if _, updated, err := st.AppendSubagentBoardReport(project.ID, entry, func(*store.BoardState) bool { return true }); err != nil || !updated {
+				reportErr = err
+				return
+			}
+			e.enqueueProjectBoardWakeLocked(project, lead, th.ID, lead.ID, nil, "parent", "turn-x", 0, entry.Text, "wake:"+entry.DedupKey+":"+lead.ID, true, "")
+		}
+	})
+	if reportErr != nil {
+		t.Fatalf("子代理汇报登记失败: %v", reportErr)
+	}
+	entries, err := st.LoadBoardEntries(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wakes := 0
+	for _, row := range entries {
+		if row.Kind == store.BoardEntryKindWake {
+			wakes++
+		}
+	}
+	if wakes != 2 {
+		t.Fatalf("同父任务两个独立子代理应产生 2 条 wake 日志，实际 %d: %+v", wakes, entries)
+	}
+	state, err := st.LoadBoardState(project.ID)
+	if err != nil || state.WakeCountByTurn["turn-x"] != 2 {
+		t.Fatalf("同回合同父任务两个子代理都应计预算: state=%+v err=%v", state, err)
+	}
+}
+
+func TestP2ResumeArchivingOnStartup(t *testing.T) {
+	e, st := newAuditEngine(t)
+	lead, err := e.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := protocol.Project{ID: "prj-resume", Name: "resume", LeadBotID: lead.ID, Status: protocol.ProjectStatusArchiving}
+	if err := st.EnsureProjectDirs(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+	var threadID string
+	e.doSync(func() {
+		e.reloadProjectsLocked(false)
+		th, createErr := e.createThreadRecordLocked(lead, "残留项目话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+		if createErr != nil {
+			t.Errorf("创建项目话题失败: %v", createErr)
+			return
+		}
+		threadID = th.ID
+	})
+	if threadID == "" {
+		t.Fatal("未创建项目话题")
+	}
+	e.resumeArchivingProjects()
+	stored := protocol.Project{}
+	projects, err := st.LoadProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range projects {
+		if p.ID == project.ID {
+			stored = p
+		}
+	}
+	if stored.Status != protocol.ProjectStatusArchived || stored.ArchivedAt == nil {
+		t.Fatalf("archiving 项目启动对账后应归档: %+v", stored)
+	}
+	for _, th := range st.LoadThreads() {
+		if th.ID == threadID && th.IsOpen() {
+			t.Fatalf("残留项目话题归档后应关闭: %+v", th)
+		}
+	}
+}

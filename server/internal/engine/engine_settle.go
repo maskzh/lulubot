@@ -141,7 +141,6 @@ func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
 	}
 	e.dismissActiveBlockingSurfacesForEndedTaskLocked(updated)
 	e.routeCompletedTaskLocked(updated)
-	e.maybeAutoArchiveImplicitProjectsLocked()
 	e.forwardReplyToIMIfNeededLocked(updated)
 	if updated.FromBotID == nil && updated.IMSource == nil && updated.Reply != nil && updated.Label == nil {
 		if bot, found := e.findBotLocked(updated.BotID); found {

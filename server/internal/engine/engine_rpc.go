@@ -639,7 +639,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 
 	case protocol.MethodUpdateProject:
 		var params updateProjectParams
-		if err := frame.DecodeParams(&params); err != nil || params.projectID() == "" {
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ProjectID) == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "updateProject 缺少有效 projectId")), transport.StopReasonNone
 		}
 		result, err := e.updateProject(params)
@@ -650,7 +650,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 
 	case protocol.MethodInviteProjectMember:
 		var params projectMemberParams
-		if err := frame.DecodeParams(&params); err != nil || params.projectID() == "" || strings.TrimSpace(params.BotID) == "" {
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ProjectID) == "" || strings.TrimSpace(params.BotID) == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "inviteProjectMember 缺少有效 projectId 或 botId")), transport.StopReasonNone
 		}
 		result, err := e.inviteProjectMember(params)
@@ -661,7 +661,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 
 	case protocol.MethodRemoveProjectMember:
 		var params projectMemberParams
-		if err := frame.DecodeParams(&params); err != nil || params.projectID() == "" || strings.TrimSpace(params.BotID) == "" {
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ProjectID) == "" || strings.TrimSpace(params.BotID) == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "removeProjectMember 缺少有效 projectId 或 botId")), transport.StopReasonNone
 		}
 		result, err := e.removeProjectMember(params)
@@ -672,7 +672,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 
 	case protocol.MethodArchiveProject:
 		var params archiveProjectParams
-		if err := frame.DecodeParams(&params); err != nil || params.projectID() == "" {
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ProjectID) == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "archiveProject 缺少有效 projectId")), transport.StopReasonNone
 		}
 		result, err := e.archiveProject(params)

@@ -917,7 +917,6 @@ func (tb *Toolbox) Call(ctx context.Context, name, argumentsJSON string) (string
 	return tool.Handler(ctx, args)
 }
 
-// parseBoardCardArg 将 board_post 的 card 对象参数解析为 BoardCard；缺省返回 nil。
 func parseBoardCardArg(raw any) (*protocol.BoardCard, error) {
 	if raw == nil {
 		return nil, nil

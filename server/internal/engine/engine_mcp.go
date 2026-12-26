@@ -126,7 +126,7 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, thread protocol.Thread)
 		terminalName = thread.Run.TerminalName
 	}
 	projectID := ""
-	if project, ok := e.resolveProjectForMCPCallerLocked(caller, thread); ok {
+	if project, ok := e.projectOfThreadLocked(thread); ok {
 		projectID = project.ID
 	}
 	isProjectLead := e.isProjectLeadBotLocked(caller.ID)
@@ -179,14 +179,18 @@ func (e *Engine) callerThreadCurrentLocked(caller mcp.Caller) bool {
 // 空 sessionKey 仅用于本机 CLI 用户命令，回退到 Bot 默认话题。
 func (e *Engine) resolveMCPCallerThreadLocked(botID, sessionKey string) (protocol.Thread, int, bool) {
 	bot, ok := e.findBotLocked(botID)
-	if !ok || e.isBotArchivedLocked(bot) {
+	if !ok {
 		return protocol.Thread{}, 0, false
 	}
 	if strings.TrimSpace(sessionKey) != "" {
-		return e.resolveCallerThreadLocked(botID, sessionKey)
+		th, gen, valid := e.resolveCallerThreadLocked(botID, sessionKey)
+		if !valid || e.threadServiceErrLocked(th) != nil {
+			return protocol.Thread{}, 0, false
+		}
+		return th, gen, true
 	}
 	th, ok := e.defaultThreadForBotLocked(bot.ID)
-	if !ok || !th.IsOpen() {
+	if !ok || !th.IsOpen() || e.threadServiceErrLocked(th) != nil {
 		return protocol.Thread{}, 0, false
 	}
 	return th, th.Generation, true
@@ -196,24 +200,34 @@ func (e *Engine) resolveMCPCallerThreadLocked(botID, sessionKey string) (protoco
 // 无终端名的调用方仅来自本机 CLI 用户命令，要求默认话题仍开放且归属该 Bot。
 func (b *engineMCPBackend) validateCaller(caller mcp.Caller) error {
 	valid := false
+	reason := ""
 	if !b.eng.doSync(func() {
-		if bot, ok := b.eng.findBotLocked(caller.Bot.ID); ok && b.eng.isBotArchivedLocked(bot) {
+		bot, ok := b.eng.findBotLocked(caller.Bot.ID)
+		if !ok {
 			return
 		}
-		if th, _, ok := b.eng.findThreadLocked(caller.ThreadID); ok {
-			if project, found := b.eng.projectForThreadLocked(th.ID); found && project.Status != protocol.ProjectStatusActive {
-				return
-			}
+		th, _, ok := b.eng.findThreadLocked(caller.ThreadID)
+		if !ok {
+			return
+		}
+		if svcErr := b.eng.threadServiceErrLocked(th); svcErr != nil {
+			reason = svcErr.Error()
+			return
+		}
+		if project, found := b.eng.projectOfThreadLocked(th); found && !isBotProjectMember(project, bot) {
+			reason = fmt.Sprintf("「%s」不是项目「%s」成员", bot.Name, project.Name)
+			return
 		}
 		if caller.TerminalName == "" {
-			if th, _, ok := b.eng.findThreadLocked(caller.ThreadID); ok && th.IsOpen() && th.BotID == caller.Bot.ID && th.Kind == protocol.ThreadKindDefault {
-				valid = true
-			}
+			valid = th.IsOpen() && th.BotID == caller.Bot.ID && th.Kind == protocol.ThreadKindDefault
 			return
 		}
 		valid = b.eng.callerThreadCurrentLocked(caller)
 	}) {
 		return mcp.ToolError{Message: "引擎正在停止"}
+	}
+	if reason != "" {
+		return mcp.ToolError{Message: reason}
 	}
 	if !valid {
 		return mcp.ToolError{Message: "当前话题会话已失效或已被新代次替换，已丢弃本次调用"}

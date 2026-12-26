@@ -66,7 +66,7 @@ func TestP1CloseThreadConcurrentSnapshotNoRace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	th, err := e.createThread(bot.ID, "并发关闭", nil)
+	th, err := e.createThread(bot.ID, "并发关闭", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/store"
 )
 
 func adapterMemoryLocation(root string) memory.Location {
@@ -90,9 +91,50 @@ func mcpCallJSON(c *unixRPCClient, botID, tool string, args map[string]any) prot
 	return c.call(protocol.MethodMCPCall, map[string]any{"botId": botID, "tool": tool, "arguments": string(raw)})
 }
 
+func startThreadTask(t *testing.T, h *testHarness, c *unixRPCClient, threadID, prompt string) protocol.DispatchTask {
+	t.Helper()
+	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": threadID, "prompt": prompt, "displayPrompt": prompt}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("投递话题 %s 失败: %+v", threadID, r)
+	}
+	waitUntil(t, 2*time.Second, "话题收到消息 "+threadID, func() bool { return len(threadMessages(h, h.runner, threadID)) >= 1 })
+	task, ok := runningTaskOnThread(h, threadID)
+	if !ok {
+		t.Fatalf("话题 %s 应有运行中任务", threadID)
+	}
+	return task
+}
+
+func mcpCallInThread(t *testing.T, h *testHarness, c *unixRPCClient, botID, threadID, tool string, args map[string]any) protocol.EngineReply {
+	t.Helper()
+	th := loadThread(t, h, threadID)
+	if th.Run == nil || th.Run.TerminalName == "" {
+		startThreadTask(t, h, c, threadID, "开始协作")
+		th = loadThread(t, h, threadID)
+	}
+	if th.Run == nil || th.Run.TerminalName == "" {
+		t.Fatalf("话题 %s 缺少运行终端，无法模拟 MCP 调用", threadID)
+	}
+	raw, _ := json.Marshal(args)
+	return c.call(protocol.MethodMCPCall, map[string]any{
+		"botId":      botID,
+		"sessionKey": th.Run.TerminalName,
+		"tool":       tool,
+		"arguments":  string(raw),
+	})
+}
+
+func loadProjectsFatal(t *testing.T, h *testHarness) []protocol.Project {
+	t.Helper()
+	projects, err := h.store.LoadProjects()
+	if err != nil {
+		t.Fatalf("加载项目列表失败: %v", err)
+	}
+	return projects
+}
+
 func findProjectInStore(t *testing.T, h *testHarness, id string) protocol.Project {
 	t.Helper()
-	for _, p := range h.store.LoadProjects() {
+	for _, p := range loadProjectsFatal(t, h) {
 		if p.ID == id {
 			return p
 		}
@@ -109,7 +151,7 @@ func boardState(t *testing.T, h *testHarness, projectID string) (state struct {
 	Cards           map[string]protocol.BoardCard
 }) {
 	t.Helper()
-	st, err := h.store.LoadProjectBoardState(projectID)
+	st, err := h.store.LoadBoardState(projectID)
 	if err != nil {
 		t.Fatalf("加载看板状态失败: %v", err)
 	}
@@ -155,6 +197,11 @@ func TestP2ProjectArchiveStopsOnlyProjectThreads(t *testing.T) {
 	}
 	for _, th := range []protocol.Thread{t1, t2, priv} {
 		waitUntil(t, 2*time.Second, "话题收到首条消息 "+th.Title, func() bool { return len(threadMessages(h, h.runner, th.ID)) >= 1 })
+		if thAfter := loadThread(t, h, th.ID); thAfter.Run != nil {
+			h.runner.mu.Lock()
+			h.runner.liveStatus[thAfter.Run.TerminalName] = protocol.BotStateWorking
+			h.runner.mu.Unlock()
+		}
 	}
 	beforeTree := p2SnapshotTree(t, extDir)
 
@@ -266,6 +313,8 @@ func TestP2ProjectRoleTemplateAndArchiveReadOnly(t *testing.T) {
 		t.Fatalf("写入模板自定义人设失败: %v", err)
 	}
 	project := createProjectRPC(t, c, "模板项目", nil, template.ID)
+	leadProjectThread := createProjectThread(t, c, template.ID, "lead-项目话题", &project.ID, nil)
+	startThreadTask(t, h, c, leadProjectThread.ID, "lead 项目开工")
 
 	// 通过 MCP bot_create(project, template_bot) 创建项目角色
 	r := mcpCallJSON(c, template.ID, "bot_create", map[string]any{
@@ -307,7 +356,7 @@ func TestP2ProjectRoleTemplateAndArchiveReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	memLoc := adapterMemoryLocation(h.root)
-	if err := adapter.WriteMemoryBootScript(role.MemoryNamespace, fakeMem, memLoc, role.WorkspacePath, project.MemoryNamespace()); err != nil {
+	if err := adapter.WriteMemoryBootScript([]string{role.MemoryNamespace, project.MemoryNamespace()}, fakeMem, memLoc, role.WorkspacePath); err != nil {
 		t.Fatalf("写入记忆召回脚本失败: %v", err)
 	}
 	bootScript, err := os.ReadFile(adapter.MemoryBootScriptPath(role.WorkspacePath))
@@ -333,14 +382,14 @@ func TestP2ProjectRoleTemplateAndArchiveReadOnly(t *testing.T) {
 	}
 
 	// 派卡：lead 建卡指定项目角色，项目角色更新卡片
-	createCard := mcpCallJSON(c, template.ID, "board_post", map[string]any{
+	createCard := mcpCallInThread(t, h, c, template.ID, leadProjectThread.ID, "board_post", map[string]any{
 		"text": "派卡",
 		"card": map[string]any{"id": "c-role", "title": "项目角色任务", "status": "todo", "ownerBotId": role.ID},
 	})
 	if createCard.Kind != protocol.ReplyKindText {
 		t.Fatalf("lead 派卡失败: %+v", createCard)
 	}
-	updateCard := mcpCallJSON(c, role.ID, "board_post", map[string]any{
+	updateCard := mcpCallInThread(t, h, c, role.ID, role.ID, "board_post", map[string]any{
 		"text": "开始处理",
 		"card": map[string]any{"id": "c-role", "rev": 2, "status": "doing"},
 	})
@@ -378,16 +427,16 @@ func TestP2ProjectRoleTemplateAndArchiveReadOnly(t *testing.T) {
 	if r := mcpCallJSON(c, role.ID, "board_post", map[string]any{"text": "已归档不应能写"}); r.Error == nil {
 		t.Fatalf("归档后项目角色应撤销 MCP 权限")
 	}
-	if _, err := os.Stat(extraThread.RunDir); !os.IsNotExist(err) {
-		t.Fatalf("归档后应回收项目角色非默认话题 RunDir: err=%v", err)
+	if _, err := os.Stat(extraThread.RunDir); err != nil {
+		t.Fatalf("归档绝不应递归删除项目角色话题 RunDir（需保留历史）: %v", err)
 	}
 	if _, err := os.Stat(role.WorkspacePath); err != nil {
 		t.Fatalf("项目角色 Bot 家目录应保留: %v", err)
 	}
-	entries, _ := h.store.LoadProjectBoardEntries(project.ID)
+	entries, _ := h.store.LoadBoardEntries(project.ID)
 	foundRoleSignature := false
 	for _, entry := range entries {
-		if entry.From != nil && entry.From.Name == "ProjectRole" {
+		if entry.FromName == "ProjectRole" {
 			foundRoleSignature = true
 		}
 	}
@@ -420,21 +469,21 @@ func TestP2StarTopology(t *testing.T) {
 	taskLead, _ := runningTaskOnThread(h, threadLead.ID)
 
 	// 成员之间直派被拒并提示请经 lead
-	deny := mcpCallJSON(c, memberA.ID, "bot_message_send", map[string]any{
+	deny := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
 		"bot": memberB.Name, "message": "越级直派", "task_id": taskA.ID,
 	})
 	if deny.Error == nil || !strings.Contains(deny.Error.Message, "请经 lead") {
 		t.Fatalf("成员间直接派单应被拒绝并提示请经 lead: %+v", deny)
 	}
 	// lead -> 成员畅通
-	okLeadToA := mcpCallJSON(c, lead.ID, "bot_message_send", map[string]any{
+	okLeadToA := mcpCallInThread(t, h, c, lead.ID, threadLead.ID, "bot_message_send", map[string]any{
 		"bot": memberA.Name, "message": "lead 派单给 A", "task_id": taskLead.ID,
 	})
 	if okLeadToA.Error != nil {
 		t.Fatalf("lead 到成员应允许: %+v", okLeadToA)
 	}
 	// 成员 -> lead 畅通
-	okAToLead := mcpCallJSON(c, memberA.ID, "bot_message_send", map[string]any{
+	okAToLead := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
 		"bot": lead.Name, "message": "成员回报 lead", "task_id": taskA.ID,
 	})
 	if okAToLead.Error != nil {
@@ -442,7 +491,7 @@ func TestP2StarTopology(t *testing.T) {
 	}
 	// 成员间 @ 名字仅作文本不触发唤醒：A 回复 @MemberB 交棒，B 不应额外收到新任务
 	beforeBMessages := len(threadMessages(h, h.runner, threadB.ID))
-	replyA := mcpCallJSON(c, memberA.ID, "reply", map[string]any{"task_id": taskA.ID, "text": "@MemberB 仅作文本不唤醒"})
+	replyA := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "reply", map[string]any{"task_id": taskA.ID, "text": "@MemberB 仅作文本不唤醒"})
 	if replyA.Error != nil {
 		t.Fatalf("A reply 失败: %+v", replyA)
 	}
@@ -482,7 +531,7 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 
 	driveMemberTask := func(seq int) protocol.DispatchTask {
 		before := len(botMessages(h, h.runner, member.ID))
-		r := mcpCallJSON(c, lead.ID, "bot_message_send", map[string]any{
+		r := mcpCallInThread(t, h, c, lead.ID, threadLead.ID, "bot_message_send", map[string]any{
 			"bot": member.Name, "message": "成员干活", "task_id": leadTask.ID,
 		})
 		if r.Error != nil {
@@ -507,7 +556,7 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 		return pending
 	}
 	replyMember := func(task protocol.DispatchTask) protocol.EngineReply {
-		return mcpCallJSON(c, member.ID, "reply", map[string]any{"task_id": task.ID, "text": "完成"})
+		return mcpCallInThread(t, h, c, member.ID, task.ThreadID, "reply", map[string]any{"task_id": task.ID, "text": "完成"})
 	}
 
 	// 第 1 次唤醒
@@ -523,10 +572,10 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 	if err := os.Remove(statePath); err != nil {
 		t.Fatalf("删除 board-state.json 失败: %v", err)
 	}
-	entriesBefore, _ := h.store.LoadProjectBoardEntries(project.ID)
-	var wakeEntry protocol.BoardEntry
+	entriesBefore, _ := h.store.LoadBoardEntries(project.ID)
+	var wakeEntry store.BoardEntry
 	for _, entry := range entriesBefore {
-		if entry.Kind == protocol.BoardEntryKindWake {
+		if entry.Kind == store.BoardEntryKindWake {
 			wakeEntry = entry
 			break
 		}
@@ -541,7 +590,7 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 	if rebuilt.LastSeq != entriesBefore[len(entriesBefore)-1].Seq {
 		t.Fatalf("重放后 lastSeq 应一致: %d vs %d", rebuilt.LastSeq, entriesBefore[len(entriesBefore)-1].Seq)
 	}
-	dup, inserted, err := h.store.AppendProjectBoardEntry(project.ID, wakeEntry)
+	dup, inserted, err := h.store.AppendBoardEntry(project.ID, wakeEntry)
 	if err != nil || inserted || dup.Seq != wakeEntry.Seq {
 		t.Fatalf("重复 wake 去重键应幂等不新增: inserted=%v dup=%+v err=%v", inserted, dup, err)
 	}
@@ -571,9 +620,9 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 	}
 	foundSystem := false
 	sysCount := 0
-	entries, _ := h.store.LoadProjectBoardEntries(project.ID)
+	entries, _ := h.store.LoadBoardEntries(project.ID)
 	for _, entry := range entries {
-		if entry.Kind == protocol.BoardEntryKindSystem && strings.HasPrefix(entry.DedupKey, protocol.BoardCircuitBreakDedupPrefix) {
+		if entry.Kind == store.BoardEntryKindSystem && strings.HasPrefix(entry.DedupKey, protocol.BoardCircuitBreakDedupPrefix) {
 			sysCount++
 			foundSystem = true
 		}
@@ -621,9 +670,14 @@ func TestP2BoardCardValidationAndSnapshot(t *testing.T) {
 	inviteProjectRPC(t, c, project.ID, ownerA.ID)
 	inviteProjectRPC(t, c, project.ID, ownerB.ID)
 
-	// 非 lead 建新卡被拒
+	leadThread := createProjectThread(t, c, lead.ID, "lead 项目话题", &project.ID, nil)
 	roleThread := createProjectThread(t, c, ownerA.ID, "A 项目话题", &project.ID, nil)
-	if r := mcpCallJSON(c, ownerA.ID, "board_post", map[string]any{
+	ownerBThread := createProjectThread(t, c, ownerB.ID, "B 项目话题", &project.ID, nil)
+	for _, th := range []protocol.Thread{leadThread, roleThread, ownerBThread} {
+		startThreadTask(t, h, c, th.ID, "开工-"+th.Title)
+	}
+	// 非 lead 建新卡被拒
+	if r := mcpCallInThread(t, h, c, ownerA.ID, roleThread.ID, "board_post", map[string]any{
 		"text": "成员建卡",
 		"card": map[string]any{"id": "c-deny", "title": "不应创建", "status": "todo", "ownerBotId": ownerA.ID},
 	}); r.Error == nil {
@@ -633,28 +687,28 @@ func TestP2BoardCardValidationAndSnapshot(t *testing.T) {
 		t.Fatalf("被拒绝的新卡不应进入投影")
 	}
 	// lead 建新卡 rev=1
-	if r := mcpCallJSON(c, lead.ID, "board_post", map[string]any{
+	if r := mcpCallInThread(t, h, c, lead.ID, leadThread.ID, "board_post", map[string]any{
 		"text": "建卡",
 		"card": map[string]any{"id": "c-1", "rev": 1, "title": "实现登录", "status": "todo", "ownerBotId": ownerA.ID},
 	}); r.Error != nil {
 		t.Fatalf("lead 建卡失败: %+v", r)
 	}
 	// 当前负责人更新 rev=2
-	if r := mcpCallJSON(c, ownerA.ID, "board_post", map[string]any{
+	if r := mcpCallInThread(t, h, c, ownerA.ID, roleThread.ID, "board_post", map[string]any{
 		"text": "开始",
 		"card": map[string]any{"id": "c-1", "rev": 2, "status": "doing"},
 	}); r.Error != nil {
 		t.Fatalf("负责人更新卡片失败: %+v", r)
 	}
 	// lead 改派给 ownerB（rev=3）
-	if r := mcpCallJSON(c, lead.ID, "board_post", map[string]any{
+	if r := mcpCallInThread(t, h, c, lead.ID, leadThread.ID, "board_post", map[string]any{
 		"text": "改派",
 		"card": map[string]any{"id": "c-1", "rev": 3, "ownerBotId": ownerB.ID},
 	}); r.Error != nil {
 		t.Fatalf("lead 改派失败: %+v", r)
 	}
 	// 旧负责人迟到更新被拒绝，以 note 形式保留历史
-	stale := mcpCallJSON(c, ownerA.ID, "board_post", map[string]any{
+	stale := mcpCallInThread(t, h, c, ownerA.ID, roleThread.ID, "board_post", map[string]any{
 		"text": "旧负责人迟到更新",
 		"card": map[string]any{"id": "c-1", "rev": 4, "status": "done", "result": "越权完成"},
 	})
@@ -665,10 +719,10 @@ func TestP2BoardCardValidationAndSnapshot(t *testing.T) {
 	if card.Rev != 3 || card.OwnerBotID != ownerB.ID || card.Status != protocol.BoardCardDoing {
 		t.Fatalf("旧负责人更新不应改变卡片: %+v", card)
 	}
-	entries, _ := h.store.LoadProjectBoardEntries(project.ID)
+	entries, _ := h.store.LoadBoardEntries(project.ID)
 	foundRejectNote := false
 	for _, entry := range entries {
-		if entry.Kind == protocol.BoardEntryKindNote && strings.Contains(entry.Text, "旧负责人迟到更新") {
+		if entry.Kind == store.BoardEntryKindNote && strings.Contains(entry.Text, "旧负责人迟到更新") {
 			foundRejectNote = true
 		}
 	}
@@ -676,7 +730,7 @@ func TestP2BoardCardValidationAndSnapshot(t *testing.T) {
 		t.Fatalf("旧负责人迟到更新应以 note 保留历史: %+v", entries)
 	}
 	// 版本冲突被拒绝
-	conflict := mcpCallJSON(c, ownerB.ID, "board_post", map[string]any{
+	conflict := mcpCallInThread(t, h, c, ownerB.ID, ownerBThread.ID, "board_post", map[string]any{
 		"text": "版本冲突",
 		"card": map[string]any{"id": "c-1", "rev": 3, "status": "blocked"},
 	})
@@ -684,20 +738,20 @@ func TestP2BoardCardValidationAndSnapshot(t *testing.T) {
 		t.Fatalf("版本冲突应被拒绝: %+v", conflict)
 	}
 	// 新负责人正确更新 rev=4
-	if r := mcpCallJSON(c, ownerB.ID, "board_post", map[string]any{
+	if r := mcpCallInThread(t, h, c, ownerB.ID, ownerBThread.ID, "board_post", map[string]any{
 		"text": "完成",
 		"card": map[string]any{"id": "c-1", "rev": 4, "status": "done", "result": "已完成登录"},
 	}); r.Error != nil {
 		t.Fatalf("新负责人更新失败: %+v", r)
 	}
 	// lead 再建一张未完成卡用于快照裁剪与已读重放
-	if r := mcpCallJSON(c, lead.ID, "board_post", map[string]any{
+	if r := mcpCallInThread(t, h, c, lead.ID, leadThread.ID, "board_post", map[string]any{
 		"text": "建卡2",
 		"card": map[string]any{"id": "c-2", "title": "写文档", "status": "todo", "ownerBotId": ownerA.ID},
 	}); r.Error != nil {
 		t.Fatalf("lead 建卡2失败: %+v", r)
 	}
-	leadSnap := mcpCallJSON(c, lead.ID, "board_snapshot", map[string]any{})
+	leadSnap := mcpCallInThread(t, h, c, lead.ID, leadThread.ID, "board_snapshot", map[string]any{})
 	if leadSnap.Error != nil || leadSnap.Text == nil || !strings.Contains(*leadSnap.Text, "- c-2 [") || strings.Contains(*leadSnap.Text, "- c-1 [") {
 		text := ""
 		if leadSnap.Text != nil {
@@ -705,11 +759,10 @@ func TestP2BoardCardValidationAndSnapshot(t *testing.T) {
 		}
 		t.Fatalf("lead 快照应包含未完成卡且排除已完成卡: err=%+v text=%q cards=%+v", leadSnap.Error, text, boardState(t, h, project.ID).Cards)
 	}
-	memberSnap := mcpCallJSON(c, ownerA.ID, "board_snapshot", map[string]any{})
+	memberSnap := mcpCallInThread(t, h, c, ownerA.ID, roleThread.ID, "board_snapshot", map[string]any{})
 	if memberSnap.Error != nil || memberSnap.Text == nil || !strings.Contains(*memberSnap.Text, "- c-2 [") || strings.Contains(*memberSnap.Text, "- c-1 [") {
 		t.Fatalf("成员快照只应包含自己的卡: %+v", memberSnap)
 	}
-	_ = roleThread
 	stateBeforeDelete := boardState(t, h, project.ID)
 	if err := os.Remove(filepath.Join(h.store.ProjectDir(project.ID), "board-state.json")); err != nil {
 		t.Fatal(err)
@@ -723,11 +776,11 @@ func TestP2BoardCardValidationAndSnapshot(t *testing.T) {
 	}
 }
 
-func TestP2ImplicitProjectAndEmptyFilesDir(t *testing.T) {
+func TestP2RootTaskSingleBoardEngine(t *testing.T) {
 	h := newShortTestHarness(t)
 	c := h.dialUnix(protocol.ClientKindTool)
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
-	worker := createNamedBot(t, h, c, lead, "ImplicitWorker")
+	worker := createNamedBot(t, h, c, lead, "RootWorker")
 
 	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": lead.ID, "prompt": "请联合处理根任务", "displayPrompt": "请联合处理根任务"}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("发送根任务失败: %+v", r)
@@ -743,43 +796,32 @@ func TestP2ImplicitProjectAndEmptyFilesDir(t *testing.T) {
 	if send.Error != nil {
 		t.Fatalf("跨 Bot 派单失败: %+v", send)
 	}
-	var implicit protocol.Project
-	found := false
-	for _, p := range h.store.LoadProjects() {
-		if p.Implicit && p.RootTaskID != nil && *p.RootTaskID == rootTask.ID {
-			implicit = p
-			found = true
-		}
+	// 非项目协作只写按根任务的看板，不再创建任何假隐式项目记录
+	if projects := loadProjectsFatal(t, h); len(projects) != 0 {
+		t.Fatalf("非项目协作不应创建项目记录: %+v", projects)
 	}
-	if !found {
-		t.Fatalf("非项目话题首次跨 Bot 派单应自动创建隐式项目: %+v", h.store.LoadProjects())
+	if !h.store.BoardExists(rootTask.ID) {
+		t.Fatalf("根任务看板应落盘 bots/shared/<rootTaskId>/board.jsonl")
 	}
-	if implicit.LeadBotID != lead.ID || implicit.Status != protocol.ProjectStatusActive {
-		t.Fatalf("隐式项目字段不符: %+v", implicit)
+	if _, err := os.Stat(h.store.BoardFilePath(rootTask.ID)); err != nil {
+		t.Fatalf("根任务看板文件不存在: %v", err)
 	}
-	boardPath := h.store.ProjectBoardPath(implicit.ID)
-	if _, err := os.Stat(boardPath); err != nil {
-		t.Fatalf("隐式项目看板应写入 projects/<id>/board.jsonl: %v", err)
+	entries, err := h.store.LoadBoardEntries(rootTask.ID)
+	if err != nil {
+		t.Fatalf("读取根任务看板失败: %v", err)
 	}
-	entries, _ := h.store.LoadProjectBoardEntries(implicit.ID)
 	kinds := map[string]bool{}
 	for _, e := range entries {
 		kinds[e.Kind] = true
 	}
-	if !kinds[protocol.BoardEntryKindRoot] || !kinds[protocol.BoardEntryKindDispatch] {
-		t.Fatalf("隐式项目看板应含 root 与 dispatch 条目: %+v", entries)
+	if !kinds[store.BoardEntryKindRoot] || !kinds[store.BoardEntryKindDispatch] {
+		t.Fatalf("根任务看板应含 root 与 dispatch 条目: %+v", entries)
 	}
-	// 快照不暴露隐式项目
 	snap := c.call(protocol.MethodSnapshot, nil)
-	if snap.Snapshot == nil {
-		t.Fatalf("snapshot 失败")
+	if snap.Snapshot == nil || len(snap.Snapshot.Snapshot.Projects) != 0 {
+		t.Fatalf("客户端快照不应出现隐式项目: %+v", snap.Snapshot)
 	}
-	for _, p := range snap.Snapshot.Snapshot.Projects {
-		if p.Implicit || p.ID == implicit.ID {
-			t.Fatalf("客户端快照不应暴露隐式项目: %+v", p)
-		}
-	}
-	// 根任务与子任务均完成且无 pending 后自动归档
+	// 根任务完成并转发回复后，看板仍为同一引擎记录，不存在第二块看板或自动归档项目
 	if r := mcpCallJSON(c, lead.ID, "reply", map[string]any{"task_id": rootTask.ID, "text": "已派发"}); r.Error != nil {
 		t.Fatalf("根任务 reply 失败: %+v", r)
 	}
@@ -797,32 +839,25 @@ func TestP2ImplicitProjectAndEmptyFilesDir(t *testing.T) {
 	if r := mcpCallJSON(c, worker.ID, "reply", map[string]any{"task_id": childTask.ID, "text": "worker 完成"}); r.Error != nil {
 		t.Fatalf("worker reply 失败: %+v", r)
 	}
-	// 旧协作板转发给 lead 的回传任务若存在也完成，确保无 pending
-	waitUntil(t, 2*time.Second, "隐式项目自动归档", func() bool {
-		for _, tk := range h.store.LoadTasks() {
-			if tk.ThreadID == lead.ID && protocol.IsPendingTaskStatus(tk.Status) && tk.ID != rootTask.ID {
-				_ = mcpCallJSON(c, lead.ID, "reply", map[string]any{"task_id": tk.ID, "text": "已收到"})
-			}
+	waitUntil(t, 2*time.Second, "worker 回复写板", func() bool {
+		list, err := h.store.LoadBoardEntries(rootTask.ID)
+		if err != nil {
+			return false
 		}
-		for _, p := range h.store.LoadProjects() {
-			if p.ID == implicit.ID && p.Status == protocol.ProjectStatusArchived {
+		for _, e := range list {
+			if e.Kind == store.BoardEntryKindReply && e.Text == "worker 完成" {
 				return true
 			}
 		}
 		return false
 	})
-	if got := findProjectInStore(t, h, implicit.ID).Status; got != protocol.ProjectStatusArchived {
-		t.Fatalf("根任务完成且无 pending 后隐式项目应自动归档，实际 %s", got)
-	}
-	filesEntries, err := os.ReadDir(h.store.ProjectFilesDir(implicit.ID))
+	// 文件目录红线：显式项目 files/ 仍为空
+	project := createProjectRPC(t, c, "空文件目录项目", nil, lead.ID)
+	filesEntries, err := os.ReadDir(h.store.ProjectFilesDir(project.ID))
 	if err != nil {
-		t.Fatalf("读取隐式项目 files 目录失败: %v", err)
+		t.Fatalf("读取项目 files 目录失败: %v", err)
 	}
 	if len(filesEntries) != 0 {
 		t.Fatalf("projects/<id>/files/ 不应包含任何状态或进度文件: %v", filesEntries)
-	}
-	boardStatePath := filepath.Join(h.store.ProjectDir(implicit.ID), "board-state.json")
-	if _, err := os.Stat(boardStatePath); err != nil {
-		t.Fatalf("看板派生状态应存在: %v", err)
 	}
 }

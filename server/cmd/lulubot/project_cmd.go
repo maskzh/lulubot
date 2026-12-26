@@ -1,7 +1,6 @@
 package main
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -9,10 +8,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// project 子命令帮助说明与常量。
-const (
-	// projectCmdUsage 项目子命令帮助说明。
-	projectCmdUsage = `用法：
+const projectCmdUsage = `用法：
   lulubot project list                                                   列出项目与看板卡片
   lulubot project show <项目>                                            查看项目详情与看板摘要
   lulubot project create --name <名> [--dir <目录>] [--lead <Bot>]         新建项目（默认全局 Lead）
@@ -21,277 +17,231 @@ const (
   lulubot project remove-member <项目> <Bot>                              移除项目受邀成员
   lulubot project archive <项目> [--yes]                                  预检阻塞项并确认归档
 `
-)
+
+func failCLI(w io.Writer, format string, args ...any) int {
+	_, _ = fmt.Fprintf(w, format+"\n", args...)
+	return exitCodeErr
+}
+
+func parseProjectArgs(args []string, bools ...string) ([]string, map[string]string, error) {
+	pos, flags := []string{}, map[string]string{}
+	boolSet := " " + strings.Join(bools, " ") + " "
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "--") {
+			pos = append(pos, a)
+			continue
+		}
+		name := strings.TrimPrefix(a, "--")
+		if strings.Contains(boolSet, " "+name+" ") {
+			flags[name] = "true"
+			continue
+		}
+		if name != "name" && name != "dir" && name != "lead" {
+			return nil, nil, fmt.Errorf("未知参数：%s", a)
+		}
+		i++
+		if i >= len(args) {
+			return nil, nil, fmt.Errorf("参数 --%s 缺少值", name)
+		}
+		flags[name] = args[i]
+	}
+	return pos, flags, nil
+}
 
 func runProject(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		_, _ = io.WriteString(stdout, projectCmdUsage)
 		return exitCodeOK
 	}
-	sub := args[0]
-	rest := args[1:]
-	switch sub {
-	case "list":
-		return runProjectList(stdout, stderr)
-	case "show":
-		return runProjectShow(rest, stdout, stderr)
-	case "create":
-		return runProjectCreate(rest, stdout, stderr)
-	case "update":
-		return runProjectUpdate(rest, stdout, stderr)
-	case "invite":
-		return runProjectMember(rest, true, stdout, stderr)
-	case "remove-member":
-		return runProjectMember(rest, false, stdout, stderr)
-	case "archive":
-		return runProjectArchive(rest, stdout, stderr)
+	var code int
+	switch cmd, rest := args[0], args[1:]; {
+	case cmd == "list":
+		code = runProjectView("", stdout, stderr, false)
+	case cmd == "show" && len(rest) == 1:
+		code = runProjectView(rest[0], stdout, stderr, true)
+	case cmd == "create" || cmd == "update":
+		code = runProjectCreateOrUpdate(rest, cmd == "update", stdout, stderr)
+	case (cmd == "invite" || cmd == "remove-member") && len(rest) == 2:
+		code = runProjectMember(rest, cmd == "invite", stdout, stderr)
+	case cmd == "archive":
+		code = runProjectArchive(rest, stdout, stderr)
 	default:
-		_, _ = fmt.Fprintf(stderr, "未知 project 子命令：%s\n%s", sub, projectCmdUsage)
+		if cmd != "list" && cmd != "show" && cmd != "create" && cmd != "update" && cmd != "invite" && cmd != "remove-member" && cmd != "archive" {
+			return failCLI(stderr, "未知 project 子命令：%s\n%s", cmd, projectCmdUsage)
+		}
+		_, _ = io.WriteString(stderr, projectCmdUsage)
 		return exitCodeErr
 	}
-}
-
-func resolveProjectArg(snap protocol.EngineSnapshot, target string) (protocol.Project, error) {
-	t := strings.TrimSpace(target)
-	if t == "" {
-		return protocol.Project{}, fmt.Errorf("请指定项目 ID 或名称")
-	}
-	for _, p := range snap.Projects {
-		if p.ID == t {
-			return p, nil
-		}
-	}
-	for _, p := range snap.Projects {
-		if strings.EqualFold(p.Name, t) {
-			return p, nil
-		}
-	}
-	for _, p := range snap.Projects {
-		if strings.HasPrefix(p.ID, t) {
-			return p, nil
-		}
-	}
-	return protocol.Project{}, fmt.Errorf("找不到项目「%s」", t)
+	return code
 }
 
 func projectSummaryLine(p protocol.Project) string {
-	dir := ""
-	if p.Dir != nil {
-		dir = *p.Dir
-	}
 	line := fmt.Sprintf("%s [%s] %s lead=%s", p.ID, p.Status, p.Name, p.LeadBotID)
 	if len(p.MemberBotIDs) > 0 {
 		line += " members=" + strings.Join(p.MemberBotIDs, ",")
 	}
-	if dir != "" {
-		line += " dir=" + dir
+	if ptr := p.Dir; ptr != nil && *ptr != "" {
+		line += " dir=" + *ptr
 	}
 	return line
 }
 
-func runProjectList(stdout, stderr io.Writer) int {
+func fetchProjectSnapshot(stderr io.Writer) (protocol.EngineSnapshot, bool) {
 	snap, err := fetchSnapshot("")
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
+		failCLI(stderr, "%v", err)
+		return snap, false
 	}
-	if len(snap.Projects) == 0 {
-		_, _ = fmt.Fprintln(stdout, "暂无项目")
-		return exitCodeOK
+	return snap, true
+}
+
+func resolveProjectForCLI(target string, stderr io.Writer) (protocol.Project, protocol.EngineSnapshot, bool) {
+	snap, ok := fetchProjectSnapshot(stderr)
+	if !ok {
+		return protocol.Project{}, snap, false
 	}
+	t := strings.TrimSpace(target)
 	for _, p := range snap.Projects {
-		_, _ = fmt.Fprintln(stdout, projectSummaryLine(p))
-		board := snap.ProjectBoards[p.ID]
-		for _, card := range board.Cards {
-			_, _ = fmt.Fprintf(stdout, "  - %s [%s] %s (owner=%s)\n", card.ID, card.Status, card.Title, card.OwnerBotID)
+		if t != "" && (p.ID == t || strings.EqualFold(p.Name, t) || strings.HasPrefix(p.ID, t)) {
+			return p, snap, true
+		}
+	}
+	failCLI(stderr, "找不到项目「%s」", t)
+	return protocol.Project{}, snap, false
+}
+
+func runProjectView(target string, stdout, stderr io.Writer, detail bool) int {
+	var p protocol.Project
+	var snap protocol.EngineSnapshot
+	var ok bool
+	if target == "" {
+		snap, ok = fetchProjectSnapshot(stderr)
+	} else {
+		p, snap, ok = resolveProjectForCLI(target, stderr)
+	}
+	if !ok {
+		return exitCodeErr
+	}
+	projects := []protocol.Project{p}
+	if target == "" {
+		if projects = snap.Projects; len(projects) == 0 {
+			_, _ = fmt.Fprintln(stdout, "暂无项目")
+			return exitCodeOK
+		}
+	}
+	for _, item := range projects {
+		_, _ = fmt.Fprintln(stdout, projectSummaryLine(item))
+		for _, card := range snap.ProjectBoards[item.ID].Cards {
+			rev := ""
+			if detail {
+				rev = fmt.Sprintf(" rev=%d", card.Rev)
+			}
+			_, _ = fmt.Fprintf(stdout, "  - %s [%s]%s %s (owner=%s)\n", card.ID, card.Status, rev, card.Title, card.OwnerBotID)
 		}
 	}
 	return exitCodeOK
 }
 
-func runProjectShow(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 {
+func resolveProjectBotArg(snap protocol.EngineSnapshot, raw string, stderr io.Writer) string {
+	bot, err := resolveBotArg(raw, snap.Bots)
+	if err != nil {
+		failCLI(stderr, "%v", err)
+		return ""
+	}
+	return bot.ID
+}
+
+func runProjectCreateOrUpdate(args []string, update bool, stdout, stderr io.Writer) int {
+	pos, f, err := parseProjectArgs(args, "clear-dir")
+	if err != nil || (update && len(pos) != 1) || (!update && len(pos) > 1) {
 		_, _ = io.WriteString(stderr, projectCmdUsage)
 		return exitCodeErr
 	}
-	snap, err := fetchSnapshot("")
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
+	name := strings.TrimSpace(f["name"])
+	if !update && name == "" {
+		return failCLI(stderr, "缺少 --name")
 	}
-	p, err := resolveProjectArg(snap, args[0])
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
-	}
-	_, _ = fmt.Fprintln(stdout, projectSummaryLine(p))
-	board := snap.ProjectBoards[p.ID]
-	for _, card := range board.Cards {
-		_, _ = fmt.Fprintf(stdout, "  - %s [%s] rev=%d %s (owner=%s)\n", card.ID, card.Status, card.Rev, card.Title, card.OwnerBotID)
-	}
-	for thID, st := range board.ThreadStatuses {
-		_, _ = fmt.Fprintf(stdout, "  thread %s state=%s\n", thID, st.State)
-	}
-	return exitCodeOK
-}
-
-func runProjectCreate(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("project create", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	name := fs.String("name", "", "项目名称")
-	dir := fs.String("dir", "", "可选项目目录")
-	lead := fs.String("lead", "", "可选 lead Bot 名称或 ID（默认全局 Lead）")
-	if err := fs.Parse(args); err != nil {
-		return exitCodeErr
-	}
-	if strings.TrimSpace(*name) == "" {
-		_, _ = fmt.Fprintln(stderr, "缺少 --name")
-		return exitCodeErr
-	}
-	params := map[string]any{"name": strings.TrimSpace(*name)}
-	if strings.TrimSpace(*dir) != "" {
-		params["dir"] = strings.TrimSpace(*dir)
-	}
-	if strings.TrimSpace(*lead) != "" {
-		snap, err := fetchSnapshot("")
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
+	method, action, params := protocol.MethodCreateProject, "创建项目", map[string]any{}
+	if update {
+		p, _, ok := resolveProjectForCLI(pos[0], stderr)
+		if !ok {
 			return exitCodeErr
 		}
-		bot, err := resolveBotArg(*lead, snap.Bots)
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
-			return exitCodeErr
+		method, action, params["projectId"] = protocol.MethodUpdateProject, "更新项目", p.ID
+	} else if name != "" {
+		params["name"] = name
+	}
+	for _, k := range []string{"name", "dir"} {
+		if v := strings.TrimSpace(f[k]); v != "" {
+			params[k] = v
 		}
-		params["leadBotId"] = bot.ID
 	}
-	reply, err := callRPC(protocol.MethodCreateProject, params)
-	if err != nil || reply.Project == nil {
-		_, _ = fmt.Fprintf(stderr, "创建项目失败：%v\n", err)
-		return exitCodeErr
-	}
-	_, _ = fmt.Fprintln(stdout, "已创建项目："+projectSummaryLine(reply.Project.Project))
-	return exitCodeOK
-}
-
-func runProjectUpdate(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("project update", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	name := fs.String("name", "", "新名称")
-	dir := fs.String("dir", "", "新项目目录")
-	clearDir := fs.Bool("clear-dir", false, "清除项目目录引用")
-	lead := fs.String("lead", "", "新 lead Bot 名称或 ID")
-	if err := parseInterspersedFlags(fs, args); err != nil || fs.NArg() != 1 {
-		_, _ = io.WriteString(stderr, projectCmdUsage)
-		return exitCodeErr
-	}
-	snap, err := fetchSnapshot("")
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
-	}
-	p, err := resolveProjectArg(snap, fs.Arg(0))
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
-	}
-	params := map[string]any{"projectId": p.ID}
-	if *name != "" {
-		params["name"] = *name
-	}
-	if *dir != "" {
-		params["dir"] = *dir
-	}
-	if *clearDir {
+	if f["clear-dir"] != "" {
 		params["clearDir"] = true
 	}
-	if *lead != "" {
-		bot, err := resolveBotArg(*lead, snap.Bots)
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
+	if v := strings.TrimSpace(f["lead"]); v != "" {
+		snap, ok := fetchProjectSnapshot(stderr)
+		if !ok {
 			return exitCodeErr
 		}
-		params["leadBotId"] = bot.ID
+		id := resolveProjectBotArg(snap, v, stderr)
+		if id == "" {
+			return exitCodeErr
+		}
+		params["leadBotId"] = id
 	}
-	reply, err := callRPC(protocol.MethodUpdateProject, params)
-	if err != nil || reply.Project == nil {
-		_, _ = fmt.Fprintf(stderr, "更新项目失败：%v\n", err)
-		return exitCodeErr
-	}
-	_, _ = fmt.Fprintln(stdout, "已更新项目："+projectSummaryLine(reply.Project.Project))
-	return exitCodeOK
+	return finishProjectRPC(method, params, action, stdout, stderr)
 }
 
 func runProjectMember(args []string, invite bool, stdout, stderr io.Writer) int {
-	if len(args) != 2 {
-		_, _ = io.WriteString(stderr, projectCmdUsage)
+	p, snap, ok := resolveProjectForCLI(args[0], stderr)
+	if !ok {
 		return exitCodeErr
 	}
-	snap, err := fetchSnapshot("")
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
-	}
-	p, err := resolveProjectArg(snap, args[0])
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
-	}
-	bot, err := resolveBotArg(args[1], snap.Bots)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
+	botID := resolveProjectBotArg(snap, args[1], stderr)
+	if botID == "" {
 		return exitCodeErr
 	}
 	method := protocol.MethodInviteProjectMember
 	if !invite {
 		method = protocol.MethodRemoveProjectMember
 	}
-	reply, err := callRPC(method, map[string]any{"projectId": p.ID, "botId": bot.ID})
-	if err != nil || reply.Project == nil {
-		_, _ = fmt.Fprintf(stderr, "更新项目成员失败：%v\n", err)
-		return exitCodeErr
-	}
-	_, _ = fmt.Fprintln(stdout, "已更新项目成员："+projectSummaryLine(reply.Project.Project))
-	return exitCodeOK
+	return finishProjectRPC(method, map[string]any{"projectId": p.ID, "botId": botID}, "更新项目成员", stdout, stderr)
 }
 
 func runProjectArchive(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("project archive", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	yes := fs.Bool("yes", false, "确认执行归档")
-	if err := parseInterspersedFlags(fs, args); err != nil || fs.NArg() != 1 {
+	pos, f, err := parseProjectArgs(args, "yes")
+	if err != nil || len(pos) != 1 {
 		_, _ = io.WriteString(stderr, projectCmdUsage)
 		return exitCodeErr
 	}
-	snap, err := fetchSnapshot("")
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
+	p, _, ok := resolveProjectForCLI(pos[0], stderr)
+	if !ok {
 		return exitCodeErr
 	}
-	p, err := resolveProjectArg(snap, fs.Arg(0))
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
-	}
-	reply, err := callRPC(protocol.MethodArchiveProject, map[string]any{"projectId": p.ID, "confirm": *yes})
+	return finishProjectRPC(protocol.MethodArchiveProject, map[string]any{"projectId": p.ID, "confirm": f["yes"] != ""}, "归档项目", stdout, stderr)
+}
+
+func finishProjectRPC(method string, params map[string]any, action string, stdout, stderr io.Writer) int {
+	reply, err := callRPC(method, params)
 	if err != nil || reply.Project == nil {
-		_, _ = fmt.Fprintf(stderr, "归档项目失败：%v\n", err)
-		return exitCodeErr
+		return failCLI(stderr, "%s失败：%v", action, err)
 	}
 	res := reply.Project
-	if len(res.Blockers) > 0 {
-		_, _ = fmt.Fprintln(stdout, "阻塞项：")
-		for _, b := range res.Blockers {
-			_, _ = fmt.Fprintln(stdout, "  - "+b)
+	for i, b := range res.Blockers {
+		if i == 0 {
+			_, _ = fmt.Fprintln(stdout, "阻塞项：")
 		}
+		_, _ = fmt.Fprintln(stdout, "  - "+b)
 	}
-	if res.Archived {
+	switch {
+	case res.Archived:
 		_, _ = fmt.Fprintln(stdout, "项目已归档："+res.Project.ID)
-		return exitCodeOK
-	}
-	if res.NeedsConfirm {
+	case res.NeedsConfirm:
 		_, _ = fmt.Fprintln(stdout, "请确认后重新执行：lulubot project archive "+res.Project.ID+" --yes")
-		return exitCodeOK
+	default:
+		_, _ = fmt.Fprintln(stdout, "已"+action+"："+projectSummaryLine(res.Project))
 	}
 	return exitCodeOK
 }

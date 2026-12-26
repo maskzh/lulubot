@@ -120,51 +120,42 @@ exit 0
 	return shellQuoted(scriptPath), nil
 }
 
-// WriteMemoryBootScript 写入（或幂等更新）会话开始记忆召回脚本，支持按顺序召回多个命名空间，任何异常均静默空输出。
-func WriteMemoryBootScript(namespace, memoryBin string, loc memory.Location, workspace string, extraNamespaces ...string) error {
+func WriteMemoryBootScript(namespaces []string, memoryBin string, loc memory.Location, workspace string) error {
 	if loc.Home != "" {
 		if err := os.MkdirAll(loc.Home, 0o755); err != nil {
 			return err
 		}
 	}
-	namespaces := make([]string, 0, 1+len(extraNamespaces))
+	ordered := make([]string, 0, len(namespaces)+1)
 	seen := map[string]struct{}{}
-	for _, raw := range append([]string{namespace}, extraNamespaces...) {
+	for _, raw := range append(append([]string(nil), namespaces...), memory.SharedNamespace) {
 		ns := strings.TrimSpace(raw)
-		if ns == "" || ns == memory.SharedNamespace {
+		if ns == "" {
 			continue
 		}
 		if _, ok := seen[ns]; ok {
 			continue
 		}
 		seen[ns] = struct{}{}
-		namespaces = append(namespaces, ns)
+		ordered = append(ordered, ns)
 	}
-	var recallTail strings.Builder
-	recallTail.WriteString(`combined=""` + "\n")
-	for i, ns := range namespaces {
-		varName := fmt.Sprintf("recall_%d", i)
-		recallTail.WriteString(fmt.Sprintf(`%s=$(recall %s %d)
-if [ -n "$%s" ]; then
-  if [ -n "$combined" ]; then
-    combined="$combined
-$%s"
-  else
-    combined="$%s"
-  fi
-fi`, varName, shellQuoted(ns), MemoryRecallLimit, varName, varName, varName) + "\n")
+	quoted := make([]string, len(ordered))
+	for i, ns := range ordered {
+		quoted[i] = shellQuoted(ns)
 	}
-	recallTail.WriteString(`shared=$(recall ` + shellQuoted(memory.SharedNamespace) + fmt.Sprintf(` %d)
-if [ -n "$shared" ]; then
-  if [ -n "$combined" ]; then
-    combined="$combined
-$shared"
-  else
-    combined="$shared"
+	recallTail := fmt.Sprintf(`for ns in %s; do
+  part=$(recall "$ns" %d)
+  if [ -n "$part" ]; then
+    if [ -n "$combined" ]; then
+      combined="$combined
+$part"
+    else
+      combined="$part"
+    fi
   fi
-fi
+done
 emit "$combined"
-`, MemoryRecallLimit))
+`, strings.Join(quoted, " "), MemoryRecallLimit)
 	script := fmt.Sprintf(`#!/bin/sh
 # Lulu Bot 自动生成：会话开始时召回本 Bot 与项目的记忆。请勿手动修改，Lulu Bot 启动时会重新生成。
 # 任何异常（如 Lulu Bot 已移动或卸载、记忆库缺失）都静默空输出，不影响会话启动。
@@ -200,12 +191,13 @@ recall() {
 		shellQuoted(memoryBin),
 		shellQuoted(loc.Database),
 		shellQuoted(loc.Home),
-		recallTail.String(),
+		recallTail,
 	)
 
 	return writeScriptIfChanged(MemoryBootScriptPath(workspace), script)
 }
 
+// WritePiExtension 写入（或幂等更新）Pi 工作区过程扩展脚本。
 func WritePiExtension(workspace string) error {
 	quotedScript, err := json.Marshal(ProgressHookScriptPath(workspace))
 	if err != nil {

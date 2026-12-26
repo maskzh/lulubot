@@ -77,7 +77,14 @@ func (e *Engine) prepareWorkspace(bot protocol.Bot) error {
 		memLoc = &loc
 	}
 	sharedDir := filepath.Join(e.store.RootDir(), "shared")
-	projectCtx, extraNamespaces := e.projectAdapterContextForBot(bot)
+	var defaultThread protocol.Thread
+	for _, th := range e.store.LoadThreads() {
+		if th.BotID == bot.ID && (th.Kind == protocol.ThreadKindDefault || th.ID == bot.ID) {
+			defaultThread = th
+			break
+		}
+	}
+	projectCtx, memoryNamespaces := e.projectContextForThread(defaultThread, bot)
 	return adapter.PrepareWorkspace(adapter.PrepareOptions{
 		Bot:                  bot,
 		Agent:                agent,
@@ -89,11 +96,10 @@ func (e *Engine) prepareWorkspace(bot protocol.Bot) error {
 		HomeDir:              e.store.RootDir(),
 		InstructionsTemplate: adapter.LoadInstructionsTemplate(sharedDir),
 		Project:              projectCtx,
-		MemoryNamespaces:     extraNamespaces,
+		MemoryNamespaces:     memoryNamespaces,
 	})
 }
 
-// botCreateSpec 创建 Bot 的完整参数（供模板复制与项目角色创建使用）。
 type botCreateSpec struct {
 	Name          string
 	Summary       *string
@@ -115,7 +121,6 @@ func (e *Engine) createBotRecord(name string, summary *string, agentID string, i
 	})
 }
 
-// createBotRecordSpec 按参数创建 Bot，可复制模板 Bot 的人设与默认引擎配置快照（不复制记忆/历史/IM/Lead 权限）。
 func (e *Engine) createBotRecordSpec(spec botCreateSpec) (protocol.Bot, error) {
 	name := strings.TrimSpace(spec.Name)
 	if name == "" {
