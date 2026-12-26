@@ -15,60 +15,47 @@ public enum ConversationPreview {
         return fallback
     }
 
-    /// 按对话目标生成列表摘要文案
+    /// 按对话目标（Bot 的某条话题）生成列表摘要文案
     @MainActor
     public static func subtitle(for target: ChatTarget, mirror: EngineMirror) -> String {
-        switch target {
-        case .bot(let bot):
-            return subtitle(for: bot, status: mirror.status(of: bot), mirror: mirror)
-        case .group(let group):
-            let members = mirror.members(of: group)
-            let busy = mirror.busyMembers(of: group).map(\.bot)
-            return subtitle(for: group, members: members, busy: busy, mirror: mirror)
-        }
-    }
-
-    /// Bot 摘要（按镜像当前状态自动推导）
-    @MainActor
-    public static func subtitle(for bot: Bot, mirror: EngineMirror) -> String {
-        subtitle(for: bot, status: mirror.status(of: bot), mirror: mirror)
-    }
-
-    /// 群聊摘要（按镜像成员与回应态自动推导）
-    @MainActor
-    public static func subtitle(for group: BotGroup, mirror: EngineMirror) -> String {
         subtitle(
-            for: group,
-            members: mirror.members(of: group),
-            busy: mirror.busyMembers(of: group).map(\.bot),
+            for: target.bot,
+            thread: target.thread,
+            status: mirror.status(of: target.thread, bot: target.bot),
             mirror: mirror
         )
     }
 
-    /// Bot 摘要：等待处理与工作中显示状态说明，否则显示最近一条回复
+    /// Bot 默认话题摘要（按镜像当前状态自动推导）
     @MainActor
-    public static func subtitle(for bot: Bot, status: BotRuntimeStatus, mirror: EngineMirror) -> String {
+    public static func subtitle(for bot: Bot, mirror: EngineMirror) -> String {
+        guard let thread = mirror.defaultThread(for: bot) else {
+            return subtitle(for: bot, threadId: bot.id, status: mirror.status(of: bot), fallback: bot.summary ?? "", mirror: mirror)
+        }
+        return subtitle(for: bot, thread: thread, status: mirror.status(of: thread, bot: bot), mirror: mirror)
+    }
+
+    /// 指定话题摘要：等待处理与工作中显示状态说明，否则显示最近一条回复
+    @MainActor
+    public static func subtitle(for bot: Bot, thread: BotThread, status: BotRuntimeStatus, mirror: EngineMirror) -> String {
+        let fallback = thread.isDefault ? (bot.summary ?? "") : thread.title
+        return subtitle(for: bot, threadId: thread.id, status: status, fallback: fallback, mirror: mirror)
+    }
+
+    @MainActor
+    private static func subtitle(
+        for bot: Bot,
+        threadId: String,
+        status: BotRuntimeStatus,
+        fallback: String,
+        mirror: EngineMirror
+    ) -> String {
         if status.state == .blocked {
             return status.message ?? status.state.title
         }
-        if status.state == .working && mirror.earliestPendingByBot[bot.id] != nil {
+        if status.state == .working && mirror.earliestPendingByThread[threadId] != nil {
             return status.thinkingLabel(agentName: mirror.agent(for: bot)?.name)
         }
-        return text(for: mirror.tasks(for: bot.id), fallback: bot.summary ?? "")
-    }
-
-    /// 群聊摘要：有成员在回应时显示谁在回应，否则显示最近一条发言（带发言人）
-    @MainActor
-    public static func subtitle(for group: BotGroup, members: [Bot], busy: [Bot], mirror: EngineMirror) -> String {
-        if !busy.isEmpty {
-            return L("\(busy.map(\.name).joined(separator: "、")) 正在回应", "\(busy.map(\.name).joined(separator: ", ")) responding")
-        }
-        guard let latest = mirror.tasks(for: group.id).last else {
-            return members.map(\.name).joined(separator: "、")
-        }
-        if let text = latest.reply?.text, latest.isGroupMemberTask {
-            return "\(latest.botName)：" + MarkdownDocument.plainPreview(text)
-        }
-        return latest.userFacingPrompt
+        return text(for: mirror.tasks(for: threadId), fallback: fallback)
     }
 }

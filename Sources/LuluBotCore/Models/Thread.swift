@@ -1,0 +1,68 @@
+import Foundation
+
+/// 话题种类（Protocol v12）
+public enum ThreadKind: String, Codable, Equatable, Sendable {
+    /// 每个 Bot 唯一的默认话题（沿用 botId 作为话题 ID）
+    case `default`
+    /// 用户新建的话题
+    case user
+    /// Bot 协作派单新建的话题
+    case dispatch
+    /// 独立定时任务话题
+    case schedule
+}
+
+/// 话题状态：关闭后立即回收终端
+public enum ThreadStatus: String, Codable, Equatable, Sendable {
+    case open
+    case closed
+}
+
+/// 话题当前运行终端（客户端只解码终端名）
+public struct ThreadRun: Codable, Equatable, Sendable {
+    public var terminalName: String
+
+    public init(terminalName: String = "") {
+        self.terminalName = terminalName
+    }
+}
+
+/// 客户端话题镜像（只保留界面实际使用的字段，其余服务端字段解码时自动忽略）
+public struct BotThread: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let botId: String
+    public var title: String
+    public var kind: ThreadKind
+    public var status: ThreadStatus
+    public var lastActiveAt: Date
+    public var targetDir: String?
+    public var run: ThreadRun?
+
+    public var isOpen: Bool { status == .open }
+    public var isDefault: Bool { kind == .default || id == botId }
+    /// 当前存活终端名（无运行终端时为 nil）
+    public var terminalName: String? {
+        guard let run, !run.terminalName.isEmpty else { return nil }
+        return run.terminalName
+    }
+
+    public init(
+        id: String,
+        botId: String,
+        title: String,
+        kind: ThreadKind = .user,
+        status: ThreadStatus = .open,
+        lastActiveAt: Date = Date(),
+        targetDir: String? = nil,
+        run: ThreadRun? = nil
+    ) {
+        self.id = id
+        self.botId = botId
+        self.title = title
+        self.kind = kind
+        self.status = status
+        self.lastActiveAt = lastActiveAt
+        self.targetDir = targetDir
+        self.run = run
+    }
+}

@@ -6,7 +6,7 @@ import SwiftUI
 
 // MARK: - 左侧 Bot 头像栏
 
-/// 主窗口左侧常驻头像栏：上方滚动跨服务器会话列表（置顶优先 + 最近更新时间倒序混排）与「+」新建按钮，底部常驻「快捷键 / 应用设置」
+/// 主窗口左侧常驻头像栏：上方滚动跨服务器 Bot 列表（置顶优先 + 最近更新时间倒序混排）与「+」新建按钮，底部常驻「快捷键 / 应用设置」
 struct BotRail: View {
     @Bindable var state: AppState
     let isNewBotMenuPresented: Bool
@@ -15,7 +15,6 @@ struct BotRail: View {
     let onToggleNewBotMenu: () -> Void
     let onOpenWindow: (ConversationRef) -> Void
     let onRequestDelete: (Bot, ConversationRef, MacConnection) -> Void
-    let onRequestDeleteGroup: (BotGroup, ConversationRef, MacConnection) -> Void
     let onShowShortcuts: () -> Void
     let onOpenSettings: () -> Void
 
@@ -79,10 +78,13 @@ struct BotRail: View {
     }
 
     private func railItem(_ item: ServerConversationItem<ConversationModels>) -> some View {
-        let target = item.target
+        let bot = item.target.bot
         let connection = item.connection
         let mirror = connection.session.mirror
-        let isSelected = item.ref == state.selectedConversationRef
+        let selectedThread = state.selectedConversationRef.flatMap { ref in
+            ref.serverId == connection.id ? mirror.target(for: ref.conversationId) : nil
+        }
+        let isSelected = selectedThread?.bot.id == bot.id
         return Button {
             if NSApp.currentEvent?.clickCount == 2 {
                 onOpenWindow(item.ref)
@@ -90,22 +92,12 @@ struct BotRail: View {
                 state.selectConversation(item.ref)
             }
         } label: {
-            switch target {
-            case .bot(let bot):
-                SidebarBotItem(
-                    bot: bot,
-                    state: mirror.status(of: bot).state,
-                    unreadCount: mirror.unreadCount(for: bot.id),
-                    isSelected: isSelected
-                )
-            case .group(let group):
-                SidebarGroupItem(
-                    members: mirror.members(of: group),
-                    isBusy: !mirror.busyMembers(of: group).isEmpty,
-                    unreadCount: mirror.unreadCount(for: group.id),
-                    isSelected: isSelected
-                )
-            }
+            SidebarBotItem(
+                bot: bot,
+                state: mirror.status(of: bot).state,
+                unreadCount: mirror.unreadCount(forBot: bot),
+                isSelected: isSelected
+            )
         }
         .buttonStyle(.plain)
         .help(shortcutHelp(for: item))
@@ -113,41 +105,47 @@ struct BotRail: View {
         .nativeContextActions { railMenuModel(for: item) }
     }
 
-    /// 侧栏会话项的右键菜单：新窗口、置顶 / 取消置顶、删除
+    /// 侧栏 Bot 项的右键菜单：新窗口、置顶 / 取消置顶、删除
     private func railMenuModel(for item: ServerConversationItem<ConversationModels>) -> MenuModel {
+        let bot = item.target.bot
         let mirror = item.connection.session.mirror
-        let pinted = mirror.isPinned(item.target.id)
+        let pinned = mirror.isPinned(bot.id)
+        let currentThreadId: String? = if let ref = state.selectedConversationRef,
+                                         ref.serverId == item.connection.id,
+                                         mirror.target(for: ref.conversationId)?.bot.id == bot.id {
+            ref.conversationId
+        } else {
+            nil
+        }
         var elements: [MenuElement] = [
             .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
                 onOpenWindow(item.ref)
             },
-            .action(title: pinted ? L("取消置顶", "Unpin") : L("置顶", "Pin"), icon: .systemImage(pinted ? "pin.slash" : "pin")) {
-                if let request = mirror.togglePin(item.target.id) {
+            .action(title: pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin"), icon: .systemImage(pinned ? "pin.slash" : "pin")) {
+                if let request = mirror.togglePin(bot.id) {
                     item.connection.session.perform(request)
                 }
+            },
+            .action(
+                title: L("开启新话题", "New Topic"),
+                icon: .systemImage("plus.bubble")
+            ) {
+                state.startNewTopic(for: bot, from: currentThreadId ?? bot.id, on: item.connection)
             }
         ]
-        switch item.target {
-        case .bot(let bot):
-            if !bot.isLead {
-                elements.append(.separator)
-                elements.append(.action(title: L("删除 Bot", "Delete Bot"), icon: .systemImage("trash"), role: .destructive) {
-                    onRequestDelete(bot, item.ref, item.connection)
-                })
-            }
-        case .group(let group):
+        if !bot.isLead {
             elements.append(.separator)
-            elements.append(.action(title: L("删除群聊", "Delete Group"), icon: .systemImage("trash"), role: .destructive) {
-                onRequestDeleteGroup(group, item.ref, item.connection)
+            elements.append(.action(title: L("删除 Bot", "Delete Bot"), icon: .systemImage("trash"), role: .destructive) {
+                onRequestDelete(bot, item.ref, item.connection)
             })
         }
         return MenuModel(elements: elements)
     }
 
     private func shortcutHelp(for item: ServerConversationItem<ConversationModels>) -> String {
-        var parts: [String] = [item.target.name]
-        if case .bot(let bot) = item.target,
-           let summary = item.connection.session.mirror.modelSummary(for: bot) {
+        let bot = item.target.bot
+        var parts: [String] = [bot.name]
+        if let summary = item.connection.session.mirror.modelSummary(for: bot) {
             parts.append(summary.detailLabel)
         }
         if state.isMultiServer && item.connection.id != ServerIdentifier.local {

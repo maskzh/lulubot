@@ -60,16 +60,12 @@ enum ConversationShortcuts {
 
     private static func shortcut(for target: ChatTarget, mirror: EngineMirror, serverId: String) -> ConversationShortcut {
         let size = DS.Avatar.xl
-        let avatar: AnyView = switch target {
-        case .bot(let bot): AnyView(BotAvatar(bot: bot, size: size))
-        case .group: AnyView(GroupAvatar(members: mirror.members(of: target), size: size))
-        }
+        let avatar = BotAvatar(bot: target.bot, size: size)
         let renderer = ImageRenderer(content: avatar)
         renderer.scale = UITraitCollection.current.displayScale
         return ConversationShortcut(
             id: target.id,
-            name: target.name,
-            isGroup: target.group != nil,
+            name: target.bot.name,
             avatar: renderer.uiImage?.pngData(),
             serverId: serverId
         )

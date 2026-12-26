@@ -445,7 +445,7 @@ struct LuluBotCoreTests {
 
         let finished = DispatchSemaphore(value: 0)
         let output = OutputBox()
-        Thread.detachNewThread {
+        Foundation.Thread.detachNewThread {
             output.value = try? ProcessRunner.run(executable: "/bin/echo", arguments: ["hi"], timeout: 5)
             finished.signal()
         }
@@ -460,7 +460,6 @@ struct LuluBotCoreTests {
         #expect("代码审查Bot".luluBotSlug(fallback: "x") == "daimashencha-bot")
         #expect("Code Review".luluBotSlug(fallback: "x") == "code-review")
         #expect("🤖".luluBotSlug(fallback: "x") == "x")
-        #expect(Bot(name: "鹿鹿", agentId: "p", workspacePath: "/tmp/b").herdrSessionName == "bot-lulu")
     }
 
     @Test("鹿鹿角色头像：只有内置标识识别为角色头像")
@@ -497,6 +496,7 @@ struct LuluBotCoreTests {
             botName: "Bot",
             prompt: "New topic",
             displayPrompt: "New topic",
+            threadId: "b1",
             status: .contextReset
         )
         #expect(englishSavedReset.userFacingPrompt == "已开启新话题")
@@ -516,6 +516,7 @@ struct LuluBotCoreTests {
             botName: "Bot",
             prompt: "已开启新话题",
             displayPrompt: "已开启新话题",
+            threadId: "b1",
             status: .contextReset
         )
         #expect(chineseSavedReset.userFacingPrompt == "New topic")

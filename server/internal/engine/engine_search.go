@@ -15,24 +15,30 @@ import (
 func (e *Engine) handleSearchMessages(params protocol.SearchMessagesParams) protocol.EngineReply {
 	messages := e.store.LoadSearchableMessages()
 	names := make(map[string]string)
-	groupSet := make(map[string]bool)
 	e.doSync(func() {
+		bots := make(map[string]protocol.Bot, len(e.bots))
 		for _, bot := range e.bots {
-			names[bot.ID] = bot.Name
+			bots[bot.ID] = bot
 		}
-		for _, group := range e.groups {
-			names[group.ID] = group.Name
-			groupSet[group.ID] = true
+		for _, th := range e.threads {
+			if th.Kind == protocol.ThreadKindDefault {
+				if bot, ok := bots[th.BotID]; ok {
+					names[th.ID] = bot.Name
+					continue
+				}
+			}
+			if th.Title != "" {
+				names[th.ID] = th.Title
+			}
 		}
 	})
-	return protocol.SearchMessagesReply(searchMessages(messages, names, groupSet, params))
+	return protocol.SearchMessagesReply(searchMessages(messages, names, params))
 }
 
 // searchMessages 纯检索逻辑：空白拆分关键词做归一化子串 AND 匹配，结果按会话聚合、时间倒序并截断。
 func searchMessages(
 	messages []store.SearchableMessage,
 	names map[string]string,
-	groupSet map[string]bool,
 	params protocol.SearchMessagesParams,
 ) protocol.SearchMessagesPage {
 	empty := protocol.SearchMessagesPage{Conversations: []protocol.SearchConversationGroup{}, TotalHits: 0, HasMore: false}
@@ -50,7 +56,7 @@ func searchMessages(
 
 	matched := make([]store.SearchableMessage, 0)
 	for _, msg := range messages {
-		if params.ConversationID != "" && msg.ConversationID != params.ConversationID {
+		if params.ThreadID != "" && msg.ConversationID != params.ThreadID {
 			continue
 		}
 		if !matchesSearchTokens(tokens, normalizeSearchText(msg.Text)) {
@@ -102,7 +108,6 @@ func searchMessages(
 			conversations = append(conversations, protocol.SearchConversationGroup{
 				ConversationID: msg.ConversationID,
 				Name:           name,
-				IsGroup:        groupSet[msg.ConversationID],
 				TotalHits:      totalByConversation[msg.ConversationID],
 				Hits:           []protocol.SearchMessageHit{},
 			})

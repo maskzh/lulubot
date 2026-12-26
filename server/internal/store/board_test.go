@@ -38,10 +38,10 @@ func TestBoardLazyCreationAndReadMissing(t *testing.T) {
 		t.Fatalf("不存在的板应返回空切片与 nil: entries=%v err=%v", entries, err)
 	}
 	state, err := st.LoadBoardState(rootID)
-	if err != nil || state.LastSeq != 0 || state.RootTaskID != rootID || state.ReadSeqByBot == nil {
+	if err != nil || state.LastSeq != 0 || state.RootTaskID != rootID || state.ReadSeqByThread == nil {
 		t.Fatalf("不存在的板状态应返回初始化空值: state=%+v err=%v", state, err)
 	}
-	if err := st.MarkBoardRead(rootID, "bot-1", 5); err != nil {
+	if err := st.MarkBoardRead(rootID, "thread-1", 5); err != nil {
 		t.Fatalf("对不存在的板调用 MarkBoardRead 不应报错: %v", err)
 	}
 
@@ -132,15 +132,15 @@ func TestBoardAppendConcurrentDedupAndRecovery(t *testing.T) {
 	}
 
 	// 4. MarkBoardRead 单调递增（不会回退）
-	if err := st.MarkBoardRead(rootID, "bot-a", 10); err != nil {
+	if err := st.MarkBoardRead(rootID, "thread-a", 10); err != nil {
 		t.Fatalf("MarkBoardRead 失败: %v", err)
 	}
-	if err := st.MarkBoardRead(rootID, "bot-a", 4); err != nil {
+	if err := st.MarkBoardRead(rootID, "thread-a", 4); err != nil {
 		t.Fatalf("MarkBoardRead 回退测试失败: %v", err)
 	}
 	state, err := st.LoadBoardState(rootID)
-	if err != nil || state.ReadSeqByBot["bot-a"] != 10 {
-		t.Fatalf("ReadSeqByBot 不应回退: state=%+v err=%v", state, err)
+	if err != nil || state.ReadSeqByThread["thread-a"] != 10 {
+		t.Fatalf("ReadSeqByThread 不应回退: state=%+v err=%v", state, err)
 	}
 }
 
@@ -175,23 +175,23 @@ func TestBoardStateUpdateAndListPendingIgnoresNonBoardDirs(t *testing.T) {
 	updated, ok, err := st.UpdateBoardState(root1, func(s *BoardState) bool {
 		s.CoordinatorBotID = "lead-1"
 		s.WakeCount = 2
-		s.PendingWakeByBot = map[string]bool{"bot-x": true}
-		s.PendingWakeRequesterByBot = map[string]string{"bot-x": "bot-caller"}
+		s.PendingWakeByThread = map[string]bool{"bot-x": true}
+		s.PendingWakeRequesterByThread = map[string]string{"bot-x": "bot-caller"}
 		return true
 	})
-	if err != nil || !ok || updated.CoordinatorBotID != "lead-1" || updated.WakeCount != 2 || updated.PendingWakeRequesterByBot["bot-x"] != "bot-caller" {
+	if err != nil || !ok || updated.CoordinatorBotID != "lead-1" || updated.WakeCount != 2 || updated.PendingWakeRequesterByThread["bot-x"] != "bot-caller" {
 		t.Fatalf("UpdateBoardState 失败: updated=%+v ok=%v err=%v", updated, ok, err)
 	}
 	_, _, _ = st.UpdateBoardState(root2, func(s *BoardState) bool {
-		s.PendingWakeByBot = map[string]bool{"bot-x": true, "bot-y": true}
+		s.PendingWakeByThread = map[string]bool{"bot-x": true, "bot-y": true}
 		return true
 	})
 
-	pendingX, err := st.ListPendingBoardsForBot("bot-x")
+	pendingX, err := st.ListPendingBoardsForThread("bot-x")
 	if err != nil || len(pendingX) != 2 || pendingX[0] != root1 || pendingX[1] != root2 {
 		t.Fatalf("bot-x 待唤醒板列表不符: got=%v err=%v", pendingX, err)
 	}
-	pendingY, err := st.ListPendingBoardsForBot("bot-y")
+	pendingY, err := st.ListPendingBoardsForThread("bot-y")
 	if err != nil || len(pendingY) != 1 || pendingY[0] != root2 {
 		t.Fatalf("bot-y 待唤醒板列表不符: got=%v err=%v", pendingY, err)
 	}

@@ -18,12 +18,18 @@ import (
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/engine"
+	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/secrets"
 	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
+
+// defaultThreadTerminal 返回指定 Bot 默认话题首次执行的确定性终端名。
+func defaultThreadTerminal(botID string) string {
+	return protocol.ThreadTerminalName(botID, 1)
+}
 
 // mockHerdrRunner 模拟 herdr-core 子进程执行器，完全隔离真实环境。
 type mockHerdrRunner struct {
@@ -195,6 +201,8 @@ func (m *mockHerdrRunner) allMessages() []sentMessageRecord {
 	return append([]sentMessageRecord(nil), m.sentMessages...)
 }
 
+func (h *testHarness) LoadThreads() []protocol.Thread { return h.store.LoadThreads() }
+
 type testHarness struct {
 	t      *testing.T
 	root   string
@@ -273,6 +281,7 @@ func newTestHarness(t *testing.T, withMCPHTTP bool) *testHarness {
 
 type unixRPCClient struct {
 	t      *testing.T
+	h      *testHarness
 	conn   net.Conn
 	reader *bufio.Reader
 	nextID int
@@ -284,7 +293,7 @@ func (h *testHarness) dialUnix(kind protocol.ClientKind) *unixRPCClient {
 	if err != nil {
 		h.t.Fatalf("Unix 建连失败: %v", err)
 	}
-	c := &unixRPCClient{t: h.t, conn: nc, reader: bufio.NewReader(nc), nextID: 1}
+	c := &unixRPCClient{t: h.t, h: h, conn: nc, reader: bufio.NewReader(nc), nextID: 1}
 	h.t.Cleanup(func() { _ = nc.Close() })
 	r := c.call(protocol.MethodHello, protocol.HelloParams{
 		ProtocolVersion: protocol.Version,
@@ -299,6 +308,9 @@ func (h *testHarness) dialUnix(kind protocol.ClientKind) *unixRPCClient {
 
 func (c *unixRPCClient) call(method string, params any) protocol.EngineReply {
 	c.t.Helper()
+	if method == protocol.MethodMCPCall || method == protocol.MethodHook || method == protocol.MethodStatusLine {
+		params = c.withMCPThreadSession(params)
+	}
 	id := c.nextID
 	c.nextID++
 	frame, err := protocol.NewClientFrame(id, method, params)
@@ -323,6 +335,127 @@ func (c *unixRPCClient) call(method string, params any) protocol.EngineReply {
 			return *in.Frame.Reply
 		}
 	}
+}
+
+// withMCPThreadSession 测试辅助：未显式传 sessionKey 时根据工具参数里的 task_id 所属话题补齐当前终端名，模拟真实 Agent 的 MCP 会话头。
+func (c *unixRPCClient) withMCPThreadSession(params any) any {
+	src, ok := params.(map[string]any)
+	if !ok || c.h == nil {
+		return params
+	}
+	if _, has := src["sessionKey"]; has {
+		return params
+	}
+	cp := make(map[string]any, len(src)+1)
+	for k, v := range src {
+		cp[k] = v
+	}
+	var taskID string
+	if rawArgs, ok := src["arguments"].(string); ok && rawArgs != "" {
+		var args map[string]any
+		if json.Unmarshal([]byte(rawArgs), &args) == nil {
+			if tid, ok := args["task_id"].(string); ok {
+				taskID = tid
+			}
+		}
+	}
+	targetThreadID := ""
+	for _, tk := range c.h.store.LoadTasks() {
+		if tk.ID == taskID {
+			targetThreadID = tk.ThreadID
+			break
+		}
+	}
+	botID, _ := src["botId"].(string)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		for _, th := range c.h.store.LoadThreads() {
+			if targetThreadID != "" && th.ID != targetThreadID {
+				continue
+			}
+			if targetThreadID == "" && (botID == "" || th.BotID != botID || th.ID != botID) {
+				continue
+			}
+			if th.Run != nil && th.Run.TerminalName != "" {
+				cp["sessionKey"] = th.Run.TerminalName
+				return cp
+			}
+		}
+		if time.Now().After(deadline) {
+			return cp
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// installThreadRunForTest 为测试话题写入一代运行中的执行意图并触发热重载，模拟 Agent 终端已在运行。
+func installThreadRunForTest(t *testing.T, h *testHarness, c *unixRPCClient, botID string) protocol.Thread {
+	t.Helper()
+	var th protocol.Thread
+	found := false
+	for _, item := range h.store.LoadThreads() {
+		if item.ID == botID {
+			th = item
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("未找到测试话题 %s", botID)
+	}
+	if th.Generation <= 0 {
+		th.Generation = 1
+	}
+	th.Run = &protocol.ThreadRun{
+		Generation:   th.Generation,
+		TerminalName: protocol.ThreadTerminalName(th.ID, th.Generation),
+		State:        protocol.ThreadRunRunning,
+	}
+	if err := h.store.UpsertThread(th); err != nil {
+		t.Fatalf("写入测试执行意图失败: %v", err)
+	}
+	for _, b := range h.store.LoadBots() {
+		if b.ID != botID {
+			continue
+		}
+		if r := c.call(protocol.MethodUpdateBot, map[string]any{"bot": b}); r.Kind != protocol.ReplyKindOK {
+			t.Fatalf("触发热重载失败: %+v", r)
+		}
+		break
+	}
+	return th
+}
+
+// messageSource 统一的测试消息查询接口（普通 mock 与子代理 mock 均实现）。
+type messageSource interface {
+	allMessages() []sentMessageRecord
+}
+
+// botMessages 返回指定 Bot 名下所有话题已收到消息的文本（按发送顺序）。
+func botMessages(h interface{ LoadThreads() []protocol.Thread }, src messageSource, botID string) []string {
+	terms := make(map[string]struct{})
+	for _, th := range h.LoadThreads() {
+		if th.BotID != botID {
+			continue
+		}
+		maxGen := th.Generation
+		if maxGen < 1 {
+			maxGen = 1
+		}
+		for gen := 1; gen <= maxGen; gen++ {
+			terms[protocol.ThreadTerminalName(th.ID, gen)] = struct{}{}
+		}
+		if th.Run != nil && th.Run.TerminalName != "" {
+			terms[th.Run.TerminalName] = struct{}{}
+		}
+	}
+	var out []string
+	for _, rec := range src.allMessages() {
+		if _, ok := terms[rec.Terminal]; ok {
+			out = append(out, rec.Message)
+		}
+	}
+	return out
 }
 
 func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
@@ -372,7 +505,7 @@ func TestM2SingleChat(t *testing.T) {
 	_ = os.WriteFile(tmpImg, []byte("fake-png-bytes"), 0o644)
 	attKey := "att-img-1"
 	dispReply := c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot":           lead,
+		"threadId":      lead.ID,
 		"prompt":        "请帮我看一下这张截图",
 		"displayPrompt": "请帮我看一下这张截图",
 		"segments": []protocol.MessageSegment{
@@ -400,7 +533,7 @@ func TestM2SingleChat(t *testing.T) {
 
 	// 等待后台投递到 mock herdr
 	waitUntil(t, 2*time.Second, "任务送达 herdr", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) > 0
+		return len(botMessages(h, h.runner, lead.ID)) > 0
 	})
 
 	var activeTask protocol.DispatchTask
@@ -499,22 +632,22 @@ func TestM2SingleChat(t *testing.T) {
 		t.Fatalf("终态任务未写入 topics/*.jsonl 归档")
 	}
 
-	// 5.5 完成对话后，resetBotContext 应生成 contextReset 分割线并轮换 sessionId
-	for _, b := range h.store.LoadBots() {
-		if b.ID == lead.ID {
-			lead = b
+	// 5.5 完成对话后，resetBotContext 应写入 contextReset 分割线并清空默认话题会话绑定
+	hasResetMarker := false
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == lead.ID && tk.ThreadID == lead.ID && tk.Status == protocol.TaskStatusContextReset {
+			hasResetMarker = true
+			break
 		}
 	}
-	prevSID := ""
-	if lead.SessionID != nil {
-		prevSID = *lead.SessionID
+	if hasResetMarker {
+		t.Fatalf("重置前不应已有 contextReset 分割线")
 	}
 	if r := c.call(protocol.MethodResetBotContext, map[string]any{"bot": lead}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("resetBotContext 失败: %+v", r)
 	}
-	hasResetMarker := false
 	for _, tk := range h.store.LoadTasks() {
-		if tk.BotID == lead.ID && tk.Status == protocol.TaskStatusContextReset {
+		if tk.BotID == lead.ID && tk.ThreadID == lead.ID && tk.Status == protocol.TaskStatusContextReset {
 			hasResetMarker = true
 			break
 		}
@@ -522,16 +655,16 @@ func TestM2SingleChat(t *testing.T) {
 	if !hasResetMarker {
 		t.Fatalf("有对话后 resetBotContext 应写入 contextReset 分割线: %+v", h.store.LoadTasks())
 	}
-	for _, b := range h.store.LoadBots() {
-		if b.ID == lead.ID {
-			if b.SessionID == nil || *b.SessionID == prevSID || b.HasConversation {
-				t.Fatalf("resetBotContext 应轮换 sessionId 并清空 HasConversation: %+v (prevSID=%s)", b, prevSID)
+	for _, th := range h.store.LoadThreads() {
+		if th.ID == lead.ID {
+			if th.Session.State != protocol.ThreadSessionNone || th.Session.ExternalID != "" {
+				t.Fatalf("resetBotContext 应清空默认话题会话绑定: %+v", th)
 			}
-			lead = b
 		}
 	}
 
 	// 6. 验证 Engine 托管的本机 Streamable HTTP MCP 入口
+	installThreadRunForTest(t, h, c, lead.ID)
 	access := h.eng.MCPHTTPAccess()
 	if access == nil || access.Port <= 0 || access.Token == "" {
 		t.Fatalf("Engine 托管 MCP HTTP 未启动")
@@ -539,6 +672,17 @@ func TestM2SingleChat(t *testing.T) {
 	reqBody := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bot_list","arguments":{}}}`
 	httpReq, _ := http.NewRequest(http.MethodPost, access.URL(lead.ID), strings.NewReader(reqBody))
 	httpReq.Header.Set("Authorization", access.Authorization())
+	var leadTerminal string
+	for _, th := range h.store.LoadThreads() {
+		if th.ID == lead.ID && th.Run != nil {
+			leadTerminal = th.Run.TerminalName
+			break
+		}
+	}
+	if leadTerminal == "" {
+		t.Fatalf("未找到 Lead 默认话题终端")
+	}
+	httpReq.Header.Set(mcp.SessionHeaderName, leadTerminal)
 	httpResp, err := http.DefaultClient.Do(httpReq)
 	if err != nil {
 		t.Fatalf("HTTP MCP 请求失败: %v", err)
@@ -550,102 +694,13 @@ func TestM2SingleChat(t *testing.T) {
 	}
 }
 
-func TestM2GroupRouting(t *testing.T) {
-	h := newTestHarness(t, false)
-	c := h.dialUnix(protocol.ClientKindTool)
-
-	claude := protocol.BuiltinAgents()[0]
-	mkBot := func(name string) protocol.Bot {
-		r := c.call(protocol.MethodCreateBot, map[string]any{"agent": claude})
-		if r.Kind != protocol.ReplyKindBot || r.Bot == nil {
-			t.Fatalf("createBot 失败: %+v", r)
-		}
-		b := *r.Bot
-		b.Name = name
-		b.DisabledToolGroups = []string{}
-		if ur := c.call(protocol.MethodUpdateBot, map[string]any{"bot": b}); ur.Kind != protocol.ReplyKindOK {
-			t.Fatalf("updateBot 失败: %+v", ur)
-		}
-		return b
-	}
-	botA := mkBot("Alpha")
-	botB := mkBot("Beta")
-	botC := mkBot("Gamma")
-
-	// 用 A、B 建群
-	grpReply := c.call(protocol.MethodCreateGroup, map[string]any{
-		"name":      "研发群",
-		"memberIds": []string{botA.ID, botB.ID},
-	})
-	if grpReply.Kind != protocol.ReplyKindGroup || grpReply.Group == nil {
-		t.Fatalf("createGroup 失败: %+v", grpReply)
-	}
-	grp := *grpReply.Group
-
-	// 发送消息同时 @Alpha 和群外 @Gamma
-	if r := c.call(protocol.MethodPostGroupMessage, map[string]any{
-		"groupId": grp.ID,
-		"prompt":  "请 @Alpha 和 @Gamma 一起看一下需求",
-	}); r.Kind != protocol.ReplyKindOK {
-		t.Fatalf("postGroupMessage 失败: %+v", r)
-	}
-
-	// Gamma 应自动拉入群
-	groups := h.store.LoadGroups()
-	if len(groups) != 1 || len(groups[0].MemberIDs) != 3 {
-		t.Fatalf("Gamma 未自动拉入群: %+v", groups)
-	}
-	// Alpha 与 Gamma 均收到群任务投递，Beta 未被触发
-	waitUntil(t, 2*time.Second, "Alpha 与 Gamma 收到群任务", func() bool {
-		msgs := h.runner.allMessages()
-		hasA, hasC := false, false
-		for _, m := range msgs {
-			if strings.HasPrefix(m.Terminal, botA.HerdrSessionName+"-g") {
-				hasA = true
-			}
-			if strings.HasPrefix(m.Terminal, botC.HerdrSessionName+"-g") {
-				hasC = true
-			}
-		}
-		return hasA && hasC
-	})
-	for _, m := range h.runner.allMessages() {
-		if strings.HasPrefix(m.Terminal, botB.HerdrSessionName+"-g") {
-			t.Fatalf("未被 @ 的 Beta 不应被触发: %+v", m)
-		}
-	}
-
-	// Alpha 回复并 @Beta，触发群内 Bot 互相 @ 接力
-	var alphaTaskID string
-	for _, tk := range h.store.LoadTasks() {
-		if tk.BotID == botA.ID && tk.GroupID != nil && *tk.GroupID == grp.ID {
-			alphaTaskID = tk.ID
-			break
-		}
-	}
-	replyArgs, _ := json.Marshal(map[string]any{"task_id": alphaTaskID, "text": "方案已定，请 @Beta 评审一下。"})
-	if r := c.call(protocol.MethodMCPCall, map[string]any{
-		"botId": botA.ID, "tool": "reply", "arguments": string(replyArgs),
-	}); r.Kind != protocol.ReplyKindText {
-		t.Fatalf("Alpha 群内 reply 失败: %+v", r)
-	}
-
-	waitUntil(t, 2*time.Second, "Beta 收到 Alpha 接力 @ 消息", func() bool {
-		for _, m := range h.runner.allMessages() {
-			if strings.HasPrefix(m.Terminal, botB.HerdrSessionName+"-g") && strings.Contains(m.Message, "请 @Beta 评审") {
-				return true
-			}
-		}
-		return false
-	})
-}
-
 func TestM2ScheduleAndMacInvoke(t *testing.T) {
 	h := newTestHarness(t, false)
 	c := h.dialUnix(protocol.ClientKindTool)
 
 	claude := protocol.BuiltinAgents()[0]
 	bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
+	installThreadRunForTest(t, h, c, bot.ID)
 
 	// 1. 通过 MCP schedule_create 创建独立后台周期定时任务
 	createArgs, _ := json.Marshal(map[string]any{
@@ -671,7 +726,7 @@ func TestM2ScheduleAndMacInvoke(t *testing.T) {
 	}
 	waitUntil(t, 2*time.Second, "定时任务消息送达独立会话", func() bool {
 		for _, m := range h.runner.allMessages() {
-			if strings.Contains(m.Terminal, "-sched-") && strings.Contains(m.Message, sc.ID) {
+			if strings.HasPrefix(m.Terminal, protocol.ThreadTerminalPrefix()) && strings.Contains(m.Message, sc.ID) {
 				return true
 			}
 		}
@@ -767,7 +822,7 @@ func TestM2HookAndStatusLine(t *testing.T) {
 
 	// 发起一个任务以便观察 taskSteps 追加
 	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot":           bot,
+		"threadId":      bot.ID,
 		"prompt":        "检查代码",
 		"displayPrompt": "检查代码",
 	}); r.Kind != protocol.ReplyKindOK {
@@ -805,14 +860,20 @@ func TestM2HookAndStatusLine(t *testing.T) {
 	if snap.BotModels[bot.ID] != "claude-opus-4-6" {
 		t.Fatalf("botModels 不符: %+v", snap.BotModels)
 	}
-	if snap.BotActivities[bot.ID].Kind != "readingFile" {
-		t.Fatalf("botActivities 不符: %+v", snap.BotActivities)
+	if snap.ThreadActivities[bot.ID].Kind != "readingFile" {
+		t.Fatalf("threadActivities 不符: %+v", snap.ThreadActivities)
 	}
 	if u := snap.BotUsages[bot.ID]; u.ContextUsedPercent == nil || *u.ContextUsedPercent != 55 || u.SevenDayUsedPercent == nil || *u.SevenDayUsedPercent != 35 {
 		t.Fatalf("botUsages 不符: %+v", u)
 	}
-	if sessions := h.store.LoadAgentSessions(); sessions[bot.HerdrSessionName] != "conv-xyz" {
-		t.Fatalf("agent-sessions.json 未记录会话 ID: %+v", sessions)
+	threadSessionOK := false
+	for _, th := range h.store.LoadThreads() {
+		if th.ID == bot.ID && th.Session.ExternalID == "conv-xyz" && th.Session.State == protocol.ThreadSessionBound {
+			threadSessionOK = true
+		}
+	}
+	if !threadSessionOK {
+		t.Fatalf("Hook 未把外部会话 ID 回写到话题: %+v", h.store.LoadThreads())
 	}
 	foundStep := false
 	for _, tk := range snap.Tasks {

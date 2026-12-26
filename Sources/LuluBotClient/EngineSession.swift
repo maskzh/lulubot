@@ -26,7 +26,7 @@ public final class EngineSession {
             scheduleToastDismiss()
         }
     }
-    /// 当前提示所属会话（Bot 或群 id），nil 为与会话无关的全局提示
+    /// 当前提示所属话题 id，nil 为与会话无关的全局提示
     public private(set) var toastConversationId: String?
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     /// 应用内通知横幅（如新回复提醒），与轻提示分开显示，按自身停留时长自动消失
@@ -139,13 +139,13 @@ public final class EngineSession {
     public func markRead(conversationId: String, at date: Date? = nil) {
         let targetDate = date ?? mirror.latestUnreadEventDate(for: conversationId) ?? Date()
         guard mirror.markReadLocally(conversationId: conversationId, at: targetDate) else { return }
-        perform(.markRead(conversationId: conversationId, at: targetDate))
+        perform(.markRead(threadId: conversationId, at: targetDate))
     }
 
     /// 将指定会话手动标为未读（Mac 与 iOS 共用）：先乐观回退本地镜像再同步给 server
     public func markUnread(conversationId: String) {
         guard mirror.markUnreadLocally(conversationId: conversationId) else { return }
-        perform(.markUnread(conversationId: conversationId))
+        perform(.markUnread(threadId: conversationId))
     }
 
     /// 新建 Bot（`.createBot` / `.createLead`），成功时返回它，失败时提示
@@ -158,12 +158,46 @@ public final class EngineSession {
         return nil
     }
 
-    /// 新建群聊，成功时返回它，失败时提示
-    public func createGroup(_ draft: GroupDraft) async -> BotGroup? {
+    /// 新建话题并返回应选中的话题 ID；当前已是没有消息的非默认话题时停留当前并返回它，不重复新建
+    public func startNewTopic(botId: String, fromThreadId: String?) async -> String? {
+        if let fromThreadId, !mirror.shouldStartNewTopic(from: fromThreadId) {
+            return fromThreadId
+        }
+        return await createThread(botId: botId)?.id
+    }
+
+    /// 新建话题，成功时返回它，失败时提示
+    public func createThread(botId: String, title: String? = nil, targetDir: String? = nil) async -> BotThread? {
         do {
-            if case .group(let group) = try await request(.createGroup(name: draft.name, memberIds: draft.memberIds)) { return group }
+            if case .thread(let thread) = try await request(.createThread(botId: botId, title: title, targetDir: targetDir)) {
+                return thread
+            }
         } catch {
-            toast = L("创建失败：\(error.localizedDescription)", "Failed to create: \(error.localizedDescription)")
+            toast = L("新建话题失败：\(error.localizedDescription)", "Failed to create topic: \(error.localizedDescription)")
+        }
+        return nil
+    }
+
+    /// 重命名话题，成功时返回更新后的话题，失败时提示
+    public func renameThread(threadId: String, title: String) async -> BotThread? {
+        do {
+            if case .thread(let thread) = try await request(.renameThread(threadId: threadId, title: title)) {
+                return thread
+            }
+        } catch {
+            toast = L("重命名失败：\(error.localizedDescription)", "Failed to rename: \(error.localizedDescription)")
+        }
+        return nil
+    }
+
+    /// 关闭话题，成功时返回关闭后的话题，失败时提示
+    public func closeThread(threadId: String) async -> BotThread? {
+        do {
+            if case .thread(let thread) = try await request(.closeThread(threadId: threadId)) {
+                return thread
+            }
+        } catch {
+            toast = L("关闭话题失败：\(error.localizedDescription)", "Failed to close topic: \(error.localizedDescription)")
         }
         return nil
     }
@@ -188,7 +222,7 @@ public final class EngineSession {
         }
     }
 
-    /// 单聊 @ 目录（Mac 用本机扫描到的 Bot 专属技能，iOS 用共享技能）
+    /// 话题 @ 目录（Mac 用本机扫描到的 Bot 专属技能，iOS 用共享技能）
     @ObservationIgnored public var mentionCatalog: (ChatTarget) -> [MentionItem] = { _ in [] }
 
     /// 显示一条提示；conversationId 不为空时只在打开着该会话的页面上显示
@@ -263,9 +297,7 @@ public final class EngineSession {
     /// 否则不设 resume 游标，连接后自动拉一次全量快照补齐新增字段（避免升级后漏同步 isRexInstalled、serverSettings 等字段）
     private func restoreCache(for client: EngineClient) {
         guard let entry = cache?.load(for: client.endpoint) else { return }
-        // 先恢复主目录：补发不带快照，回复附件要按它展开 ~
-        remoteFiles.homeDirectory = entry.snapshot.homeDirectory
-        for event in entry.snapshot.events { handle(event) }
+        applyFullSnapshot(entry.snapshot)
         mirror.hasLoadedSnapshot = true
         onSnapshotLoaded?()
         if entry.schemaVersion == SnapshotCache.currentSchemaVersion, entry.snapshot.hasCompleteCapabilityFields {
@@ -296,8 +328,7 @@ public final class EngineSession {
         }
         client.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
-            self.remoteFiles.homeDirectory = snapshot.homeDirectory
-            for event in snapshot.events { self.handle(event) }
+            self.applyFullSnapshot(snapshot)
             self.mirror.hasLoadedSnapshot = true
             self.onSnapshotLoaded?()
         }
@@ -307,6 +338,15 @@ public final class EngineSession {
                 ?? SystemActionResponse(id: request.id, ok: false, output: "该客户端不提供 Mac 系统能力")
         }
         client.start()
+    }
+
+    /// 缓存回放与服务端全量快照共用入口：threads 按快照整表替换，其余事件照常走增量路径
+    private func applyFullSnapshot(_ snapshot: EngineSnapshot) {
+        // 先恢复主目录：补发不带快照，回复附件要按它展开 ~
+        remoteFiles.homeDirectory = snapshot.homeDirectory
+        for event in snapshot.events {
+            handle(event)
+        }
     }
 
     private func handle(_ event: EngineEvent) {

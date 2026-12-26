@@ -80,43 +80,37 @@ func newBoardTestHarness(t *testing.T, maxDepth, maxWakes int) *testHarness {
 	return &testHarness{t: t, root: root, sock: sock, store: st, runner: runner, eng: eng, srv: srv}
 }
 
-func createNamedBot(t *testing.T, h *testHarness, c *unixRPCClient, lead protocol.Bot, name string) protocol.Bot {
+func createNamedBot(t *testing.T, h *testHarness, c *unixRPCClient, _ protocol.Bot, name string) protocol.Bot {
 	t.Helper()
-	args, _ := json.Marshal(map[string]any{
-		"name":    name,
-		"summary": name + " 职责",
-		"agent":   protocol.BuiltinAgents()[0].ID,
-	})
-	if r := c.call(protocol.MethodMCPCall, map[string]any{
-		"botId": lead.ID, "tool": "bot_create", "arguments": string(args),
-	}); r.Kind != protocol.ReplyKindText {
+	r := c.call(protocol.MethodCreateBot, map[string]any{"agent": protocol.BuiltinAgents()[0]})
+	if r.Kind != protocol.ReplyKindBot || r.Bot == nil {
 		t.Fatalf("创建 Bot %s 失败: %+v", name, r)
 	}
-	for _, b := range h.store.LoadBots() {
-		if b.Name == name {
-			return enableAllToolGroups(c, b)
-		}
+	bot := *r.Bot
+	bot.Name = name
+	summary := name + " 职责"
+	bot.Summary = &summary
+	if ur := c.call(protocol.MethodUpdateBot, map[string]any{"bot": bot}); ur.Kind != protocol.ReplyKindOK {
+		t.Fatalf("更新 Bot %s 失败: %+v", name, ur)
 	}
-	t.Fatalf("未找到新创建的 Bot %s", name)
-	return protocol.Bot{}
+	return enableAllToolGroups(c, bot)
 }
 
-func TestBoardSkipPlainAndGroup(t *testing.T) {
+func TestBoardSkipPlainSingleChat(t *testing.T) {
 	h := newTestHarness(t, false)
 	c := h.dialUnix(protocol.ClientKindTool)
 
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
-	worker := createNamedBot(t, h, c, lead, "WorkerA")
 
 	// 1. 普通单聊 post + reply 不应创建任何共享板目录
 	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "今天天气怎么样", "displayPrompt": "今天天气怎么样",
+		"threadId": lead.ID, "prompt": "今天天气怎么样", "displayPrompt": "今天天气怎么样",
 	}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("普通单聊发送失败: %+v", r)
 	}
 	waitUntil(t, 2*time.Second, "普通单聊送达", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, lead.ID)) == 1
 	})
 	var singleTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -130,41 +124,30 @@ func TestBoardSkipPlainAndGroup(t *testing.T) {
 	replyArgs, _ := json.Marshal(map[string]any{"task_id": singleTask.ID, "text": "今天晴"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(replyArgs)})
 
-	// 2. 群聊发言与回复同样不应创建共享板目录
-	grpReply := c.call(protocol.MethodCreateGroup, map[string]any{
-		"name": "测试群", "memberIds": []string{lead.ID, worker.ID},
-	})
-	if grpReply.Kind != protocol.ReplyKindGroup || grpReply.Group == nil {
-		t.Fatalf("创建群聊失败: %+v", grpReply)
-	}
-	if r := c.call(protocol.MethodPostGroupMessage, map[string]any{
-		"groupId": grpReply.Group.ID, "prompt": "@WorkerA 你好",
-	}); r.Kind != protocol.ReplyKindOK {
-		t.Fatalf("群聊发言失败: %+v", r)
-	}
-	waitUntil(t, 2*time.Second, "群聊任务送达 WorkerA", func() bool {
-		for _, tk := range h.store.LoadTasks() {
-			if tk.GroupID != nil && *tk.GroupID == grpReply.Group.ID && tk.BotID == worker.ID && tk.Status == protocol.TaskStatusRunning {
-				return true
-			}
-		}
-		return false
-	})
-	for _, tk := range h.store.LoadTasks() {
-		if tk.GroupID != nil && *tk.GroupID == grpReply.Group.ID && tk.BotID == worker.ID {
-			gReplyArgs, _ := json.Marshal(map[string]any{"task_id": tk.ID, "text": "群里收到"})
-			_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": worker.ID, "tool": "reply", "arguments": string(gReplyArgs)})
-		}
-	}
-
 	sharedRoot := filepath.Join(h.root, "bots", store.BotsSharedDirName)
 	dirEntries, err := os.ReadDir(sharedRoot)
 	if err != nil {
 		t.Fatalf("读取 bots/shared 失败: %v", err)
 	}
 	if len(dirEntries) != 0 {
-		t.Fatalf("普通单聊与群聊不应在 bots/shared 下创建任何目录: got %d", len(dirEntries))
+		t.Fatalf("普通单聊不应在 bots/shared 下创建任何目录: got %d", len(dirEntries))
 	}
+}
+
+// parseBotSendReply 解析 bot_message_send 返回的 {taskId, threadId} JSON。
+func parseBotSendReply(t *testing.T, r protocol.EngineReply) (taskID, threadID string) {
+	t.Helper()
+	if r.Kind != protocol.ReplyKindText || r.Text == nil {
+		t.Fatalf("bot_message_send 返回异常: %+v", r)
+	}
+	var out struct {
+		TaskID   string `json:"taskId"`
+		ThreadID string `json:"threadId"`
+	}
+	if err := json.Unmarshal([]byte(*r.Text), &out); err != nil || out.TaskID == "" || out.ThreadID == "" {
+		t.Fatalf("bot_message_send 应返回 {taskId, threadId} JSON，实际: %q (err=%v)", *r.Text, err)
+	}
+	return out.TaskID, out.ThreadID
 }
 
 func TestBoardChainAndEnvelope(t *testing.T) {
@@ -178,12 +161,12 @@ func TestBoardChainAndEnvelope(t *testing.T) {
 
 	// 1. 用户给 Lead 发根任务
 	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "请联合调研方案 X", "displayPrompt": "请联合调研方案 X",
+		"threadId": lead.ID, "prompt": "请联合调研方案 X", "displayPrompt": "请联合调研方案 X",
 	}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("发送根任务失败: %+v", r)
 	}
 	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, lead.ID)) == 1
 	})
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -229,10 +212,8 @@ func TestBoardChainAndEnvelope(t *testing.T) {
 	}
 
 	// 校验投递给 WorkerA 的 envelope：包含 #1 root 上下文，但不重复包含 #2 自身派单正文
-	workerAMsgs := h.runner.messagesFor(workerA.HerdrSessionName)
-	if len(workerAMsgs) != 1 {
-		t.Fatalf("WorkerA 应收到 1 条消息，实际 %d", len(workerAMsgs))
-	}
+	waitUntil(t, 2*time.Second, "WorkerA 收到派单", func() bool { return len(botMessages(h, h.runner, workerA.ID)) == 1 })
+	workerAMsgs := botMessages(h, h.runner, workerA.ID)
 	if !strings.Contains(workerAMsgs[0], `<board root="`+rootTask.ID+`"`) ||
 		!strings.Contains(workerAMsgs[0], "请联合调研方案 X") {
 		t.Fatalf("WorkerA envelope 应注入根任务共享板上下文:\n%s", workerAMsgs[0])
@@ -262,7 +243,8 @@ func TestBoardChainAndEnvelope(t *testing.T) {
 		t.Fatalf("缺省 task_id 在唯一 running 场景应继承根任务: %+v", taskB)
 	}
 	// WorkerB 应该在 <board> 中看到 #1 root，过滤掉发给 WorkerA 的无关派单 #2，且不重复自身 #3
-	workerBMsgs := h.runner.messagesFor(workerB.HerdrSessionName)
+	waitUntil(t, 2*time.Second, "WorkerB 收到派单", func() bool { return len(botMessages(h, h.runner, workerB.ID)) == 1 })
+	workerBMsgs := botMessages(h, h.runner, workerB.ID)
 	if len(workerBMsgs) != 1 || !strings.Contains(workerBMsgs[0], "请联合调研方案 X") ||
 		strings.Contains(workerBMsgs[0], "帮我调研后端改动") || strings.Count(workerBMsgs[0], "帮我评估前端影响") != 1 {
 		t.Fatalf("WorkerB envelope 应包含 root、过滤无关 dispatch 且不重复自身:\n%s", workerBMsgs[0])
@@ -283,7 +265,7 @@ func TestBoardChainAndEnvelope(t *testing.T) {
 		t.Fatalf("WorkerA reply 失败: %+v", r)
 	}
 	waitUntil(t, 2*time.Second, "Lead 收到 WorkerA 转发回复", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) >= 2
+		return len(botMessages(h, h.runner, lead.ID)) >= 2
 	})
 	var forwardedA protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -295,7 +277,7 @@ func TestBoardChainAndEnvelope(t *testing.T) {
 	if forwardedA.ID == "" || forwardedA.RootTaskID == nil || *forwardedA.RootTaskID != rootTask.ID || forwardedA.RelayDepth != 2 {
 		t.Fatalf("forwardReplyIfNeededLocked 应继承协作链并递增 depth: %+v", forwardedA)
 	}
-	leadMsg2 := h.runner.messagesFor(lead.HerdrSessionName)[1]
+	leadMsg2 := botMessages(h, h.runner, lead.ID)[1]
 	if strings.Count(leadMsg2, "后端改动已确认完毕") != 1 {
 		t.Fatalf("转发给 Lead 的回复不应在 <board> 与正文中重复出现:\n%s", leadMsg2)
 	}
@@ -356,6 +338,7 @@ func TestBoardAmbiguousParent(t *testing.T) {
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
 	worker := createNamedBot(t, h, c, lead, "WorkerA")
+	installThreadRunForTest(t, h, c, lead.ID)
 
 	// 手动制造 Lead 名下两条并行的 running 单聊任务，模拟并发转发歧义
 	now := protocol.NowTimestamp()
@@ -398,6 +381,7 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
 	worker := createNamedBot(t, h, c, lead, "WorkerA")
+	installThreadRunForTest(t, h, c, lead.ID)
 
 	rootID := "20261223-125500-root01"
 	// 先写入 12 条超长记录到板中，验证最近 10 条 + 总预算截断 + <omitted>
@@ -418,6 +402,7 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 	if err := h.store.UpsertTask(protocol.DispatchTask{
 		ID:         "lead-task-1",
 		BotID:      lead.ID,
+		ThreadID:   lead.ID,
 		BotName:    lead.Name,
 		Prompt:     "继续推进",
 		RootTaskID: &rootID,
@@ -438,10 +423,8 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 		t.Fatalf("第一轮派单失败: %+v", r)
 	}
 
-	msgs := h.runner.messagesFor(worker.HerdrSessionName)
-	if len(msgs) != 1 {
-		t.Fatalf("期望 WorkerA 收到 1 条消息，实际 %d", len(msgs))
-	}
+	waitUntil(t, 2*time.Second, "WorkerA 收到第一轮派单", func() bool { return len(botMessages(h, h.runner, worker.ID)) == 1 })
+	msgs := botMessages(h, h.runner, worker.ID)
 	firstEnv := msgs[0]
 	if !strings.Contains(firstEnv, `<omitted count="`) || !strings.Contains(firstEnv, `from_seq="1"`) || !strings.Contains(firstEnv, `to_seq="`) {
 		t.Fatalf("超出条数/总字符预算时应包含带 seq 区间的 <omitted>:\n%s", firstEnv)
@@ -489,6 +472,7 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 		"bot":     worker.Name,
 		"message": "第二轮派单",
 		"task_id": "lead-task-1",
+		"thread":  firstWorkerTask.ThreadID,
 	})
 	if r := c.call(protocol.MethodMCPCall, map[string]any{
 		"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendArgs2),
@@ -496,10 +480,8 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 		t.Fatalf("第二轮派单失败: %+v", r)
 	}
 
-	msgs = h.runner.messagesFor(worker.HerdrSessionName)
-	if len(msgs) != 2 {
-		t.Fatalf("期望 WorkerA 收到 2 条消息，实际 %d", len(msgs))
-	}
+	waitUntil(t, 2*time.Second, "WorkerA 收到第二轮派单", func() bool { return len(botMessages(h, h.runner, worker.ID)) == 2 })
+	msgs = botMessages(h, h.runner, worker.ID)
 	secondEnv := msgs[1]
 	if !strings.Contains(secondEnv, "仅有的新增增量消息") {
 		t.Fatalf("第二轮投递应包含新增增量条目:\n%s", secondEnv)
@@ -513,21 +495,31 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 
 	// 触发一次未 reply 结束后的 reminder，验证 ReplyReminder 不包含 <board>
 	// 推进 mock herdr turn 并刷新状态触发 settle -> remindReplyLocked
+	var secondTask protocol.DispatchTask
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == worker.ID && tk.Status == protocol.TaskStatusRunning {
+			secondTask = tk
+			break
+		}
+	}
+	if secondTask.ID == "" {
+		t.Fatalf("未找到 WorkerA 第二轮运行中任务")
+	}
 	h.runner.mu.Lock()
-	h.runner.turns[worker.HerdrSessionName] += 5
+	h.runner.turns[protocol.ThreadTerminalName(secondTask.ThreadID, 1)] += 5
 	h.runner.mu.Unlock()
 	if r := c.call(protocol.MethodRefreshBotStates, map[string]any{}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("refreshBotStates 失败: %+v", r)
 	}
 	waitUntil(t, 2*time.Second, "WorkerA 收到 reply reminder", func() bool {
-		for _, m := range h.runner.messagesFor(worker.HerdrSessionName) {
+		for _, m := range botMessages(h, h.runner, worker.ID) {
 			if strings.Contains(m, `kind="reminder"`) {
 				return true
 			}
 		}
 		return false
 	})
-	for _, m := range h.runner.messagesFor(worker.HerdrSessionName) {
+	for _, m := range botMessages(h, h.runner, worker.ID) {
 		if strings.Contains(m, `kind="reminder"`) && strings.Contains(m, "<board") {
 			t.Fatalf("ReplyReminder 不应注入 <board>:\n%s", m)
 		}
@@ -545,10 +537,10 @@ func TestBoardMentionHandoff(t *testing.T) {
 
 	// 1. 用户给 Lead 发任务，Lead 派给 WorkerA 并结束派单轮
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "修改并验证接口", "displayPrompt": "修改并验证接口",
+		"threadId": lead.ID, "prompt": "修改并验证接口", "displayPrompt": "修改并验证接口",
 	})
 	waitUntil(t, 2*time.Second, "Lead 收到根任务", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, lead.ID)) == 1
 	})
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -577,9 +569,9 @@ func TestBoardMentionHandoff(t *testing.T) {
 		t.Fatalf("WorkerA reply 失败: %+v", r)
 	}
 	waitUntil(t, 2*time.Second, "WorkerB 被 @ 交棒唤醒", func() bool {
-		return len(h.runner.messagesFor(workerB.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, workerB.ID)) == 1
 	})
-	if got := len(h.runner.messagesFor(lead.HerdrSessionName)); got != 1 {
+	if got := len(botMessages(h, h.runner, lead.ID)); got != 1 {
 		t.Fatalf("WorkerA 显式 @WorkerB 交棒时不应同时打扰 Lead: leadMsgs=%d", got)
 	}
 
@@ -594,7 +586,7 @@ func TestBoardMentionHandoff(t *testing.T) {
 	if taskB.ID == "" || taskB.FromBotID == nil || *taskB.FromBotID != workerA.ID || taskB.RelayDepth != 2 {
 		t.Fatalf("WorkerB 交棒任务字段异常: %+v", taskB)
 	}
-	if !strings.Contains(h.runner.messagesFor(workerB.HerdrSessionName)[0], "修改并验证接口") {
+	if !strings.Contains(botMessages(h, h.runner, workerB.ID)[0], "修改并验证接口") {
 		t.Fatalf("WorkerB 应收到根任务共享板上下文")
 	}
 
@@ -604,9 +596,9 @@ func TestBoardMentionHandoff(t *testing.T) {
 		t.Fatalf("WorkerB reply 失败: %+v", r)
 	}
 	waitUntil(t, 2*time.Second, "Lead 被 @Lulu 唤醒汇报", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 2
+		return len(botMessages(h, h.runner, lead.ID)) == 2
 	})
-	if got := len(h.runner.messagesFor(workerA.HerdrSessionName)); got != 1 {
+	if got := len(botMessages(h, h.runner, workerA.ID)); got != 1 {
 		t.Fatalf("WorkerB @Lulu 汇报时不应再唤醒 WorkerA: workerAMsgs=%d", got)
 	}
 
@@ -625,7 +617,7 @@ func TestBoardMentionHandoff(t *testing.T) {
 	finalReply, _ := json.Marshal(map[string]any{"task_id": leadFinal.ID, "text": "@WorkerA 和 @WorkerB 已完成验证，全部通过"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(finalReply)})
 	time.Sleep(80 * time.Millisecond)
-	if len(h.runner.messagesFor(workerA.HerdrSessionName)) != 1 || len(h.runner.messagesFor(workerB.HerdrSessionName)) != 1 {
+	if len(botMessages(h, h.runner, workerA.ID)) != 1 || len(botMessages(h, h.runner, workerB.ID)) != 1 {
 		t.Fatalf("协调者给用户的最终回复不应再唤醒 Worker")
 	}
 }
@@ -641,10 +633,10 @@ func TestBoardBusyMergeWake(t *testing.T) {
 
 	// Lead 处于 running 状态（尚未 reply）
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "并行调研两块", "displayPrompt": "并行调研两块",
+		"threadId": lead.ID, "prompt": "并行调研两块", "displayPrompt": "并行调研两块",
 	})
 	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, lead.ID)) == 1
 	})
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -656,21 +648,23 @@ func TestBoardBusyMergeWake(t *testing.T) {
 
 	// Lead 派给 WorkerA 和 WorkerB，同时对正忙的 WorkerA 再派一单验证入队不并发
 	sendA1, _ := json.Marshal(map[string]any{"bot": workerA.Name, "message": "调研模块 A", "task_id": rootTask.ID})
-	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendA1)})
+	_, workerAThread := parseBotSendReply(t, c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendA1)}))
 	sendB, _ := json.Marshal(map[string]any{"bot": workerB.Name, "message": "调研模块 B", "task_id": rootTask.ID})
-	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendB)})
+	_, _ = parseBotSendReply(t, c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendB)}))
 
-	// WorkerA 正忙时再向它派一单，应提示入队且不并发投递第 2 条
-	sendA2, _ := json.Marshal(map[string]any{"bot": workerA.Name, "message": "顺便补充检查 A2", "task_id": rootTask.ID})
-	rBusy := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendA2)})
-	if rBusy.Kind != protocol.ReplyKindText || rBusy.Text == nil || !strings.Contains(*rBusy.Text, "已加入协作队列") {
-		t.Fatalf("目标 Worker 正忙时应入队挂起: %+v", rBusy)
-	}
-	if len(h.runner.messagesFor(workerA.HerdrSessionName)) != 1 {
-		t.Fatalf("WorkerA 忙时不应并发投递第二条消息")
+	waitUntil(t, 2*time.Second, "WorkerA 与 WorkerB 收到首条派单", func() bool {
+		return len(botMessages(h, h.runner, workerA.ID)) == 1 && len(botMessages(h, h.runner, workerB.ID)) == 1
+	})
+
+	// WorkerA 同一话题正忙且同一回合纠偏：作为追问立即投递，不新建并发任务
+	sendA2, _ := json.Marshal(map[string]any{"bot": workerA.Name, "message": "顺便补充检查 A2", "task_id": rootTask.ID, "thread": workerAThread})
+	_, _ = parseBotSendReply(t, c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendA2)}))
+	waitUntil(t, 2*time.Second, "WorkerA 运行中收到同回合追问", func() bool { return len(botMessages(h, h.runner, workerA.ID)) == 2 })
+	if !strings.Contains(botMessages(h, h.runner, workerA.ID)[1], "顺便补充检查 A2") {
+		t.Fatalf("WorkerA 追问内容不符:\n%s", botMessages(h, h.runner, workerA.ID)[1])
 	}
 
-	// WorkerA 和 WorkerB 先后回复：此时 Lead 仍在 running，不应并发打断 Lead；同时 WorkerA 结单后应自动拉取挂起的 A2
+	// WorkerA 和 WorkerB 先后回复：此时 Lead 仍在 running，不应并发打断 Lead
 	var taskA, taskB protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == workerA.ID && tk.Status == protocol.TaskStatusRunning {
@@ -685,14 +679,11 @@ func TestBoardBusyMergeWake(t *testing.T) {
 	replyB, _ := json.Marshal(map[string]any{"task_id": taskB.ID, "text": "模块 B 结论完成"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerB.ID, "tool": "reply", "arguments": string(replyB)})
 
-	waitUntil(t, 2*time.Second, "WorkerA 空闲后自动拉取挂起任务 A2", func() bool {
-		return len(h.runner.messagesFor(workerA.HerdrSessionName)) == 2
-	})
-	if !strings.Contains(h.runner.messagesFor(workerA.HerdrSessionName)[1], "顺便补充检查 A2") {
-		t.Fatalf("WorkerA 空闲拉取内容应包含 A2:\n%s", h.runner.messagesFor(workerA.HerdrSessionName)[1])
+	if len(botMessages(h, h.runner, workerA.ID)) != 2 {
+		t.Fatalf("WorkerA 应只收到首条派单与同回合追问两条消息: %d", len(botMessages(h, h.runner, workerA.ID)))
 	}
-	if len(h.runner.messagesFor(lead.HerdrSessionName)) != 1 {
-		t.Fatalf("Lead 仍在 running 时不应被并发打断: leadMsgs=%d", len(h.runner.messagesFor(lead.HerdrSessionName)))
+	if len(botMessages(h, h.runner, lead.ID)) != 1 {
+		t.Fatalf("Lead 仍在 running 时不应被并发打断: leadMsgs=%d", len(botMessages(h, h.runner, lead.ID)))
 	}
 
 	// Lead 结单回到空闲后，应一次性合并拉取 A 与 B 的两条汇报（只新增 1 条消息）
@@ -700,9 +691,9 @@ func TestBoardBusyMergeWake(t *testing.T) {
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(leadReply)})
 
 	waitUntil(t, 2*time.Second, "Lead 空闲后合并收到 A 与 B 的汇报", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 2
+		return len(botMessages(h, h.runner, lead.ID)) == 2
 	})
-	mergedEnv := h.runner.messagesFor(lead.HerdrSessionName)[1]
+	mergedEnv := botMessages(h, h.runner, lead.ID)[1]
 	if !strings.Contains(mergedEnv, "模块 A 结论完成") || !strings.Contains(mergedEnv, "模块 B 结论完成") {
 		t.Fatalf("Lead 空闲合并投递应同时包含 A 和 B 的结论:\n%s", mergedEnv)
 	}
@@ -718,8 +709,8 @@ func TestBoardBreakDepth(t *testing.T) {
 	workerA := createNamedBot(t, h, c, lead, "WorkerA")
 	workerB := createNamedBot(t, h, c, lead, "WorkerB")
 
-	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": lead, "prompt": "测试接力深度", "displayPrompt": "测试接力深度"})
-	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": lead.ID, "prompt": "测试接力深度", "displayPrompt": "测试接力深度"})
+	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 1 })
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == lead.ID {
@@ -741,7 +732,7 @@ func TestBoardBreakDepth(t *testing.T) {
 	}
 	rA, _ := json.Marshal(map[string]any{"task_id": taskA.ID, "text": "@WorkerB 接力第一跳"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerA.ID, "tool": "reply", "arguments": string(rA)})
-	waitUntil(t, 2*time.Second, "WorkerB 收到 depth=2 任务", func() bool { return len(h.runner.messagesFor(workerB.HerdrSessionName)) == 1 })
+	waitUntil(t, 2*time.Second, "WorkerB 收到 depth=2 任务", func() bool { return len(botMessages(h, h.runner, workerB.ID)) == 1 })
 
 	// depth 2 -> 3（超上限 2）：B @A 应触发熔断，不唤醒 A，改为写入 system 条目并通知 Lead
 	var taskB protocol.DispatchTask
@@ -753,12 +744,12 @@ func TestBoardBreakDepth(t *testing.T) {
 	rB, _ := json.Marshal(map[string]any{"task_id": taskB.ID, "text": "@WorkerA 再回去改一下"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerB.ID, "tool": "reply", "arguments": string(rB)})
 
-	waitUntil(t, 2*time.Second, "熔断通知送达 Lead", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 2 })
-	if len(h.runner.messagesFor(workerA.HerdrSessionName)) != 1 {
+	waitUntil(t, 2*time.Second, "熔断通知送达 Lead", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 2 })
+	if len(botMessages(h, h.runner, workerA.ID)) != 1 {
 		t.Fatalf("深度熔断后不应继续唤醒 WorkerA")
 	}
-	if !strings.Contains(h.runner.messagesFor(lead.HerdrSessionName)[1], "协作接力深度已达上限") {
-		t.Fatalf("Lead 应收到深度熔断提示:\n%s", h.runner.messagesFor(lead.HerdrSessionName)[1])
+	if !strings.Contains(botMessages(h, h.runner, lead.ID)[1], "协作接力深度已达上限") {
+		t.Fatalf("Lead 应收到深度熔断提示:\n%s", botMessages(h, h.runner, lead.ID)[1])
 	}
 	st, _ := h.store.LoadBoardState(rootTask.ID)
 	if !st.CircuitBroken {
@@ -776,8 +767,8 @@ func TestBoardBreakWakes(t *testing.T) {
 	workerA := createNamedBot(t, h, c, lead, "WorkerA")
 	workerB := createNamedBot(t, h, c, lead, "WorkerB")
 
-	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": lead, "prompt": "测试唤醒预算", "displayPrompt": "测试唤醒预算"})
-	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": lead.ID, "prompt": "测试唤醒预算", "displayPrompt": "测试唤醒预算"})
+	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 1 })
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == lead.ID {
@@ -799,7 +790,7 @@ func TestBoardBreakWakes(t *testing.T) {
 	}
 	rA, _ := json.Marshal(map[string]any{"task_id": taskA.ID, "text": "@WorkerB 第 1 次唤醒"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerA.ID, "tool": "reply", "arguments": string(rA)})
-	waitUntil(t, 2*time.Second, "WorkerB 收到第 1 次唤醒", func() bool { return len(h.runner.messagesFor(workerB.HerdrSessionName)) == 1 })
+	waitUntil(t, 2*time.Second, "WorkerB 收到第 1 次唤醒", func() bool { return len(botMessages(h, h.runner, workerB.ID)) == 1 })
 
 	// 第 2 次唤醒：B @A（超过 MaxBoardWakes=1）触发熔断并通知 Lead
 	var taskB protocol.DispatchTask
@@ -811,9 +802,9 @@ func TestBoardBreakWakes(t *testing.T) {
 	rB, _ := json.Marshal(map[string]any{"task_id": taskB.ID, "text": "@WorkerA 第 2 次唤醒"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerB.ID, "tool": "reply", "arguments": string(rB)})
 
-	waitUntil(t, 2*time.Second, "次数熔断通知送达 Lead", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 2 })
-	if !strings.Contains(h.runner.messagesFor(lead.HerdrSessionName)[1], "协作自动唤醒次数已达上限") {
-		t.Fatalf("Lead 应收到唤醒次数熔断提示:\n%s", h.runner.messagesFor(lead.HerdrSessionName)[1])
+	waitUntil(t, 2*time.Second, "次数熔断通知送达 Lead", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 2 })
+	if !strings.Contains(botMessages(h, h.runner, lead.ID)[1], "协作自动唤醒次数已达上限") {
+		t.Fatalf("Lead 应收到唤醒次数熔断提示:\n%s", botMessages(h, h.runner, lead.ID)[1])
 	}
 }
 
@@ -881,13 +872,13 @@ func newPostReplyGraceTestEnv(t *testing.T, grace time.Duration) (*testHarness, 
 
 func TestReplyGraceTimeout(t *testing.T) {
 	// 验证 reply 结单后立即隐藏 loading，静默窗口内忽略 reply 的 PostToolUse，满窗口仍在工作时重新显示
-	h, c, runner, _ := newPostReplyGraceTestEnv(t, 150*time.Millisecond)
+	h, c, runner, _ := newPostReplyGraceTestEnv(t, time.Second)
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
 
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "测试 reply 静默超时", "displayPrompt": "测试 reply 静默超时",
+		"threadId": lead.ID, "prompt": "测试 reply 静默超时", "displayPrompt": "测试 reply 静默超时",
 	})
-	waitUntil(t, 2*time.Second, "Lead 任务送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	waitUntil(t, 2*time.Second, "Lead 任务送达", func() bool { return len(botMessages(h, runner, lead.ID)) == 1 })
 	var tk protocol.DispatchTask
 	for _, item := range h.store.LoadTasks() {
 		if item.BotID == lead.ID {
@@ -903,7 +894,7 @@ func TestReplyGraceTimeout(t *testing.T) {
 	// 1. 收到 reply 后立刻隐藏为 idle（即使手动 refreshBotStates 也不提前露出）
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	snap := c.call(protocol.MethodSnapshot, nil)
-	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateIdle {
+	if got := snap.Snapshot.Snapshot.ThreadStatuses[lead.ID].State; got != protocol.BotStateIdle {
 		t.Fatalf("reply 后静默窗口内应隐藏为 idle，实际: %s", got)
 	}
 
@@ -913,14 +904,14 @@ func TestReplyGraceTimeout(t *testing.T) {
 		t.Fatalf("PostToolUse hook 失败: %+v", r)
 	}
 	snap = c.call(protocol.MethodSnapshot, nil)
-	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateIdle {
+	if got := snap.Snapshot.Snapshot.ThreadStatuses[lead.ID].State; got != protocol.BotStateIdle {
 		t.Fatalf("reply 自身的 PostToolUse 不应打断静默窗口，实际: %s", got)
 	}
 
 	// 3. 超过静默窗口且 Agent 仍在工作时，自动恢复显示 working
 	waitUntil(t, 2*time.Second, "静默窗口到期后恢复 working", func() bool {
 		s := c.call(protocol.MethodSnapshot, nil)
-		return s.Snapshot != nil && s.Snapshot.Snapshot.BotStatuses[lead.ID].State == protocol.BotStateWorking
+		return s.Snapshot != nil && s.Snapshot.Snapshot.ThreadStatuses[lead.ID].State == protocol.BotStateWorking
 	})
 }
 
@@ -931,9 +922,9 @@ func TestReplyGraceNewTool(t *testing.T) {
 
 	dispatchAndReply := func(prompt string, expectedCount int) {
 		_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-			"bot": lead, "prompt": prompt, "displayPrompt": prompt,
+			"threadId": lead.ID, "prompt": prompt, "displayPrompt": prompt,
 		})
-		waitUntil(t, 2*time.Second, "任务送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == expectedCount })
+		waitUntil(t, 2*time.Second, "任务送达", func() bool { return len(botMessages(h, runner, lead.ID)) == expectedCount })
 		var latest protocol.DispatchTask
 		for _, item := range h.store.LoadTasks() {
 			if item.BotID == lead.ID && item.Status == protocol.TaskStatusRunning {
@@ -946,7 +937,7 @@ func TestReplyGraceNewTool(t *testing.T) {
 			t.Fatalf("reply 失败: %+v", r)
 		}
 		snap := c.call(protocol.MethodSnapshot, nil)
-		if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateIdle {
+		if got := snap.Snapshot.Snapshot.ThreadStatuses[lead.ID].State; got != protocol.BotStateIdle {
 			t.Fatalf("reply 后应先隐藏为 idle，实际: %s", got)
 		}
 	}
@@ -958,10 +949,10 @@ func TestReplyGraceNewTool(t *testing.T) {
 		t.Fatalf("PreToolUse hook 失败: %+v", r)
 	}
 	snap := c.call(protocol.MethodSnapshot, nil)
-	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateWorking {
+	if got := snap.Snapshot.Snapshot.ThreadStatuses[lead.ID].State; got != protocol.BotStateWorking {
 		t.Fatalf("PreToolUse 新工具调用应立刻恢复 working，实际: %s", got)
 	}
-	if act, ok := snap.Snapshot.Snapshot.BotActivities[lead.ID]; !ok || act.Kind != "runningCommand" {
+	if act, ok := snap.Snapshot.Snapshot.ThreadActivities[lead.ID]; !ok || act.Kind != "runningCommand" {
 		t.Fatalf("PreToolUse 应记录新工具活动，实际: %+v (ok=%v)", act, ok)
 	}
 
@@ -971,7 +962,7 @@ func TestReplyGraceNewTool(t *testing.T) {
 		t.Fatalf("bot_list 失败: %+v", r)
 	}
 	snap = c.call(protocol.MethodSnapshot, nil)
-	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateWorking {
+	if got := snap.Snapshot.Snapshot.ThreadStatuses[lead.ID].State; got != protocol.BotStateWorking {
 		t.Fatalf("非 reply 的 MCP 工具调用应立刻恢复 working，实际: %s", got)
 	}
 
@@ -980,7 +971,7 @@ func TestReplyGraceNewTool(t *testing.T) {
 	aw.setForeground("git", []string{"git", "diff"})
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	snap = c.call(protocol.MethodSnapshot, nil)
-	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateWorking {
+	if got := snap.Snapshot.Snapshot.ThreadStatuses[lead.ID].State; got != protocol.BotStateWorking {
 		t.Fatalf("新前台命令应立刻恢复 working，实际: %s", got)
 	}
 }
@@ -991,15 +982,15 @@ func TestReplyFollowUpNewTask(t *testing.T) {
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
 
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "第一轮问题", "displayPrompt": "第一轮问题",
+		"threadId": lead.ID, "prompt": "第一轮问题", "displayPrompt": "第一轮问题",
 	})
-	waitUntil(t, 2*time.Second, "第一轮送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	waitUntil(t, 2*time.Second, "第一轮送达", func() bool { return len(botMessages(h, runner, lead.ID)) == 1 })
 
 	// 回复前追发一条消息，使任务带有 FollowUps
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "补充要求", "displayPrompt": "补充要求",
+		"threadId": lead.ID, "prompt": "补充要求", "displayPrompt": "补充要求",
 	})
-	waitUntil(t, 2*time.Second, "追发送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
+	waitUntil(t, 2*time.Second, "追发送达", func() bool { return len(botMessages(h, runner, lead.ID)) == 2 })
 
 	var firstTask protocol.DispatchTask
 	for _, item := range h.store.LoadTasks() {
@@ -1018,7 +1009,7 @@ func TestReplyFollowUpNewTask(t *testing.T) {
 		t.Fatalf("reply 失败: %+v", r)
 	}
 	snap := c.call(protocol.MethodSnapshot, nil)
-	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateIdle {
+	if got := snap.Snapshot.Snapshot.ThreadStatuses[lead.ID].State; got != protocol.BotStateIdle {
 		t.Fatalf("含追发的任务 reply 后也应进入静默窗口隐藏为 idle，实际: %s", got)
 	}
 	for _, item := range h.store.LoadTasks() {
@@ -1029,9 +1020,9 @@ func TestReplyFollowUpNewTask(t *testing.T) {
 
 	// 收到 reply 后用户紧接着发新消息：必须新建 task_id（不并入旧任务 FollowUps）且立刻恢复 working
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "下一轮新问题", "displayPrompt": "下一轮新问题",
+		"threadId": lead.ID, "prompt": "下一轮新问题", "displayPrompt": "下一轮新问题",
 	})
-	waitUntil(t, 2*time.Second, "新一轮送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 3 })
+	waitUntil(t, 2*time.Second, "新一轮送达", func() bool { return len(botMessages(h, runner, lead.ID)) == 3 })
 
 	var secondTask *protocol.DispatchTask
 	for _, item := range h.store.LoadTasks() {
@@ -1048,7 +1039,7 @@ func TestReplyFollowUpNewTask(t *testing.T) {
 		t.Fatalf("新任务应处于 running，实际: %s", secondTask.Status)
 	}
 	snap = c.call(protocol.MethodSnapshot, nil)
-	if got := snap.Snapshot.Snapshot.BotStatuses[lead.ID].State; got != protocol.BotStateWorking {
+	if got := snap.Snapshot.Snapshot.ThreadStatuses[lead.ID].State; got != protocol.BotStateWorking {
 		t.Fatalf("reply 后发新消息应立刻恢复 working 显示 loading，实际: %s", got)
 	}
 }
@@ -1105,10 +1096,10 @@ func TestBoardFailReflow(t *testing.T) {
 
 	// 1. Lead -> WorkerA -> WorkerB；WorkerB 连续两次未 reply 触发 failTaskLocked
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "多级协作失败回流测试", "displayPrompt": "多级协作失败回流测试",
+		"threadId": lead.ID, "prompt": "多级协作失败回流测试", "displayPrompt": "多级协作失败回流测试",
 	})
 	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, lead.ID)) == 1
 	})
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -1131,18 +1122,32 @@ func TestBoardFailReflow(t *testing.T) {
 			break
 		}
 	}
+	waitUntil(t, 2*time.Second, "WorkerA 收到 Lead 派单", func() bool { return len(botMessages(h, h.runner, workerA.ID)) == 1 })
 	sendB, _ := json.Marshal(map[string]any{"bot": workerB.Name, "message": "执行子步骤", "task_id": taskA.ID})
 	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": workerA.ID, "tool": "bot_message_send", "arguments": string(sendB)}); r.Kind != protocol.ReplyKindText {
 		t.Fatalf("WorkerA 派单给 WorkerB 失败: %+v", r)
 	}
+	waitUntil(t, 2*time.Second, "WorkerB 收到 WorkerA 派单", func() bool { return len(botMessages(h, h.runner, workerB.ID)) == 1 })
 
+	var taskB protocol.DispatchTask
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == workerB.ID {
+			taskB = tk
+			break
+		}
+	}
+	if taskB.ThreadID == "" || taskA.ThreadID == "" {
+		t.Fatalf("缺少协作派单任务: taskA=%+v taskB=%+v", taskA, taskB)
+	}
+	termA := protocol.ThreadTerminalName(taskA.ThreadID, 1)
+	termB := protocol.ThreadTerminalName(taskB.ThreadID, 1)
 	// 推进 WorkerB 两次 turn 结束以触发 reminder -> failTaskLocked
 	h.runner.mu.Lock()
-	h.runner.turns[workerB.HerdrSessionName] += 5
+	h.runner.turns[termB] += 5
 	h.runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	waitUntil(t, 2*time.Second, "WorkerB 收到 reminder", func() bool {
-		for _, m := range h.runner.messagesFor(workerB.HerdrSessionName) {
+		for _, m := range botMessages(h, h.runner, workerB.ID) {
 			if strings.Contains(m, `kind="reminder"`) {
 				return true
 			}
@@ -1150,7 +1155,7 @@ func TestBoardFailReflow(t *testing.T) {
 		return false
 	})
 	h.runner.mu.Lock()
-	h.runner.turns[workerB.HerdrSessionName] += 5
+	h.runner.turns[termB] += 5
 	h.runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 
@@ -1179,17 +1184,17 @@ func TestBoardFailReflow(t *testing.T) {
 	})
 	waitUntil(t, 2*time.Second, "WorkerA 挂起 WorkerB 失败回流的 pendingWake", func() bool {
 		st, err := h.store.LoadBoardState(rootTask.ID)
-		return err == nil && st.PendingWakeByBot[workerA.ID] && st.PendingWakeRequesterByBot[workerA.ID] == lead.ID
+		return err == nil && st.PendingWakeByThread[taskA.ThreadID] && st.PendingWakeRequesterByThread[taskA.ThreadID] == lead.ID
 	})
 
 	// WorkerA 此时仍处于 taskA running，WorkerB 的失败回流应挂起在 WorkerA 的 pendingWake 上；
 	// 当 WorkerA 取消或结束后（这里触发 WorkerA 也失败），验证 Lead 也收到 WorkerA 失败回流
 	h.runner.mu.Lock()
-	h.runner.turns[workerA.HerdrSessionName] += 5
+	h.runner.turns[termA] += 5
 	h.runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	waitUntil(t, 2*time.Second, "WorkerA 收到 reminder", func() bool {
-		for _, m := range h.runner.messagesFor(workerA.HerdrSessionName) {
+		for _, m := range botMessages(h, h.runner, workerA.ID) {
 			if strings.Contains(m, `kind="reminder"`) {
 				return true
 			}
@@ -1197,13 +1202,13 @@ func TestBoardFailReflow(t *testing.T) {
 		return false
 	})
 	h.runner.mu.Lock()
-	h.runner.turns[workerA.HerdrSessionName] += 5
+	h.runner.turns[termA] += 5
 	h.runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 
 	// Lead 空闲，应立刻收到 WorkerA 失败的回流通知
 	waitUntil(t, 2*time.Second, "Lead 收到 WorkerA 失败回流通知", func() bool {
-		msgs := h.runner.messagesFor(lead.HerdrSessionName)
+		msgs := botMessages(h, h.runner, lead.ID)
 		return len(msgs) >= 2 && strings.Contains(msgs[len(msgs)-1], "WorkerA") && strings.Contains(msgs[len(msgs)-1], "失败")
 	})
 }
@@ -1219,10 +1224,10 @@ func TestBoardCancelFlush(t *testing.T) {
 
 	// 1. Lead 发起根任务 1 并派发给 WorkerA，随后 Lead 结单进入空闲
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "协作任务一", "displayPrompt": "协作任务一",
+		"threadId": lead.ID, "prompt": "协作任务一", "displayPrompt": "协作任务一",
 	})
 	waitUntil(t, 2*time.Second, "Lead 收到根任务一", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, lead.ID)) == 1
 	})
 	var root1 protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -1232,18 +1237,16 @@ func TestBoardCancelFlush(t *testing.T) {
 		}
 	}
 	send1, _ := json.Marshal(map[string]any{"bot": workerA.Name, "message": "执行任务一", "task_id": root1.ID})
-	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(send1)}); r.Kind != protocol.ReplyKindText {
-		t.Fatalf("派发任务一失败: %+v", r)
-	}
+	_, workerAThread := parseBotSendReply(t, c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(send1)}))
 	ack1, _ := json.Marshal(map[string]any{"task_id": root1.ID, "text": "任务一已派发"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(ack1)})
 
 	// 2. 在 WorkerA 仍忙于任务一时，Lead 发起根任务 2 再派发给 WorkerA，使 WorkerA 挂上第二块板的 pendingWake
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "协作任务二", "displayPrompt": "协作任务二",
+		"threadId": lead.ID, "prompt": "协作任务二", "displayPrompt": "协作任务二",
 	})
 	waitUntil(t, 2*time.Second, "Lead 收到根任务二", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 2
+		return len(botMessages(h, h.runner, lead.ID)) == 2
 	})
 	var root2 protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -1252,11 +1255,8 @@ func TestBoardCancelFlush(t *testing.T) {
 			break
 		}
 	}
-	send2, _ := json.Marshal(map[string]any{"bot": workerA.Name, "message": "挂起的任务二", "task_id": root2.ID})
-	rBusy := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(send2)})
-	if rBusy.Kind != protocol.ReplyKindText || rBusy.Text == nil || !strings.Contains(*rBusy.Text, "已加入协作队列") {
-		t.Fatalf("WorkerA 忙时派发任务二应挂起入队: %+v", rBusy)
-	}
+	send2, _ := json.Marshal(map[string]any{"bot": workerA.Name, "message": "挂起的任务二", "task_id": root2.ID, "thread": workerAThread})
+	_, _ = parseBotSendReply(t, c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(send2)}))
 	ack2, _ := json.Marshal(map[string]any{"task_id": root2.ID, "text": "任务二已排队"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(ack2)})
 
@@ -1293,13 +1293,13 @@ func TestBoardCancelFlush(t *testing.T) {
 
 	// 验证 B：上游 Lead 收到任务一取消的回流通知
 	waitUntil(t, 2*time.Second, "Lead 收到 WorkerA 取消回流通知", func() bool {
-		msgs := h.runner.messagesFor(lead.HerdrSessionName)
+		msgs := botMessages(h, h.runner, lead.ID)
 		return len(msgs) >= 3 && strings.Contains(msgs[len(msgs)-1], "WorkerA") && strings.Contains(msgs[len(msgs)-1], "取消")
 	})
 
 	// 验证 C：WorkerA 上挂起的任务二 pendingWake 被自动刷新唤醒
 	waitUntil(t, 2*time.Second, "WorkerA 取消后自动拉起挂起的任务二", func() bool {
-		msgs := h.runner.messagesFor(workerA.HerdrSessionName)
+		msgs := botMessages(h, h.runner, workerA.ID)
 		return len(msgs) >= 2 && strings.Contains(msgs[len(msgs)-1], "挂起的任务二")
 	})
 }
@@ -1316,10 +1316,10 @@ func TestBoardRequester(t *testing.T) {
 
 	// === 场景 1：@ 交棒后未显式 @Lulu，应回传给真实发起方 WorkerA（且 WorkerA 醒来后 FromBotID 仍指向 Lead）===
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "测试非协调者上下游回传", "displayPrompt": "测试非协调者上下游回传",
+		"threadId": lead.ID, "prompt": "测试非协调者上下游回传", "displayPrompt": "测试非协调者上下游回传",
 	})
 	waitUntil(t, 2*time.Second, "Lead 收到根任务", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, lead.ID)) == 1
 	})
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -1344,7 +1344,7 @@ func TestBoardRequester(t *testing.T) {
 	replyA, _ := json.Marshal(map[string]any{"task_id": taskA.ID, "text": "@WorkerB 帮我核对数据"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerA.ID, "tool": "reply", "arguments": string(replyA)})
 	waitUntil(t, 2*time.Second, "WorkerB 收到 @ 交棒", func() bool {
-		return len(h.runner.messagesFor(workerB.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, workerB.ID)) == 1
 	})
 
 	var taskB1 protocol.DispatchTask
@@ -1362,10 +1362,10 @@ func TestBoardRequester(t *testing.T) {
 	replyB1, _ := json.Marshal(map[string]any{"task_id": taskB1.ID, "text": "数据核对无误"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerB.ID, "tool": "reply", "arguments": string(replyB1)})
 	waitUntil(t, 2*time.Second, "WorkerA 收到 WorkerB 默认回传", func() bool {
-		return len(h.runner.messagesFor(workerA.HerdrSessionName)) == 2
+		return len(botMessages(h, h.runner, workerA.ID)) == 2
 	})
-	if len(h.runner.messagesFor(lead.HerdrSessionName)) != 1 {
-		t.Fatalf("WorkerB 默认回传给 WorkerA 时不应越级打扰 Lead: leadMsgs=%d", len(h.runner.messagesFor(lead.HerdrSessionName)))
+	if len(botMessages(h, h.runner, lead.ID)) != 1 {
+		t.Fatalf("WorkerB 默认回传给 WorkerA 时不应越级打扰 Lead: leadMsgs=%d", len(botMessages(h, h.runner, lead.ID)))
 	}
 
 	// 校验 WorkerA 醒来的任务其上游 FromBotID 仍是 Lead（防止回复后回弹 WorkerB）
@@ -1382,7 +1382,7 @@ func TestBoardRequester(t *testing.T) {
 
 	// === 场景 2：WorkerB 正忙时，WorkerA 用 bot_message_send 派单，WorkerB 空闲合并拉取后 FromBotID 仍应为 WorkerA ===
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": workerB, "prompt": "先占住 WorkerB", "displayPrompt": "先占住 WorkerB",
+		"threadId": workerB.ID, "prompt": "先占住 WorkerB", "displayPrompt": "先占住 WorkerB",
 	})
 	waitUntil(t, 2*time.Second, "WorkerB 进入忙态", func() bool {
 		for _, tk := range h.store.LoadTasks() {
@@ -1400,17 +1400,14 @@ func TestBoardRequester(t *testing.T) {
 		}
 	}
 
-	sendB2, _ := json.Marshal(map[string]any{"bot": workerB.Name, "message": "忙时补充核对 B2", "task_id": taskA2.ID})
-	rBusy := c.call(protocol.MethodMCPCall, map[string]any{"botId": workerA.ID, "tool": "bot_message_send", "arguments": string(sendB2)})
-	if rBusy.Kind != protocol.ReplyKindText || rBusy.Text == nil || !strings.Contains(*rBusy.Text, "已加入协作队列") {
-		t.Fatalf("WorkerB 忙时派单应挂起入队: %+v", rBusy)
-	}
+	sendB2, _ := json.Marshal(map[string]any{"bot": workerB.Name, "message": "忙时补充核对 B2", "task_id": taskA2.ID, "thread": busyTaskB.ThreadID})
+	_, _ = parseBotSendReply(t, c.call(protocol.MethodMCPCall, map[string]any{"botId": workerA.ID, "tool": "bot_message_send", "arguments": string(sendB2)}))
 	// 让 WorkerA 先结束当前轮以方便接收回传（这里模拟 WorkerA 忙时稍后再接也可以，先把 WorkerB 的占位任务结单触发 flush）
 	replyBusyB, _ := json.Marshal(map[string]any{"task_id": busyTaskB.ID, "text": "占位任务结束"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerB.ID, "tool": "reply", "arguments": string(replyBusyB)})
 
 	waitUntil(t, 2*time.Second, "WorkerB 空闲后拉起 WorkerA 的挂起派单", func() bool {
-		msgs := h.runner.messagesFor(workerB.HerdrSessionName)
+		msgs := botMessages(h, h.runner, workerB.ID)
 		return len(msgs) >= 3 && strings.Contains(msgs[len(msgs)-1], "忙时补充核对 B2")
 	})
 	var taskB2 protocol.DispatchTask
@@ -1438,10 +1435,10 @@ func TestBoardSilentHandoff(t *testing.T) {
 
 	// 1. Lead 派单给 WorkerA 和 WorkerB 后不调 reply，直接结束回合 -> 应静默完成且不发 reminder
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "让两位成员分别整理记忆", "displayPrompt": "让两位成员分别整理记忆",
+		"threadId": lead.ID, "prompt": "让两位成员分别整理记忆", "displayPrompt": "让两位成员分别整理记忆",
 	})
 	waitUntil(t, 2*time.Second, "Lead 收到根任务", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, lead.ID)) == 1
 	})
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -1456,7 +1453,7 @@ func TestBoardSilentHandoff(t *testing.T) {
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendB)})
 
 	h.runner.mu.Lock()
-	h.runner.turns[lead.HerdrSessionName] += 5
+	h.runner.turns[defaultThreadTerminal(lead.ID)] += 5
 	h.runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 
@@ -1488,9 +1485,9 @@ func TestBoardSilentHandoff(t *testing.T) {
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerA.ID, "tool": "reply", "arguments": string(replyA)})
 
 	waitUntil(t, 2*time.Second, "Lead 收到 WorkerA 回传", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 2
+		return len(botMessages(h, h.runner, lead.ID)) == 2
 	})
-	leadMsg2 := h.runner.messagesFor(lead.HerdrSessionName)[1]
+	leadMsg2 := botMessages(h, h.runner, lead.ID)[1]
 	if !strings.Contains(leadMsg2, `pending="WorkerB"`) {
 		t.Fatalf("仍有未完成下游时，<board> 应携带 pending=\"WorkerB\":\n%s", leadMsg2)
 	}
@@ -1503,7 +1500,7 @@ func TestBoardSilentHandoff(t *testing.T) {
 		}
 	}
 	h.runner.mu.Lock()
-	h.runner.turns[lead.HerdrSessionName] += 5
+	h.runner.turns[defaultThreadTerminal(lead.ID)] += 5
 	h.runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 
@@ -1515,7 +1512,7 @@ func TestBoardSilentHandoff(t *testing.T) {
 		}
 		return false
 	})
-	for _, m := range h.runner.messagesFor(lead.HerdrSessionName) {
+	for _, m := range botMessages(h, h.runner, lead.ID) {
 		if strings.Contains(m, `kind="reminder"`) {
 			t.Fatalf("仍有活跃下游时不应触发 reminder:\n%s", m)
 		}
@@ -1533,20 +1530,20 @@ func TestBoardSilentHandoff(t *testing.T) {
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerB.ID, "tool": "reply", "arguments": string(replyB)})
 
 	waitUntil(t, 2*time.Second, "Lead 收到最后一个下游 WorkerB 回传", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 3
+		return len(botMessages(h, h.runner, lead.ID)) == 3
 	})
-	leadMsg3 := h.runner.messagesFor(lead.HerdrSessionName)[2]
+	leadMsg3 := botMessages(h, h.runner, lead.ID)[2]
 	if strings.Contains(leadMsg3, `pending="`) {
 		t.Fatalf("所有下游均已完成时不应再出现 pending 属性:\n%s", leadMsg3)
 	}
 
 	h.runner.mu.Lock()
-	h.runner.turns[lead.HerdrSessionName] += 5
+	h.runner.turns[defaultThreadTerminal(lead.ID)] += 5
 	h.runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 
 	waitUntil(t, 2*time.Second, "所有下游完成后未调 reply 仍应触发 reminder 兜底", func() bool {
-		for _, m := range h.runner.messagesFor(lead.HerdrSessionName) {
+		for _, m := range botMessages(h, h.runner, lead.ID) {
 			if strings.Contains(m, `kind="reminder"`) {
 				return true
 			}
@@ -1569,10 +1566,10 @@ func TestBoardFilterDispatch(t *testing.T) {
 
 	// 先占住 WorkerC 使其处于忙态，测试忙时合并路径
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": workerC, "prompt": "WorkerC 占位任务", "displayPrompt": "WorkerC 占位任务",
+		"threadId": workerC.ID, "prompt": "WorkerC 占位任务", "displayPrompt": "WorkerC 占位任务",
 	})
 	waitUntil(t, 2*time.Second, "WorkerC 进入忙态", func() bool {
-		return len(h.runner.messagesFor(workerC.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, workerC.ID)) == 1
 	})
 	var busyC protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -1583,10 +1580,10 @@ func TestBoardFilterDispatch(t *testing.T) {
 	}
 
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "全员整理记忆总指令", "displayPrompt": "全员整理记忆总指令",
+		"threadId": lead.ID, "prompt": "全员整理记忆总指令", "displayPrompt": "全员整理记忆总指令",
 	})
 	waitUntil(t, 2*time.Second, "Lead 收到根任务", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, lead.ID)) == 1
 	})
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -1598,13 +1595,14 @@ func TestBoardFilterDispatch(t *testing.T) {
 
 	sendA, _ := json.Marshal(map[string]any{"bot": workerA.Name, "message": "专属给 A 的派单", "task_id": rootTask.ID})
 	sendB, _ := json.Marshal(map[string]any{"bot": workerB.Name, "message": "专属给 B 的派单", "task_id": rootTask.ID})
-	sendC, _ := json.Marshal(map[string]any{"bot": workerC.Name, "message": "专属给 C 的派单", "task_id": rootTask.ID})
+	sendC, _ := json.Marshal(map[string]any{"bot": workerC.Name, "message": "专属给 C 的派单", "task_id": rootTask.ID, "thread": busyC.ThreadID})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendA)})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendB)})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendC)})
 
 	// 直投路径：WorkerB 不应看到发给 A/C 的 dispatch，应保留 root 和自身派单
-	bMsgs := h.runner.messagesFor(workerB.HerdrSessionName)
+	waitUntil(t, 2*time.Second, "WorkerB 收到自身派单", func() bool { return len(botMessages(h, h.runner, workerB.ID)) == 1 })
+	bMsgs := botMessages(h, h.runner, workerB.ID)
 	if len(bMsgs) != 1 || !strings.Contains(bMsgs[0], "全员整理记忆总指令") || !strings.Contains(bMsgs[0], "专属给 B 的派单") {
 		t.Fatalf("WorkerB 应收到 root 与自身派单:\n%v", bMsgs)
 	}
@@ -1627,9 +1625,9 @@ func TestBoardFilterDispatch(t *testing.T) {
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerC.ID, "tool": "reply", "arguments": string(doneBusyC)})
 
 	waitUntil(t, 2*time.Second, "WorkerC 空闲后拉起协作板任务", func() bool {
-		return len(h.runner.messagesFor(workerC.HerdrSessionName)) == 2
+		return len(botMessages(h, h.runner, workerC.ID)) == 2
 	})
-	cEnv := h.runner.messagesFor(workerC.HerdrSessionName)[1]
+	cEnv := botMessages(h, h.runner, workerC.ID)[1]
 	if !strings.Contains(cEnv, "专属给 C 的派单") || !strings.Contains(cEnv, "WorkerA 产出结论") {
 		t.Fatalf("WorkerC 忙时拉起应包含自身派单与已有 reply:\n%s", cEnv)
 	}

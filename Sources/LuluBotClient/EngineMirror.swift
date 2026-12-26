@@ -14,27 +14,26 @@ public final class EngineMirror {
     public private(set) var agents: [ExternalAgent] = []
     /// server 探测到已安装的 Agent id；旧版 server 不报时为 nil
     public private(set) var installedAgentIds: Set<String>?
-    public private(set) var groups: [BotGroup] = []
+    /// 全部开放话题（快照按 Bot、默认话题优先、最近活跃排序）
+    public private(set) var threads: [BotThread] = []
     /// 全部任务（新的在前）
     public private(set) var tasks: [DispatchTask] = []
     /// Bot 通过 render 创建的 A2UI 交互卡片
     public private(set) var surfaces: [BotSurface] = []
     public private(set) var schedules: [BotSchedule] = []
-    /// herdr 上报的各 Bot 会话状态
-    public private(set) var botStatuses: [String: BotRuntimeStatus] = [:]
+    /// herdr 上报的各话题运行态
+    public private(set) var threadStatuses: [String: BotRuntimeStatus] = [:]
     public private(set) var sessionTitles: [String: String] = [:]
-    /// 钩子上报的各 Bot 主会话当前模型名
+    /// 钩子上报的各话题当前模型名
     public private(set) var botModels: [String: String] = [:]
     /// 服务端探测到的各外部 Agent 可选模型目录
     public private(set) var agentModels: [String: [AgentModelOption]] = [:]
-    /// 各 Bot 当前上下文与配额用量
+    /// 各话题当前上下文与配额用量
     public private(set) var botUsages: [String: BotUsage] = [:]
-    /// 钩子上报的各 Bot 实时过程活动
-    public private(set) var botActivities: [String: BotActivity] = [:]
-    /// 各 Bot 运行中的子 Agent 终端
-    public private(set) var subagentsByBot: [String: [SubagentTerminalInfo]] = [:]
-    /// 各 Bot 定时任务独立后台会话的运行态
-    public private(set) var scheduleSessionStatuses: [String: BotRuntimeStatus] = [:]
+    /// 钩子上报的各话题实时过程活动
+    public private(set) var threadActivities: [String: BotActivity] = [:]
+    /// 各话题运行中的子 Agent 终端
+    public private(set) var subagentsByThread: [String: [SubagentTerminalInfo]] = [:]
     public private(set) var imStatuses: [IMChannelKey: IMConnectionState] = [:]
     public private(set) var serverSettings = ServerSettings()
     public private(set) var sharedSkills: [String] = []
@@ -49,18 +48,19 @@ public final class EngineMirror {
 
     /// 已拿到当前 server 的首份快照
     public internal(set) var hasLoadedSnapshot = false
-    /// 按会话（单聊为 Bot id，群聊为群 id）索引的最近任务，旧的在前
+    /// 按话题 ID 索引的最近任务，旧的在前
     public private(set) var tasksByConversation: [String: [DispatchTask]] = [:]
-    /// 按会话索引的未读消息数（仅在值真正变化时写入，避免无关刷新触发侧栏/列表重绘）
+    /// 按话题 ID 索引的未读消息数（仅在值真正变化时写入，避免无关刷新触发侧栏/列表重绘）
     public private(set) var unreadCountByConversation: [String: Int] = [:]
-    /// 所有会话的未读总数（供 MenuBar 与 Dock / App 角标订阅）
+    /// 所有话题的未读总数（供 MenuBar 与 Dock / App 角标订阅）
     public private(set) var totalUnreadCount: Int = 0
-    /// 按 Bot ID 索引的最早进行中任务创建时间（覆盖单聊与群聊成员任务；仅在值变化时更新，避免 `status(of:)` 订阅全局 `tasks`）
-    public private(set) var earliestPendingByBot: [String: Date] = [:]
+    /// 按话题 ID 索引的最早进行中任务创建时间（仅在值变化时更新，避免 `status(of:)` 订阅全局 `tasks`）
+    public private(set) var earliestPendingByThread: [String: Date] = [:]
+    /// 按话题 ID 索引的交互卡片
+    private var surfacesByConversation: [String: [BotSurface]] = [:]
     /// `@` 菜单目录缓存键（仅用于命中校验，不触发额外订阅）
     private struct MentionCatalogCacheKey: Equatable {
         let targetId: String?
-        let isGroup: Bool
         let preferences: ClientPreferences
         let skills: [String]
         let extraTools: [String]
@@ -82,10 +82,10 @@ public final class EngineMirror {
     /// 当前数据导出为快照（存本地缓存用，载入时与 server 快照走同一路径）
     public func snapshot() -> EngineSnapshot {
         EngineSnapshot(
-            bots: bots, agents: agents, groups: groups, tasks: tasks,
-            surfaces: surfaces, schedules: schedules, botStatuses: botStatuses,
-            sessionTitles: sessionTitles, botActivities: botActivities,
-            subagentsByBot: subagentsByBot, scheduleSessionStatuses: scheduleSessionStatuses,
+            bots: bots, agents: agents, threads: threads, tasks: tasks,
+            surfaces: surfaces, schedules: schedules, threadStatuses: threadStatuses,
+            sessionTitles: sessionTitles, threadActivities: threadActivities,
+            subagentsByThread: subagentsByThread,
             imStatuses: imStatuses, serverSettings: serverSettings, sharedSkills: sharedSkills,
             installedAgentIds: installedAgentIds.map { $0.sorted() },
             readCursors: readCursors,
@@ -112,22 +112,28 @@ public final class EngineMirror {
         case .installedAgents(let next):
             guard installedAgentIds != Set(next) else { return false }
             installedAgentIds = Set(next)
-        case .groups(let next):
-            guard groups != next else { return false }
-            groups = next
+        case .threads(let delta):
+            let next = delta.applied(to: threads).filter(\.isOpen)
+            guard threads != next else { return false }
+            threads = next
+            recomputeUnreadCounts()
+        case .threadsSnapshot(let next):
+            let open = next.filter(\.isOpen)
+            guard threads != open else { return false }
+            threads = open
             recomputeUnreadCounts()
         case .tasks(let next):
             guard tasks != next else { return false }
             tasks = next
             tasksByConversation = Self.index(next)
-            updateEarliestPendingByBot(from: next)
+            updateEarliestPendingByThread(from: next)
             recomputeUnreadCounts()
         case .tasksChanged(let delta):
             let next = delta.applied(to: tasks)
             guard tasks != next else { return false }
             tasks = next
             tasksByConversation = Self.index(next)
-            updateEarliestPendingByBot(from: next)
+            updateEarliestPendingByThread(from: next)
             recomputeUnreadCounts()
         case .taskSteps(let updated):
             guard tasks.mergeSteps(from: updated) else { return false }
@@ -135,25 +141,23 @@ public final class EngineMirror {
         case .surfaces(let next):
             guard surfaces != next else { return false }
             surfaces = next
+            surfacesByConversation = Self.indexSurfaces(next)
             recomputeUnreadCounts()
         case .schedules(let next):
             guard schedules != next else { return false }
             schedules = next
-        case .botStatuses(let next):
-            guard botStatuses != next else { return false }
-            botStatuses = next
+        case .threadStatuses(let next):
+            guard threadStatuses != next else { return false }
+            threadStatuses = next
         case .sessionTitles(let next):
             guard sessionTitles != next else { return false }
             sessionTitles = next
-        case .botActivities(let next):
-            guard botActivities != next else { return false }
+        case .threadActivities(let next):
+            guard threadActivities != next else { return false }
             applyActivities(next)
         case .subagents(let next):
-            guard subagentsByBot != next else { return false }
-            subagentsByBot = next
-        case .scheduleSessionStatuses(let next):
-            guard scheduleSessionStatuses != next else { return false }
-            scheduleSessionStatuses = next
+            guard subagentsByThread != next else { return false }
+            subagentsByThread = next
         case .imStatuses(let next):
             guard imStatuses != next else { return false }
             imStatuses = next
@@ -198,16 +202,23 @@ public final class EngineMirror {
         tasksByConversation[conversationId] ?? []
     }
 
-    public func surfaces(for botId: String) -> [BotSurface] {
-        surfaces.filter { $0.botId == botId }
+    /// 指定话题的交互卡片
+    public func surfaces(for conversationId: String) -> [BotSurface] {
+        surfacesByConversation[conversationId] ?? []
     }
 
     public func surface(id: String) -> BotSurface? {
         surfaces.first { $0.id == id }
     }
 
+    /// 该 Bot 任一话题下等待处理的阻塞卡片
     public func pendingBlockingSurfaces(for bot: Bot) -> [BotSurface] {
         surfaces.filter { $0.botId == bot.id && $0.mode == .blocking && $0.status == .active }
+    }
+
+    /// 指定话题等待处理的阻塞卡片
+    public func pendingBlockingSurfaces(forThread conversationId: String) -> [BotSurface] {
+        (surfacesByConversation[conversationId] ?? []).filter { $0.mode == .blocking && $0.status == .active }
     }
 
     /// 新建 Bot 可选的 Agent：按 server 探测到已安装的列出；旧版 server 不报时退回已有 Bot 在用的（一定可用），还没有 Bot 时列出全部
@@ -238,8 +249,14 @@ public final class EngineMirror {
         )
     }
 
+    /// 指定话题下运行中的子 Agent 终端
+    public func subagents(forThread conversationId: String) -> [SubagentTerminalInfo] {
+        subagentsByThread[conversationId] ?? []
+    }
+
+    /// 该 Bot 任一话题下运行中的子 Agent 终端
     public func subagents(for bot: Bot) -> [SubagentTerminalInfo] {
-        subagentsByBot[bot.id] ?? []
+        threads(for: bot.id).flatMap { subagentsByThread[$0.id] ?? [] }
     }
 
     public func agent(for bot: Bot) -> ExternalAgent? {
@@ -250,27 +267,20 @@ public final class EngineMirror {
         agents.first { $0.id == id }
     }
 
-    /// 群成员（按群里的顺序，已删除的 Bot 略过）
-    public func members(of group: BotGroup) -> [Bot] {
-        group.memberIds.compactMap { id in bots.first { $0.id == id } }
-    }
-
-    /// 群里正在处理的成员及其最早的进行中任务开始时间（按开始先后）
-    public func busyMembers(of group: BotGroup) -> [(bot: Bot, startedAt: Date)] {
-        let pending = tasks(for: group.id).filter { $0.isGroupMemberTask && $0.status.isPending }
-        return members(of: group).compactMap { bot in
-            pending.filter { $0.botId == bot.id }.map(\.createdAt).min().map { (bot, $0) }
-        }
-        .sorted { $0.startedAt < $1.startedAt }
-    }
-
     public var activeTaskCount: Int {
         tasks.filter { $0.status.isPending }.count
     }
 
-    /// 侧栏会话 id 的基础顺序：Bot 与群聊混排（展示排序见 `sortedRailIds`）
+    /// 侧栏 Bot id 的基础顺序（展示排序见 `sortedRailIds`）
     public var railIds: [String] {
-        bots.map(\.id) + groups.map(\.id)
+        bots.map(\.id)
+    }
+
+    /// 未读统计使用的话题 ID：只统计开放话题，并补现有 Bot 的默认话题 ID 作为缓存加载期回退
+    private var unreadThreadIds: [String] {
+        var ids = Set(threads.map(\.id))
+        for bot in bots { ids.insert(bot.id) }
+        return Array(ids)
     }
 
     /// Bot 当前生效模型的精简展示摘要（优先用户配置 `bot.model`，未配置时回退运行时上报 `botModels[bot.id]`）
@@ -285,15 +295,15 @@ public final class EngineMirror {
         )
     }
 
-    /// Bot 的展示状态：有进行中任务时立即显示为工作中，并补上钩子上报的实时动作
-    public func status(of bot: Bot) -> BotRuntimeStatus {
-        let reported = botStatuses[bot.id] ?? .offline
-        let earliestPendingAt = earliestPendingByBot[bot.id]
+    /// 指定话题的展示状态：有进行中任务时立即显示为工作中，并补上钩子上报的实时动作
+    public func status(of thread: BotThread, bot: Bot? = nil) -> BotRuntimeStatus {
+        let reported = threadStatuses[thread.id] ?? .offline
+        let earliestPendingAt = earliestPendingByThread[thread.id]
         let hasPendingTasks = earliestPendingAt != nil
-        let agent = agent(for: bot)
+        let agent = (bot ?? bots.first { $0.id == thread.botId }).flatMap(agent(for:))
         var activity: BotActivity?
         if (hasPendingTasks || reported.state == .working), reported.state != .offline, reported.state != .blocked,
-           let fresh = freshActivity(for: bot.id, earliestPendingAt: earliestPendingAt) {
+           let fresh = freshActivity(for: thread.id, earliestPendingAt: earliestPendingAt) {
             _ = activityDisplayTick
             activity = fresh
         }
@@ -305,18 +315,40 @@ public final class EngineMirror {
         )
     }
 
-    /// 按 Bot ID 重算最早进行中任务时间；结果未变时不写入，避免无关任务变动触发侧栏与顶栏重绘
-    private func updateEarliestPendingByBot(from list: [DispatchTask]) {
+    /// 指定话题 ID 的展示状态（找不到话题时回退离线）
+    public func status(ofThread threadId: String) -> BotRuntimeStatus {
+        guard let thread = thread(id: threadId) else {
+            return threadStatuses[threadId] ?? BotRuntimeStatus(state: .offline)
+        }
+        return status(of: thread)
+    }
+
+    /// Bot 的汇总展示状态：任一话题阻塞或工作中即视为忙态，用于头像忙闲徽标
+    public func status(of bot: Bot) -> BotRuntimeStatus {
+        let ownThreads = threads(for: bot.id)
+        guard !ownThreads.isEmpty else {
+            return threadStatuses[bot.id] ?? .init(state: .offline)
+        }
+        let statuses = ownThreads.map { status(of: $0, bot: bot) }
+        if let blocked = statuses.first(where: { $0.state == .blocked }) { return blocked }
+        if let working = statuses.first(where: { $0.state == .working || $0.state == .running }) { return working }
+        if let idle = statuses.first(where: { $0.state == .idle }) { return idle }
+        return statuses.first ?? .init(state: .offline)
+    }
+
+    /// 按话题 ID 重算最早进行中任务时间；结果未变时不写入，避免无关任务变动触发侧栏与顶栏重绘
+    private func updateEarliestPendingByThread(from list: [DispatchTask]) {
         var next: [String: Date] = [:]
         for task in list where task.status.isPending {
-            if let existing = next[task.botId] {
-                if task.createdAt < existing { next[task.botId] = task.createdAt }
+            let key = task.conversationId
+            if let existing = next[key] {
+                if task.createdAt < existing { next[key] = task.createdAt }
             } else {
-                next[task.botId] = task.createdAt
+                next[key] = task.createdAt
             }
         }
-        if earliestPendingByBot != next {
-            earliestPendingByBot = next
+        if earliestPendingByThread != next {
+            earliestPendingByThread = next
         }
     }
 
@@ -329,7 +361,7 @@ public final class EngineMirror {
         }
         var nextByConversation: [String: Int] = [:]
         var total = 0
-        for id in railIds {
+        for id in unreadThreadIds {
             guard let cursor = cursors[id] else { continue }
             let count = UnreadCalculator.unreadCount(
                 for: id,
@@ -352,9 +384,15 @@ public final class EngineMirror {
 
     // MARK: - 已读 / 未读查询与乐观更新
 
-    /// 指定会话当前的未读条数
+    /// 指定话题当前的未读条数
     public func unreadCount(for conversationId: String) -> Int {
         unreadCountByConversation[conversationId] ?? 0
+    }
+
+    /// 该 Bot 全部开放话题的未读总数（含默认话题）
+    public func unreadCount(forBot bot: Bot) -> Int {
+        let ids = Set([bot.id] + threads(for: bot.id).map(\.id))
+        return ids.reduce(0) { $0 + (unreadCountByConversation[$1] ?? 0) }
     }
 
     /// 指定会话当前的已读游标
@@ -410,8 +448,8 @@ public final class EngineMirror {
 
     // MARK: - 内部
 
-    private func freshActivity(for botId: String, earliestPendingAt: Date?) -> BotActivity? {
-        guard let activity = botActivities[botId] else { return nil }
+    private func freshActivity(for threadId: String, earliestPendingAt: Date?) -> BotActivity? {
+        guard let activity = threadActivities[threadId] else { return nil }
         guard Date().timeIntervalSince(activity.updatedAt) <= BotActivityBridge.staleThresholdSeconds else { return nil }
         if let earliestPendingAt, activity.updatedAt < earliestPendingAt.addingTimeInterval(-1) {
             return nil
@@ -421,12 +459,12 @@ public final class EngineMirror {
 
     /// 刚结束的工具文案保留到最短展示时长后，再刷新回「思考中」
     private func applyActivities(_ next: [String: BotActivity]) {
-        let previous = botActivities
-        botActivities = next
-        for (botId, latest) in next where previous[botId] != latest && latest.kind == .thinking && latest.previousKind != nil {
+        let previous = threadActivities
+        threadActivities = next
+        for (threadId, latest) in next where previous[threadId] != latest && latest.kind == .thinking && latest.previousKind != nil {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(BotActivityBridge.minimumToolDisplaySeconds))
-                guard let self, self.botActivities[botId] == latest else { return }
+                guard let self, self.threadActivities[threadId] == latest else { return }
                 self.activityDisplayTick &+= 1
             }
         }
@@ -443,16 +481,21 @@ public final class EngineMirror {
         }
         return grouped.mapValues { $0.reversed() }
     }
+
+    /// 按所属话题分组交互卡片
+    static func indexSurfaces(_ surfaces: [BotSurface]) -> [String: [BotSurface]] {
+        Dictionary(grouping: surfaces, by: \.conversationId)
+    }
 }
 
 extension EngineSnapshot {
-    /// 按事件拆开，与增量事件走同一写入路径
+    /// 按事件拆开，与增量事件走同一写入路径（线程按快照整表替换）
     public var events: [EngineEvent] {
         [
-            .serverSettings(serverSettings), .agents(agents), .bots(bots), .groups(groups),
-            .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .botStatuses(botStatuses),
-            .sessionTitles(sessionTitles), .botActivities(botActivities), .subagents(subagentsByBot),
-            .scheduleSessionStatuses(scheduleSessionStatuses), .imStatuses(imStatuses), .sharedSkills(sharedSkills)
+            .serverSettings(serverSettings), .agents(agents), .threadsSnapshot(threads), .bots(bots),
+            .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .threadStatuses(threadStatuses),
+            .sessionTitles(sessionTitles), .threadActivities(threadActivities), .subagents(subagentsByThread),
+            .imStatuses(imStatuses), .sharedSkills(sharedSkills)
         ] + (installedAgentIds.map { [.installedAgents($0)] } ?? [])
             + (readCursors.map { [.readCursors($0)] } ?? [])
             + (isRexInstalled.map { [.rexInstalled($0)] } ?? [])
@@ -464,72 +507,92 @@ extension EngineSnapshot {
     }
 }
 
-/// 对话对象：单个 Bot 或群聊。群聊与单聊共用同一套对话面板、对话流、输入框与独立窗口，
-/// 会话 id（草稿、上下文、对话模型、窗口的键）单聊是 Bot id，群聊是群 id
-public enum ChatTarget: Equatable, Identifiable, Sendable {
-    case bot(Bot)
-    case group(BotGroup)
+/// 对话对象：某个 Bot 的一条开放话题。每条话题复用同一套对话面板、对话流、输入框与独立窗口，
+/// 会话 id（草稿、上下文、对话模型、窗口的键）为 threadId（默认话题等于 botId）
+public struct ChatTarget: Equatable, Identifiable, Sendable {
+    public let bot: Bot
+    public let thread: BotThread
 
-    public var id: String {
-        switch self {
-        case .bot(let bot): return bot.id
-        case .group(let group): return group.id
-        }
-    }
+    public var id: String { thread.id }
+    public var botId: String { bot.id }
+    public var name: String { bot.name }
 
-    public var name: String {
-        switch self {
-        case .bot(let bot): return bot.name
-        case .group(let group): return group.name
-        }
-    }
-
-    public var bot: Bot? {
-        if case .bot(let bot) = self { return bot }
-        return nil
-    }
-
-    public var group: BotGroup? {
-        if case .group(let group) = self { return group }
-        return nil
+    public init(bot: Bot, thread: BotThread) {
+        self.bot = bot
+        self.thread = thread
     }
 }
 
 extension EngineMirror {
-    /// 按会话 id 找对话对象（Bot 或群）
+    /// 按话题 ID 找对话对象；话题已被移除时回退 Bot 默认话题
     public func target(for id: String) -> ChatTarget? {
-        if let bot = bots.first(where: { $0.id == id }) { return .bot(bot) }
-        return groups.first { $0.id == id }.map(ChatTarget.group)
+        if let thread = thread(id: id) {
+            guard let bot = bots.first(where: { $0.id == thread.botId }) else { return nil }
+            return ChatTarget(bot: bot, thread: thread)
+        }
+        guard let bot = bots.first(where: { $0.id == id }) else { return nil }
+        if let thread = defaultThread(for: bot) {
+            return ChatTarget(bot: bot, thread: thread)
+        }
+        // 话题列表尚未到达或来自旧缓存时，用 Bot 字段拼出默认话题兜底
+        let fallback = BotThread(
+            id: bot.id,
+            botId: bot.id,
+            title: bot.name,
+            kind: .default
+        )
+        return ChatTarget(bot: bot, thread: fallback)
     }
 
-    /// 会话里的 Bot：单聊就是它自己，群聊是群成员
-    public func members(of target: ChatTarget) -> [Bot] {
-        switch target {
-        case .bot(let bot): [bot]
-        case .group(let group): members(of: group)
+    /// Bot 的默认话题
+    public func defaultThread(for bot: Bot) -> BotThread? {
+        threads.first { $0.botId == bot.id && $0.isDefault } ?? threads.first { $0.botId == bot.id }
+    }
+
+    /// 指定话题的展示目标
+    public func target(for thread: BotThread) -> ChatTarget? {
+        bots.first { $0.id == thread.botId }.map { ChatTarget(bot: $0, thread: thread) }
+    }
+
+    public func thread(id: String) -> BotThread? {
+        threads.first { $0.id == id }
+    }
+
+    /// 该 Bot 的全部开放话题
+    public func threads(for botId: String) -> [BotThread] {
+        threads.filter { $0.botId == botId && $0.isOpen }
+    }
+
+    /// 该 Bot 的开放话题排序：默认话题置顶，其余按最近活跃倒序
+    public func openThreads(for botId: String) -> [BotThread] {
+        threads(for: botId).sorted { lhs, rhs in
+            if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+            if lhs.lastActiveAt != rhs.lastActiveAt { return lhs.lastActiveAt > rhs.lastActiveAt }
+            return lhs.id < rhs.id
         }
+    }
+
+    /// 该 Bot 的开放话题展示目标（默认话题置顶，其余按最近活跃倒序）
+    public func openTargets(for bot: Bot) -> [ChatTarget] {
+        openThreads(for: bot.id).map { ChatTarget(bot: bot, thread: $0) }
     }
 }
 
 extension EngineMirror {
-    /// 已开启协作能力、可参与跨 Bot 协作与群聊的 Bot
+    /// 已开启协作能力的 Bot
     public var collaborativeBots: [Bot] {
         bots.filter { $0.isToolGroupEnabled(.collaboration) }
     }
 
     /// 输入框 @ 菜单目录（Mac 与 iOS 共用）：
-    /// - 群聊：保留全部 Bot，未开启协作的 Bot 标记为禁用态；
-    /// - 单聊：列其他全部 Bot、能力与技能；当前 Bot 未开启协作时其余 Bot 均标记为禁用态，否则未开启协作的目标 Bot 标记为禁用态；
-    ///   能力项在设置里关掉或当前 Bot 关了对应工具组（苹果服务、记忆）时不列出
+    /// 列其他全部 Bot、能力与技能；当前 Bot 未开启协作时其余 Bot 均标记为禁用态，否则未开启协作的目标 Bot 标记为禁用态；
+    /// 能力项在设置里关掉或当前 Bot 关了对应工具组（苹果服务、记忆）时不列出
     /// - Parameter botSkills: 该 Bot 专属技能（Mac 本机扫描），缺省用共享技能
     public func mentionCatalog(for target: ChatTarget?, botSkills: [String]? = nil, preferences: ClientPreferences = ClientPreferences()) -> [MentionItem] {
-        let isGroup: Bool
-        if case .group = target { isGroup = true } else { isGroup = false }
-        let resolvedSkills = isGroup ? [] : (botSkills ?? sharedSkills)
-        let extraTools = isGroup ? [] : (target?.bot?.enabledMCPs ?? [])
+        let resolvedSkills = botSkills ?? sharedSkills
+        let extraTools = target?.bot.enabledMCPs ?? []
         let cacheKey = MentionCatalogCacheKey(
             targetId: target?.id,
-            isGroup: isGroup,
             preferences: preferences,
             skills: resolvedSkills,
             extraTools: extraTools,
@@ -540,45 +603,33 @@ extension EngineMirror {
         }
 
         let targetDisabledReason = L("未开启协作", "Collaboration disabled")
-        let built: [MentionItem]
-        if isGroup {
-            let candidates = bots.map { bot in
-                MentionParser.BotCandidate(
-                    name: bot.name,
-                    summary: bot.summary,
-                    disabledReason: bot.isToolGroupEnabled(.collaboration) ? nil : targetDisabledReason
+        let bot = target?.bot
+        let currentBotDisabled = bot.map { !$0.isToolGroupEnabled(.collaboration) } ?? false
+        let currentDisabledReason = L("当前 Bot 未开启协作", "Collaboration disabled for current Bot")
+        let otherBots = bots
+            .filter { $0.id != bot?.id }
+            .map { candidate in
+                let reason: String?
+                if currentBotDisabled {
+                    reason = currentDisabledReason
+                } else if !candidate.isToolGroupEnabled(.collaboration) {
+                    reason = targetDisabledReason
+                } else {
+                    reason = nil
+                }
+                return MentionParser.BotCandidate(
+                    name: candidate.name,
+                    summary: candidate.summary,
+                    disabledReason: reason
                 )
             }
-            built = MentionParser.buildCatalog(preferences: preferences, skills: [], extraTools: [], botCandidates: candidates)
-        } else {
-            let bot = target?.bot
-            let currentBotDisabled = bot.map { !$0.isToolGroupEnabled(.collaboration) } ?? false
-            let currentDisabledReason = L("当前 Bot 未开启协作", "Collaboration disabled for current Bot")
-            let otherBots = bots
-                .filter { $0.id != bot?.id }
-                .map { candidate in
-                    let reason: String?
-                    if currentBotDisabled {
-                        reason = currentDisabledReason
-                    } else if !candidate.isToolGroupEnabled(.collaboration) {
-                        reason = targetDisabledReason
-                    } else {
-                        reason = nil
-                    }
-                    return MentionParser.BotCandidate(
-                        name: candidate.name,
-                        summary: candidate.summary,
-                        disabledReason: reason
-                    )
-                }
-            built = MentionParser.buildCatalog(
-                preferences: preferences,
-                skills: resolvedSkills,
-                extraTools: extraTools,
-                botCandidates: otherBots,
-                disabledToolGroups: bot?.disabledToolGroups ?? []
-            )
-        }
+        let built = MentionParser.buildCatalog(
+            preferences: preferences,
+            skills: resolvedSkills,
+            extraTools: extraTools,
+            botCandidates: otherBots,
+            disabledToolGroups: bot?.disabledToolGroups ?? []
+        )
         mentionCatalogCache = (cacheKey, built)
         return built
     }
@@ -600,18 +651,21 @@ extension EngineMirror {
 
     /// 独立定时任务后台会话在线时的运行态（会话未启动或已回收时为 nil）
     public func onlineScheduleSessionStatus(for schedule: BotSchedule) -> BotRuntimeStatus? {
-        scheduleSessionStatuses[schedule.id].flatMap { $0.state == .offline ? nil : $0 }
+        let key = schedule.threadId ?? schedule.id
+        return threadStatuses[key].flatMap { $0.state == .offline ? nil : $0 }
     }
 
-    /// 解析指定定时任务当前应展示在行尾的运行态快照（独立任务看自己的会话，主会话任务按 `activeScheduleId` 匹配）
+    /// 解析指定定时任务当前应展示在行尾的运行态快照（独立任务看自己的话题，主会话任务按 `activeScheduleId` 匹配）
     public func activeRuntimeStatus(for schedule: BotSchedule, of bot: Bot) -> BotRuntimeStatus? {
         switch schedule.sessionMode {
         case .isolated:
-            guard let status = scheduleSessionStatuses[schedule.id],
+            let key = schedule.threadId ?? schedule.id
+            guard let status = threadStatuses[key],
                   Self.isDisplayableScheduleStatus(status) else { return nil }
             return status
         case .main:
-            guard let status = botStatuses[bot.id],
+            let key = schedule.threadId ?? bot.id
+            guard let status = threadStatuses[key],
                   status.activeScheduleId == schedule.id,
                   Self.isDisplayableScheduleStatus(status) else { return nil }
             return status
@@ -637,9 +691,12 @@ extension EngineMirror {
         }
     }
 
-    /// 该 Bot 各独立定时任务后台会话的运行态
+    /// 该 Bot 各独立定时任务话题的运行态
     private func scheduleSessionStatusList(of bot: Bot) -> [BotRuntimeStatus] {
-        schedules.compactMap { $0.botId == bot.id ? scheduleSessionStatuses[$0.id] : nil }
+        schedules.compactMap { schedule in
+            guard schedule.botId == bot.id, schedule.sessionMode == .isolated else { return nil }
+            return threadStatuses[schedule.threadId ?? schedule.id]
+        }
     }
 
     /// 聚合判断该 Bot 的定时任务或其后台会话是否存在需要感知的异常
@@ -678,28 +735,42 @@ extension EngineMirror {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// Bot 主会话当前是否处于忙态（存在未完成主会话任务，或运行态为工作中 / 待处理）
-    public func isBotBusy(_ bot: Bot) -> Bool {
-        if tasks.contains(where: { $0.botId == bot.id && $0.groupId == nil && $0.status.isPending }) {
+    /// 指定话题是否处于忙态：存在未完成任务，或运行态为工作中 / 待处理
+    public func isThreadBusy(_ threadId: String) -> Bool {
+        if tasks(for: threadId).contains(where: { $0.status.isPending }) {
             return true
         }
-        let state = status(of: bot).state
+        let state = status(ofThread: threadId).state
         return state == .working || state == .blocked
     }
 
-    /// 切换 Agent 会结束现有会话（已有对话或会话在线），需先让用户确认
-    public func switchingAgentEndsConversation(_ bot: Bot) -> Bool {
-        bot.hasConversation || status(of: bot).state != .offline
+    /// Bot 是否处于忙态：任一开放话题处于忙态（含默认话题回退）
+    public func isBotBusy(_ bot: Bot) -> Bool {
+        let ids = threads(for: bot.id).map(\.id)
+        if ids.isEmpty { return isThreadBusy(bot.id) }
+        return ids.contains { isThreadBusy($0) }
     }
 
-    /// Bot 名下是否存在运行中的子代理（与聊天区底部子代理条展示口径一致）
+    /// 切换 Agent 会结束该 Bot 现有全部话题会话，需先让用户确认
+    public func switchingAgentEndsConversation(_ bot: Bot) -> Bool {
+        threads(for: bot.id).contains { status(of: $0).state != .offline || !tasks(for: $0.id).isEmpty }
+            || !tasks(for: bot.id).isEmpty
+    }
+
+    /// 该 Bot 任一话题下是否存在运行中的子代理
     public func hasSubagents(_ bot: Bot) -> Bool {
         !subagents(for: bot).isEmpty
     }
 
-    /// 当前话题已有对话或会话在线、且不存在运行中子代理时才允许开启新话题，避免空话题重复重置
-    public func canStartNewTopic(_ bot: Bot) -> Bool {
-        !hasSubagents(bot) && (bot.hasConversation || status(of: bot).state != .offline)
+    /// 指定话题是否存在运行中的子代理
+    public func hasSubagents(forThread conversationId: String) -> Bool {
+        !subagents(forThread: conversationId).isEmpty
+    }
+
+    /// 新话题操作是否应新建：只有当前已是没有消息的非默认话题时返回 false，直接停留不重复新建
+    public func shouldStartNewTopic(from threadId: String?) -> Bool {
+        guard let threadId, let thread = thread(id: threadId) else { return true }
+        return thread.isDefault || !tasks(for: threadId).isEmpty
     }
 }
 
@@ -718,16 +789,21 @@ extension Bot {
 }
 
 extension EngineMirror {
-    /// 会话是否已置顶
+    /// 话题是否已置顶（置顶状态落盘在所属 Bot 上）
     public func isPinned(_ conversationId: String) -> Bool {
-        if let bot = bots.first(where: { $0.id == conversationId }) { return bot.isPinned }
-        if let group = groups.first(where: { $0.id == conversationId }) { return group.isPinned }
-        return false
+        let botId = thread(id: conversationId)?.botId ?? conversationId
+        return bots.first(where: { $0.id == botId })?.isPinned ?? false
     }
 
-    /// 会话最近一次动静时间（最后一条任务的回复时间，未回复时取发出时间）
+    /// 话题最近一次动静时间（最后一条任务的回复时间，未回复时取发出时间）
     public func lastActivity(for conversationId: String) -> Date? {
         tasks(for: conversationId).last.map { $0.reply?.createdAt ?? $0.createdAt }
+    }
+
+    /// Bot 任一话题最近一次动静时间（侧栏 Bot 排序用）
+    public func lastActivity(forBot bot: Bot) -> Date? {
+        let ids = [bot.id] + threads(for: bot.id).map(\.id)
+        return ids.compactMap { lastActivity(for: $0) }.max()
     }
 
     /// 跨端统一的会话排序规则（单服与多服混排共用）：置顶优先，组内按最近更新时间倒序，无消息或同时间保持原顺序
@@ -755,54 +831,40 @@ extension EngineMirror {
 
     /// 按「置顶优先 + 最近更新时间倒序」排列的会话 id
     public var sortedRailIds: [String] {
-        Self.sortConversations(railIds, isPinned: { isPinned($0) }, lastActivity: { lastActivity(for: $0) })
+        Self.sortConversations(
+            railIds,
+            isPinned: { isPinned($0) },
+            lastActivity: { botId in bots.first { $0.id == botId }.flatMap(lastActivity(forBot:)) }
+        )
     }
 
-    /// 切换指定会话的置顶状态：先乐观更新本地镜像，返回同步给 server 落盘的请求
+    /// 切换指定话题的置顶状态：先乐观更新所属 Bot，返回同步给 server 落盘的请求
     public func togglePin(_ conversationId: String) -> EngineRequest? {
-        var found = false
-        var pinned = false
-        var nextBots = bots
-        if let index = nextBots.firstIndex(where: { $0.id == conversationId }) {
-            pinned = !nextBots[index].isPinned
-            nextBots[index].isPinned = pinned
-            bots = nextBots
-            found = true
-        }
-        var nextGroups = groups
-        if let index = nextGroups.firstIndex(where: { $0.id == conversationId }) {
-            pinned = !nextGroups[index].isPinned
-            nextGroups[index].isPinned = pinned
-            groups = nextGroups
-            found = true
-        }
-        guard found else { return nil }
-        return .setConversationPinned(id: conversationId, pinned: pinned)
+        let botId = thread(id: conversationId)?.botId ?? conversationId
+        guard let index = bots.firstIndex(where: { $0.id == botId }) else { return nil }
+        return setPinned(conversationId, pinned: !bots[index].isPinned)
     }
 
-    /// 直接设置指定会话的置顶状态：先乐观更新本地镜像，返回同步给 server 落盘的请求
+    /// 直接设置指定话题（所属 Bot）的置顶状态：先乐观更新本地镜像，返回同步给 server 落盘的请求
     public func setPinned(_ conversationId: String, pinned: Bool) -> EngineRequest? {
-        if let index = bots.firstIndex(where: { $0.id == conversationId }) {
-            guard bots[index].isPinned != pinned else { return nil }
-            var nextBots = bots
-            nextBots[index].isPinned = pinned
-            bots = nextBots
-            return .setConversationPinned(id: conversationId, pinned: pinned)
-        }
-        if let index = groups.firstIndex(where: { $0.id == conversationId }) {
-            guard groups[index].isPinned != pinned else { return nil }
-            var nextGroups = groups
-            nextGroups[index].isPinned = pinned
-            groups = nextGroups
-            return .setConversationPinned(id: conversationId, pinned: pinned)
-        }
-        return nil
+        let botId = thread(id: conversationId)?.botId ?? conversationId
+        guard let index = bots.firstIndex(where: { $0.id == botId }) else { return nil }
+        guard bots[index].isPinned != pinned else { return nil }
+        var nextBots = bots
+        nextBots[index].isPinned = pinned
+        bots = nextBots
+        return .setConversationPinned(threadId: conversationId, pinned: pinned)
     }
 }
 
 extension EngineMirror {
-    /// Bot 是否停下来等用户处理（授权 / 提问，或等待作答的卡片）
+    /// Bot 是否停下来等用户处理（任一话题授权 / 提问，或等待作答的卡片）
     public func isWaitingForUser(_ bot: Bot) -> Bool {
         status(of: bot).state == .blocked || !pendingBlockingSurfaces(for: bot).isEmpty
+    }
+
+    /// 指定话题是否停下来等用户处理
+    public func isWaitingForUser(threadId: String) -> Bool {
+        status(ofThread: threadId).state == .blocked || !pendingBlockingSurfaces(forThread: threadId).isEmpty
     }
 }

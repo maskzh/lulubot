@@ -22,9 +22,9 @@ func TestQuoteRouteToBoardAndRecall(t *testing.T) {
 
 	// 1. 完成一轮完整协作 A：用户 -> Lead -> WorkerA -> 回传 Lead -> Lead 回复用户
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "设计设置页按钮", "displayPrompt": "设计设置页按钮",
+		"threadId": lead.ID, "prompt": "设计设置页按钮", "displayPrompt": "设计设置页按钮",
 	})
-	waitUntil(t, 2*time.Second, "Lead 收到需求 A", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	waitUntil(t, 2*time.Second, "Lead 收到需求 A", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 1 })
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == lead.ID {
@@ -46,7 +46,7 @@ func TestQuoteRouteToBoardAndRecall(t *testing.T) {
 	}
 	replyA, _ := json.Marshal(map[string]any{"task_id": taskA.ID, "text": "深蓝色按钮初版已完成"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerA.ID, "tool": "reply", "arguments": string(replyA)})
-	waitUntil(t, 2*time.Second, "Lead 收到 WorkerA 汇报", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 2 })
+	waitUntil(t, 2*time.Second, "Lead 收到 WorkerA 汇报", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 2 })
 
 	var leadFwd protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -60,7 +60,7 @@ func TestQuoteRouteToBoardAndRecall(t *testing.T) {
 
 	// 2. 用户引用 leadFwd 提修改反馈，即使 Lead 水位已追平，也应挂回原板 A 并召回最近板上下文
 	dispFeedback := c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot":           lead,
+		"threadId":      lead.ID,
 		"prompt":        "把按钮颜色改浅一点",
 		"displayPrompt": "把按钮颜色改浅一点",
 		"attachments": protocol.MessageAttachments{
@@ -72,7 +72,7 @@ func TestQuoteRouteToBoardAndRecall(t *testing.T) {
 	if dispFeedback.Kind != protocol.ReplyKindOK {
 		t.Fatalf("发送引用反馈失败: %+v", dispFeedback)
 	}
-	waitUntil(t, 2*time.Second, "Lead 收到引用反馈", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 3 })
+	waitUntil(t, 2*time.Second, "Lead 收到引用反馈", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 3 })
 
 	var fbTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -85,7 +85,7 @@ func TestQuoteRouteToBoardAndRecall(t *testing.T) {
 		fbTask.ParentTaskID == nil || *fbTask.ParentTaskID != leadFwd.ID || fbTask.RelayDepth != 0 {
 		t.Fatalf("引用反馈任务应自动绑定原协作板 rootTaskId: %+v", fbTask)
 	}
-	fbEnv := h.runner.messagesFor(lead.HerdrSessionName)[2]
+	fbEnv := botMessages(h, h.runner, lead.ID)[2]
 	if !strings.Contains(fbEnv, `<board root="`+rootTask.ID+`"`) || !strings.Contains(fbEnv, "深蓝色按钮初版已完成") {
 		t.Fatalf("引用回板应召回历史协作板上下文:\n%s", fbEnv)
 	}
@@ -98,8 +98,8 @@ func TestQuoteRouteToBoardAndRecall(t *testing.T) {
 	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendA2)}); r.Kind != protocol.ReplyKindText {
 		t.Fatalf("继续派单给 WorkerA 失败: %+v", r)
 	}
-	waitUntil(t, 2*time.Second, "WorkerA 收到二轮派单", func() bool { return len(h.runner.messagesFor(workerA.HerdrSessionName)) == 2 })
-	workerEnv2 := h.runner.messagesFor(workerA.HerdrSessionName)[1]
+	waitUntil(t, 2*time.Second, "WorkerA 收到二轮派单", func() bool { return len(botMessages(h, h.runner, workerA.ID)) == 2 })
+	workerEnv2 := botMessages(h, h.runner, workerA.ID)[1]
 	if !strings.Contains(workerEnv2, "把按钮颜色改浅一点") {
 		t.Fatalf("WorkerA 应通过共享板增量看到用户刚提的反馈:\n%s", workerEnv2)
 	}
@@ -152,7 +152,7 @@ func TestQuoteArchivedReset(t *testing.T) {
 	// 通过内联胶囊 SourceTaskID 引用归档任务
 	srcID := quotedID
 	disp := c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot":           lead,
+		"threadId":      lead.ID,
 		"prompt":        "按上次归档需求再加个导出按钮",
 		"displayPrompt": "按上次归档需求再加个导出按钮",
 		"segments": []protocol.MessageSegment{
@@ -171,7 +171,7 @@ func TestQuoteArchivedReset(t *testing.T) {
 	if disp.Kind != protocol.ReplyKindOK {
 		t.Fatalf("发送内联引用失败: %+v", disp)
 	}
-	waitUntil(t, 2*time.Second, "Lead 收到归档引用任务", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	waitUntil(t, 2*time.Second, "Lead 收到归档引用任务", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 1 })
 
 	var got protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
@@ -217,9 +217,9 @@ func TestQuoteBusyNoCrossMerge(t *testing.T) {
 
 	// Lead 当前正在处理无关任务 B
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "无关的新需求 B", "displayPrompt": "无关的新需求 B",
+		"threadId": lead.ID, "prompt": "无关的新需求 B", "displayPrompt": "无关的新需求 B",
 	})
-	waitUntil(t, 2*time.Second, "Lead 正在处理需求 B", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	waitUntil(t, 2*time.Second, "Lead 正在处理需求 B", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 1 })
 	var taskB protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == lead.ID && tk.Status == protocol.TaskStatusRunning {
@@ -230,7 +230,7 @@ func TestQuoteBusyNoCrossMerge(t *testing.T) {
 
 	// 在 B 进行期间，用户引用需求 A 发反馈：绝不能塞进 B 的 FollowUps，应独立排队等 B 完成后出队
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot":           lead,
+		"threadId":      lead.ID,
 		"prompt":        "顺便改一下需求 A",
 		"displayPrompt": "顺便改一下需求 A",
 		"attachments": protocol.MessageAttachments{
@@ -255,7 +255,7 @@ func TestQuoteBusyNoCrossMerge(t *testing.T) {
 	if queuedA.ID == "" || queuedA.Status != protocol.TaskStatusQueued || queuedA.RootTaskID == nil || *queuedA.RootTaskID != rootA {
 		t.Fatalf("跨板反馈应独立排队并绑定 rootA: %+v", queuedA)
 	}
-	if len(h.runner.messagesFor(lead.HerdrSessionName)) != 1 {
+	if len(botMessages(h, h.runner, lead.ID)) != 1 {
 		t.Fatalf("需求 B 未结束前不应并发投递需求 A 反馈")
 	}
 
@@ -264,10 +264,10 @@ func TestQuoteBusyNoCrossMerge(t *testing.T) {
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(replyB)})
 
 	waitUntil(t, 2*time.Second, "B 结束后自动出队投递 A 反馈", func() bool {
-		return len(h.runner.messagesFor(lead.HerdrSessionName)) == 2
+		return len(botMessages(h, h.runner, lead.ID)) == 2
 	})
-	if !strings.Contains(h.runner.messagesFor(lead.HerdrSessionName)[1], `<board root="`+rootA+`"`) {
-		t.Fatalf("出队后的 A 反馈应携带 board A 上下文:\n%s", h.runner.messagesFor(lead.HerdrSessionName)[1])
+	if !strings.Contains(botMessages(h, h.runner, lead.ID)[1], `<board root="`+rootA+`"`) {
+		t.Fatalf("出队后的 A 反馈应携带 board A 上下文:\n%s", botMessages(h, h.runner, lead.ID)[1])
 	}
 }
 
@@ -295,10 +295,10 @@ func TestQuotePlainAmbiguous(t *testing.T) {
 
 	// 引用普通单聊任务：不建板、RootTaskID 为 nil
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "追问普通聊天", "displayPrompt": "追问普通聊天",
+		"threadId": lead.ID, "prompt": "追问普通聊天", "displayPrompt": "追问普通聊天",
 		"attachments": protocol.MessageAttachments{QuotedMessages: []protocol.QuotedMessage{{ID: "q1", TaskID: plainID, Source: "user", Text: "普通聊天"}}},
 	})
-	waitUntil(t, 2*time.Second, "普通引用投递", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	waitUntil(t, 2*time.Second, "普通引用投递", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 1 })
 	for _, tk := range h.store.LoadTasks() {
 		if tk.Prompt == "追问普通聊天" {
 			if tk.RootTaskID != nil {
@@ -314,7 +314,7 @@ func TestQuotePlainAmbiguous(t *testing.T) {
 
 	// 同时引用两个不同协作板：歧义跳过，不强行归入任一板
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "对比 A 和 B", "displayPrompt": "对比 A 和 B",
+		"threadId": lead.ID, "prompt": "对比 A 和 B", "displayPrompt": "对比 A 和 B",
 		"attachments": protocol.MessageAttachments{
 			QuotedMessages: []protocol.QuotedMessage{
 				{ID: "qa", TaskID: rootA, Source: "user", Text: rootA},
@@ -322,7 +322,7 @@ func TestQuotePlainAmbiguous(t *testing.T) {
 			},
 		},
 	})
-	waitUntil(t, 2*time.Second, "跨板歧义引用投递", func() bool { return len(h.runner.messagesFor(lead.HerdrSessionName)) == 2 })
+	waitUntil(t, 2*time.Second, "跨板歧义引用投递", func() bool { return len(botMessages(h, h.runner, lead.ID)) == 2 })
 	for _, tk := range h.store.LoadTasks() {
 		if tk.Prompt == "对比 A 和 B" && tk.RootTaskID != nil {
 			t.Fatalf("跨两块协作板引用存在歧义，不应强行绑定 RootTaskID: %+v", tk)

@@ -142,7 +142,6 @@ type Bot struct {
 	Name               string            `json:"name"`
 	AgentID            string            `json:"agentId"`
 	WorkspacePath      string            `json:"workspacePath"`
-	HerdrSessionName   string            `json:"herdrSessionName"`
 	MemoryNamespace    string            `json:"memoryNamespace"`
 	EnabledMCPs        []string          `json:"enabledMCPs"`
 	EnabledSkills      []string          `json:"enabledSkills"`
@@ -151,8 +150,6 @@ type Bot struct {
 	Avatar             *string           `json:"avatar,omitempty"`
 	IsLead             bool              `json:"isLead"`
 	IsPinned           bool              `json:"isPinned,omitempty"`
-	HasConversation    bool              `json:"hasConversation"`
-	SessionID          *string           `json:"sessionId,omitempty"`
 	HotKey             *HotKeyCombo      `json:"hotKey,omitempty"`
 	IMChannels         []IMChannelConfig `json:"imChannels"`
 	DisabledToolGroups []string          `json:"disabledToolGroups"`
@@ -296,63 +293,14 @@ func BuiltinAgents() []ExternalAgent {
 			IsBuiltin:     true,
 		},
 		{
-			ID:          "pi",
-			Name:        "Pi",
-			Command:     []string{"pi", "--session-id", "{session_id}"},
-			Integration: IntegrationPi,
-			IsBuiltin:   true,
+			ID:            "pi",
+			Name:          "Pi",
+			Command:       []string{"pi", "--session-id", "{session_id}"},
+			ResumeCommand: []string{"pi", "--session", "{session_id}"},
+			Integration:   IntegrationPi,
+			IsBuiltin:     true,
 		},
 	}
-}
-
-// BotGroup 群聊配置（state/groups.json）。
-type BotGroup struct {
-	ID        string              `json:"id"`
-	Name      string              `json:"name"`
-	MemberIDs []string            `json:"memberIds"`
-	CreatedAt Timestamp           `json:"createdAt"`
-	SeenIDs   map[string][]string `json:"seenIds"`
-	IsPinned  bool                `json:"isPinned,omitempty"`
-}
-
-// MarshalJSON 保证 memberIds 与 seenIds（及其内部数组）不输出 null。
-func (g BotGroup) MarshalJSON() ([]byte, error) {
-	type alias BotGroup
-	a := alias(g)
-	if a.MemberIDs == nil {
-		a.MemberIDs = []string{}
-	}
-	if a.SeenIDs == nil {
-		a.SeenIDs = map[string][]string{}
-	} else {
-		clean := make(map[string][]string, len(a.SeenIDs))
-		for k, v := range a.SeenIDs {
-			if v == nil {
-				clean[k] = []string{}
-			} else {
-				clean[k] = v
-			}
-		}
-		a.SeenIDs = clean
-	}
-	return json.Marshal(a)
-}
-
-// UnmarshalJSON 容错解码 BotGroup，补全缺失集合。
-func (g *BotGroup) UnmarshalJSON(data []byte) error {
-	type alias BotGroup
-	var a alias
-	if err := json.Unmarshal(data, &a); err != nil {
-		return err
-	}
-	if a.MemberIDs == nil {
-		a.MemberIDs = []string{}
-	}
-	if a.SeenIDs == nil {
-		a.SeenIDs = map[string][]string{}
-	}
-	*g = BotGroup(a)
-	return nil
 }
 
 // 任务状态常量。
@@ -489,8 +437,9 @@ type DispatchTask struct {
 	RootTaskID     *string             `json:"rootTaskId,omitempty"`
 	ParentTaskID   *string             `json:"parentTaskId,omitempty"`
 	RelayDepth     int                 `json:"relayDepth,omitempty"`
+	ThreadID       string              `json:"threadId"`
+	FromThreadID   *string             `json:"fromThreadId,omitempty"`
 	IMSource       *IMMessageSource    `json:"imSource,omitempty"`
-	GroupID        *string             `json:"groupId,omitempty"`
 	Attachments    *MessageAttachments `json:"attachments,omitempty"`
 	CreatedAt      Timestamp           `json:"createdAt"`
 	CompletedAt    *Timestamp          `json:"completedAt,omitempty"`
@@ -511,10 +460,10 @@ type DispatchTask struct {
 	CWD            *string             `json:"cwd,omitempty"`
 }
 
-// ConversationID 返回该任务所属会话 ID（群聊为 groupId，单聊为 botId）。
+// ConversationID 返回该任务所属会话 ID（v12 起统一为 threadId，兼容旧记录回退 botId）。
 func (t DispatchTask) ConversationID() string {
-	if t.GroupID != nil && *t.GroupID != "" {
-		return *t.GroupID
+	if t.ThreadID != "" {
+		return t.ThreadID
 	}
 	return t.BotID
 }
@@ -532,15 +481,12 @@ func (t DispatchTask) IsSystemMessage() bool {
 	return t.IsSystemEvent || strings.HasPrefix(t.Prompt, SurfaceCallbackPromptPrefix)
 }
 
-// IsSubagentWake 是否为异步子代理汇报触发的内部唤醒任务（单聊 senderBotId 为自身 botId 且非空；跨 Bot 协作与群聊不受影响）。
+// IsSubagentWake 是否为异步子代理汇报触发的内部唤醒任务（senderBotId 为自身 botId 且非跨 Bot 派单）。
 func (t DispatchTask) IsSubagentWake() bool {
 	if t.BotID == "" || t.SenderBotID == nil || *t.SenderBotID == "" || *t.SenderBotID != t.BotID {
 		return false
 	}
-	if t.FromBotID != nil && strings.TrimSpace(*t.FromBotID) != "" {
-		return false
-	}
-	return t.GroupID == nil || strings.TrimSpace(*t.GroupID) == ""
+	return t.FromBotID == nil || strings.TrimSpace(*t.FromBotID) == ""
 }
 
 // MarshalJSON 保证 followUps、postReplies、steps 编码为 [] 而非 null。
@@ -640,6 +586,8 @@ type SurfaceActionRecord struct {
 type BotSurface struct {
 	ID          string                 `json:"id"`
 	BotID       string                 `json:"botId"`
+	ThreadID    string                 `json:"threadId,omitempty"`
+	Generation  int                    `json:"generation,omitempty"`
 	TaskID      *string                `json:"taskId,omitempty"`
 	IMSource    *IMMessageSource       `json:"imSource,omitempty"`
 	IMMessageID *string                `json:"imMessageId,omitempty"`
@@ -718,6 +666,7 @@ const (
 type BotSchedule struct {
 	ID                string             `json:"id"`
 	BotID             string             `json:"botId"`
+	ThreadID          string             `json:"threadId,omitempty"`
 	Name              string             `json:"name"`
 	Kind              ScheduleKind       `json:"kind"`
 	Prompt            string             `json:"prompt"`

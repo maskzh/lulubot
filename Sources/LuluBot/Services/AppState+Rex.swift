@@ -17,13 +17,40 @@ extension AppState {
     /// 本机连接默认入口（设置/引导等单服场景）
     var sessionTerminalEntry: SessionTerminalEntry { sessionTerminalEntry(for: localConnection) }
 
-    /// 为指定 Bot 构造统一的阻塞提示终端接管动作
+    /// 为指定 Bot 默认话题构造统一的阻塞提示终端接管动作
     func sessionTerminalAction(for bot: Bot, connection: MacConnection? = nil) -> SessionTerminalAction {
+        let target = connection ?? localConnection
+        guard let thread = target.session.mirror.defaultThread(for: bot) else {
+            return sessionTerminalAction(forThreadId: bot.id, owner: bot, connection: target)
+        }
+        return sessionTerminalAction(for: thread, owner: bot, connection: target)
+    }
+
+    /// 为指定话题构造阻塞提示终端接管动作
+    func sessionTerminalAction(for thread: BotThread, owner: Bot, connection: MacConnection? = nil) -> SessionTerminalAction {
+        let target = connection ?? localConnection
+        switch sessionTerminalEntry(for: target) {
+        case .rex:
+            return SessionTerminalAction(entry: .rex) { [weak self] in
+                self?.openInRex(for: thread, owner: owner, connection: target)
+            }
+        case .terminal:
+            return SessionTerminalAction(entry: .terminal) { [weak self] in
+                self?.openAttachInTerminal(for: thread, owner: owner, connection: target)
+            }
+        }
+    }
+
+    func sessionTerminalAction(forThreadId threadId: String, owner: Bot, connection: MacConnection) -> SessionTerminalAction {
         switch sessionTerminalEntry(for: connection) {
         case .rex:
-            return SessionTerminalAction(entry: .rex) { [weak self] in self?.openInRex(for: bot, connection: connection) }
+            return SessionTerminalAction(entry: .rex) { [weak self] in
+                self?.openInRex(forThreadId: threadId, owner: owner, connection: connection)
+            }
         case .terminal:
-            return SessionTerminalAction(entry: .terminal) { [weak self] in self?.openAttachInTerminal(for: bot, connection: connection) }
+            return SessionTerminalAction(entry: .terminal) { [weak self] in
+                self?.openAttachInTerminal(forThreadId: threadId, owner: owner, connection: connection)
+            }
         }
     }
 
@@ -37,9 +64,26 @@ extension AppState {
 
     func openInRex(for bot: Bot, connection: MacConnection? = nil) {
         let target = connection ?? localConnection
+        if let thread = target.session.mirror.defaultThread(for: bot) {
+            openInRex(for: thread, owner: bot, connection: target)
+        } else {
+            openInRex(forThreadId: bot.id, owner: bot, connection: target)
+        }
+    }
+
+    func openInRex(for thread: BotThread, owner: Bot, connection: MacConnection? = nil) {
+        openInRex(forThreadId: thread.id, owner: owner, connection: connection)
+    }
+
+    private func openInRex(forThreadId threadId: String, owner: Bot, connection: MacConnection?) {
+        let target = connection ?? localConnection
         guard ensureLocalSession(for: target) else { return }
-        openInRex(owner: bot, connection: target, terminalName: bot.herdrSessionName) { [weak self] in
-            self?.openAttachInTerminal(for: bot, connection: target)
+        guard let terminalName = target.session.mirror.thread(id: threadId)?.terminalName else {
+            target.session.toast = L("会话尚未启动", "Session not started")
+            return
+        }
+        openInRex(owner: owner, connection: target, terminalName: terminalName) { [weak self] in
+            self?.openAttachInTerminal(forThreadId: threadId, owner: owner, connection: target)
         }
     }
 
@@ -47,7 +91,11 @@ extension AppState {
     func openSubagentInRex(_ subagent: SubagentTerminalInfo, connection: MacConnection? = nil) {
         let target = connection ?? localConnection
         guard ensureLocalSession(for: target) else { return }
-        guard let owner = target.session.mirror.bots.first(where: { $0.herdrSessionName == subagent.parentSessionName }) else {
+        let mirror = target.session.mirror
+        let parentThread = subagent.parentSessionName.flatMap { parentName in
+            mirror.threads.first { $0.run?.terminalName == parentName }
+        }
+        guard let owner = parentThread.flatMap({ thread in mirror.bots.first { $0.id == thread.botId } }) else {
             openSubagentInTerminal(subagent, connection: target)
             return
         }
@@ -60,7 +108,10 @@ extension AppState {
     func openScheduleSessionInRex(for schedule: BotSchedule, of bot: Bot, connection: MacConnection? = nil) {
         let target = connection ?? localConnection
         guard ensureLocalSession(for: target) else { return }
-        let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id)
+        guard let sessionName = scheduleTerminalName(for: schedule, on: target) else {
+            target.session.toast = L("会话尚未启动", "Session not started")
+            return
+        }
         openInRex(owner: bot, connection: target, terminalName: sessionName) { [weak self] in
             self?.openScheduleSessionInTerminal(for: schedule, of: bot, connection: target)
         }
@@ -68,12 +119,29 @@ extension AppState {
 
     func openAttachInTerminal(for bot: Bot, connection: MacConnection? = nil) {
         let target = connection ?? localConnection
+        if let thread = target.session.mirror.defaultThread(for: bot) {
+            openAttachInTerminal(for: thread, owner: bot, connection: target)
+        } else {
+            openAttachInTerminal(forThreadId: bot.id, owner: bot, connection: target)
+        }
+    }
+
+    func openAttachInTerminal(for thread: BotThread, owner: Bot, connection: MacConnection? = nil) {
+        openAttachInTerminal(forThreadId: thread.id, owner: owner, connection: connection)
+    }
+
+    private func openAttachInTerminal(forThreadId threadId: String, owner: Bot, connection: MacConnection?) {
+        let target = connection ?? localConnection
         guard ensureLocalSession(for: target) else { return }
+        guard let terminalName = target.session.mirror.thread(id: threadId)?.terminalName else {
+            target.session.toast = L("会话尚未启动", "Session not started")
+            return
+        }
         let title = L(
-            "\(L10n.appName) · \(bot.name)（关闭窗口不中断后台）",
-            "\(L10n.appName) · \(bot.name) (Closing keeps background running)"
+            "\(L10n.appName) · \(owner.name)（关闭窗口不中断后台）",
+            "\(L10n.appName) · \(owner.name) (Closing keeps background running)"
         )
-        captureService.openTerminal(running: runtime.attachShellCommand(for: bot), title: title)
+        captureService.openTerminal(running: runtime.attachShellCommand(forTerminal: terminalName), title: title)
     }
 
     func openSubagentInTerminal(_ subagent: SubagentTerminalInfo, connection: MacConnection? = nil) {
@@ -84,6 +152,13 @@ extension AppState {
             "\(L10n.appName) · \(subagent.name) (Closing keeps background running)"
         )
         captureService.openTerminal(running: runtime.attachShellCommand(forTerminal: subagent.name), title: title)
+    }
+
+    /// 定时任务关联话题当前存活终端名
+    func scheduleTerminalName(for schedule: BotSchedule, on connection: MacConnection? = nil) -> String? {
+        let target = connection ?? localConnection
+        let threadId = schedule.threadId ?? (schedule.sessionMode == .isolated ? "thread-\(schedule.id)" : schedule.botId)
+        return target.session.mirror.thread(id: threadId)?.terminalName
     }
 
     private func openInRex(owner: Bot, connection: MacConnection, terminalName: String, fallback: @escaping @MainActor () -> Void) {

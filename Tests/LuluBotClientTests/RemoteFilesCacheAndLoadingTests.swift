@@ -62,8 +62,7 @@ struct RemoteFilesCacheAndLoadingTests {
             id: "t1",
             botId: "bot-1",
             botName: "Bot",
-            prompt: "看附件",
-            groupId: nil,
+            prompt: "看附件", threadId: "bot-1",
             createdAt: Date(timeIntervalSince1970: 1)
         )
         task.attachments = MessageAttachments(
@@ -120,7 +119,7 @@ struct RemoteFilesCacheAndLoadingTests {
         files.discardPendingUploads(for: "bot-1")
 
         let remotePath = "/Users/server/.lulubot/bots/bot-1/inbox/t1/attachments/draft.txt"
-        var task = DispatchTask(id: "t1", botId: "bot-1", botName: "Bot", prompt: "x", groupId: nil, createdAt: Date())
+        var task = DispatchTask(id: "t1", botId: "bot-1", botName: "Bot", prompt: "x", threadId: "bot-1",  createdAt: Date())
         task.attachments = MessageAttachments(items: [AttachmentItem(id: "k1", kind: .file, displayName: "draft.txt", pathOrURL: remotePath)])
         files.claimPendingUploads(in: [task])
 

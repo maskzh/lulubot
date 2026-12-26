@@ -41,7 +41,11 @@ func (e *Engine) handleMCPSession(botID string, cwds []string, sessionKey string
 		if !ok {
 			return
 		}
-		tb = e.buildToolboxLocked(bot, sessionKey)
+		thread, _, ok := e.resolveMCPCallerThreadLocked(bot.ID, sessionKey)
+		if !ok {
+			return
+		}
+		tb = e.buildToolboxLocked(bot, thread)
 	})
 	if tb == nil {
 		return nil
@@ -55,24 +59,34 @@ func (e *Engine) handleMCPSession(botID string, cwds []string, sessionKey string
 
 func (e *Engine) handleMCPCall(ctx context.Context, botID, sessionKey, toolName, argumentsJSON string) (string, error) {
 	var tb *mcp.Toolbox
+	var rejectErr error
 	e.doSync(func() {
 		bot, ok := e.findBotLocked(botID)
 		if !ok {
+			rejectErr = mcp.ToolError{Message: fmt.Sprintf("找不到 Bot：%s", botID)}
 			return
 		}
-		// 主会话在 reply 静默窗口内触发任意非 reply 的 MCP 工具调用时，提前恢复显示 loading
-		if toolName != "reply" && (strings.TrimSpace(sessionKey) == "" || sessionKey == bot.HerdrSessionName) {
-			e.breakPostReplyGraceLocked(botID)
+		thread, _, ok := e.resolveMCPCallerThreadLocked(botID, sessionKey)
+		if !ok {
+			rejectErr = mcp.ToolError{Message: "当前话题会话已失效或已被新代次替换，已丢弃本次调用"}
+			return
 		}
-		tb = e.buildToolboxLocked(bot, sessionKey)
+		// 主话题在 reply 静默窗口内触发任意非 reply 的 MCP 工具调用时，提前恢复显示 loading
+		if toolName != "reply" {
+			e.breakPostReplyGraceLocked(thread.ID)
+		}
+		tb = e.buildToolboxLocked(bot, thread)
 	})
+	if rejectErr != nil {
+		return "", rejectErr
+	}
 	if tb == nil {
 		return "", mcp.ToolError{Message: fmt.Sprintf("找不到 Bot：%s", botID)}
 	}
 	return tb.Call(ctx, toolName, argumentsJSON)
 }
 
-func (e *Engine) buildToolboxLocked(caller protocol.Bot, sessionKey string) *mcp.Toolbox {
+func (e *Engine) buildToolboxLocked(caller protocol.Bot, thread protocol.Thread) *mcp.Toolbox {
 	installedSet := make(map[string]struct{}, len(e.installedAgentIDs))
 	for _, id := range e.installedAgentIDs {
 		installedSet[id] = struct{}{}
@@ -107,9 +121,16 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, sessionKey string) *mcp
 		providers.RegisterGeneration(mcp.NewMagpieGenerationProvider(magpieCfg))
 		providers.RegisterSearch(mcp.NewMagpieSearchProvider(magpieCfg))
 	}
+	terminalName := ""
+	if thread.Run != nil {
+		terminalName = thread.Run.TerminalName
+	}
 	return mcp.NewToolbox(mcp.ToolboxConfig{
 		Caller:                     caller,
-		SessionKey:                 sessionKey,
+		ThreadID:                   thread.ID,
+		TerminalName:               terminalName,
+		Generation:                 thread.Generation,
+		ThreadKind:                 thread.Kind,
 		Agents:                     agentOpts,
 		Backend:                    &engineMCPBackend{eng: e},
 		GeneratedContents:          e.store.GeneratedContentStore(),
@@ -127,9 +148,62 @@ type engineMCPBackend struct {
 
 func (b *engineMCPBackend) notifyStoreChanged() {
 	b.eng.doSync(func() {
-		b.eng.reloadLocked(true)
+		b.eng.reloadStateLocked(true, false)
 		b.eng.completeRepliedTasksLocked()
 	})
+}
+
+// callerThreadCurrentLocked 校验 MCP 调用方仍是当前开放话题的当前代次终端（Bot、终端名与代次精确匹配）。
+func (e *Engine) callerThreadCurrentLocked(caller mcp.Caller) bool {
+	if caller.ThreadID == "" || caller.TerminalName == "" {
+		return false
+	}
+	th, _, ok := e.findThreadLocked(caller.ThreadID)
+	if !ok || !th.IsOpen() || th.BotID != caller.Bot.ID || th.Generation != caller.Generation {
+		return false
+	}
+	if th.Run == nil || th.Run.Generation != caller.Generation || th.Run.TerminalName != caller.TerminalName {
+		return false
+	}
+	return th.Run.State == protocol.ThreadRunStarting || th.Run.State == protocol.ThreadRunRunning
+}
+
+// resolveMCPCallerThreadLocked 解析 MCP 调用话题：显式 sessionKey 必须精确匹配当前 Run；
+// 空 sessionKey 仅用于本机 CLI 用户命令，回退到 Bot 默认话题。
+func (e *Engine) resolveMCPCallerThreadLocked(botID, sessionKey string) (protocol.Thread, int, bool) {
+	if strings.TrimSpace(sessionKey) != "" {
+		return e.resolveCallerThreadLocked(botID, sessionKey)
+	}
+	bot, ok := e.findBotLocked(botID)
+	if !ok {
+		return protocol.Thread{}, 0, false
+	}
+	th, ok := e.defaultThreadForBotLocked(bot.ID)
+	if !ok || !th.IsOpen() {
+		return protocol.Thread{}, 0, false
+	}
+	return th, th.Generation, true
+}
+
+// validateCaller 在 MCP 工具写盘前复核调用方话题代次，旧代次或跨 Bot 一律拒绝。
+// 无终端名的调用方仅来自本机 CLI 用户命令，要求默认话题仍开放且归属该 Bot。
+func (b *engineMCPBackend) validateCaller(caller mcp.Caller) error {
+	valid := false
+	if !b.eng.doSync(func() {
+		if caller.TerminalName == "" {
+			if th, _, ok := b.eng.findThreadLocked(caller.ThreadID); ok && th.IsOpen() && th.BotID == caller.Bot.ID && th.Kind == protocol.ThreadKindDefault {
+				valid = true
+			}
+			return
+		}
+		valid = b.eng.callerThreadCurrentLocked(caller)
+	}) {
+		return mcp.ToolError{Message: "引擎正在停止"}
+	}
+	if !valid {
+		return mcp.ToolError{Message: "当前话题会话已失效或已被新代次替换，已丢弃本次调用"}
+	}
+	return nil
 }
 
 func (b *engineMCPBackend) findBotByNameOrID(key string) (protocol.Bot, error) {
@@ -157,8 +231,23 @@ func (b *engineMCPBackend) requireLead(caller protocol.Bot) error {
 	return mcp.ToolError{Message: "只有 lead Bot 可以管理其他 Bot"}
 }
 
-// Reply 完成任务并回传结论；支持群聊插话追加新发言、单聊带追发覆盖归档前回复与 Bot 协作补充转交。
-func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID, text string) (string, error) {
+// taskBelongsToCaller 校验任务归属调用方 Bot 及当前话题，旧话题/跨话题回调全部拒绝。
+func taskBelongsToCaller(task protocol.DispatchTask, caller mcp.Caller) error {
+	if task.BotID != caller.Bot.ID {
+		return mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于你", task.ID)}
+	}
+	if caller.ThreadID != "" && task.ThreadID != "" && task.ThreadID != caller.ThreadID {
+		return mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于当前话题，已丢弃", task.ID)}
+	}
+	return nil
+}
+
+// Reply 完成任务并回传结论；支持单聊带追发覆盖归档前回复与 Bot 协作补充转交。
+func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, text string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
+
 	var task *protocol.DispatchTask
 	for _, tk := range b.eng.store.LoadTasks() {
 		if tk.ID == taskID {
@@ -170,8 +259,8 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 	if task == nil {
 		return "", mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", taskID)}
 	}
-	if task.BotID != caller.ID {
-		return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于你", taskID)}
+	if err := taskBelongsToCaller(*task, caller); err != nil {
+		return "", err
 	}
 	body := strings.TrimSpace(text)
 	var requester *protocol.Bot
@@ -187,31 +276,8 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 	now := b.eng.clock().UTC()
 	nowTS := protocol.NewTimestamp(now)
 
-	if task.Reply != nil && task.GroupID != nil && *task.GroupID != "" && body != "" {
-		gid := *task.GroupID
-		extra := protocol.DispatchTask{
-			ID:          makeTaskID(now),
-			BotID:       caller.ID,
-			BotName:     caller.Name,
-			Prompt:      "",
-			GroupID:     &gid,
-			CreatedAt:   nowTS,
-			CompletedAt: &nowTS,
-			Status:      protocol.TaskStatusCompleted,
-			Reply:       &protocol.TaskReply{Text: body, CreatedAt: nowTS},
-			FollowUps:   []protocol.TaskFollowUp{},
-			PostReplies: []protocol.TaskReply{},
-			Steps:       []protocol.TaskStep{},
-		}
-		if err := b.eng.store.UpsertTask(extra); err != nil {
-			return "", err
-		}
-		b.notifyStoreChanged()
-		return fmt.Sprintf("已作为新发言发到群聊「%s」。", b.groupName(gid)), nil
-	}
-
 	if task.Reply != nil {
-		if task.GroupID == nil && task.FromBotID == nil && len(task.FollowUps) > 0 {
+		if task.FromBotID == nil && len(task.FollowUps) > 0 {
 			if body == "" {
 				return alreadyRepliedMessage, nil
 			}
@@ -248,14 +314,14 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 			if !replaced {
 				return alreadyRepliedMessage, nil
 			}
-			b.eng.appendBoardReply(*task, caller, body, fmt.Sprintf("reply-followup:%s:%d", task.ID, now.UnixNano()))
+			b.eng.appendBoardReply(*task, caller.Bot, body, fmt.Sprintf("reply-followup:%s:%d", task.ID, now.UnixNano()))
 			b.notifyStoreChanged()
 			return "补充回复已送达用户。", nil
 		}
 		if requester == nil || body == "" {
 			return alreadyRepliedMessage, nil
 		}
-		if err := b.forwardBotSupplement(caller, *requester, *task, body); err != nil {
+		if err := b.forwardBotSupplement(caller.Bot, *requester, *task, body); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("补充已转交给「%s」，原任务已完成。", requester.Name), nil
@@ -268,7 +334,6 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 		return "", mcp.ToolError{Message: "回复不能为空"}
 	}
 
-	// 汇总该任务已创建的 interactive 卡片 ID 附挂到 Reply
 	var linkedSurfaces []string
 	for _, sf := range b.eng.store.LoadSurfaces() {
 		if sf.Mode == protocol.SurfaceModeInteractive && sf.TaskID != nil && *sf.TaskID == taskID {
@@ -296,12 +361,9 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 	if !setOK {
 		return alreadyRepliedMessage, nil
 	}
-	b.eng.appendBoardReply(*task, caller, body, "reply:"+task.ID)
+	b.eng.appendBoardReply(*task, caller.Bot, body, "reply:"+task.ID)
 	b.notifyStoreChanged()
 
-	if task.GroupID != nil && *task.GroupID != "" {
-		return fmt.Sprintf("已发到群聊「%s」，所有成员都能看到。不需要再次调用 reply。", b.groupName(*task.GroupID)), nil
-	}
 	if requester != nil {
 		return fmt.Sprintf("已回传给「%s」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。", requester.Name), nil
 	}
@@ -312,14 +374,22 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller protocol.Bot, taskID,
 }
 
 // Post 发送不结束任务的过程消息（带 task_id）或主动推送（不带 task_id）。
-func (b *engineMCPBackend) Post(_ context.Context, caller protocol.Bot, taskID, text, label string) (string, error) {
+func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, text, label string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
+
 	body := strings.TrimSpace(text)
 	if body == "" {
 		return "", mcp.ToolError{Message: "内容不能为空"}
 	}
 	now := b.eng.clock().UTC()
 	if strings.TrimSpace(taskID) == "" {
-		proactive := newProactiveTask(caller, body, label, now)
+		threadID := caller.ThreadID
+		if threadID == "" {
+			threadID = caller.Bot.ID
+		}
+		proactive := newProactiveTask(caller.Bot, threadID, body, label, now)
 		if err := b.eng.store.UpsertTask(proactive); err != nil {
 			return "", err
 		}
@@ -331,11 +401,16 @@ func (b *engineMCPBackend) Post(_ context.Context, caller protocol.Bot, taskID, 
 				labelPtr = &trimmed
 			}
 			summary := body
-			b.eng.notifyLocked(caller, protocol.BotNotificationKind{
+			var convID *string
+			if threadID != caller.Bot.ID {
+				cid := threadID
+				convID = &cid
+			}
+			b.eng.notifyLocked(caller.Bot, protocol.BotNotificationKind{
 				Kind:    protocol.NotifyKindProactivePost,
 				Label:   labelPtr,
 				Summary: &summary,
-			}, nil)
+			}, convID)
 		})
 		return "已发给用户。", nil
 	}
@@ -351,11 +426,8 @@ func (b *engineMCPBackend) Post(_ context.Context, caller protocol.Bot, taskID, 
 	if task == nil {
 		return "", mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", taskID)}
 	}
-	if task.BotID != caller.ID {
-		return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于你", taskID)}
-	}
-	if task.GroupID != nil && *task.GroupID != "" {
-		return "群聊里不要调用 post，要说的话直接 reply。", nil
+	if err := taskBelongsToCaller(*task, caller); err != nil {
+		return "", err
 	}
 	if task.FromBotID != nil && *task.FromBotID != "" {
 		return "其他 Bot 的请求不要调用 post，结论直接 reply。", nil
@@ -363,7 +435,7 @@ func (b *engineMCPBackend) Post(_ context.Context, caller protocol.Bot, taskID, 
 
 	nowTS := protocol.NewTimestamp(now)
 	_, appended, err := b.eng.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
-		canLateFollowUp := tk.GroupID == nil && tk.FromBotID == nil && tk.Reply != nil && len(tk.FollowUps) > 0 &&
+		canLateFollowUp := tk.FromBotID == nil && tk.Reply != nil && len(tk.FollowUps) > 0 &&
 			tk.Status != protocol.TaskStatusCancelled && tk.Status != protocol.TaskStatusFailed
 		if !canLateFollowUp && (!protocol.IsPendingTaskStatus(tk.Status) || tk.Reply != nil) {
 			return false
@@ -391,15 +463,6 @@ func (b *engineMCPBackend) InvokeMac(ctx context.Context, req protocol.SystemAct
 		return "", mcp.ToolError{Message: resp.Output}
 	}
 	return resp.Output, nil
-}
-
-func (b *engineMCPBackend) groupName(groupID string) string {
-	for _, g := range b.eng.store.LoadGroups() {
-		if g.ID == groupID {
-			return g.Name
-		}
-	}
-	return ""
 }
 
 func sortTaskRepliesByTime(replies []protocol.TaskReply) {

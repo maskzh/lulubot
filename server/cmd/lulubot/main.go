@@ -64,7 +64,6 @@ const cliUsage = `用法：
   lulubot chat <history|search|stop|read|unread|pin|unpin> ...                                                         会话历史、搜索与状态操作
   lulubot surface <list|submit|dismiss> ...                                                                            交互卡片查看与操作
   lulubot subagent <list|stop> ...                                                                                     编码子代理查看与停止
-  lulubot group <list|create|rename|delete|remove-member|send> ...                                                     群聊管理
   lulubot schedule <list|create|update|run|enable|disable|delete> ...                                                  定时任务管理
   lulubot tailnet <status|peers|logout>                                                                                内嵌 Tailscale 节点管理
   lulubot content <list|delete> ...                                                                                    生成内容管理
@@ -77,7 +76,7 @@ const cliUsage = `用法：
 `
 
 type dispatchSendParams struct {
-	Bot           protocol.Bot                `json:"bot"`
+	ThreadID      string                      `json:"threadId"`
 	Prompt        string                      `json:"prompt"`
 	DisplayPrompt string                      `json:"displayPrompt"`
 	Attachments   protocol.MessageAttachments `json:"attachments"`
@@ -133,8 +132,6 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runSurface(rest, stdout, stderr)
 	case "subagent":
 		return runSubagent(rest, stdout, stderr)
-	case "group":
-		return runGroup(rest, stdout, stderr)
 	case "schedule":
 		return runSchedule(rest, stdout, stderr)
 	case "tailnet":
@@ -318,8 +315,8 @@ func runStatus(stdout, stderr io.Writer) int {
 	}
 	for _, bot := range snap.Bots {
 		state := protocol.BotStateOffline
-		if st, ok := snap.BotStatuses[bot.ID]; ok && st.State != "" {
-			state = st.State
+		if st := botAggregateState(snap, bot.ID); st != "" {
+			state = st
 		}
 		pending := 0
 		for _, tk := range snap.Tasks {
@@ -335,7 +332,7 @@ func runStatus(stdout, stderr io.Writer) int {
 		if pending > 0 {
 			line += fmt.Sprintf("  进行中 %d", pending)
 		}
-		if act, ok := snap.BotActivities[bot.ID]; ok && act.Kind != "" {
+		if act, ok := botThreadActivity(snap, bot.ID); ok {
 			line += "  " + formatStatusActivity(act)
 		}
 		_, _ = fmt.Fprintln(stdout, line)
@@ -434,7 +431,7 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 	}
 
 	reply, err := callUnixRPC("", cliConnectTimeout, protocol.MethodDispatchUserMessage, dispatchSendParams{
-		Bot:           bot,
+		ThreadID:      bot.ID,
 		Prompt:        message,
 		DisplayPrompt: message,
 	})

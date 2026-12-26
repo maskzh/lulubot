@@ -139,6 +139,10 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
 
     public let id: String
     public let botId: String
+    /// 所属话题 ID（旧记录为空时回退 Bot 默认话题）
+    public var threadId: String?
+    /// 卡片创建时所属话题的执行代次
+    public var generation: Int?
     public var taskId: String?
     /// 外部 IM 渠道来源（为后续飞书等 IM 卡片映射预留）
     public var imSource: IMMessageSource?
@@ -160,6 +164,8 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: String = UUID().uuidString.lowercased(),
         botId: String,
+        threadId: String? = nil,
+        generation: Int? = nil,
         taskId: String? = nil,
         imSource: IMMessageSource? = nil,
         imMessageId: String? = nil,
@@ -175,6 +181,8 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
     ) {
         self.id = id
         self.botId = botId
+        self.threadId = threadId
+        self.generation = generation
         self.taskId = taskId
         self.imSource = imSource
         self.imMessageId = imMessageId
@@ -195,6 +203,8 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
         self.init(
             id: try c.decode(String.self, forKey: .id),
             botId: try c.decode(String.self, forKey: .botId),
+            threadId: try c.decodeIfPresent(String.self, forKey: .threadId),
+            generation: try c.decodeIfPresent(Int.self, forKey: .generation),
             taskId: try c.decodeIfPresent(String.self, forKey: .taskId),
             imSource: try c.decodeIfPresent(IMMessageSource.self, forKey: .imSource),
             imMessageId: try c.decodeIfPresent(String.self, forKey: .imMessageId),
@@ -208,6 +218,12 @@ public struct BotSurface: Codable, Equatable, Sendable, Identifiable {
             createdAt: createdAt,
             updatedAt: try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
         )
+    }
+
+    /// 卡片所属会话（按话题寻址；旧卡片未带 threadId 时回退 Bot 默认话题）
+    public var conversationId: String {
+        if let threadId, !threadId.isEmpty { return threadId }
+        return botId
     }
 
     /// A2UI v1.0 基础组件目录标识（同 `V10BasicCatalog.catalogURI`）

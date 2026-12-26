@@ -232,7 +232,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
                     let build: @MainActor () -> [UIMenuElement] = {
                         NativeMenuBuilder.uiMenu(model()).children
                     }
-                    if Thread.isMainThread {
+                    if Foundation.Thread.isMainThread {
                         MainActor.assumeIsolated { completion(build()) }
                     } else {
                         DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }

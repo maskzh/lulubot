@@ -12,7 +12,7 @@ final class SelectionPopupState {
     var isExpanded = false
 }
 
-/// 划词浮条内容：Liquid Glass 紧凑胶囊，横向排列跨服务器 Bot / 群聊头像（悬停显示名称，点击默认进入编辑）；
+/// 划词浮条内容：Liquid Glass 紧凑胶囊，横向排列跨服务器 Bot 头像（悬停显示名称，点击默认进入编辑）；
 /// 会话超出直接展示数量时末尾显示「更多」按钮，点击后原地展开显示全部会话头像
 struct SelectionPopupView: View {
     @Bindable var state: AppState
@@ -66,18 +66,7 @@ struct SelectionPopupView: View {
         return Button {
             onTapTarget(item.ref)
         } label: {
-            Group {
-                switch target {
-                case .bot(let bot):
-                    BotAvatar(bot: bot, size: Self.avatarSize, status: mirror.status(of: bot).state)
-                case .group(let group):
-                    GroupAvatar(
-                        members: mirror.members(of: group),
-                        size: Self.avatarSize,
-                        isBusy: !mirror.busyMembers(of: group).isEmpty
-                    )
-                }
-            }
+            BotAvatar(bot: target.bot, size: Self.avatarSize, status: mirror.status(of: target.bot).state)
             .frame(width: Self.avatarButtonSize, height: Self.avatarButtonSize)
             .contentShape(Circle())
         }

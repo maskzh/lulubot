@@ -192,17 +192,7 @@ func referencedSurfaceIDs(task protocol.DispatchTask) map[string]struct{} {
 }
 
 func (s *FileStore) historyFilePath(conversationID string) string {
-	for _, g := range s.LoadGroups() {
-		if g.ID == conversationID {
-			return filepath.Join(s.groupsDir, g.ID, HistoryFileName)
-		}
-	}
-	for _, b := range s.LoadBots() {
-		if b.ID == conversationID {
-			return filepath.Join(b.WorkspacePath, HistoryFileName)
-		}
-	}
-	return ""
+	return s.threadHistoryFilePath(conversationID)
 }
 
 func appendHistoryRecords(path string, records []protocol.TaskHistoryRecord) error {
@@ -233,9 +223,13 @@ func (s *FileStore) LoadTaskHistory(conversationID string, beforeTaskID *string,
 	surfacesByTaskID := make(map[string][]protocol.BotSurface)
 	byID := make(map[string]protocol.DispatchTask, len(records))
 	for _, rec := range records {
-		byID[rec.Task.ID] = rec.Task
+		task := rec.Task
+		if task.ThreadID == "" {
+			task.ThreadID = conversationID
+		}
+		byID[task.ID] = task
 		if len(rec.Surfaces) > 0 {
-			surfacesByTaskID[rec.Task.ID] = append(surfacesByTaskID[rec.Task.ID], rec.Surfaces...)
+			surfacesByTaskID[task.ID] = append(surfacesByTaskID[task.ID], rec.Surfaces...)
 		}
 	}
 	// tasks.json 中的记录优先于归档（防止崩溃残留重复行覆盖最新状态）

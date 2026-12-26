@@ -38,13 +38,13 @@ type openInRexParams struct {
 }
 
 type answerBlockedParams struct {
-	Bot  protocol.Bot `json:"bot"`
-	Text string       `json:"text"`
+	ThreadID string `json:"threadId"`
+	Text     string `json:"text"`
 }
 
 type respondToPermissionParams struct {
-	Bot   protocol.Bot `json:"bot"`
-	Allow bool         `json:"allow"`
+	ThreadID string `json:"threadId"`
+	Allow    bool   `json:"allow"`
 }
 
 type submitSurfaceActionParams struct {
@@ -59,7 +59,7 @@ type surfaceOnlyParams struct {
 }
 
 type dispatchUserMessageParams struct {
-	Bot           protocol.Bot                 `json:"bot"`
+	ThreadID      string                       `json:"threadId"`
 	Prompt        string                       `json:"prompt"`
 	DisplayPrompt string                       `json:"displayPrompt"`
 	Segments      []protocol.MessageSegment    `json:"segments,omitempty"`
@@ -71,34 +71,19 @@ type taskOnlyParams struct {
 	Task protocol.DispatchTask `json:"task"`
 }
 
-type conversationIDOnlyParams struct {
-	ConversationID string `json:"conversationId"`
+type threadIDOnlyParams struct {
+	ThreadID string `json:"threadId"`
 }
 
-type createGroupParams struct {
-	Name      string   `json:"name"`
-	MemberIDs []string `json:"memberIds"`
+type createThreadParams struct {
+	BotID     string  `json:"botId"`
+	Title     string  `json:"title,omitempty"`
+	TargetDir *string `json:"targetDir,omitempty"`
 }
 
-type groupOnlyParams struct {
-	Group protocol.BotGroup `json:"group"`
-}
-
-type renameGroupParams struct {
-	Group protocol.BotGroup `json:"group"`
-	Name  string            `json:"name"`
-}
-
-type removeMemberParams struct {
-	Bot   protocol.Bot      `json:"bot"`
-	Group protocol.BotGroup `json:"group"`
-}
-
-type postGroupMessageParams struct {
-	GroupID     string                       `json:"groupId"`
-	Prompt      string                       `json:"prompt"`
-	Segments    []protocol.MessageSegment    `json:"segments,omitempty"`
-	Attachments *protocol.MessageAttachments `json:"attachments,omitempty"`
+type renameThreadParams struct {
+	ThreadID string `json:"threadId"`
+	Title    string `json:"title"`
 }
 
 type scheduleOnlyParams struct {

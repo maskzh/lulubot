@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/maskzh/lulubot/server/internal/group"
+	"github.com/maskzh/lulubot/server/internal/envelope"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
@@ -27,6 +27,49 @@ func (e *Engine) mutateSurface(surfaceID string, mutate func(sf *protocol.BotSur
 		return sf, true
 	}
 	return protocol.BotSurface{}, false
+}
+
+// mutateSurfaceValidated 在主循环与卡片写锁内同时核对请求参数、当前卡片及所属话题代次，通过后才写盘。
+func (e *Engine) mutateSurfaceValidated(request protocol.BotSurface, mutate func(sf *protocol.BotSurface)) (updated protocol.BotSurface, thread protocol.Thread, bot protocol.Bot, ok bool, found bool) {
+	if !e.doSync(func() {
+		e.surfaceStoreMu.Lock()
+		defer e.surfaceStoreMu.Unlock()
+
+		surfaces := e.store.LoadSurfaces()
+		for i := range surfaces {
+			if surfaces[i].ID != request.ID {
+				continue
+			}
+			found = true
+			cur := surfaces[i]
+			if request.BotID != "" && request.BotID != cur.BotID {
+				return
+			}
+			if request.ThreadID != "" && request.ThreadID != e.surfaceThreadID(cur) {
+				return
+			}
+			if request.Generation != 0 && request.Generation != cur.Generation {
+				return
+			}
+			th, valid := e.surfaceCallbackThreadLocked(cur)
+			if !valid {
+				return
+			}
+			b, exists := e.findBotLocked(cur.BotID)
+			if !exists {
+				return
+			}
+			mutate(&cur)
+			if err := e.store.UpsertSurface(cur); err != nil {
+				return
+			}
+			updated, thread, bot, ok = cur, th, b, true
+			return
+		}
+	}) {
+		return
+	}
+	return
 }
 
 func (e *Engine) registerBlockingSurfaceWaiter(surfaceID string) chan struct{} {
@@ -119,8 +162,7 @@ func (e *Engine) submitSurfaceAction(
 		Data:      data,
 		Timestamp: now,
 	}
-
-	updated, ok := e.mutateSurface(surface.ID, func(cur *protocol.BotSurface) {
+	updated, callbackThread, callbackBot, ok, found := e.mutateSurfaceValidated(surface, func(cur *protocol.BotSurface) {
 		cur.LastAction = &record
 		if data != nil {
 			cur.Data = data
@@ -131,35 +173,32 @@ func (e *Engine) submitSurfaceAction(
 		cur.UpdatedAt = now
 	})
 	if !ok {
-		e.doSync(func() {
-			e.toastLocked("提交失败：未找到目标卡片", surface.BotID)
-		})
+		if !found {
+			e.doSync(func() {
+				e.toastLocked("提交失败：未找到目标卡片", surface.BotID)
+			})
+		}
 		return
 	}
 
 	e.notifySurfaceWaiter(updated.ID)
 
-	var callbackBot *protocol.Bot
-	e.doSync(func() {
+	if !e.doSync(func() {
 		e.reloadSurfacesLocked(true)
-		e.markConversationReadToLatestLocked(updated.BotID)
+		e.markConversationReadToLatestLocked(e.surfaceThreadID(updated))
 		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.BotID})
-		if updated.Mode == protocol.SurfaceModeInteractive {
-			if bot, found := e.findBotLocked(updated.BotID); found {
-				cp := bot
-				callbackBot = &cp
-			}
-		}
-	})
+	}) {
+		return
+	}
 
-	if callbackBot != nil {
-		e.dispatchInteractiveSurfaceCallback(updated, record, *callbackBot)
+	if updated.Mode == protocol.SurfaceModeInteractive && callbackBot.ID != "" {
+		e.dispatchInteractiveSurfaceCallback(updated, record, callbackBot, callbackThread)
 	}
 }
 
 func (e *Engine) dismissSurface(surface protocol.BotSurface) {
 	now := protocol.NewTimestamp(e.clock().UTC())
-	updated, ok := e.mutateSurface(surface.ID, func(cur *protocol.BotSurface) {
+	updated, _, _, ok, _ := e.mutateSurfaceValidated(surface, func(cur *protocol.BotSurface) {
 		cur.Status = protocol.SurfaceStatusDismissed
 		cur.UpdatedAt = now
 	})
@@ -169,19 +208,40 @@ func (e *Engine) dismissSurface(surface protocol.BotSurface) {
 	e.notifySurfaceWaiter(updated.ID)
 	e.doSync(func() {
 		e.reloadSurfacesLocked(true)
-		e.markConversationReadToLatestLocked(updated.BotID)
+		e.markConversationReadToLatestLocked(e.surfaceThreadID(updated))
 		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.BotID})
 	})
 }
 
-func (e *Engine) dispatchInteractiveSurfaceCallback(surface protocol.BotSurface, record protocol.SurfaceActionRecord, bot protocol.Bot) {
-	e.dispatchInteractiveSurfaceCallbackWithIMSource(surface, record, bot, surface.IMSource)
+// surfaceThreadID 返回卡片所属话题 ID（兼容旧卡片缺省为 Bot 默认话题）。
+func (e *Engine) surfaceThreadID(surface protocol.BotSurface) string {
+	if surface.ThreadID != "" {
+		return surface.ThreadID
+	}
+	return surface.BotID
+}
+
+// surfaceCallbackThreadLocked 校验卡片回调所属话题与代次，仅当前开放且代次一致的卡片允许回调。
+func (e *Engine) surfaceCallbackThreadLocked(surface protocol.BotSurface) (protocol.Thread, bool) {
+	th, _, ok := e.findThreadLocked(e.surfaceThreadID(surface))
+	if !ok || !th.IsOpen() || th.BotID != surface.BotID {
+		return protocol.Thread{}, false
+	}
+	if surface.Generation != 0 && th.Generation != surface.Generation {
+		return protocol.Thread{}, false
+	}
+	return th, true
+}
+
+func (e *Engine) dispatchInteractiveSurfaceCallback(surface protocol.BotSurface, record protocol.SurfaceActionRecord, bot protocol.Bot, thread protocol.Thread) {
+	e.dispatchInteractiveSurfaceCallbackWithIMSource(surface, record, bot, thread, surface.IMSource)
 }
 
 func (e *Engine) dispatchInteractiveSurfaceCallbackWithIMSource(
 	surface protocol.BotSurface,
 	record protocol.SurfaceActionRecord,
 	bot protocol.Bot,
+	thread protocol.Thread,
 	imSource *protocol.IMMessageSource,
 ) {
 	payload := map[string]protocol.A2UIValue{
@@ -198,9 +258,9 @@ func (e *Engine) dispatchInteractiveSurfaceCallbackWithIMSource(
 	if err != nil {
 		rawJSON = []byte("{}")
 	}
-	prompt := group.FormatElement("action", []group.Attr{
-		group.AttrString("surface_id", surface.ID),
-		group.AttrString("name", record.Name),
+	prompt := envelope.FormatElement("action", []envelope.Attr{
+		envelope.AttrString("surface_id", surface.ID),
+		envelope.AttrString("name", record.Name),
 	}, string(rawJSON))
 	cardTitle := surface.ID
 	if surface.Title != nil && strings.TrimSpace(*surface.Title) != "" {
@@ -212,6 +272,7 @@ func (e *Engine) dispatchInteractiveSurfaceCallbackWithIMSource(
 		ID:            makeTaskID(now),
 		BotID:         bot.ID,
 		BotName:       bot.Name,
+		ThreadID:      thread.ID,
 		Prompt:        prompt,
 		DisplayPrompt: &displayPrompt,
 		IMSource:      imSource,
@@ -222,14 +283,9 @@ func (e *Engine) dispatchInteractiveSurfaceCallbackWithIMSource(
 		PostReplies:   []protocol.TaskReply{},
 		Steps:         []protocol.TaskStep{},
 	}
-	if err := e.store.UpsertTask(task); err != nil {
+	if err := e.submitNewTask(task, bot, nil); err != nil {
 		e.doSync(func() {
 			e.toastLocked(fmt.Sprintf("卡片回调投递失败：%v", err), bot.ID)
 		})
-		return
 	}
-	e.doSync(func() {
-		e.reloadTasksLocked(true)
-		e.deliverTaskLocked(task, bot)
-	})
 }

@@ -101,38 +101,6 @@ func resolveAgentArg(target string, agents []protocol.ExternalAgent) (protocol.E
 	return protocol.ExternalAgent{}, fmt.Errorf("找不到 Agent「%s」，可用：%s", target, strings.Join(ids, "、"))
 }
 
-// resolveGroupArg 按群聊 ID、名称或唯一 ID 前缀解析群聊。
-func resolveGroupArg(snap protocol.EngineSnapshot, target string) (protocol.BotGroup, error) {
-	t := strings.TrimSpace(target)
-	if t == "" {
-		return protocol.BotGroup{}, fmt.Errorf("请指定群聊 ID 或名称")
-	}
-	for _, g := range snap.Groups {
-		if g.ID == t {
-			return g, nil
-		}
-	}
-	for _, g := range snap.Groups {
-		if strings.EqualFold(g.Name, t) {
-			return g, nil
-		}
-	}
-	var matched []protocol.BotGroup
-	for _, g := range snap.Groups {
-		if strings.HasPrefix(g.ID, t) {
-			matched = append(matched, g)
-		}
-	}
-	if len(matched) == 1 {
-		return matched[0], nil
-	}
-	names := make([]string, 0, len(snap.Groups))
-	for _, g := range snap.Groups {
-		names = append(names, g.Name+"("+g.ID+")")
-	}
-	return protocol.BotGroup{}, fmt.Errorf("找不到群聊「%s」，可用：%s", target, strings.Join(names, "、"))
-}
-
 // resolveTaskArg 按任务 ID 或唯一 ID 前缀在当前任务窗口中解析任务。
 func resolveTaskArg(snap protocol.EngineSnapshot, target string) (protocol.DispatchTask, error) {
 	t := strings.TrimSpace(target)
@@ -225,20 +193,67 @@ func resolveSurfaceArg(snap protocol.EngineSnapshot, target string) (protocol.Bo
 	return protocol.BotSurface{}, fmt.Errorf("找不到卡片「%s」", target)
 }
 
-// resolveConversationID 把 Bot / 群聊名称或 ID 解析为会话 ID，无法匹配时原样返回。
+// resolveConversationID 把话题 ID/标题或 Bot 名称解析为话题 ID（Bot 默认话题 ID 即 botId），无法匹配时原样返回。
 func resolveConversationID(snap protocol.EngineSnapshot, target string) string {
 	t := strings.TrimSpace(target)
+	for _, th := range snap.Threads {
+		if th.ID == t || strings.EqualFold(th.Title, t) {
+			return th.ID
+		}
+	}
 	for _, b := range snap.Bots {
 		if b.ID == t || strings.EqualFold(b.Name, t) {
 			return b.ID
 		}
 	}
-	for _, g := range snap.Groups {
-		if g.ID == t || strings.EqualFold(g.Name, t) {
-			return g.ID
+	return t
+}
+
+// botThreadState 返回 Bot 默认话题的运行状态（优先取默认话题，缺失时聚合任一新开话题）。
+func botThreadState(snap protocol.EngineSnapshot, botID string) protocol.BotRuntimeStatus {
+	if st, ok := snap.ThreadStatuses[botID]; ok && st.State != "" {
+		return st
+	}
+	for _, th := range snap.Threads {
+		if th.BotID != botID {
+			continue
+		}
+		if st, ok := snap.ThreadStatuses[th.ID]; ok && st.State != "" {
+			return st
 		}
 	}
-	return t
+	return protocol.BotRuntimeStatus{}
+}
+
+// botAggregateState 聚合 Bot 全部开放话题状态：任一提问/阻塞优先显示。
+func botAggregateState(snap protocol.EngineSnapshot, botID string) string {
+	state := ""
+	for _, th := range snap.Threads {
+		if th.BotID != botID {
+			continue
+		}
+		st, ok := snap.ThreadStatuses[th.ID]
+		if !ok || st.State == "" {
+			continue
+		}
+		if state == "" || st.State == protocol.BotStateBlocked || st.State == protocol.BotStateWorking {
+			state = st.State
+		}
+	}
+	return state
+}
+
+// botThreadActivity 返回 Bot 任一话题最近的活跃活动。
+func botThreadActivity(snap protocol.EngineSnapshot, botID string) (protocol.BotActivity, bool) {
+	for _, th := range snap.Threads {
+		if th.BotID != botID {
+			continue
+		}
+		if act, ok := snap.ThreadActivities[th.ID]; ok && act.Kind != "" {
+			return act, true
+		}
+	}
+	return protocol.BotActivity{}, false
 }
 
 func scheduleBotName(snap protocol.EngineSnapshot, botID string) string {
@@ -248,14 +263,6 @@ func scheduleBotName(snap protocol.EngineSnapshot, botID string) string {
 		}
 	}
 	return botID
-}
-
-func groupMemberNames(snap protocol.EngineSnapshot, memberIDs []string) string {
-	names := make([]string, 0, len(memberIDs))
-	for _, id := range memberIDs {
-		names = append(names, scheduleBotName(snap, id))
-	}
-	return strings.Join(names, "、")
 }
 
 // parseA2UIMap 解析 JSON 对象参数为 A2UI 值映射，空串返回 nil。

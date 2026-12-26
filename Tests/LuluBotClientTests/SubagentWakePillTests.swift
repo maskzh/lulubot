@@ -39,7 +39,7 @@ struct SubagentWakePillTests {
             botName: "Lumi",
             prompt: "异步编码子代理 `sub-1`（codex · cwd: /tmp/repo）已完成本轮工作。",
             fromBotId: nil,
-            senderBotId: "lumi",
+            senderBotId: "lumi", threadId: "lumi",
             createdAt: base,
             status: .completed
         )
@@ -52,7 +52,7 @@ struct SubagentWakePillTests {
             botName: "Lumi",
             prompt: "排查结论",
             fromBotId: nil,
-            senderBotId: "coder",
+            senderBotId: "coder", threadId: "lumi",
             createdAt: base,
             status: .completed
         )
@@ -62,28 +62,18 @@ struct SubagentWakePillTests {
             botName: "Lumi",
             prompt: "帮忙看下日志",
             fromBotId: "coder",
-            senderBotId: "coder",
+            senderBotId: "coder", threadId: "lumi",
             createdAt: base,
             status: .completed
         )
-        // 即使 senderBotId 与 botId 相同，若带 fromBotId 或处于群聊也不按单聊子代理唤醒处理
+        // 即使 senderBotId 与 botId 相同，若带 fromBotId 也不按子代理唤醒处理
         let withFromBot = DispatchTask(
             id: "t-from-self",
             botId: "lumi",
             botName: "Lumi",
             prompt: "内部转交",
             fromBotId: "lumi",
-            senderBotId: "lumi",
-            createdAt: base,
-            status: .completed
-        )
-        let inGroup = DispatchTask(
-            id: "t-group",
-            botId: "lumi",
-            botName: "Lumi",
-            prompt: "群消息",
-            senderBotId: "lumi",
-            groupId: "grp-1",
+            senderBotId: "lumi", threadId: "lumi",
             createdAt: base,
             status: .completed
         )
@@ -92,7 +82,7 @@ struct SubagentWakePillTests {
             botId: "",
             botName: "",
             prompt: "空标识",
-            senderBotId: "",
+            senderBotId: "", threadId: "",
             createdAt: base,
             status: .completed
         )
@@ -100,7 +90,7 @@ struct SubagentWakePillTests {
             id: "t-user",
             botId: "lumi",
             botName: "Lumi",
-            prompt: "帮我修个 bug",
+            prompt: "帮我修个 bug", threadId: "lumi",
             createdAt: base,
             status: .completed
         )
@@ -108,7 +98,6 @@ struct SubagentWakePillTests {
         #expect(crossBotReply.isSubagentWake == false)
         #expect(crossBotRequest.isSubagentWake == false)
         #expect(withFromBot.isSubagentWake == false)
-        #expect(inGroup.isSubagentWake == false)
         #expect(emptyBotId.isSubagentWake == false)
         #expect(normalUser.isSubagentWake == false)
     }
@@ -123,7 +112,7 @@ struct SubagentWakePillTests {
             botName: "Lumi",
             prompt: wakePrompt,
             fromBotId: nil,
-            senderBotId: "lumi",
+            senderBotId: "lumi", threadId: "lumi",
             createdAt: base,
             status: .completed
         )
@@ -137,7 +126,7 @@ struct SubagentWakePillTests {
             botName: "Lumi",
             prompt: "异步编码子代理 `sub-2`（claude-code · cwd: /tmp/repo）进入阻塞等待处理。",
             fromBotId: nil,
-            senderBotId: "lumi",
+            senderBotId: "lumi", threadId: "lumi",
             createdAt: base.addingTimeInterval(10),
             status: .running
         )
@@ -157,7 +146,7 @@ struct SubagentWakePillTests {
             botName: "Lumi",
             prompt: "架构评审完成",
             fromBotId: nil,
-            senderBotId: "architect",
+            senderBotId: "architect", threadId: "lumi",
             createdAt: base.addingTimeInterval(20),
             status: .completed
         )
@@ -169,7 +158,7 @@ struct SubagentWakePillTests {
             botName: "Lumi",
             prompt: "请帮忙检查构建脚本",
             fromBotId: "architect",
-            senderBotId: "architect",
+            senderBotId: "architect", threadId: "lumi",
             createdAt: base.addingTimeInterval(40),
             status: .completed
         )
@@ -213,7 +202,7 @@ struct SubagentWakePillTests {
             id: "t-normal",
             botId: "lumi",
             botName: "Lumi",
-            prompt: "帮我查下日志",
+            prompt: "帮我查下日志", threadId: "lumi",
             createdAt: base,
             status: .completed
         )
@@ -225,7 +214,7 @@ struct SubagentWakePillTests {
             botId: "lumi",
             botName: "Lumi",
             prompt: "协作板有 2 条新进展，请结合上方 <board> 记录继续处理。",
-            senderBotId: "lumi",
+            senderBotId: "lumi", threadId: "lumi",
             createdAt: base.addingTimeInterval(60),
             status: .completed
         )
@@ -237,7 +226,7 @@ struct SubagentWakePillTests {
             botId: "lumi",
             botName: "Lumi",
             prompt: "异步编码子代理 `sub-far`（codex · cwd: /tmp/repo）已退出（exit=1）。",
-            senderBotId: "lumi",
+            senderBotId: "lumi", threadId: "lumi",
             createdAt: base.addingTimeInterval(4000),
             status: .completed
         )
@@ -260,7 +249,7 @@ struct SubagentWakePillTests {
             botId: "lumi",
             botName: "Lumi",
             prompt: "异步编码子代理 `sub-9`（codex · cwd: /tmp/repo）已完成本轮工作。",
-            senderBotId: "lumi",
+            senderBotId: "lumi", threadId: "lumi",
             createdAt: base,
             status: .completed
         )
@@ -270,7 +259,7 @@ struct SubagentWakePillTests {
             id: "t-user",
             botId: "lumi",
             botName: "Lumi",
-            prompt: "顺便看下进度",
+            prompt: "顺便看下进度", threadId: "lumi",
             createdAt: base.addingTimeInterval(10),
             status: .completed
         )
@@ -295,7 +284,7 @@ struct SubagentWakePillTests {
             id: "t-normal",
             botId: "lumi",
             botName: "Lumi",
-            prompt: "帮我修个 bug",
+            prompt: "帮我修个 bug", threadId: "lumi",
             createdAt: base,
             status: .completed
         )
@@ -307,7 +296,7 @@ struct SubagentWakePillTests {
             botId: "lumi",
             botName: "Lumi",
             prompt: "协作板有 2 条新进展，请结合上方 <board> 记录继续处理。",
-            senderBotId: "lumi",
+            senderBotId: "lumi", threadId: "lumi",
             createdAt: base.addingTimeInterval(60),
             status: .running
         )
@@ -332,7 +321,7 @@ struct SubagentWakePillTests {
             id: "t-user",
             botId: "lumi",
             botName: "Lumi",
-            prompt: "请帮忙看下发布单",
+            prompt: "请帮忙看下发布单", threadId: "lumi",
             createdAt: base.addingTimeInterval(80),
             status: .running
         )
@@ -341,7 +330,7 @@ struct SubagentWakePillTests {
             botId: "lumi",
             botName: "Lumi",
             prompt: "架构评审完成",
-            senderBotId: "architect",
+            senderBotId: "architect", threadId: "lumi",
             createdAt: base.addingTimeInterval(90),
             status: .running
         )
@@ -357,7 +346,7 @@ struct SubagentWakePillTests {
             botId: "lumi",
             botName: "Lumi",
             prompt: "异步编码子代理 `sub-1`（codex · cwd: /tmp/repo）已完成本轮工作。",
-            senderBotId: "lumi",
+            senderBotId: "lumi", threadId: "lumi",
             createdAt: base,
             status: .completed,
             reply: TaskReply(text: "父 Bot 回复", createdAt: base.addingTimeInterval(5))

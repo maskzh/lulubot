@@ -31,29 +31,32 @@ public enum BotNotificationKind: Equatable, Sendable {
 public struct EngineSnapshot: Sendable {
     public var bots: [Bot]
     public var agents: [ExternalAgent]
-    public var groups: [BotGroup]
+    /// 仅包含开放话题（按 Bot、默认话题优先、最近活跃排序）
+    public var threads: [BotThread]
     public var tasks: [DispatchTask]
     public var surfaces: [BotSurface]
     public var schedules: [BotSchedule]
-    public var botStatuses: [String: BotRuntimeStatus]
+    /// 各话题运行态（threadId → 状态）
+    public var threadStatuses: [String: BotRuntimeStatus]
     public var sessionTitles: [String: String]
-    public var botActivities: [String: BotActivity]
-    public var subagentsByBot: [String: [SubagentTerminalInfo]]
-    public var scheduleSessionStatuses: [String: BotRuntimeStatus]
+    /// 各话题实时过程活动（threadId → 活动）
+    public var threadActivities: [String: BotActivity]
+    /// 各父话题下子代理终端列表
+    public var subagentsByThread: [String: [SubagentTerminalInfo]]
     public var imStatuses: [IMChannelKey: IMConnectionState]
     public var serverSettings: ServerSettings
     public var sharedSkills: [String]
     /// server 所在机器上已安装的 Agent id（旧版 server 没有）
     public var installedAgentIds: [String]?
-    /// 各会话已读游标（conversationId → lastReadAt；旧版 server 没有）
+    /// 各话题已读游标（threadId → lastReadAt；旧版 server 没有）
     public var readCursors: [String: Date]?
     /// server 所在机器是否已安装 Rex（旧版 server 没有）
     public var isRexInstalled: Bool?
-    /// 各 Bot 主会话最近一次通过 Hook 上报的模型名（旧版 server 没有）
+    /// 各话题最近一次通过 Hook 上报的模型名（旧版 server 没有）
     public var botModels: [String: String]?
     /// 各外部 Agent 探测到的可选模型列表（旧版 server 没有）
     public var agentModels: [String: [AgentModelOption]]?
-    /// 各 Bot 当前上下文与配额用量（旧版 server 没有）
+    /// 各话题当前上下文与配额用量（旧版 server 没有；键为 threadId）
     public var botUsages: [String: BotUsage]?
     /// server 所在机器的主目录：远程客户端据此展开回复里 ~ 开头的路径（旧版 server 没有）
     public var homeDirectory: String?
@@ -63,10 +66,10 @@ public struct EngineSnapshot: Sendable {
     public var generatedContents: [GeneratedContentMeta]?
 
     public init(
-        bots: [Bot], agents: [ExternalAgent], groups: [BotGroup], tasks: [DispatchTask],
-        surfaces: [BotSurface], schedules: [BotSchedule], botStatuses: [String: BotRuntimeStatus],
-        sessionTitles: [String: String], botActivities: [String: BotActivity],
-        subagentsByBot: [String: [SubagentTerminalInfo]], scheduleSessionStatuses: [String: BotRuntimeStatus],
+        bots: [Bot], agents: [ExternalAgent], threads: [BotThread], tasks: [DispatchTask],
+        surfaces: [BotSurface], schedules: [BotSchedule], threadStatuses: [String: BotRuntimeStatus],
+        sessionTitles: [String: String], threadActivities: [String: BotActivity],
+        subagentsByThread: [String: [SubagentTerminalInfo]],
         imStatuses: [IMChannelKey: IMConnectionState], serverSettings: ServerSettings, sharedSkills: [String],
         installedAgentIds: [String]? = nil,
         readCursors: [String: Date]? = nil,
@@ -80,15 +83,14 @@ public struct EngineSnapshot: Sendable {
     ) {
         self.bots = bots
         self.agents = agents
-        self.groups = groups
+        self.threads = threads
         self.tasks = tasks
         self.surfaces = surfaces
         self.schedules = schedules
-        self.botStatuses = botStatuses
+        self.threadStatuses = threadStatuses
         self.sessionTitles = sessionTitles
-        self.botActivities = botActivities
-        self.subagentsByBot = subagentsByBot
-        self.scheduleSessionStatuses = scheduleSessionStatuses
+        self.threadActivities = threadActivities
+        self.subagentsByThread = subagentsByThread
         self.imStatuses = imStatuses
         self.serverSettings = serverSettings
         self.sharedSkills = sharedSkills
@@ -115,7 +117,10 @@ public enum EngineEvent: Sendable {
     case agents([ExternalAgent])
     /// server 所在机器上已安装的 Agent id（手机无法自己探测）
     case installedAgents([String])
-    case groups([BotGroup])
+    /// 话题新增 / 更新与关闭移除的增量事件
+    case threads(ThreadDelta)
+    /// 全量快照中的开放话题整表替换（快照回放本地使用，不走线协议）
+    case threadsSnapshot([BotThread])
     case tasks([DispatchTask])
     /// 只带变化的任务（免整表推送，表达不了时 server 退回 `.tasks`）
     case tasksChanged(TaskDelta)
@@ -123,15 +128,17 @@ public enum EngineEvent: Sendable {
     case taskSteps(DispatchTask)
     case surfaces([BotSurface])
     case schedules([BotSchedule])
-    case botStatuses([String: BotRuntimeStatus])
+    /// 各话题运行态全量字典替换
+    case threadStatuses([String: BotRuntimeStatus])
     case sessionTitles([String: String])
-    case botActivities([String: BotActivity])
+    /// 各话题实时过程活动全量字典替换
+    case threadActivities([String: BotActivity])
+    /// 各父话题下子代理终端列表替换
     case subagents([String: [SubagentTerminalInfo]])
-    case scheduleSessionStatuses([String: BotRuntimeStatus])
     case imStatuses([IMChannelKey: IMConnectionState])
     case serverSettings(ServerSettings)
     case sharedSkills([String])
-    /// 各会话已读游标全量同步
+    /// 各话题已读游标全量同步
     case readCursors([String: Date])
     /// server 所在机器是否已安装 Rex（移动端据此决定是否展示 Rex 入口）
     case rexInstalled(Bool)
@@ -139,17 +146,42 @@ public enum EngineEvent: Sendable {
     case speechRecognitionAvailable(Bool)
     /// 服务端生成内容列表替换
     case generatedContents([GeneratedContentMeta])
-    /// 各 Bot 主会话最近一次通过 Hook 上报的模型名
+    /// 各话题最近一次通过 Hook 上报的模型名
     case botModels([String: String])
     /// 各外部 Agent 可选模型目录（由服务端异步探测）
     case agentModels([String: [AgentModelOption]])
-    /// 各 Bot 当前上下文与配额用量
+    /// 各话题当前上下文与配额用量
     case botUsages([String: BotUsage])
     case notify(BotNotificationKind, botId: String, conversationId: String?)
     case clearNotifications(botId: String)
-    /// 轻量提示（操作失败、已触发等）；conversationId 为所属会话（Bot 或群 id），客户端只在打开的正是该会话时显示，nil 为全局提示。
+    /// 轻量提示（操作失败、已触发等）；conversationId 为所属话题 ID，客户端只在打开的正是该话题时显示，nil 为全局提示。
     /// 新增字段可缺省：旧 server 发来的没有它，旧客户端忽略它，不升协议版本
     case toast(String, conversationId: String? = nil)
+}
+
+/// 话题列表的增量：更新的话题原位替换，关闭的话题按 id 移除
+public struct ThreadDelta: Codable, Equatable, Sendable {
+    public var upserted: [BotThread]
+    public var removedIds: [String]
+
+    public init(upserted: [BotThread], removedIds: [String]) {
+        self.upserted = upserted
+        self.removedIds = removedIds
+    }
+
+    public var isEmpty: Bool { upserted.isEmpty && removedIds.isEmpty }
+
+    /// 合并到现有话题列表
+    public func applied(to threads: [BotThread]) -> [BotThread] {
+        let removed = Set(removedIds)
+        var pending = Dictionary(upserted.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var kept = threads.compactMap { thread -> BotThread? in
+            guard !removed.contains(thread.id) else { return nil }
+            return pending.removeValue(forKey: thread.id) ?? thread
+        }
+        kept.append(contentsOf: upserted.filter { pending[$0.id] != nil })
+        return kept
+    }
 }
 
 /// 任务列表的增量：改动的任务原位替换，新任务按 server 顺序插在最前（server 新的在前），删掉的按 id 移除
@@ -185,11 +217,6 @@ public struct TaskDelta: Codable, Equatable, Sendable {
         }
         return upserted.filter { pending[$0.id] != nil } + kept
     }
-}
-
-extension DispatchTask {
-    /// 所属会话：群聊任务按群，其余按 Bot
-    public var conversationId: String { groupId ?? botId }
 }
 
 extension Array where Element == DispatchTask {

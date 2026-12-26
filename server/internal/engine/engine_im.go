@@ -150,6 +150,7 @@ func (e *Engine) handleIncomingIMMessage(botID string, message im.IncomingMessag
 	source := message.MessageSource(showInDesktop)
 
 	if err := e.dispatchUserMessageWithIMSource(
+		targetBot.ID,
 		targetBot,
 		payload.EffectivePrompt,
 		payload.DisplayPrompt,

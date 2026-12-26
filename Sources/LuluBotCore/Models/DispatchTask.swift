@@ -118,8 +118,10 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var senderBotId: String?
     /// 消息由外部 IM 渠道（如飞书）发来时的来源信息（完成后回复自动回传该 IM 会话）
     public var imSource: IMMessageSource?
-    /// 群聊投递的任务所属群 id（reply 写进群里；本轮结束没有 reply 视为不发言）
-    public var groupId: String?
+    /// 任务所属话题 ID（Protocol v12 必填；默认话题等于 Bot ID）
+    public var threadId: String
+    /// 派单任务来自的发起话题 ID（结果回传到该话题）
+    public var fromThreadId: String?
     /// 用户消息带的附件（没有时为 nil）
     public var attachments: MessageAttachments?
     public let createdAt: Date
@@ -152,7 +154,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var cwd: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, imSource, groupId, attachments, createdAt, completedAt
+        case id, botId, botName, prompt, displayPrompt, segments, fromBotId, senderBotId, imSource, threadId, fromThreadId, attachments, createdAt, completedAt
         case status, followUps, reply, postReplies, label, isSystemEvent, steps, awaitTurnAfter, replyReminded, errorMessage
         case agentId, agentName, integration, agentSessionId, cwd
     }
@@ -167,7 +169,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         fromBotId: String? = nil,
         senderBotId: String? = nil,
         imSource: IMMessageSource? = nil,
-        groupId: String? = nil,
+        threadId: String,
+        fromThreadId: String? = nil,
         attachments: MessageAttachments? = nil,
         createdAt: Date = Date(),
         completedAt: Date? = nil,
@@ -196,7 +199,8 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.fromBotId = fromBotId
         self.senderBotId = senderBotId
         self.imSource = imSource
-        self.groupId = groupId
+        self.threadId = threadId
+        self.fromThreadId = fromThreadId
         self.attachments = attachments
         self.createdAt = createdAt
         self.completedAt = completedAt
@@ -246,9 +250,9 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     /// 是否为 Bot 主动推送消息（由单一持久化字段 label 是否非 nil 判定）
     public var isProactive: Bool { label != nil }
 
-    /// 用户本人发的消息（不是 Bot 之间转来、IM 渠道发来、主动推送 / 定时任务，也不是群聊分给成员的子任务）
+    /// 用户本人发的消息（不是 Bot 之间转来、IM 渠道发来、主动推送 / 定时任务）
     public var isUserMessage: Bool {
-        senderBotId == nil && fromBotId == nil && imSource == nil && !isProactive && !isGroupMemberTask
+        senderBotId == nil && fromBotId == nil && imSource == nil && !isProactive
     }
 
     /// 聊天气泡与列表预览中展示的用户消息（新话题分割线按当前语言实时本地化）
@@ -264,9 +268,14 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         isSystemEvent || prompt.hasPrefix(Self.surfaceCallbackPromptPrefix)
     }
 
-    /// 是否为异步子代理汇报触发的内部唤醒任务（单聊中 senderBotId 为自身 botId 且非空；跨 Bot 协作与群聊不受影响）
+    /// 是否为异步子代理汇报触发的内部唤醒任务（非跨话题派单，senderBotId 为自身 botId 且非空）
     public var isSubagentWake: Bool {
-        (groupId ?? "").isEmpty && (fromBotId ?? "").isEmpty && !botId.isEmpty && senderBotId == botId
+        (fromThreadId ?? "").isEmpty && (fromBotId ?? "").isEmpty && !botId.isEmpty && senderBotId == botId
+    }
+
+    /// 所属话题 ID（缺失时回退 Bot 默认话题，对齐服务端 ConversationID 语义）
+    public var conversationId: String {
+        threadId.isEmpty ? botId : threadId
     }
 
     public static func makeTaskId() -> String {
@@ -279,13 +288,14 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
 
     /// 构造一条 Bot 主动消息记录：没有用户消息，以「已有回复的进行中任务」写入，
     /// 由 App 按最终 reply 的逻辑立即完成并通知
-    public static func proactiveMessage(for bot: Bot, text: String, label: String? = nil, at date: Date = Date()) -> DispatchTask {
+    public static func proactiveMessage(for bot: Bot, text: String, label: String? = nil, threadId: String? = nil, at date: Date = Date()) -> DispatchTask {
         let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return DispatchTask(
             id: "post-\(makeTaskId())",
             botId: bot.id,
             botName: bot.name,
             prompt: "",
+            threadId: threadId ?? bot.id,
             createdAt: date,
             status: .running,
             reply: TaskReply(text: text, createdAt: date),
@@ -322,7 +332,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// 构造一条「已开启新话题」分割线记录
-    public static func contextResetMarker(for bot: Bot, at date: Date = Date()) -> DispatchTask {
+    public static func contextResetMarker(for bot: Bot, threadId: String? = nil, at date: Date = Date()) -> DispatchTask {
         let label = L("已开启新话题", "New topic")
         return DispatchTask(
             id: "reset-\(makeTaskId())",
@@ -330,6 +340,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
             botName: bot.name,
             prompt: label,
             displayPrompt: label,
+            threadId: threadId ?? bot.id,
             createdAt: date,
             completedAt: date,
             status: .contextReset
@@ -346,9 +357,10 @@ extension DispatchTask {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+        let decodedBotId = try c.decode(String.self, forKey: .botId)
         self.init(
             id: try c.decode(String.self, forKey: .id),
-            botId: try c.decode(String.self, forKey: .botId),
+            botId: decodedBotId,
             botName: try c.decode(String.self, forKey: .botName),
             prompt: try c.decode(String.self, forKey: .prompt),
             displayPrompt: try c.decodeIfPresent(String.self, forKey: .displayPrompt),
@@ -356,7 +368,8 @@ extension DispatchTask {
             fromBotId: try c.decodeIfPresent(String.self, forKey: .fromBotId),
             senderBotId: try c.decodeIfPresent(String.self, forKey: .senderBotId),
             imSource: try c.decodeIfPresent(IMMessageSource.self, forKey: .imSource),
-            groupId: try c.decodeIfPresent(String.self, forKey: .groupId),
+            threadId: try c.decodeIfPresent(String.self, forKey: .threadId) ?? decodedBotId,
+            fromThreadId: try c.decodeIfPresent(String.self, forKey: .fromThreadId),
             attachments: try c.decodeIfPresent(MessageAttachments.self, forKey: .attachments),
             createdAt: try c.decode(Date.self, forKey: .createdAt),
             completedAt: try c.decodeIfPresent(Date.self, forKey: .completedAt),
@@ -481,12 +494,10 @@ public struct SearchMessageHit: Codable, Sendable, Equatable, Identifiable {
 
 /// 按会话聚合的搜索结果
 public struct SearchConversationGroup: Codable, Sendable, Equatable, Identifiable {
-    /// 会话 ID（单聊为 Bot ID，群聊为群 ID）
+    /// 话题 ID（Protocol v12 按话题寻址）
     public var conversationId: String
-    /// 会话名称
+    /// 话题名称
     public var name: String
-    /// 是否为群聊
-    public var isGroup: Bool
     /// 该会话全部命中数（可能大于 hits.count，超出全局上限时被截断）
     public var totalHits: Int
     /// 命中消息（时间倒序）
@@ -498,13 +509,11 @@ public struct SearchConversationGroup: Codable, Sendable, Equatable, Identifiabl
     public init(
         conversationId: String,
         name: String,
-        isGroup: Bool,
         totalHits: Int,
         hits: [SearchMessageHit]
     ) {
         self.conversationId = conversationId
         self.name = name
-        self.isGroup = isGroup
         self.totalHits = totalHits
         self.hits = hits
     }

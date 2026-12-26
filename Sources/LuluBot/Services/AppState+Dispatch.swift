@@ -22,28 +22,20 @@ extension AppState {
         send(.dismissSurface(surface), on: connection)
     }
 
-    func answerBlocked(_ bot: Bot, text: String, on connection: MacConnection? = nil) {
-        send(.answerBlocked(bot, text: text), on: connection)
+    func answerBlocked(threadId: String, text: String, on connection: MacConnection? = nil) {
+        send(.answerBlocked(threadId: threadId, text: text), on: connection)
     }
 
-    func respondToPermission(_ bot: Bot, allow: Bool, on connection: MacConnection? = nil) {
-        send(.respondToPermission(bot, allow: allow), on: connection)
+    func respondToPermission(threadId: String, allow: Bool, on connection: MacConnection? = nil) {
+        send(.respondToPermission(threadId: threadId, allow: allow), on: connection)
     }
 
     // MARK: - 任务投递
 
-    /// 发送单聊草稿（与 iOS 共用 `EngineSession.submitDraft`）
-    func dispatchDraft(for targetBot: Bot? = nil, connection: MacConnection? = nil, sendNow: Bool = false) {
-        let selectedItem = selectedConversationItem
-        let resolvedConnection = connection ?? selectedItem?.connection ?? selectedConnectionOrLocal
-        let bot: Bot? = targetBot
-            ?? (connection == nil ? selectedItem?.target.bot : nil)
-            ?? (resolvedConnection.id == ServerIdentifier.local ? selectedBot : nil)
-        guard let bot else {
-            resolvedConnection.session.toast = L("请先创建一个 Bot", "Create a Bot first")
-            return
-        }
-        Task { await resolvedConnection.session.submitDraft(to: .bot(bot), sendNow: sendNow) }
+    /// 发送话题草稿（与 iOS 共用 `EngineSession.submitDraft`）
+    func dispatchDraft(for target: ChatTarget, connection: MacConnection? = nil, sendNow: Bool = false) {
+        let resolvedConnection = connection ?? selectedConversationItem?.connection ?? selectedConnectionOrLocal
+        Task { await resolvedConnection.session.submitDraft(to: target, sendNow: sendNow) }
     }
 
     /// 重新投递失败或已停止的任务（复用原 inbox 与上下文）
@@ -56,8 +48,8 @@ extension AppState {
         send(.cancelTask(task), on: connection)
     }
 
-    /// 停止对话里所有进行中的任务（群聊为全部成员）
-    func stopConversation(_ conversationId: String, on connection: MacConnection? = nil) {
-        send(.stopConversation(conversationId), on: connection)
+    /// 停止话题里所有进行中的任务
+    func stopConversation(_ threadId: String, on connection: MacConnection? = nil) {
+        send(.stopConversation(threadId: threadId), on: connection)
     }
 }

@@ -295,7 +295,7 @@ public final class RemoteFiles {
         // 按会话收集「attachmentKey -> server 持久路径」（越靠后越新，覆盖同 key 旧值）
         var resolvedPathsByConversation: [String: [String: String]] = [:]
         for task in tasks {
-            let conversationId = task.groupId ?? task.botId
+            let conversationId = task.conversationId
             collectPersistedPaths(attachments: task.attachments, segments: task.segments, into: &resolvedPathsByConversation[conversationId, default: [:]])
             for followUp in task.followUps {
                 collectPersistedPaths(attachments: followUp.attachments, segments: followUp.segments, into: &resolvedPathsByConversation[conversationId, default: [:]])

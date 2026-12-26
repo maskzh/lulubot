@@ -12,15 +12,15 @@ import (
 
 // DeliveryRequest 调度器委托给 engine 执行的一次定时任务投递请求。
 type DeliveryRequest struct {
-	Schedule        protocol.BotSchedule
-	Bot             protocol.Bot
-	TargetSession   protocol.Bot
-	PreviousSession *protocol.Bot
-	// PreviousEpoch 轮换前会话所属的 SessionEpoch（仅 Rotated 时有意义）。
-	PreviousEpoch int
-	Message       string
-	Rotated       bool
-	Manual        bool
+	Schedule protocol.BotSchedule
+	Bot      protocol.Bot
+	// ThreadID 目标话题 ID（轮换或首次创建独立话题时为空，由 engine 创建并回写 Schedule.ThreadID）。
+	ThreadID string
+	// PreviousThreadID 轮换时待关闭的旧话题 ID。
+	PreviousThreadID string
+	Message          string
+	Rotated          bool
+	Manual           bool
 }
 
 // Hooks 由 engine 注入的定时任务运行时回调集合。
@@ -49,8 +49,8 @@ type Hooks struct {
 	OnToast func(message, conversationID string)
 	// OnNotify 触发客户端通知（如自动触发失败去重告警）。
 	OnNotify func(bot protocol.Bot, kind protocol.BotNotificationKind)
-	// OnRefreshState 投递完成后刷新目标会话运行态。
-	OnRefreshState func(terminalName string)
+	// OnRefreshState 投递完成后刷新目标话题运行态。
+	OnRefreshState func(threadID string)
 }
 
 // Option 调度器可选配置函数。
@@ -398,44 +398,38 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 	}
 	s.mu.Unlock()
 
-	var previousSession *protocol.Bot
-	previousEpoch := 0
-	if rotated && sched.SessionMode == protocol.ScheduleSessionIsolated {
-		prevSched := sched
-		if prevSched.SessionEpoch > 0 {
-			prevSched.SessionEpoch--
-		}
-		previousEpoch = prevSched.SessionEpoch
-		prev := ScheduleSession(bot, prevSched, false)
-		previousSession = &prev
-	}
-
-	hasConv := bot.HasConversation
-	targetSession := bot
+	threadID := sched.ThreadID
+	previousThreadID := ""
 	if sched.SessionMode == protocol.ScheduleSessionIsolated {
 		if rotated {
-			// 轮换后的新会话按无历史处理：映射需等旧终端确认停止后再清除（由 engine Deliver 负责）
+			previousThreadID = sched.ThreadID
+			threadID = ""
+		}
+	} else if threadID == "" {
+		threadID = bot.ID
+	}
+
+	hasConv := false
+	switch sched.SessionMode {
+	case protocol.ScheduleSessionMain:
+		hasConv = true
+	case protocol.ScheduleSessionIsolated:
+		if rotated {
 			hasConv = false
 		} else if s.hooks.HasConversation != nil {
 			hasConv = s.hooks.HasConversation(sched, bot)
-		} else {
-			name := SessionName(bot.HerdrSessionName, sched.ID)
-			_, hasConv = s.store.LoadAgentSessions()[name]
 		}
-		targetSession = ScheduleSession(bot, sched, hasConv)
 	}
-
 	includePrompt := shouldSendFullPrompt(sched, hasConv)
 	message := formatTriggerMessage(sched, includePrompt)
 	req := DeliveryRequest{
-		Schedule:        sched,
-		Bot:             bot,
-		TargetSession:   targetSession,
-		PreviousSession: previousSession,
-		PreviousEpoch:   previousEpoch,
-		Message:         message,
-		Rotated:         rotated,
-		Manual:          manual,
+		Schedule:         sched,
+		Bot:              bot,
+		ThreadID:         threadID,
+		PreviousThreadID: previousThreadID,
+		Message:          message,
+		Rotated:          rotated,
+		Manual:           manual,
 	}
 
 	s.mu.Lock()
@@ -465,12 +459,12 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 		}
 		s.mu.Unlock()
 
-		// 投递期间任务被暂停或删除：丢弃本次结果；仅在任务仍不存在或仍处于暂停态时才停掉独立会话（避免误杀重新启用后的新一轮投递）
+		// 投递期间任务被暂停或删除：丢弃本次结果；仅在任务仍不存在或仍处于暂停态时才停掉独立话题
 		if stale {
 			if deliverErr == nil && sched.SessionMode == protocol.ScheduleSessionIsolated && s.hooks.StopSession != nil {
 				cur, stillExists := s.findSchedule(sched.ID)
 				if !stillExists || !cur.Enabled {
-					s.hooks.StopSession(sched, bot, !stillExists)
+					s.hooks.StopSession(curOr(sched, cur), bot, !stillExists)
 				}
 			}
 			return
@@ -484,16 +478,13 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 			_, _ = s.updateSchedule(sched.ID, func(cur *protocol.BotSchedule) {
 				msg := errMsg
 				cur.LastStatus = &protocol.ScheduleRunStatus{Type: protocol.ScheduleRunFailed, Message: &msg}
-				if req.Rotated && sched.SessionMode == protocol.ScheduleSessionIsolated {
-					// 轮换停机失败：回退未提交的会话代次并保留待轮换状态，下一轮继续重试
-					if cur.SessionEpoch == sched.SessionEpoch && cur.SessionEpoch > 0 {
-						cur.SessionEpoch--
-					}
+				if sched.SessionMode == protocol.ScheduleSessionIsolated && rotated {
+					// 换代失败：下一轮继续重试换代并下发完整指令
 					cur.SessionRuns = EffectiveSessionRotateRuns(*cur)
-					return
+				} else {
+					// 指令可能未送达：下一轮重新下发完整指令
+					cur.SessionRuns = 0
 				}
-				// 指令可能未送达：下一轮重新下发完整指令
-				cur.SessionRuns = 0
 			})
 			s.emitSchedulesChanged()
 			if manual {
@@ -514,9 +505,20 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 		}
 
 		if s.hooks.OnRefreshState != nil {
-			s.hooks.OnRefreshState(targetSession.HerdrSessionName)
+			targetID := req.ThreadID
+			if updated, ok := s.findSchedule(sched.ID); ok && updated.ThreadID != "" {
+				targetID = updated.ThreadID
+			}
+			s.hooks.OnRefreshState(targetID)
 		}
 	}()
+}
+
+func curOr(fallback, current protocol.BotSchedule) protocol.BotSchedule {
+	if current.ID != "" {
+		return current
+	}
+	return fallback
 }
 
 func (s *Scheduler) tryAcquireFiring(scheduleID string) (uint64, bool) {

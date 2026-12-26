@@ -62,20 +62,19 @@ struct BotModelPickerTests {
             id: "bot-busy",
             name: "Lumi",
             agentId: "claude-code",
-            workspacePath: "/tmp/lumi",
-            herdrSessionName: "bot-lumi"
+            workspacePath: "/tmp/lumi"
         )
         let mirror = EngineMirror()
         mirror.apply(.bots([bot]))
         #expect(!mirror.isBotBusy(bot))
 
-        mirror.apply(.botStatuses([bot.id: BotRuntimeStatus(state: .working)]))
+        mirror.apply(.threadStatuses([bot.id: BotRuntimeStatus(state: .working)]))
         #expect(mirror.isBotBusy(bot))
 
-        mirror.apply(.botStatuses([bot.id: BotRuntimeStatus(state: .blocked)]))
+        mirror.apply(.threadStatuses([bot.id: BotRuntimeStatus(state: .blocked)]))
         #expect(mirror.isBotBusy(bot))
 
-        mirror.apply(.botStatuses([bot.id: BotRuntimeStatus(state: .idle)]))
+        mirror.apply(.threadStatuses([bot.id: BotRuntimeStatus(state: .idle)]))
         #expect(!mirror.isBotBusy(bot))
 
         let runningTask = DispatchTask(
@@ -83,7 +82,7 @@ struct BotModelPickerTests {
             botId: bot.id,
             botName: bot.name,
             prompt: "hi",
-            displayPrompt: "hi",
+            displayPrompt: "hi", threadId: bot.id,
             status: .running
         )
         mirror.apply(.tasks([runningTask]))

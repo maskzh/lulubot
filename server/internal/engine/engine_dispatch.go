@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
-	"github.com/maskzh/lulubot/server/internal/group"
+	"github.com/maskzh/lulubot/server/internal/envelope"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -25,13 +26,15 @@ const (
 	// coldStartHistoryMaxRunes 补注最近问答原文的总字数预算（rune，含轮次分隔符）。
 	coldStartHistoryMaxRunes = 4000
 	// coldStartHistoryHeaderFormat 冷启动首条消息前补注最近问答上下文的格式模板。
-	coldStartHistoryHeaderFormat = "【本会话最近的问答记录（原文节选）】\n%s\n\n【当前消息】\n%s"
+	coldStartHistoryHeaderFormat = "【本话题最近的问答记录（原文节选）】\n%s\n\n【当前消息】\n%s"
 	// coldStartHistoryTurnFormat 单轮历史问答的格式模板。
 	coldStartHistoryTurnFormat = "%s：%s\n助手：%s"
 	// coldStartHistoryPendingFormat 当前未答任务原文的格式模板。
 	coldStartHistoryPendingFormat = "%s（当前未答任务，供参考）：%s"
 	// coldStartHistoryTurnSeparator 多轮历史问答之间的分隔符。
 	coldStartHistoryTurnSeparator = "\n\n"
+	// sameTargetDirHintFormat 多话题共享同一目标目录时插入给后到话题的 worktree 建议提示。
+	sameTargetDirHintFormat = "提示：话题「%s」正与当前话题共用同一目标目录 %s，同时写入可能互相干扰，建议改用独立 worktree（把 worktree 路径作为新话题的目标目录）。"
 )
 
 // coldStartEnvelopeKind 当前投递信封已包含的提问内容种类，用于决定冷启动补注哪些未答原文。
@@ -46,21 +49,20 @@ const (
 	coldStartEnvelopeFollowUp
 )
 
-// coldStartHistoryInput 冷启动补注历史所需的投递上下文；Allowed 仅在主聊单会话投递时为 true。
+// coldStartHistoryInput 冷启动补注历史所需的投递上下文。
 type coldStartHistoryInput struct {
-	Allowed        bool
-	PendingSpeaker string
-	PendingPrompts []string
-	// DedupePendingInMessage 兼容旧调用入口时，按当前消息文本过滤已包含的待答原文，避免重复或丢失。
+	Allowed                bool
+	PendingSpeaker         string
+	PendingPrompts         []string
 	DedupePendingInMessage bool
-	// PendingAfterMessage 当前信封已包含原题（重试任务）时，把未包含的历史追问追加到当前消息之后，保持原题在前。
-	PendingAfterMessage bool
+	PendingAfterMessage    bool
 }
 
 // ensureSessionResult 描述确保外部 Agent 会话运行的结果，用于判定是否需要冷启动补注历史。
 type ensureSessionResult struct {
-	DidStart       bool
-	ColdStartCodex bool
+	DidStart     bool
+	ColdStart    bool
+	ColdStartOld bool
 }
 
 // mutateTask 在任务写锁与文件锁下原子读取、修改并保存指定任务，返回更新后的任务快照。
@@ -82,9 +84,10 @@ func (e *Engine) mutateTaskCond(taskID string, mutate func(tk *protocol.Dispatch
 	return e.store.UpdateTask(taskID, mutate)
 }
 
-// --- 单聊任务投递 ---
+// --- 话题任务投递 ---
 
 func (e *Engine) dispatchUserMessage(
+	threadID string,
 	bot protocol.Bot,
 	prompt string,
 	displayPrompt string,
@@ -92,10 +95,11 @@ func (e *Engine) dispatchUserMessage(
 	attachments *protocol.MessageAttachments,
 	sendNow bool,
 ) error {
-	return e.dispatchUserMessageWithIMSource(bot, prompt, displayPrompt, segments, attachments, sendNow, nil)
+	return e.dispatchUserMessageWithIMSource(threadID, bot, prompt, displayPrompt, segments, attachments, sendNow, nil)
 }
 
 func (e *Engine) dispatchUserMessageWithIMSource(
+	threadID string,
 	bot protocol.Bot,
 	prompt string,
 	displayPrompt string,
@@ -104,29 +108,43 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	sendNow bool,
 	imSource *protocol.IMMessageSource,
 ) error {
+	if strings.TrimSpace(threadID) == "" {
+		threadID = bot.ID
+	}
 	var targetBot protocol.Bot
+	var targetThread protocol.Thread
 	var runningTask *protocol.DispatchTask
 	var stopping bool
+	var resolveErr error
 	e.doSync(func() {
 		if latest, ok := e.findBotLocked(bot.ID); ok {
 			targetBot = latest
 		} else {
 			targetBot = bot
 		}
-		if _, busy := e.stoppingBotIDs[targetBot.ID]; busy {
+		th, _, ok := e.findThreadLocked(threadID)
+		if !ok || th.BotID != targetBot.ID {
+			resolveErr = fmt.Errorf("话题不存在：%s", threadID)
+			return
+		}
+		if !th.IsOpen() {
+			resolveErr = fmt.Errorf("话题已关闭：%s", threadID)
+			return
+		}
+		targetThread = th
+		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
 			stopping = true
 			return
 		}
 		if imSource == nil {
-			e.markConversationReadToLatestLocked(targetBot.ID)
+			e.markConversationReadToLatestLocked(targetThread.ID)
 		}
 		e.reloadTasksLocked(true)
 		e.completeRepliedTasksLocked()
 		for i := range e.tasks {
 			tk := e.tasks[i]
-			if tk.BotID != targetBot.ID || tk.Status != protocol.TaskStatusRunning ||
-				tk.FromBotID != nil || tk.GroupID != nil ||
-				tk.Reply != nil {
+			if tk.ThreadID != targetThread.ID || tk.Status != protocol.TaskStatusRunning ||
+				tk.FromBotID != nil || tk.Reply != nil {
 				continue
 			}
 			if imSource == nil {
@@ -143,9 +161,11 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			break
 		}
 	})
-
+	if resolveErr != nil {
+		return resolveErr
+	}
 	if stopping {
-		return fmt.Errorf("Bot 正在停止或重置会话，请稍后重试")
+		return fmt.Errorf("话题正在停止或重置，请稍后重试")
 	}
 	hasAttachments := attachments != nil && ((attachments.ScreenshotPath != nil && *attachments.ScreenshotPath != "") || len(attachments.Items) > 0)
 	if displayPrompt == "" && !hasAttachments && len(segments) == 0 {
@@ -153,8 +173,6 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	}
 	now := e.clock().UTC()
 
-	// 若用户引用了归属某块已有协作板的历史消息，自动路由回该协作板；
-	// 当目标 Bot 当前正在跑其他无关任务时，绝不把本次反馈合并进无关任务的 FollowUps，改为独立排队出队。
 	quotedRootID, quotedParentID := e.resolveQuotedBoardRoute(targetBot.ID, attachments, segments)
 	canMergeRunning := runningTask != nil
 	if canMergeRunning && quotedRootID != "" {
@@ -165,7 +183,7 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 
 	if canMergeRunning {
 		fuID := makeTaskID(now)
-		archived, persistedSegs, err := group.ArchiveAttachments(attachments, fuID, targetBot.WorkspacePath, segments)
+		archived, persistedSegs, err := envelope.ArchiveAttachments(attachments, fuID, targetBot.WorkspacePath, segments)
 		if err != nil {
 			return err
 		}
@@ -185,7 +203,6 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 				return false
 			}
 			tk.FollowUps = append(append([]protocol.TaskFollowUp(nil), tk.FollowUps...), fu)
-			// 清除上一轮结算基线，防止旧空闲复查定时器在补充消息送达前误判结束
 			tk.AwaitTurnAfter = nil
 			return true
 		})
@@ -200,12 +217,11 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			})
 			return nil
 		}
-		// 并发合并窗口内原任务已结束：清理本次归档的 inbox 目录，退回创建新任务
 		_ = os.RemoveAll(filepath.Join(targetBot.WorkspacePath, "inbox", fuID))
 	}
 
 	taskID := makeTaskID(now)
-	archived, persistedSegs, err := group.ArchiveAttachments(attachments, taskID, targetBot.WorkspacePath, segments)
+	archived, persistedSegs, err := envelope.ArchiveAttachments(attachments, taskID, targetBot.WorkspacePath, segments)
 	if err != nil {
 		return err
 	}
@@ -229,6 +245,7 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 		Segments:      persistedSegs,
 		RootTaskID:    rootPtr,
 		ParentTaskID:  parentPtr,
+		ThreadID:      targetThread.ID,
 		IMSource:      imSource,
 		Attachments:   archived,
 		CreatedAt:     protocol.NewTimestamp(now),
@@ -237,20 +254,115 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 		PostReplies:   []protocol.TaskReply{},
 		Steps:         []protocol.TaskStep{},
 	}
-	if err := e.store.UpsertTask(task); err != nil {
+	var afterStore func()
+	if quotedRootID != "" {
+		afterStore = func() {
+			e.recordUserBoardFeedback(quotedRootID, task.ID, quotedParentID, displayPrompt, now)
+		}
+	}
+	if err := e.submitNewTask(task, targetBot, afterStore); err != nil {
+		_ = os.RemoveAll(filepath.Join(targetBot.WorkspacePath, "inbox", task.ID))
 		return err
 	}
-	if quotedRootID != "" {
-		e.recordUserBoardFeedback(quotedRootID, task.ID, quotedParentID, displayPrompt, now)
-	}
-	e.doSync(func() {
-		e.reloadTasksLocked(true)
-		if quotedRootID != "" && e.isBotRunningSingleChatLocked(targetBot.ID) {
+	return nil
+}
+
+// submitNewTask 在主循环内原子重验话题开放且非 stopping，再写盘任务、刷新并入队，避免归档附件期间话题关闭仍收下任务。
+func (e *Engine) submitNewTask(task protocol.DispatchTask, bot protocol.Bot, afterStore func()) error {
+	var submitErr error
+	if !e.doSync(func() {
+		th, _, ok := e.findThreadLocked(task.ThreadID)
+		if !ok || th.BotID != bot.ID {
+			submitErr = fmt.Errorf("话题不存在：%s", task.ThreadID)
 			return
 		}
-		e.deliverTaskLocked(task, targetBot)
-	})
-	return nil
+		if !th.IsOpen() {
+			submitErr = fmt.Errorf("话题已关闭：%s", task.ThreadID)
+			return
+		}
+		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
+			submitErr = fmt.Errorf("话题正在停止或重置，请稍后重试")
+			return
+		}
+		if err := e.store.UpsertTask(task); err != nil {
+			submitErr = err
+			return
+		}
+		if afterStore != nil {
+			afterStore()
+		}
+		e.reloadTasksLocked(true)
+		e.enqueueOrDeliverTaskLocked(task, bot)
+	}) {
+		return fmt.Errorf("引擎正在停止")
+	}
+	return submitErr
+}
+
+// enqueueOrDeliverTaskLocked 同话题串行：已有运行中或排队任务时保持排队，否则立即投递。
+func (e *Engine) enqueueOrDeliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot) {
+	if task.ThreadID == "" {
+		task.ThreadID = bot.ID
+	}
+	if e.hasRunningTaskOnThreadLocked(task.ThreadID) || e.hasQueuedTaskOnThreadLocked(task.ThreadID, task.ID) {
+		return
+	}
+	e.deliverTaskLocked(task, bot)
+}
+
+func (e *Engine) hasRunningTaskOnThreadLocked(threadID string) bool {
+	for _, tk := range e.tasks {
+		if tk.ThreadID == threadID && tk.Status == protocol.TaskStatusRunning {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) hasQueuedTaskOnThreadLocked(threadID, excludeTaskID string) bool {
+	for _, tk := range e.tasks {
+		if tk.ID == excludeTaskID || tk.ThreadID != threadID || tk.Status != protocol.TaskStatusQueued {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// flushThreadQueueLocked 当前话题空闲时拉起最早排队的任务。
+func (e *Engine) flushThreadQueueLocked(threadID string) {
+	if strings.TrimSpace(threadID) == "" || e.hasRunningTaskOnThreadLocked(threadID) {
+		return
+	}
+	th, _, ok := e.findThreadLocked(threadID)
+	if !ok || !th.IsOpen() {
+		return
+	}
+	if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
+		return
+	}
+	bot, ok := e.findBotLocked(th.BotID)
+	if !ok {
+		return
+	}
+	var next *protocol.DispatchTask
+	for i := range e.tasks {
+		tk := e.tasks[i]
+		if tk.ThreadID != threadID || tk.Status != protocol.TaskStatusQueued {
+			continue
+		}
+		if next == nil || tk.CreatedAt.Before(next.CreatedAt.Time) {
+			cp := tk
+			next = &cp
+		}
+	}
+	if next != nil {
+		e.deliverTaskLocked(*next, bot)
+	}
+}
+
+func (e *Engine) isThreadRunningLocked(threadID string) bool {
+	return e.hasRunningTaskOnThreadLocked(threadID)
 }
 
 func (e *Engine) retryTask(task protocol.DispatchTask) {
@@ -259,9 +371,18 @@ func (e *Engine) retryTask(task protocol.DispatchTask) {
 		if !ok {
 			return
 		}
-		if _, stopping := e.stoppingBotIDs[bot.ID]; stopping {
+		threadID := task.ThreadID
+		if threadID == "" {
+			threadID = bot.ID
+		}
+		th, _, found := e.findThreadLocked(threadID)
+		if !found || !th.IsOpen() {
 			return
 		}
+		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
+			return
+		}
+		e.reloadTasksLocked(true)
 		var latest *protocol.DispatchTask
 		for _, tk := range e.tasks {
 			if tk.ID == task.ID {
@@ -270,8 +391,17 @@ func (e *Engine) retryTask(task protocol.DispatchTask) {
 				break
 			}
 		}
-		// 仅允许重试真实存在且已失败/已取消的任务，防止双击重试或误重跑已完成任务
 		if latest == nil || protocol.IsPendingTaskStatus(latest.Status) || latest.Status == protocol.TaskStatusCompleted {
+			return
+		}
+		latest.ThreadID = threadID
+		if e.hasRunningTaskOnThreadLocked(threadID) || e.hasQueuedTaskOnThreadLocked(threadID, latest.ID) {
+			_, _ = e.mutateTask(latest.ID, func(tk *protocol.DispatchTask) {
+				tk.Status = protocol.TaskStatusQueued
+				tk.CompletedAt = nil
+				tk.ErrorMessage = nil
+			})
+			e.reloadTasksLocked(true)
 			return
 		}
 		e.deliverTaskLocked(*latest, bot)
@@ -285,11 +415,17 @@ func (e *Engine) cancelTask(task protocol.DispatchTask) {
 }
 
 func (e *Engine) cancelTaskLocked(task protocol.DispatchTask) {
-	e.cancelTaskInternalLocked(task, true)
+	e.cancelTaskInternalLocked(task, true, "")
 }
 
-func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes bool) {
+// cancelTaskInternalLocked 结束任务并统一走取消回流；运行中任务先完成中断再放行同话题下一条。
+func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes bool, reason string) {
 	now := protocol.NewTimestamp(e.clock().UTC())
+	threadID := task.ThreadID
+	if threadID == "" {
+		threadID = task.BotID
+	}
+	wasRunning := task.Status == protocol.TaskStatusRunning
 	updated, ok := e.finishTaskLocked(task.ID, func(tk *protocol.DispatchTask) {
 		tk.Status = protocol.TaskStatusCancelled
 		tk.CompletedAt = &now
@@ -299,57 +435,64 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 		ended = updated
 	}
 	e.dismissActiveBlockingSurfacesForEndedTaskLocked(ended)
-	if ok && ended.GroupID == nil {
-		e.routeFailedOrCancelledTaskLocked(ended, true, "")
+	if ok {
+		e.routeFailedOrCancelledTaskLocked(ended, true, reason)
 	}
-
-	shouldFlush := flushWakes && ended.GroupID == nil
-	if bot, found := e.findBotLocked(task.BotID); found {
-		sess := e.sessionForTask(bot, task.GroupID)
-		if e.runtime != nil && e.runtime.IsAvailable() {
-			termName := sess.HerdrSessionName
-			botID := ended.BotID
+	if wasRunning && ok {
+		if th, _, found := e.findThreadLocked(threadID); found && th.Run != nil && th.Run.TerminalName != "" && e.runtime != nil && e.runtime.IsAvailable() {
+			termName := th.Run.TerminalName
 			e.spawn(func(ctx context.Context) {
 				_ = e.runtime.InterruptTerminal(ctx, termName, 3)
-				e.refreshBotStates(ctx, termName)
-				if shouldFlush {
-					e.doSync(func() {
-						e.flushPendingBoardWakesLocked(botID)
-					})
-				}
+				e.refreshThreadStateByTerminal(ctx, termName)
+				e.doSync(func() {
+					e.flushThreadQueueLocked(threadID)
+					if flushWakes {
+						e.flushPendingBoardWakesLocked(threadID)
+					}
+				})
 			})
 			return
 		}
 	}
-	if shouldFlush {
-		e.flushPendingBoardWakesLocked(ended.BotID)
+	e.flushThreadQueueLocked(threadID)
+	if flushWakes {
+		e.flushPendingBoardWakesLocked(threadID)
 	}
 }
 
-func (e *Engine) stopConversation(conversationID string) {
+func (e *Engine) stopConversation(threadID string) {
 	e.doSync(func() {
 		var pending []protocol.DispatchTask
 		for _, tk := range e.tasks {
-			if tk.ConversationID() == conversationID && protocol.IsPendingTaskStatus(tk.Status) {
+			if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
 				pending = append(pending, tk)
 			}
 		}
 		for i, tk := range pending {
-			e.cancelTaskInternalLocked(tk, i == len(pending)-1)
+			e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
 		}
 	})
 }
 
 func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot) {
-	if task.GroupID == nil {
-		delete(e.activeMainScheduleIDs, bot.ID)
-		e.turnState.cancelPostReplyGrace(bot.ID)
+	threadID := task.ThreadID
+	if threadID == "" {
+		threadID = bot.ID
 	}
+	th, _, ok := e.findThreadLocked(threadID)
+	if !ok || !th.IsOpen() {
+		return
+	}
+	if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
+		return
+	}
+	e.turnState.cancelPostReplyGrace(threadID)
 	e.turnState.cancelSettle(task.ID)
 	_, updated, err := e.mutateTaskCond(task.ID, func(tk *protocol.DispatchTask) bool {
 		if tk.Status == protocol.TaskStatusRunning {
 			return false
 		}
+		tk.ThreadID = threadID
 		tk.Status = protocol.TaskStatusRunning
 		tk.ErrorMessage = nil
 		tk.CompletedAt = nil
@@ -360,45 +503,52 @@ func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot)
 	if err != nil || !updated {
 		return
 	}
-	e.markWorkingLocked(bot)
-	sess := e.sessionForTask(bot, task.GroupID)
-	e.sendInBackground(task.ID, sess.HerdrSessionName, func(ctx context.Context) error {
+	e.markWorkingLocked(threadID, bot)
+	e.sendInBackground(task.ID, threadID, func(ctx context.Context) error {
 		return e.deliverTaskToRuntime(ctx, task, bot)
 	})
 }
 
 func (e *Engine) deliverFollowUpLocked(fu protocol.TaskFollowUp, task protocol.DispatchTask, bot protocol.Bot) {
-	e.turnState.cancelSettle(task.ID)
-	if task.GroupID == nil {
-		e.turnState.cancelPostReplyGrace(bot.ID)
+	threadID := task.ThreadID
+	if threadID == "" {
+		threadID = bot.ID
 	}
-	e.markWorkingLocked(bot)
-	sess := e.sessionForTask(bot, task.GroupID)
-	e.sendInBackground(task.ID, sess.HerdrSessionName, func(ctx context.Context) error {
+	e.turnState.cancelPostReplyGrace(threadID)
+	e.turnState.cancelSettle(task.ID)
+	e.markWorkingLocked(threadID, bot)
+	e.sendInBackground(task.ID, threadID, func(ctx context.Context) error {
 		return e.deliverFollowUpToRuntime(ctx, fu, task, bot)
 	})
 }
 
-func (e *Engine) markWorkingLocked(bot protocol.Bot) {
+func (e *Engine) markWorkingLocked(threadID string, bot protocol.Bot) {
 	e.reloadTasksLocked(true)
-	st, ok := e.botStatuses[bot.ID]
+	st, ok := e.threadStatuses[threadID]
 	if !ok {
 		st = protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
 	}
 	st.State = protocol.BotStateWorking
-	if schedID, exists := e.activeMainScheduleIDs[bot.ID]; exists {
+	if schedID, exists := e.activeMainScheduleIDs[threadID]; exists {
 		s := schedID
 		st.ActiveScheduleID = &s
 	} else {
 		st.ActiveScheduleID = nil
 	}
-	if prev, exists := e.botStatuses[bot.ID]; !exists || !reflect.DeepEqual(prev, st) {
-		e.botStatuses[bot.ID] = st
-		e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+	if prev, exists := e.threadStatuses[threadID]; !exists || !reflect.DeepEqual(prev, st) {
+		e.threadStatuses[threadID] = st
+		if th, _, found := e.findThreadLocked(threadID); found {
+			th.LastActiveAt = protocol.NowTimestamp()
+			if _, idx, ok := e.findThreadLocked(threadID); ok {
+				e.threads[idx] = th
+				_ = e.store.UpsertThread(th)
+			}
+		}
+		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 	}
 }
 
-func (e *Engine) sendInBackground(taskID, terminalName string, sendFn func(ctx context.Context) error) {
+func (e *Engine) sendInBackground(taskID, threadID string, sendFn func(ctx context.Context) error) {
 	e.spawn(func(ctx context.Context) {
 		if err := sendFn(ctx); err != nil {
 			e.doSync(func() {
@@ -409,104 +559,125 @@ func (e *Engine) sendInBackground(taskID, terminalName string, sendFn func(ctx c
 				e.reloadTasksLocked(true)
 			})
 		}
-		e.refreshBotStates(ctx, terminalName)
+		e.refreshThreadStateByID(ctx, threadID)
 	})
 }
 
 // --- 底层运行时投递（无锁后台执行） ---
 
-func (e *Engine) sessionForTask(bot protocol.Bot, groupID *string) protocol.Bot {
-	if groupID == nil || *groupID == "" {
-		return bot
-	}
-	name := group.SessionName(bot.HerdrSessionName, *groupID)
-	_, hasConv := e.store.LoadAgentSessions()[name]
-	return group.GroupSession(bot, *groupID, hasConv)
+func (e *Engine) originAttrsForTask(task protocol.DispatchTask) []envelope.Attr {
+	bots := e.store.LoadBots()
+	return taskOriginAttrs(task, func(id string) string {
+		for _, b := range bots {
+			if b.ID == id {
+				return b.Name
+			}
+		}
+		return ""
+	})
 }
 
-func (e *Engine) originAttrsForTask(task protocol.DispatchTask) []group.Attr {
-	bots := e.store.LoadBots()
-	groups := e.store.LoadGroups()
-	return taskOriginAttrs(
-		task,
-		func(id string) string {
-			for _, b := range bots {
-				if b.ID == id {
-					return b.Name
-				}
-			}
-			return ""
-		},
-		func(id string) string {
-			for _, g := range groups {
-				if g.ID == id {
-					return g.Name
-				}
-			}
-			return ""
-		},
+// threadRuntimeTarget 返回话题当前有效的终端名、工作目录与 Bot 配置。
+func (e *Engine) threadRuntimeTarget(threadID string) (protocol.Thread, protocol.Bot, protocol.ExternalAgent, bool) {
+	var (
+		thread protocol.Thread
+		bot    protocol.Bot
+		agent  protocol.ExternalAgent
+		found  bool
 	)
+	e.doSync(func() {
+		th, _, ok := e.findThreadLocked(threadID)
+		if !ok {
+			return
+		}
+		b, ok := e.findBotLocked(th.BotID)
+		if !ok {
+			return
+		}
+		ag, ok := e.threadAgentLocked(th, b)
+		if !ok {
+			return
+		}
+		thread, bot, agent, found = th, b, ag, true
+	})
+	return thread, bot, agent, found
 }
 
 func (e *Engine) deliverTaskToRuntime(ctx context.Context, task protocol.DispatchTask, bot protocol.Bot) error {
-	boardSection, maxBoardSeq := e.formatBoardContextForTask(task, bot)
+	threadID := task.ThreadID
+	if threadID == "" {
+		threadID = bot.ID
+	}
+	var threadOwners map[string]string
+	if task.FromBotID == nil && task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
+		threadOwners = e.threadOwnerSnapshot()
+	}
+	boardSection, maxBoardSeq := e.formatBoardContextForTask(task, bot, threadID, threadOwners)
 	msg := formatDispatchEnvelopeWithBoard(task, e.originAttrsForTask(task), boardSection)
+	if hint := e.sameTargetDirHintForThread(threadID); hint != "" {
+		msg = hint + "\n\n" + msg
+	}
 	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeDispatch, "")
-	_, err := e.sendForTask(ctx, msg, task.ID, e.sessionForTask(bot, task.GroupID), history)
-	if err == nil && maxBoardSeq > 0 && task.GroupID == nil && task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
-		_ = e.store.MarkBoardRead(*task.RootTaskID, bot.ID, maxBoardSeq)
+	_, err := e.sendForTask(ctx, msg, task.ID, threadID, history)
+	if err == nil && maxBoardSeq > 0 && task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
+		_ = e.store.MarkBoardRead(*task.RootTaskID, threadID, maxBoardSeq)
 	}
 	return err
 }
 
 func (e *Engine) deliverFollowUpToRuntime(ctx context.Context, fu protocol.TaskFollowUp, task protocol.DispatchTask, bot protocol.Bot) error {
-	wantsSendNow := fu.SendNow && (task.GroupID == nil || *task.GroupID == "")
+	threadID := task.ThreadID
+	if threadID == "" {
+		threadID = bot.ID
+	}
+	wantsSendNow := fu.SendNow
 	var preSendState string
-	if wantsSendNow && e.runtime != nil {
-		preSendState = e.runtime.QueryTerminalStatus(ctx, bot.HerdrSessionName).State
+	thread, _, _, found := e.threadRuntimeTarget(threadID)
+	if !found {
+		return fmt.Errorf("话题不存在：%s", threadID)
+	}
+	if thread.Run != nil && thread.Run.TerminalName != "" && e.runtime != nil {
+		preSendState = e.runtime.QueryTerminalStatus(ctx, thread.Run.TerminalName).State
 	}
 	msg := formatFollowUpEnvelope(fu, task, e.originAttrsForTask(task))
 	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeFollowUp, fu.ID)
-	receipt, err := e.sendForTask(ctx, msg, task.ID, e.sessionForTask(bot, task.GroupID), history)
+	sent, err := e.sendForTask(ctx, msg, task.ID, threadID, history)
 	if err != nil {
 		return err
 	}
-	if !wantsSendNow || e.runtime == nil {
-		return nil
-	}
-	agent, ok := e.findAgent(bot.AgentID)
-	if !ok {
+	if !wantsSendNow || e.runtime == nil || sent.Thread.Run == nil || sent.Thread.Run.TerminalName == "" {
 		return nil
 	}
 	wasWorking := preSendState == protocol.BotStateWorking
-	if receipt.Status != "" {
-		wasWorking = receipt.Status == protocol.BotStateWorking
+	if sent.Receipt.Status != "" {
+		wasWorking = sent.Receipt.Status == protocol.BotStateWorking
 	}
 	if wasWorking {
-		e.runtime.SendNow(ctx, bot, agent.Integration)
+		cwd := adapter.ThreadCWD(sent.Thread, sent.Agent.Integration)
+		e.runtime.SendNow(ctx, sent.Thread.Run.TerminalName, cwd, sent.Agent.Integration)
 	}
 	return nil
 }
 
 func (e *Engine) deliverReplyReminderToRuntime(ctx context.Context, task protocol.DispatchTask, bot protocol.Bot) error {
+	threadID := task.ThreadID
+	if threadID == "" {
+		threadID = bot.ID
+	}
 	msg := formatReplyReminderEnvelope(task, e.originAttrsForTask(task))
 	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeReminder, "")
-	_, err := e.sendForTask(ctx, msg, task.ID, e.sessionForTask(bot, task.GroupID), history)
+	_, err := e.sendForTask(ctx, msg, task.ID, threadID, history)
 	return err
 }
 
-func (e *Engine) deliverDirectMessage(ctx context.Context, message string, target protocol.Bot) error {
-	var stopping bool
-	e.doSync(func() {
-		_, stopping = e.stoppingBotIDs[target.ID]
-	})
-	if stopping {
-		return fmt.Errorf("Bot 正在停止或重置会话，请稍后重试")
+func (e *Engine) deliverDirectMessage(ctx context.Context, message, threadID string, target protocol.Bot) error {
+	if strings.TrimSpace(threadID) == "" {
+		threadID = target.ID
 	}
-	if _, err := e.dispatchMessageToRuntime(ctx, message, target, coldStartHistoryInput{}); err != nil {
+	if _, err := e.dispatchMessageToRuntime(ctx, message, "", threadID, coldStartHistoryInput{}); err != nil {
 		return err
 	}
-	return e.markConversationStartedIfNeeded(target)
+	return nil
 }
 
 // followUpPromptText 返回追问面向模型的原文（优先 Prompt，其次 DisplayPrompt）。
@@ -518,12 +689,7 @@ func followUpPromptText(fu protocol.TaskFollowUp) string {
 	return text
 }
 
-// coldStartHistoryInputForSend 按当前投递信封种类构造冷启动补注上下文：只补注信封未包含的原问题/追问。
 func (e *Engine) coldStartHistoryInputForSend(task protocol.DispatchTask, kind coldStartEnvelopeKind, excludeFollowUpID string) coldStartHistoryInput {
-	allowed := task.GroupID == nil || strings.TrimSpace(*task.GroupID) == ""
-	if !allowed {
-		return coldStartHistoryInput{}
-	}
 	pending := make([]string, 0, 1+len(task.FollowUps))
 	if kind == coldStartEnvelopeReminder || kind == coldStartEnvelopeFollowUp {
 		if p := strings.TrimSpace(task.UserFacingPrompt()); p != "" {
@@ -549,14 +715,9 @@ func (e *Engine) coldStartHistoryInputForSend(task protocol.DispatchTask, kind c
 	}
 }
 
-// coldStartHistoryInputForTask 兼容既有调用与测试入口：无法获知信封种类时返回可能缺失的原问题与追问，由补注时按消息文本去重。
 func (e *Engine) coldStartHistoryInputForTask(task protocol.DispatchTask, excludeFollowUpID string) coldStartHistoryInput {
 	if excludeFollowUpID != "" {
 		return e.coldStartHistoryInputForSend(task, coldStartEnvelopeFollowUp, excludeFollowUpID)
-	}
-	allowed := task.GroupID == nil || strings.TrimSpace(*task.GroupID) == ""
-	if !allowed {
-		return coldStartHistoryInput{}
 	}
 	pending := make([]string, 0, 1+len(task.FollowUps))
 	if p := strings.TrimSpace(task.UserFacingPrompt()); p != "" {
@@ -589,16 +750,24 @@ func (e *Engine) speakerLabelForTask(task protocol.DispatchTask) string {
 	return "用户"
 }
 
-func (e *Engine) sendForTask(ctx context.Context, message, taskID string, target protocol.Bot, history coldStartHistoryInput) (rt.SendReceipt, error) {
-	receipt, err := e.dispatchMessageToRuntime(ctx, message, target, history)
+// deliveredMessage 一次运行时投递的确认结果（含已确认话题快照，供后台协程避免回读主循环状态）。
+type deliveredMessage struct {
+	Receipt rt.SendReceipt
+	Thread  protocol.Thread
+	Bot     protocol.Bot
+	Agent   protocol.ExternalAgent
+}
+
+func (e *Engine) sendForTask(ctx context.Context, message, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
+	sent, err := e.dispatchMessageToRuntime(ctx, message, taskID, threadID, history)
 	if err != nil {
-		return rt.SendReceipt{}, err
+		return deliveredMessage{}, err
 	}
 	baseline := 0
-	if receipt.Turn != nil {
-		baseline = *receipt.Turn
-	} else if e.runtime != nil {
-		if st := e.runtime.QueryTerminalStatus(ctx, target.HerdrSessionName); st.Turn != nil {
+	if sent.Receipt.Turn != nil {
+		baseline = *sent.Receipt.Turn
+	} else if e.runtime != nil && sent.Thread.Run != nil {
+		if st := e.runtime.QueryTerminalStatus(ctx, sent.Thread.Run.TerminalName); st.Turn != nil {
 			baseline = *st.Turn
 		}
 	}
@@ -609,45 +778,57 @@ func (e *Engine) sendForTask(ctx context.Context, message, taskID string, target
 		b := baseline
 		tk.AwaitTurnAfter = &b
 	})
-	_ = e.markConversationStartedIfNeeded(target)
-	return receipt, nil
+	return sent, nil
 }
 
-func (e *Engine) dispatchMessageToRuntime(ctx context.Context, message string, target protocol.Bot, history coldStartHistoryInput) (rt.SendReceipt, error) {
-	receipt, err := e.dispatchOnceToRuntime(ctx, message, target, history)
+func (e *Engine) dispatchMessageToRuntime(ctx context.Context, message, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
+	sent, err := e.dispatchOnceToRuntime(ctx, message, taskID, threadID, history)
 	if err != nil && rt.IsFinishedError(err) {
-		return e.dispatchOnceToRuntime(ctx, message, target, history)
+		return e.dispatchOnceToRuntime(ctx, message, taskID, threadID, history)
 	}
-	return receipt, err
+	return sent, err
 }
 
-func (e *Engine) dispatchOnceToRuntime(ctx context.Context, message string, target protocol.Bot, history coldStartHistoryInput) (rt.SendReceipt, error) {
-	lock := e.terminalOpMutex(target.HerdrSessionName)
+func (e *Engine) dispatchOnceToRuntime(ctx context.Context, message, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
+	lock := e.threadOpMutex(threadID)
 	lock.Lock()
 	defer lock.Unlock()
-	if err := e.verifyBotSendOwnership(target); err != nil {
-		return rt.SendReceipt{}, err
+	if err := e.verifyThreadSendOwnershipForTask(threadID, taskID); err != nil {
+		return deliveredMessage{}, err
 	}
-	outcome, err := e.ensureAgentSession(ctx, target)
+	thread, bot, agent, outcome, err := e.ensureThreadAgentSession(ctx, taskID, threadID)
 	if err != nil {
-		return rt.SendReceipt{}, err
+		return deliveredMessage{}, err
 	}
+	if err := e.verifyThreadSendOwnershipForTask(threadID, taskID); err != nil {
+		return deliveredMessage{}, err
+	}
+	if thread.Run == nil || thread.Run.TerminalName == "" {
+		return deliveredMessage{}, fmt.Errorf("话题 %s 未启动终端", threadID)
+	}
+	cwd := adapter.ThreadCWD(thread, agent.Integration)
+	result := deliveredMessage{Thread: thread, Bot: bot, Agent: agent}
 	if outcome.DidStart {
 		initialMessage := message
-		if outcome.ColdStartCodex && history.Allowed {
-			initialMessage = e.augmentColdStartMessage(target, message, history)
+		if outcome.ColdStart && history.Allowed {
+			initialMessage = e.augmentColdStartMessage(threadID, message, history)
 		}
-		turn, err := e.runtime.DispatchInitialTask(ctx, target.HerdrSessionName, initialMessage, target.WorkspacePath, target.Name)
+		turn, err := e.runtime.DispatchInitialTask(ctx, thread.Run.TerminalName, initialMessage, cwd, bot.Name)
 		if err != nil {
-			return rt.SendReceipt{}, err
+			return deliveredMessage{}, err
 		}
-		return rt.SendReceipt{Turn: turn}, nil
+		result.Receipt = rt.SendReceipt{Turn: turn}
+		return result, nil
 	}
-	return e.runtime.Dispatch(ctx, target, message)
+	result.Receipt, err = e.runtime.Dispatch(ctx, thread.Run.TerminalName, cwd, bot.Name, message)
+	if err != nil {
+		return deliveredMessage{}, err
+	}
+	return result, nil
 }
 
-// augmentColdStartMessage 为无真实外部会话记录的 Codex / AGY 冷启动首条消息注入本会话最近问答原文。
-func (e *Engine) augmentColdStartMessage(bot protocol.Bot, message string, history coldStartHistoryInput) string {
+// augmentColdStartMessage 为未绑定会话的冷启动首条消息注入本话题最近问答原文。
+func (e *Engine) augmentColdStartMessage(threadID string, message string, history coldStartHistoryInput) string {
 	if history.DedupePendingInMessage && len(history.PendingPrompts) > 0 {
 		filtered := make([]string, 0, len(history.PendingPrompts))
 		for _, prompt := range history.PendingPrompts {
@@ -666,7 +847,7 @@ func (e *Engine) augmentColdStartMessage(bot protocol.Bot, message string, histo
 		pendingSuffix = fmt.Sprintf(coldStartHistoryPendingFormat, speaker, strings.Join(history.PendingPrompts, "\n"))
 		history.PendingPrompts = nil
 	}
-	historyText := e.recentHistoryQATextWithPending(bot.ID, history)
+	historyText := e.recentHistoryQATextWithPending(threadID, history)
 	body := message
 	if historyText != "" {
 		body = fmt.Sprintf(coldStartHistoryHeaderFormat, historyText, message)
@@ -678,13 +859,13 @@ func (e *Engine) augmentColdStartMessage(bot protocol.Bot, message string, histo
 }
 
 // recentHistoryQAText 按时间正序整理最近若干轮问答原文，并按字数预算从最新一轮向前截取。
-func (e *Engine) recentHistoryQAText(conversationID string) string {
-	return e.recentHistoryQATextWithPending(conversationID, coldStartHistoryInput{})
+func (e *Engine) recentHistoryQAText(threadID string) string {
+	return e.recentHistoryQATextWithPending(threadID, coldStartHistoryInput{})
 }
 
 // recentHistoryQATextWithPending 在历史问答之外附带当前未答任务原文，并严格控制总预算。
-func (e *Engine) recentHistoryQATextWithPending(conversationID string, input coldStartHistoryInput) string {
-	page := e.store.LoadTaskHistory(conversationID, nil, coldStartHistoryFetchLimit)
+func (e *Engine) recentHistoryQATextWithPending(threadID string, input coldStartHistoryInput) string {
+	page := e.store.LoadTaskHistory(threadID, nil, coldStartHistoryFetchLimit)
 	type qaTurn struct {
 		speaker   string
 		user      string
@@ -692,12 +873,8 @@ func (e *Engine) recentHistoryQATextWithPending(conversationID string, input col
 	}
 	turns := make([]qaTurn, 0, len(page.Tasks))
 	for _, tk := range page.Tasks {
-		// 重置上下文标记会清空其之前累积的旧话题问答，严格尊重重置与换 Agent 边界
 		if tk.Status == protocol.TaskStatusContextReset {
 			turns = turns[:0]
-			continue
-		}
-		if tk.GroupID != nil && strings.TrimSpace(*tk.GroupID) != "" {
 			continue
 		}
 		if tk.IsSystemMessage() || tk.IsSubagentWake() || tk.Label != nil || tk.Reply == nil {
@@ -784,145 +961,277 @@ func truncateRunesToBudget(text string, limit int) string {
 	return string(runes[:limit-len(suffix)]) + boardTruncateSuffix
 }
 
-// verifyBotSendOwnership 在真正启动/投递前复核目标 Bot 未处于停止中且会话归属仍与当前配置一致。
-func (e *Engine) verifyBotSendOwnership(target protocol.Bot) error {
+// verifyThreadSendOwnership 在真正启动/投递前复核目标话题仍开放且未处于停止中。
+func (e *Engine) verifyThreadSendOwnership(threadID string) error {
+	return e.verifyThreadSendOwnershipForTask(threadID, "")
+}
+
+// verifyThreadSendOwnershipForTask 额外核对任务仍是本话题当前的 running 任务，已取消或已结束则跳过投递。
+func (e *Engine) verifyThreadSendOwnershipForTask(threadID, taskID string) error {
 	var verifyErr error
-	e.doSync(func() {
-		if _, stopping := e.stoppingBotIDs[target.ID]; stopping {
-			verifyErr = fmt.Errorf("Bot 正在停止或重置会话，请稍后重试")
-			return
-		}
-		latest, ok := e.findBotLocked(target.ID)
+	if !e.doSync(func() {
+		th, _, ok := e.findThreadLocked(threadID)
 		if !ok {
-			verifyErr = fmt.Errorf("Bot 已不存在，取消本次投递")
+			verifyErr = fmt.Errorf("话题不存在，取消本次投递")
 			return
 		}
-		if target.HerdrSessionName == latest.HerdrSessionName {
-			if adapter.EffectiveSessionID(latest) != adapter.EffectiveSessionID(target) {
-				verifyErr = fmt.Errorf("Bot 会话已变更，取消本次投递")
+		if !th.IsOpen() {
+			verifyErr = fmt.Errorf("话题已关闭，取消本次投递")
+			return
+		}
+		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
+			verifyErr = fmt.Errorf("话题正在停止或重置，请稍后重试")
+			return
+		}
+		if taskID == "" {
+			return
+		}
+		for _, tk := range e.tasks {
+			if tk.ID != taskID {
+				continue
+			}
+			if tk.Status != protocol.TaskStatusRunning || tk.ConversationID() != threadID {
+				verifyErr = fmt.Errorf("任务已取消或结束，跳过本次投递")
 			}
 			return
 		}
-		if adapter.IsScheduleSessionName(target.HerdrSessionName, latest.HerdrSessionName) {
-			for _, sc := range e.schedules {
-				if adapter.ScheduleSessionName(latest.HerdrSessionName, sc.ID) != target.HerdrSessionName {
-					continue
-				}
-				if adapter.EffectiveSessionID(adapter.ScheduleSession(latest, sc, false)) == adapter.EffectiveSessionID(target) {
-					return
-				}
-				break
-			}
-			verifyErr = fmt.Errorf("定时任务会话已轮换或失效，取消本次投递")
-			return
-		}
-		if strings.HasPrefix(target.HerdrSessionName, latest.HerdrSessionName+group.GroupSessionMarker) {
-			for _, grp := range e.groups {
-				sess := group.GroupSession(latest, grp.ID, false)
-				if sess.HerdrSessionName == target.HerdrSessionName && adapter.EffectiveSessionID(sess) == adapter.EffectiveSessionID(target) {
-					return
-				}
-			}
-			verifyErr = fmt.Errorf("群会话已失效，取消本次投递")
-			return
-		}
-		verifyErr = fmt.Errorf("无法确认目标会话归属，取消本次投递")
-	})
+		verifyErr = fmt.Errorf("任务已取消或结束，跳过本次投递")
+	}) {
+		return fmt.Errorf("引擎正在停止")
+	}
 	return verifyErr
 }
 
-// ensureAgentSession 确保外部 Agent 会话运行（调用方必须持有该终端的 terminalOpMutex）。
-func (e *Engine) ensureAgentSession(ctx context.Context, bot protocol.Bot) (ensureSessionResult, error) {
+// ensureThreadAgentSession 确保话题终端运行（调用方必须持有该话题锁）：
+// 仅开放且 Run 为空的话题启动新一代；启动后按代次 CAS 推进 running，失败立即回收新终端；仅确认外部会话恢复失败才清空绑定冷启动。
+func (e *Engine) ensureThreadAgentSession(ctx context.Context, taskID, threadID string) (protocol.Thread, protocol.Bot, protocol.ExternalAgent, ensureSessionResult, error) {
 	if e.runtime == nil {
-		return ensureSessionResult{}, fmt.Errorf("未配置 herdr 运行时")
+		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("未配置 herdr 运行时")
 	}
-	agent, ok := e.findAgent(bot.AgentID)
-	if !ok {
-		return ensureSessionResult{}, fmt.Errorf("未找到外部 Agent「%s」", bot.AgentID)
+	thread, bot, agent, found := e.threadRuntimeTarget(threadID)
+	if !found {
+		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("话题不存在：%s", threadID)
 	}
 	if exe := agent.ExecutableName(); exe != "" && !e.isAgentInstalledRechecked(ctx, exe) {
-		return ensureSessionResult{}, fmt.Errorf("本机未安装 %s", agent.Name)
+		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("本机未安装 %s", agent.Name)
 	}
-	if err := e.prepareWorkspace(bot); err != nil {
-		return ensureSessionResult{}, err
+	if err := e.prepareThreadWorkspace(thread, bot, agent); err != nil {
+		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, err
 	}
-	sessions := e.store.LoadAgentSessions()
-	launchBot, convID := resolveSessionLaunch(bot, agent.Integration, sessions)
-	coldStartCodex := isCodexAgyIntegration(agent.Integration) && strings.TrimSpace(convID) == ""
+	if thread.Run != nil {
+		switch thread.Run.State {
+		case protocol.ThreadRunStopping:
+			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("话题正在停止或重置，请稍后重试")
+		case protocol.ThreadRunStarting:
+			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("话题 %s 正在启动，请稍后重试", threadID)
+		case protocol.ThreadRunRunning:
+			st, err := e.runtime.QueryTerminalStatusChecked(ctx, thread.Run.TerminalName)
+			if err != nil {
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("查询终端状态失败：%w", err)
+			}
+			if st.State != protocol.BotStateOffline {
+				return thread, bot, agent, ensureSessionResult{DidStart: false}, nil
+			}
+			var clearErr error
+			if !e.doSync(func() {
+				_, clearErr = e.clearThreadRunLocked(threadID, thread.Run.Generation)
+			}) {
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("引擎正在停止")
+			}
+			if clearErr != nil {
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, clearErr
+			}
+			latest, _, _, ok := e.threadRuntimeTarget(threadID)
+			if !ok {
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("话题不存在：%s", threadID)
+			}
+			thread = latest
+		default:
+			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("话题 %s 执行意图状态无效", threadID)
+		}
+	}
+	integration := agent.Integration
+	coldStart := false
+	newSession := false
+	session := thread.Session
+	switch integration {
+	case protocol.IntegrationClaudeCode, protocol.IntegrationPi:
+		if session.State != protocol.ThreadSessionBound || strings.TrimSpace(session.ExternalID) == "" {
+			session = preallocatedSession(integration)
+			coldStart = true
+			newSession = true
+			if err := e.syncThreadSession(threadID, session); err != nil {
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, err
+			}
+		} else {
+			newSession = thread.Generation == 0
+		}
+	case protocol.IntegrationCodex, protocol.IntegrationAgy:
+		if session.State != protocol.ThreadSessionBound || strings.TrimSpace(session.ExternalID) == "" {
+			session = protocol.ThreadSession{Integration: string(integration), State: protocol.ThreadSessionPending}
+			coldStart = true
+			newSession = true
+			if err := e.syncThreadSession(threadID, session); err != nil {
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, err
+			}
+		}
+	default:
+		newSession = session.State != protocol.ThreadSessionBound
+		coldStart = newSession
+	}
+	thread.Session = session
 	helpers := e.currentHelpers()
 	sharedWS := filepath.Join(e.store.RootDir(), "bots", store.BotsSharedDirName)
+	trustPrompt := adapter.StartupTrustPromptFor(integration)
 
-	buildCmd := func(b protocol.Bot, cid string) []string {
-		raw := adapter.LaunchCommand(b, agent, helpers, adapter.LaunchOptions{
-			ConversationID:      cid,
+	launch := func(isNew bool) (protocol.Thread, error) {
+		if err := e.verifyThreadSendOwnershipForTask(threadID, taskID); err != nil {
+			return protocol.Thread{}, err
+		}
+		var started protocol.Thread
+		var beginErr error
+		if !e.doSync(func() {
+			started, beginErr = e.beginThreadRunStartingLocked(threadID)
+		}) {
+			return protocol.Thread{}, fmt.Errorf("引擎正在停止")
+		}
+		if beginErr != nil {
+			return protocol.Thread{}, beginErr
+		}
+		if started.Run == nil {
+			return protocol.Thread{}, fmt.Errorf("话题 %s 启动意图未写入", threadID)
+		}
+		cmdThread := started
+		cmdThread.Session = session
+		raw := adapter.LaunchCommand(cmdThread, bot, agent, helpers, adapter.LaunchOptions{
 			SharedWorkspacePath: sharedWS,
 			HomeDir:             e.store.RootDir(),
+			NewSession:          isNew,
 		})
-		return adapter.Wrap(raw, "")
-	}
-
-	if err := e.flushPendingTerminalCleanupLocked(ctx, bot.HerdrSessionName); err != nil {
-		return ensureSessionResult{}, err
-	}
-	trustPrompt := adapter.StartupTrustPromptFor(agent.Integration)
-	didStart, err := e.runtime.EnsureSession(ctx, bot, buildCmd(launchBot, convID), trustPrompt, helpers.BuildID())
-	if err != nil {
-		return ensureSessionResult{}, err
-	}
-	if bot.HasConversation && e.runtime.QueryTerminalStatus(ctx, bot.HerdrSessionName).State == protocol.BotStateOffline {
-		fresh := bot
-		fresh.HasConversation = false
-		freshStarted, err := e.runtime.EnsureSession(ctx, fresh, buildCmd(fresh, ""), trustPrompt, helpers.BuildID())
-		if err != nil {
-			return ensureSessionResult{}, err
-		}
-		if isCodexAgyIntegration(agent.Integration) {
-			// 恢复失败转 fresh 同样属于无有效恢复会话的冷启动
-			coldStartCodex = true
-		}
-		return ensureSessionResult{DidStart: didStart || freshStarted, ColdStartCodex: coldStartCodex}, nil
-	}
-	return ensureSessionResult{DidStart: didStart, ColdStartCodex: coldStartCodex}, nil
-}
-
-// isCodexAgyIntegration 判断 Agent 是否为需要精确外部会话 ID 才能恢复的 Codex / AGY。
-func isCodexAgyIntegration(integration protocol.AgentIntegration) bool {
-	return integration == protocol.IntegrationCodex || integration == protocol.IntegrationAgy
-}
-
-func resolveSessionLaunch(bot protocol.Bot, integration protocol.AgentIntegration, sessions map[string]string) (protocol.Bot, string) {
-	if cid, ok := sessions[bot.HerdrSessionName]; ok && cid != "" {
-		return bot, cid
-	}
-	if !bot.HasConversation || integration == protocol.IntegrationClaudeCode {
-		return bot, ""
-	}
-	groupPrefix := bot.HerdrSessionName + group.GroupSessionMarker
-	for k := range sessions {
-		if strings.HasPrefix(k, groupPrefix) || adapter.IsScheduleSessionName(k, bot.HerdrSessionName) {
-			fresh := bot
-			fresh.HasConversation = false
-			return fresh, ""
-		}
-	}
-	return bot, ""
-}
-
-func (e *Engine) markConversationStartedIfNeeded(bot protocol.Bot) error {
-	if bot.HasConversation {
-		return nil
-	}
-	for _, latest := range e.store.LoadBots() {
-		if latest.ID == bot.ID && latest.HerdrSessionName == bot.HerdrSessionName && !latest.HasConversation {
-			latest.HasConversation = true
-			if err := e.store.UpsertBot(latest); err != nil {
-				return err
-			}
-			e.doAsync(func() {
-				e.reloadLocked(true)
+		wrapped := adapter.Wrap(raw, "")
+		cwd := adapter.ThreadCWD(started, integration)
+		termName := started.Run.TerminalName
+		generation := started.Run.Generation
+		if err := e.runtime.StartTerminal(ctx, termName, cwd, wrapped, trustPrompt, helpers.BuildID()); err != nil {
+			e.doSync(func() {
+				_, _ = e.clearThreadRunLocked(threadID, generation)
 			})
-			return nil
+			return protocol.Thread{}, err
+		}
+		var confirmed protocol.Thread
+		var marked bool
+		var markErr error
+		if !e.doSync(func() {
+			confirmed, marked, markErr = e.markThreadRunRunningLocked(threadID, generation)
+		}) {
+			_ = e.runtime.StopTerminal(ctx, termName)
+			return protocol.Thread{}, fmt.Errorf("引擎正在停止")
+		}
+		if markErr != nil || !marked {
+			if stopErr := e.runtime.StopTerminal(ctx, termName); stopErr != nil {
+				log.Printf("[thread] 启动后状态提交失败，回收新终端 %s 失败：%v", termName, stopErr)
+			}
+			if markErr != nil {
+				return protocol.Thread{}, markErr
+			}
+			return protocol.Thread{}, fmt.Errorf("话题 %s 终端启动后状态已变化", threadID)
+		}
+		return confirmed, nil
+	}
+
+	startedThread, launchErr := launch(newSession)
+	if launchErr != nil {
+		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, launchErr
+	}
+	if !newSession {
+		st, queryErr := e.runtime.QueryTerminalStatusChecked(ctx, startedThread.Run.TerminalName)
+		if queryErr != nil {
+			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("查询外部会话恢复状态失败：%w", queryErr)
+		}
+		if st.State == protocol.BotStateOffline {
+			// 已确认恢复的外部会话不可用：清空旧 Run 与绑定后冷启动，持久化失败直接返回不吞错
+			var clearErr error
+			if !e.doSync(func() {
+				_, clearErr = e.clearThreadRunLocked(threadID, startedThread.Run.Generation)
+			}) {
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("引擎正在停止")
+			}
+			if clearErr != nil {
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, clearErr
+			}
+			var fresh protocol.ThreadSession
+			if integration == protocol.IntegrationClaudeCode || integration == protocol.IntegrationPi {
+				fresh = preallocatedSession(integration)
+			} else {
+				fresh = protocol.ThreadSession{Integration: string(integration), State: protocol.ThreadSessionPending}
+			}
+			session = fresh
+			thread.Session = fresh
+			coldStart = true
+			if err := e.syncThreadSession(threadID, fresh); err != nil {
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, err
+			}
+			startedThread, launchErr = launch(true)
+			if launchErr != nil {
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, launchErr
+			}
 		}
 	}
-	return nil
+	return startedThread, bot, agent, ensureSessionResult{DidStart: true, ColdStart: coldStart}, nil
+}
+
+// syncThreadSession 同步话题会话绑定到引擎状态与磁盘。
+func (e *Engine) syncThreadSession(threadID string, session protocol.ThreadSession) error {
+	var writeErr error
+	if !e.doSync(func() {
+		_, writeErr = e.updateThreadSessionLocked(threadID, session)
+	}) {
+		return fmt.Errorf("引擎正在停止")
+	}
+	return writeErr
+}
+
+// sameTargetDirHintForThread 若其他活跃话题与当前话题解析到同一目标目录，返回 worktree 建议提示。
+func (e *Engine) sameTargetDirHintForThread(threadID string) string {
+	var hint string
+	e.doSync(func() {
+		hint = e.sameTargetDirHintLocked(threadID)
+	})
+	return hint
+}
+
+func (e *Engine) sameTargetDirHintLocked(threadID string) string {
+	th, _, ok := e.findThreadLocked(threadID)
+	if !ok || th.TargetDir == nil || strings.TrimSpace(*th.TargetDir) == "" {
+		return ""
+	}
+	target := normalizePathForMatch(*th.TargetDir)
+	if target == "" {
+		return ""
+	}
+	for _, other := range e.threads {
+		if other.ID == threadID || !other.IsOpen() || other.TargetDir == nil || strings.TrimSpace(*other.TargetDir) == "" {
+			continue
+		}
+		if normalizePathForMatch(*other.TargetDir) != target {
+			continue
+		}
+		if !e.threadIsActiveLocked(other) {
+			continue
+		}
+		return fmt.Sprintf(sameTargetDirHintFormat, other.Title, target)
+	}
+	return ""
+}
+
+func (e *Engine) threadIsActiveLocked(thread protocol.Thread) bool {
+	if thread.Run != nil {
+		return true
+	}
+	for _, tk := range e.tasks {
+		if tk.ThreadID == thread.ID && protocol.IsPendingTaskStatus(tk.Status) {
+			return true
+		}
+	}
+	return false
 }

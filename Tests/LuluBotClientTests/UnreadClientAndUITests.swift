@@ -31,7 +31,7 @@ struct UnreadClientAndUITests {
             id: "t1",
             botId: bot.id,
             botName: bot.name,
-            prompt: "q1",
+            prompt: "q1", threadId: bot.id,
             createdAt: t1,
             completedAt: t1,
             status: .completed,
@@ -41,7 +41,7 @@ struct UnreadClientAndUITests {
             id: "t2",
             botId: bot.id,
             botName: bot.name,
-            prompt: "q2",
+            prompt: "q2", threadId: bot.id,
             createdAt: t2,
             completedAt: t2,
             status: .completed,
@@ -166,7 +166,6 @@ struct UnreadClientAndUITests {
             MenuBarIPC.ConversationItem(
                 id: "bot-lulu",
                 name: "Lulu",
-                isGroup: false,
                 avatar: Bot.luluAvatar,
                 unreadCount: 4,
                 hotKey: nil
@@ -174,20 +173,14 @@ struct UnreadClientAndUITests {
             MenuBarIPC.ConversationItem(
                 id: "bot-emoji",
                 name: "Fox",
-                isGroup: false,
                 avatar: "🦊",
                 unreadCount: 0,
                 hotKey: nil
             ),
             MenuBarIPC.ConversationItem(
-                id: "grp-team",
-                name: "项目群",
-                isGroup: true,
-                memberAvatars: [
-                    MenuBarIPC.AvatarDescriptor(name: "Lulu", avatar: Bot.luluAvatar),
-                    MenuBarIPC.AvatarDescriptor(name: "Coder", avatar: "🦊"),
-                    MenuBarIPC.AvatarDescriptor(name: "Design", avatar: nil)
-                ],
+                id: "bot-coder",
+                name: "Coder",
+                avatar: "🦊",
                 unreadCount: 12,
                 hotKey: nil
             )
@@ -207,7 +200,7 @@ struct UnreadClientAndUITests {
         // 打开主窗口 + 分隔线 + 3 个会话 + 分隔线 + 设置 + 退出 = 8 项
         #expect(menu.items.count == 8)
         let conversationItems = Array(menu.items[2...4])
-        #expect(conversationItems.map(\.title) == ["Lulu", "Fox", "项目群"])
+        #expect(conversationItems.map(\.title) == ["Lulu", "Fox", "Coder"])
 
         for menuItem in conversationItems {
             let image = menuItem.image

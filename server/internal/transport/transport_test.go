@@ -141,13 +141,13 @@ func TestServerAuth(t *testing.T) {
 		t.Fatalf("未握手拦截后应断开连接")
 	}
 
-	// 2. 协议版本不一致返回 protocol_mismatch 并断开
+	// 2. v11 客户端连接 v12 服务端返回 protocol_mismatch、升级提示并断开连接
 	c2, _, err := websocket.Dial(ctx, wsURL, nil)
 	if err != nil {
 		t.Fatalf("WS 建连失败: %v", err)
 	}
 	badVer, _ := protocol.NewClientFrame(0, protocol.MethodHello, protocol.HelloParams{
-		ProtocolVersion: 8,
+		ProtocolVersion: protocol.Version - 1,
 		Build:           "old",
 		Client:          protocol.ClientKindMobile,
 	})
@@ -160,6 +160,12 @@ func TestServerAuth(t *testing.T) {
 	inbound, _ = protocol.DecodeServerFrame(respBytes)
 	if inbound.Frame == nil || inbound.Frame.Reply.Error == nil || inbound.Frame.Reply.Error.Code != protocol.ErrCodeProtocolMismatch {
 		t.Fatalf("应返回 protocol_mismatch: %s", respBytes)
+	}
+	if !strings.Contains(inbound.Frame.Reply.Error.Message, "请升级客户端") {
+		t.Fatalf("protocol_mismatch 应包含客户端升级提示: %s", respBytes)
+	}
+	if _, _, err := c2.Read(ctx); err == nil {
+		t.Fatalf("协议版本不一致后应断开连接且不进入降级模式")
 	}
 
 	// 3. 错误 token 返回 unauthorized

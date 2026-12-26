@@ -22,12 +22,12 @@ struct ChatComposerPane: View {
         let _ = state.clientPreferences.language
         if let target = context.target, let connection = context.connection {
             let mirror = connection.session.mirror
-            let members = mirror.members(of: target)
-            let pendingBot = members.first { BotInteractionDock.isNeeded(connection: connection, bot: $0) }
-            let blockingSurfaces = members.flatMap { mirror.pendingBlockingSurfaces(for: $0) }
+            let threadId = target.thread.id
+            let pendingBot = BotInteractionDock.isNeeded(connection: connection, threadId: threadId) ? target.bot : nil
+            let blockingSurfaces = mirror.pendingBlockingSurfaces(forThread: threadId)
             Group {
                 if let pendingBot {
-                    BotInteractionDock(state: state, connection: connection, bot: pendingBot)
+                    BotInteractionDock(state: state, connection: connection, bot: pendingBot, threadId: threadId)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
                     // 输入框始终保留（草稿、焦点不受影响），被卡片盖住时不可点

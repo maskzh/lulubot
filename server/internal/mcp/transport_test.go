@@ -62,10 +62,17 @@ func TestHTTPServer_Auth_Origin_Session_AndSSEKeepAlive(t *testing.T) {
 			return nil
 		}
 		capturedSessionKey = sessionKey
+		threadKind := protocol.ThreadKindDefault
+		if strings.Contains(sessionKey, "-sched-") {
+			threadKind = protocol.ThreadKindSchedule
+		}
 		tb := NewToolbox(ToolboxConfig{
-			Caller:     bot,
-			SessionKey: sessionKey,
-			Backend:    backend,
+			Caller:       bot,
+			ThreadID:     "bot-lulu",
+			TerminalName: sessionKey,
+			Generation:   1,
+			ThreadKind:   threadKind,
+			Backend:      backend,
 		})
 		return &ServerSpec{
 			Name:         ServerName,

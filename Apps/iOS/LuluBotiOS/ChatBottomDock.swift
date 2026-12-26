@@ -24,15 +24,15 @@ final class ChatComposerFocusBridge {
     }
 }
 
-/// 顶栏 Bot / 群聊胶囊按钮（独立子视图，只订阅顶栏所需的状态）
+/// 顶栏 Bot 话题胶囊按钮（独立子视图，只订阅顶栏所需的状态）；点击打开话题切换列表
 struct ChatHeaderCapsuleView: View {
     let mirror: EngineMirror
     let conversationId: String
-    let onOpenDetail: () -> Void
+    let onOpenThreads: () -> Void
 
     var body: some View {
         if let target = mirror.target(for: conversationId) {
-            Button(action: onOpenDetail) {
+            Button(action: onOpenThreads) {
                 content(for: target)
                     .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
                     .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
@@ -43,26 +43,17 @@ struct ChatHeaderCapsuleView: View {
         }
     }
 
-    @ViewBuilder
     private func content(for target: ChatTarget) -> some View {
-        switch target {
-        case .bot(let bot):
-            BotSessionHeader(
-                bot: bot,
-                status: mirror.status(of: bot),
-                agent: mirror.agent(for: bot),
-                modelSummary: mirror.modelSummary(for: bot),
-                enabledScheduleCount: mirror.enabledScheduleCount(for: bot),
-                scheduleAlertLevel: mirror.scheduleAlertLevel(for: bot),
-                scheduleAlertSummary: mirror.scheduleAlertSummary(for: bot)
-            )
-        case .group(let group):
-            GroupSessionHeader(
-                group: group,
-                members: mirror.members(of: group),
-                busyCount: mirror.busyMembers(of: group).count
-            )
-        }
+        BotSessionHeader(
+            bot: target.bot,
+            status: mirror.status(of: target.thread, bot: target.bot),
+            agent: mirror.agent(for: target.bot),
+            threadTitle: target.thread.isDefault ? nil : target.thread.title,
+            modelSummary: mirror.modelSummary(for: target.bot),
+            enabledScheduleCount: mirror.enabledScheduleCount(for: target.bot),
+            scheduleAlertLevel: mirror.scheduleAlertLevel(for: target.bot),
+            scheduleAlertSummary: mirror.scheduleAlertSummary(for: target.bot)
+        )
     }
 }
 
@@ -89,7 +80,7 @@ struct ChatJumpToBottomHostView: View {
 /// 底部输入区与等待处理浮层（挂载在原生 UIViewController 的 keyboardLayoutGuide 上，与键盘帧同步）：
 /// - 阻断卡片层、内联富文本输入框、发送/停止按钮各自拆分为独立子视图
 /// - `@` 提及候选弹窗由 `ChatMentionOverlayController` 承载在高于 UINavigationBar 的顶层容器，避免被顶栏遮挡且不撑高底栏
-/// - 输入框本身零订阅 mirror.botActivities / botStatuses / tasks，思考态高频刷新不触碰文本框
+/// - 输入框本身零订阅 mirror.threadActivities / threadStatuses / tasks，思考态高频刷新不触碰文本框
 struct ChatBottomDock: View {
     let session: EngineSession
     let serverId: String
@@ -127,12 +118,12 @@ struct ChatBottomDock: View {
 enum ChatDockBlockingState {
     @MainActor
     static func blockedBot(mirror: EngineMirror, target: ChatTarget) -> Bot? {
-        target.bot.flatMap { mirror.botStatuses[$0.id]?.state == .blocked ? $0 : nil }
+        mirror.status(ofThread: target.id).state == .blocked ? target.bot : nil
     }
 
     @MainActor
     static func blockingSurfaces(mirror: EngineMirror, target: ChatTarget) -> [BotSurface] {
-        mirror.members(of: target).flatMap(mirror.pendingBlockingSurfaces(for:))
+        mirror.pendingBlockingSurfaces(forThread: target.id)
     }
 
     @MainActor
@@ -179,10 +170,10 @@ private struct ChatDockOverlayContainer: View {
                 }
                 BlockedPromptDock(BlockedPromptCard(
                     bot: blockedBot,
-                    prompt: mirror.botStatuses[blockedBot.id]?.blocked,
+                    prompt: mirror.status(ofThread: target.id).blocked,
                     agentName: mirror.agent(for: blockedBot)?.name,
-                    onRespond: { session.perform(.respondToPermission(blockedBot, allow: $0)) },
-                    onAnswer: { session.perform(.answerBlocked(blockedBot, text: $0)) },
+                    onRespond: { session.perform(.respondToPermission(threadId: target.id, allow: $0)) },
+                    onAnswer: { session.perform(.answerBlocked(threadId: target.id, text: $0)) },
                     terminalAction: terminalAction
                 ))
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -221,7 +212,7 @@ private struct ChatComposerContainer: View {
                     ChatComposerInputHost(
                         drafts: session.drafts,
                         conversationId: target.id,
-                        placeholder: L("发消息给 \(target.name)", "Message \(target.name)"),
+                        placeholder: L("发消息给 \(target.bot.name)", "Message \(target.bot.name)"),
                         focusBridge: focusBridge,
                         isTranscribing: session.transcribingConversationIds.contains(target.id),
                         onVoiceHold: { [session, serverId, voice, target] event in
@@ -377,8 +368,8 @@ private struct ChatComposerActionButton: View {
             canTranscribeVoice: session.canTranscribeVoice
         )
         let isRecording = voice.isRecording(conversationId)
-        // 立即发送菜单：仅单聊且有进行中任务时提供（副标题按 Agent 区分）
-        let sendNowHint = pending != nil ? target.bot.flatMap { mirror.agent(for: $0)?.integration.sendNowHint } : nil
+        // 立即发送菜单：有进行中任务时提供（副标题按 Agent 区分）
+        let sendNowHint = pending != nil ? mirror.agent(for: target.bot)?.integration.sendNowHint : nil
         if isRecording || kind == .voice {
             // 空草稿、无进行中任务且语音可用：发送箭头换成语音按钮（点一下开始，再点一下结束；录音中保持红色）
             VoiceToggleButton(size: DS.Control.composerButtonSize, isRecording: isRecording) {
@@ -399,9 +390,7 @@ private struct ChatComposerActionButton: View {
                     Task { await session.submitDraft(to: target, sendNow: true) }
                 }
             ) {
-                if let group = target.group {
-                    session.perform(.stopConversation(group.id))
-                } else if let pending {
+                if let pending {
                     session.perform(.cancelTask(pending))
                 }
             }

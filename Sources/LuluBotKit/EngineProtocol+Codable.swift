@@ -67,11 +67,9 @@ extension EngineRequest: Codable {
         case setConversationPinned
         case markRead
         case markUnread
-        case createGroup
-        case deleteGroup
-        case renameGroup
-        case removeMember
-        case postGroupMessage
+        case createThread
+        case closeThread
+        case renameThread
         case runScheduleNow
         case toggleScheduleEnabled
         case deleteSchedule
@@ -120,12 +118,11 @@ extension EngineRequest: Codable {
         case attachments
         case sendNow
         case task
-        case conversationId
+        case threadId
+        case title
+        case targetDir
         case pinned
         case at
-        case memberIds
-        case group
-        case groupId
         case schedule
         case config
         case id
@@ -244,13 +241,13 @@ extension EngineRequest: Codable {
             var p = try begin(.openInRex)
             try p.encode(bot, forKey: .bot)
             try p.encodeIfPresent(subagentName, forKey: .subagentName)
-        case .answerBlocked(let bot, let text):
+        case .answerBlocked(let threadId, let text):
             var p = try begin(.answerBlocked)
-            try p.encode(bot, forKey: .bot)
+            try p.encode(threadId, forKey: .threadId)
             try p.encode(text, forKey: .text)
-        case .respondToPermission(let bot, let allow):
+        case .respondToPermission(let threadId, let allow):
             var p = try begin(.respondToPermission)
-            try p.encode(bot, forKey: .bot)
+            try p.encode(threadId, forKey: .threadId)
             try p.encode(allow, forKey: .allow)
         case .submitSurfaceAction(let surface, let actionName, let context, let data):
             var p = try begin(.submitSurfaceAction)
@@ -261,9 +258,9 @@ extension EngineRequest: Codable {
         case .dismissSurface(let surface):
             var p = try begin(.dismissSurface)
             try p.encode(surface, forKey: .surface)
-        case .dispatchUserMessage(let bot, let prompt, let displayPrompt, let segments, let attachments, let sendNow):
+        case .dispatchUserMessage(let threadId, let prompt, let displayPrompt, let segments, let attachments, let sendNow):
             var p = try begin(.dispatchUserMessage)
-            try p.encode(bot, forKey: .bot)
+            try p.encode(threadId, forKey: .threadId)
             try p.encode(prompt, forKey: .prompt)
             try p.encode(displayPrompt, forKey: .displayPrompt)
             try p.encodeIfPresent(segments, forKey: .segments)
@@ -275,41 +272,32 @@ extension EngineRequest: Codable {
         case .cancelTask(let task):
             var p = try begin(.cancelTask)
             try p.encode(task, forKey: .task)
-        case .stopConversation(let conversationId):
+        case .stopConversation(let threadId):
             var p = try begin(.stopConversation)
-            try p.encode(conversationId, forKey: .conversationId)
-        case .setConversationPinned(let id, let pinned):
+            try p.encode(threadId, forKey: .threadId)
+        case .createThread(let botId, let title, let targetDir):
+            var p = try begin(.createThread)
+            try p.encode(botId, forKey: .botId)
+            try p.encodeIfPresent(title, forKey: .title)
+            try p.encodeIfPresent(targetDir, forKey: .targetDir)
+        case .closeThread(let threadId):
+            var p = try begin(.closeThread)
+            try p.encode(threadId, forKey: .threadId)
+        case .renameThread(let threadId, let title):
+            var p = try begin(.renameThread)
+            try p.encode(threadId, forKey: .threadId)
+            try p.encode(title, forKey: .title)
+        case .setConversationPinned(let threadId, let pinned):
             var p = try begin(.setConversationPinned)
-            try p.encode(id, forKey: .conversationId)
+            try p.encode(threadId, forKey: .threadId)
             try p.encode(pinned, forKey: .pinned)
-        case .markRead(let conversationId, let at):
+        case .markRead(let threadId, let at):
             var p = try begin(.markRead)
-            try p.encode(conversationId, forKey: .conversationId)
+            try p.encode(threadId, forKey: .threadId)
             try p.encode(at, forKey: .at)
-        case .markUnread(let conversationId):
+        case .markUnread(let threadId):
             var p = try begin(.markUnread)
-            try p.encode(conversationId, forKey: .conversationId)
-        case .createGroup(let name, let memberIds):
-            var p = try begin(.createGroup)
-            try p.encode(name, forKey: .name)
-            try p.encode(memberIds, forKey: .memberIds)
-        case .deleteGroup(let group):
-            var p = try begin(.deleteGroup)
-            try p.encode(group, forKey: .group)
-        case .renameGroup(let group, let name):
-            var p = try begin(.renameGroup)
-            try p.encode(group, forKey: .group)
-            try p.encode(name, forKey: .name)
-        case .removeMember(let bot, let group):
-            var p = try begin(.removeMember)
-            try p.encode(bot, forKey: .bot)
-            try p.encode(group, forKey: .group)
-        case .postGroupMessage(let groupId, let prompt, let segments, let attachments):
-            var p = try begin(.postGroupMessage)
-            try p.encode(groupId, forKey: .groupId)
-            try p.encode(prompt, forKey: .prompt)
-            try p.encodeIfPresent(segments, forKey: .segments)
-            try p.encode(attachments, forKey: .attachments)
+            try p.encode(threadId, forKey: .threadId)
         case .runScheduleNow(let schedule):
             var p = try begin(.runScheduleNow)
             try p.encode(schedule, forKey: .schedule)
@@ -371,15 +359,15 @@ extension EngineRequest: Codable {
             try p.encode(offset, forKey: .offset)
             try p.encode(data, forKey: .data)
             try p.encode(isLast, forKey: .isLast)
-        case .taskHistory(let conversationId, let beforeTaskId, let limit):
+        case .taskHistory(let threadId, let beforeTaskId, let limit):
             var p = try begin(.taskHistory)
-            try p.encode(conversationId, forKey: .conversationId)
+            try p.encode(threadId, forKey: .threadId)
             try p.encodeIfPresent(beforeTaskId, forKey: .beforeTaskId)
             try p.encode(limit, forKey: .limit)
-        case .searchMessages(let query, let conversationId, let limit):
+        case .searchMessages(let query, let threadId, let limit):
             var p = try begin(.searchMessages)
             try p.encode(query, forKey: .query)
-            try p.encodeIfPresent(conversationId, forKey: .conversationId)
+            try p.encodeIfPresent(threadId, forKey: .threadId)
             try p.encodeIfPresent(limit, forKey: .limit)
         case .transcribeAudio(let audio):
             var p = try begin(.transcribeAudio)
@@ -472,9 +460,9 @@ extension EngineRequest: Codable {
         case .openInRex:
             return .openInRex(try p.decode(Bot.self, forKey: .bot), subagentName: try p.decodeIfPresent(String.self, forKey: .subagentName))
         case .answerBlocked:
-            return .answerBlocked(try p.decode(Bot.self, forKey: .bot), text: try p.decode(String.self, forKey: .text))
+            return .answerBlocked(threadId: try p.decode(String.self, forKey: .threadId), text: try p.decode(String.self, forKey: .text))
         case .respondToPermission:
-            return .respondToPermission(try p.decode(Bot.self, forKey: .bot), allow: try p.decode(Bool.self, forKey: .allow))
+            return .respondToPermission(threadId: try p.decode(String.self, forKey: .threadId), allow: try p.decode(Bool.self, forKey: .allow))
         case .submitSurfaceAction:
             return .submitSurfaceAction(
                 try p.decode(BotSurface.self, forKey: .surface),
@@ -486,7 +474,7 @@ extension EngineRequest: Codable {
             return .dismissSurface(try p.decode(BotSurface.self, forKey: .surface))
         case .dispatchUserMessage:
             return .dispatchUserMessage(
-                try p.decode(Bot.self, forKey: .bot),
+                threadId: try p.decode(String.self, forKey: .threadId),
                 prompt: try p.decode(String.self, forKey: .prompt),
                 displayPrompt: try p.decode(String.self, forKey: .displayPrompt),
                 segments: try p.decodeIfPresent([MessageSegment].self, forKey: .segments),
@@ -498,37 +486,32 @@ extension EngineRequest: Codable {
         case .cancelTask:
             return .cancelTask(try p.decode(DispatchTask.self, forKey: .task))
         case .stopConversation:
-            return .stopConversation(try p.decode(String.self, forKey: .conversationId))
+            return .stopConversation(threadId: try p.decode(String.self, forKey: .threadId))
+        case .createThread:
+            return .createThread(
+                botId: try p.decode(String.self, forKey: .botId),
+                title: try p.decodeIfPresent(String.self, forKey: .title),
+                targetDir: try p.decodeIfPresent(String.self, forKey: .targetDir)
+            )
+        case .closeThread:
+            return .closeThread(threadId: try p.decode(String.self, forKey: .threadId))
+        case .renameThread:
+            return .renameThread(
+                threadId: try p.decode(String.self, forKey: .threadId),
+                title: try p.decode(String.self, forKey: .title)
+            )
         case .setConversationPinned:
             return .setConversationPinned(
-                id: try p.decode(String.self, forKey: .conversationId),
+                threadId: try p.decode(String.self, forKey: .threadId),
                 pinned: try p.decode(Bool.self, forKey: .pinned)
             )
         case .markRead:
             return .markRead(
-                conversationId: try p.decode(String.self, forKey: .conversationId),
+                threadId: try p.decode(String.self, forKey: .threadId),
                 at: try p.decode(Date.self, forKey: .at)
             )
         case .markUnread:
-            return .markUnread(conversationId: try p.decode(String.self, forKey: .conversationId))
-        case .createGroup:
-            return .createGroup(
-                name: try p.decode(String.self, forKey: .name),
-                memberIds: try p.decode([String].self, forKey: .memberIds)
-            )
-        case .deleteGroup:
-            return .deleteGroup(try p.decode(BotGroup.self, forKey: .group))
-        case .renameGroup:
-            return .renameGroup(try p.decode(BotGroup.self, forKey: .group), name: try p.decode(String.self, forKey: .name))
-        case .removeMember:
-            return .removeMember(try p.decode(Bot.self, forKey: .bot), group: try p.decode(BotGroup.self, forKey: .group))
-        case .postGroupMessage:
-            return .postGroupMessage(
-                groupId: try p.decode(String.self, forKey: .groupId),
-                prompt: try p.decode(String.self, forKey: .prompt),
-                segments: try p.decodeIfPresent([MessageSegment].self, forKey: .segments),
-                attachments: try p.decodeIfPresent(MessageAttachments.self, forKey: .attachments) ?? MessageAttachments()
-            )
+            return .markUnread(threadId: try p.decode(String.self, forKey: .threadId))
         case .runScheduleNow:
             return .runScheduleNow(try p.decode(BotSchedule.self, forKey: .schedule))
         case .toggleScheduleEnabled:
@@ -590,14 +573,14 @@ extension EngineRequest: Codable {
             )
         case .taskHistory:
             return .taskHistory(
-                conversationId: try p.decode(String.self, forKey: .conversationId),
+                threadId: try p.decode(String.self, forKey: .threadId),
                 beforeTaskId: try p.decodeIfPresent(String.self, forKey: .beforeTaskId),
                 limit: try p.decode(Int.self, forKey: .limit)
             )
         case .searchMessages:
             return .searchMessages(
                 query: try p.decode(String.self, forKey: .query),
-                conversationId: try p.decodeIfPresent(String.self, forKey: .conversationId),
+                threadId: try p.decodeIfPresent(String.self, forKey: .threadId),
                 limit: try p.decodeIfPresent(Int.self, forKey: .limit)
             )
         case .transcribeAudio:
@@ -644,7 +627,7 @@ extension EngineReply: Codable {
         case data
         case totalSize
         case bot
-        case group
+        case thread
         case imTest
         case mcpSession
         case text
@@ -693,8 +676,8 @@ extension EngineReply: Codable {
             try r.encode(totalSize, forKey: .totalSize)
         case .bot(let bot):
             try r.encode(bot, forKey: .bot)
-        case .group(let group):
-            try r.encode(group, forKey: .group)
+        case .thread(let thread):
+            try r.encode(thread, forKey: .thread)
         case .imTest(let result):
             try r.encode(result, forKey: .imTest)
         case .mcpSession(let session):
@@ -760,8 +743,8 @@ extension EngineReply: Codable {
         if r.contains(.bot) {
             return .bot(try r.decode(Bot.self, forKey: .bot))
         }
-        if r.contains(.group) {
-            return .group(try r.decode(BotGroup.self, forKey: .group))
+        if r.contains(.thread) {
+            return .thread(try r.decode(BotThread.self, forKey: .thread))
         }
         if r.contains(.imTest) {
             return .imTest(try r.decode(IMTestResult.self, forKey: .imTest))

@@ -4,7 +4,7 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// 会话列表：Bot 与群聊跨服务器扁平混排，按最近更新时间倒序展示，显示运行状态与最近一条回复；
+/// 会话列表：Bot 跨服务器扁平混排（每行一个 Bot），按最近更新时间倒序展示，显示运行状态与最近一条回复；
 /// 多台服务器时列表保持不分组，在顶栏「+」创建菜单中按服务器分组
 struct BotListView: View {
     @Bindable var state: MobileState
@@ -12,7 +12,6 @@ struct BotListView: View {
     let onOpenConversationFromRoot: (ConversationRef) -> Void
     let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
     let onOpenSettings: () -> Void
-    @State private var newGroupRequest: NewGroupRequest?
     @State private var didOpenDebugInitialBot = false
     @State private var searchText = ""
     @State private var messageSearch = ConversationSearchModel<ConversationModels>()
@@ -53,13 +52,6 @@ struct BotListView: View {
         }
     }
 
-    /// 新建群聊请求（绑定到发起创建的服务器连接）
-    private struct NewGroupRequest: Identifiable {
-        let id: String
-        let session: EngineSession
-        let bots: [Bot]
-    }
-
     /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_BOT 指定启动后直接打开的 Bot（截图验收用）
     private static var debugInitialBotId: String? {
         #if DEBUG
@@ -85,13 +77,16 @@ struct BotListView: View {
                 ForEach(resultGroups) { group in
                     Section {
                         ForEach(group.hits) { hit in
+                            let canOpen = state.pool.connection(for: group.ref)?.session.mirror.target(for: group.ref.conversationId) != nil
                             Button {
+                                guard canOpen else { return }
                                 onLocateMessage(group.ref, hit.jumpTarget)
                             } label: {
-                                MessageSearchHitRow(hit: hit, conversationName: group.name, query: trimmedQuery)
+                                MessageSearchHitRow(hit: hit, conversationName: group.name, query: trimmedQuery, isClosed: !canOpen)
                             }
                             .buttonStyle(.plain)
                             .tint(.primary)
+                            .disabled(!canOpen)
                         }
                     } header: {
                         searchSectionHeader(group: group)
@@ -140,18 +135,6 @@ struct BotListView: View {
         .onChange(of: state.snapshotLoadedServerIds, initial: true) { _, _ in
             openDebugInitialBotIfNeeded()
         }
-        .sheet(item: $newGroupRequest) { request in
-            NavigationStack {
-                NewGroupForm(bots: request.bots) { draft in
-                    newGroupRequest = nil
-                    Task {
-                        if let group = await request.session.createGroup(draft) {
-                            onSelectConversation(ConversationRef(serverId: request.id, conversationId: group.id))
-                        }
-                    }
-                }
-            }
-        }
     }
 
     private func entryButton(_ entry: ListEntry, isFirst: Bool) -> some View {
@@ -160,10 +143,7 @@ struct BotListView: View {
         return Button {
             onSelectConversation(entry.ref)
         } label: {
-            switch entry.target {
-            case .bot(let bot): row(bot, mirror: mirror)
-            case .group(let group): row(group, mirror: mirror)
-            }
+            row(entry.target.bot, mirror: mirror)
         }
         .tint(.primary)
         .environment(\.remoteFiles, session.remoteFiles)
@@ -186,9 +166,11 @@ struct BotListView: View {
                     if let request = mirror.togglePin(target.id) { session.perform(request) }
                 }
             ]
-            if mirror.unreadCount(for: target.id) > 0 {
+            if mirror.unreadCount(forBot: target.bot) > 0 {
                 elements.append(.action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
-                    session.markRead(conversationId: target.id)
+                    for thread in mirror.openThreads(for: target.bot.id) {
+                        session.markRead(conversationId: thread.id)
+                    }
                 })
             } else if !mirror.tasks(for: target.id).isEmpty {
                 elements.append(.action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
@@ -232,14 +214,12 @@ struct BotListView: View {
         .textCase(nil)
     }
 
-    /// 搜索结果分组头像：单聊显示 Bot 头像、群聊显示成员拼图头像
+    /// 搜索结果分组头像：话题所属 Bot 头像
     @ViewBuilder
     private func searchAvatar(_ avatar: MessageSearchAvatar) -> some View {
         switch avatar {
         case .bot(let bot):
             BotAvatar(bot: bot, size: DS.Avatar.sm, emojiScale: BotListRowMetrics.searchAvatarEmojiScale)
-        case .group(let members):
-            GroupAvatar(members: members, size: DS.Avatar.sm)
         case .none:
             EmptyView()
         }
@@ -300,7 +280,7 @@ struct BotListView: View {
         return MenuModel(elements: elements)
     }
 
-    /// 顶栏「+」创建菜单：单服直接列 Agent 与新建群聊；多服按服务器分组展示（与 Mac 共用构造逻辑）
+    /// 顶栏「+」创建菜单：单服直接列 Agent；多服按服务器分组展示（与 Mac 共用构造逻辑）
     private func toolbarCreateMenu() -> MenuModel {
         let servers = connections.map { connection in
             let mirror = connection.session.mirror
@@ -308,13 +288,9 @@ struct BotListView: View {
                 id: connection.id,
                 title: state.serverTitle(for: connection.id),
                 agents: mirror.creatableAgents,
-                bots: mirror.bots,
                 isConnected: connection.isConnected,
                 onSelectAgent: { agent in
                     create(agent: agent, connection: connection)
-                },
-                onSelectNewGroup: {
-                    newGroupRequest = NewGroupRequest(id: connection.id, session: connection.session, bots: mirror.bots)
                 }
             )
         }
@@ -370,7 +346,7 @@ struct BotListView: View {
     private var canCreate: Bool {
         connections.contains {
             let mirror = $0.session.mirror
-            return ServerCreateMenu.canCreate(isConnected: $0.isConnected, agents: mirror.creatableAgents, bots: mirror.bots)
+            return ServerCreateMenu.canCreate(isConnected: $0.isConnected, agents: mirror.creatableAgents)
         }
     }
 
@@ -391,10 +367,10 @@ struct BotListView: View {
         let modelSummary = mirror.modelSummary(for: bot)
         return ConversationRow(
             title: bot.name,
-            subtitle: ConversationPreview.subtitle(for: bot, status: status, mirror: mirror),
-            date: mirror.lastActivity(for: bot.id),
+            subtitle: ConversationPreview.subtitle(for: bot, mirror: mirror),
+            date: mirror.lastActivity(forBot: bot),
             isPinned: bot.isPinned,
-            unreadCount: mirror.unreadCount(for: bot.id)
+            unreadCount: mirror.unreadCount(forBot: bot)
         ) {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
         } titleAccessory: {
@@ -409,22 +385,6 @@ struct BotListView: View {
                 enabledCount: mirror.enabledScheduleCount(for: bot),
                 alertLevel: mirror.scheduleAlertLevel(for: bot)
             )
-        }
-    }
-
-    private func row(_ group: BotGroup, mirror: EngineMirror) -> some View {
-        let members = mirror.members(of: group)
-        let busy = mirror.busyMembers(of: group)
-        return ConversationRow(
-            title: group.name,
-            subtitle: ConversationPreview.subtitle(for: group, members: members, busy: busy.map(\.bot), mirror: mirror),
-            date: mirror.lastActivity(for: group.id),
-            isPinned: group.isPinned,
-            unreadCount: mirror.unreadCount(for: group.id)
-        ) {
-            GroupAvatar(members: members, size: Self.avatarSize, isBusy: !busy.isEmpty)
-        } titleAccessory: {
-            EmptyView()
         }
     }
 
@@ -523,78 +483,6 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
             // 分隔线两端分别对齐右侧正文左缘与右缘，避免起端侵入头像下方、尾端短于时间戳
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
-        }
-    }
-}
-
-/// 新建群聊（同「信息」App 新建群组的选人表单）：群名与成员勾选，状态与 Mac 共用 `GroupDraft`
-private struct NewGroupForm: View {
-    let bots: [Bot]
-    let onCreate: (GroupDraft) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft = GroupDraft()
-
-    /// 禁用态成员头像不透明度
-    private static let disabledAvatarOpacity: Double = 0.45
-
-    var body: some View {
-        Form {
-            Section {
-                TextField(draft.namePlaceholder(bots: bots), text: $draft.name)
-            }
-            Section {
-                ForEach(bots) { bot in
-                    let disabledReason = GroupDraft.disabledReason(for: bot)
-                    let isDisabled = !draft.canToggle(bot)
-                    Button {
-                        draft.toggle(bot)
-                    } label: {
-                        HStack(spacing: DS.Spacing.md) {
-                            BotAvatar(bot: bot, size: DS.Avatar.lg)
-                                .opacity(isDisabled ? Self.disabledAvatarOpacity : 1)
-                            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                                Text(bot.name)
-                                    .foregroundStyle(disabledReason == nil ? Color.primary : Color.secondary)
-                                    .lineLimit(1)
-                                if let disabledReason {
-                                    Text(disabledReason)
-                                        .font(.caption)
-                                        .foregroundStyle(Color(.tertiaryLabel))
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            if disabledReason != nil {
-                                Image(systemName: "lock.fill")
-                                    .font(.subheadline)
-                                    .foregroundStyle(Color(.tertiaryLabel))
-                            } else if draft.isSelected(bot.id) {
-                                Image(systemName: "checkmark")
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(BrandTheme.accent)
-                            }
-                        }
-                    }
-                    .tint(.primary)
-                    .disabled(isDisabled)
-                }
-            } header: {
-                Text(L("成员", "Members"))
-            } footer: {
-                Text(L("选 \(BotGroup.minMembers)–\(BotGroup.maxMembers) 个", "Choose \(BotGroup.minMembers)–\(BotGroup.maxMembers)"))
-            }
-        }
-        .navigationTitle(L("新建群聊", "New Group"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button(L("取消", "Cancel"), role: .cancel) { dismiss() }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(L("创建", "Create"), role: .confirm) { onCreate(draft) }
-                    .disabled(!draft.isValid)
-            }
         }
     }
 }

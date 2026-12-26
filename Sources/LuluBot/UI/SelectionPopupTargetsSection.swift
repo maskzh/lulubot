@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 设置 → 能力 → 划词浮条的目标列表：逐个 Bot / 群聊开关显示，并支持拖动调整浮条中的顺序；默认折叠
+/// 设置 → 能力 → 划词浮条的目标列表：逐个 Bot 开关显示，并支持拖动调整浮条中的顺序；默认折叠
 struct SelectionPopupTargetsSection: View {
     @Bindable var state: AppState
     /// 列表行头像直径（紧凑列表，比设置页默认小一档）
@@ -37,7 +37,6 @@ struct SelectionPopupTargetsSection: View {
     }
 
     private func row(item: ServerConversationItem<ConversationModels>, isEnabled: Bool) -> some View {
-        let mirror = item.connection.session.mirror
         let target = item.target
         let key = item.ref.compositeKey
         return HStack(spacing: DS.Spacing.sm) {
@@ -50,15 +49,8 @@ struct SelectionPopupTargetsSection: View {
                 .help(L("拖动调整顺序", "Drag to reorder"))
                 .accessibilityLabel(L("拖动调整顺序", "Drag to reorder"))
 
-            Group {
-                switch target {
-                case .bot(let bot):
-                    BotAvatar(bot: bot, size: Self.avatarSize)
-                case .group(let group):
-                    GroupAvatar(members: mirror.members(of: group), size: Self.avatarSize)
-                }
-            }
-            .environment(\.remoteFiles, item.connection.session.remoteFiles)
+            BotAvatar(bot: target.bot, size: Self.avatarSize)
+                .environment(\.remoteFiles, item.connection.session.remoteFiles)
 
             VStack(alignment: .leading, spacing: 0) {
                 Text(target.name)

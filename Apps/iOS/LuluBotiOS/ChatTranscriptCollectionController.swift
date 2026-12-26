@@ -19,7 +19,7 @@ final class TranscriptListCell: UICollectionViewListCell {
 /// 原生 UICollectionView 对话流列表控制器：
 /// - 用 `UIHostingConfiguration` 100% 复用 `LuluBotDesign` 行渲染与 `Equatable` 隔离，回复正文用原生 `TranscriptMarkdownView`
 /// - 行高显示前精确算出（`ChatTranscriptRowHeights`，与 Mac 同一思路），不做自适应估高
-/// - 尾部思考态 / 子代理 / 群聊输入作为 diffable snapshot 的条件 item，空闲时不占位
+/// - 尾部思考态 / 子代理作为 diffable snapshot 的条件 item，空闲时不占位
 /// - 滚动完全交给 `ChatTranscriptScrollDriver`（直连共享 `TranscriptScrollEngine`）
 @MainActor
 final class ChatTranscriptCollectionController: UIViewController {
@@ -32,7 +32,6 @@ final class ChatTranscriptCollectionController: UIViewController {
         case row(String)
         case tailThinking
         case tailSubagents
-        case tailGroupTyping
     }
 
     /// 单个展示行的渲染快照（仅载荷变化时 reconfigure 对应 cell）
@@ -47,7 +46,6 @@ final class ChatTranscriptCollectionController: UIViewController {
         let surface: BotSurface?
         /// 历史归档卡片只读渲染
         let isSurfaceReadOnly: Bool
-        let mentionNames: [String]
         let isRowExpanded: Bool
         let dynamicTypeSize: DynamicTypeSize
     }
@@ -66,7 +64,7 @@ final class ChatTranscriptCollectionController: UIViewController {
     let conversationId: String
     let model: BotConversationModel
     var onQuoteFocused: (() -> Void)?
-    /// 在底部继续上拉过阈值后松手：开启新话题（nil 时不启用，如群聊或当前已是新话题）
+    /// 在底部继续上拉过阈值后松手：开启新话题（nil 时不启用，如空话题）
     var onPullToNewTopic: (() -> Void)? {
         didSet {
             if onPullToNewTopic == nil, isViewLoaded {
@@ -127,7 +125,6 @@ final class ChatTranscriptCollectionController: UIViewController {
     private var lastTailThinkingStart: Date?
     private var lastSubagentSignature: [SubagentTerminalInfo] = []
     private var lastTailShowsRex: Bool = false
-    private var lastGroupBusyIds: [String] = []
     private var lastUserKey: String?
     private var lastPendingCount: Int = 0
     private var lastArrivedReplyId: String?
@@ -487,7 +484,6 @@ final class ChatTranscriptCollectionController: UIViewController {
         case .row(let rowId): snapshots[rowId]?.row.block
         case .tailThinking: .thinking
         case .tailSubagents: .subagents
-        case .tailGroupTyping: .groupTyping
         case .loadEarlier: nil
         }
     }
@@ -505,7 +501,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             return DS.TranscriptGap.listTop
         case .row(let rowId):
             return rowSnapshots[rowId]?.isFirst == true ? TranscriptSpacing.splitBottom(DS.TranscriptGap.listTop) : 0
-        case .tailThinking, .tailSubagents, .tailGroupTyping:
+        case .tailThinking, .tailSubagents:
             guard let block = block(for: item, in: rowSnapshots), let index = items.firstIndex(of: item) else { return 0 }
             let previous = index > 0 ? self.block(for: items[index - 1], in: rowSnapshots) : nil
             return TranscriptSpacing.topPadding(after: previous, for: block)
@@ -519,7 +515,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             guard rowSnapshots[rowId]?.isLast == true else { return 0 }
             let trailing = TranscriptSpacing.listBottomInset(after: block(for: item, in: rowSnapshots))
             return TranscriptSpacing.splitTop(trailing)
-        case .tailThinking, .tailSubagents, .tailGroupTyping:
+        case .tailThinking, .tailSubagents:
             return items.last == item ? TranscriptSpacing.listBottomInset(after: block(for: item, in: rowSnapshots)) : 0
         case .loadEarlier:
             return 0
@@ -535,7 +531,6 @@ final class ChatTranscriptCollectionController: UIViewController {
             proactiveBar: row.proactiveBar,
             outerTopPadding: row.topPadding,
             outerBottomPadding: row.bottomPadding,
-            mentionNames: snap.mentionNames,
             homeDirectory: session.remoteFiles.homeDirectory
         )
     }
@@ -570,7 +565,6 @@ final class ChatTranscriptCollectionController: UIViewController {
                     senderBot: snap.senderBot,
                     surface: snap.surface,
                     isSurfaceReadOnly: snap.isSurfaceReadOnly,
-                    mentionNames: snap.mentionNames,
                     chatFontSize: Self.chatFontSize,
                     isRowExpanded: snap.isRowExpanded,
                     onToggleRowExpanded: { [weak self] id in self?.toggleRowExpanded(id) },
@@ -591,13 +585,13 @@ final class ChatTranscriptCollectionController: UIViewController {
             guard let bot = mirror.target(for: conversationId)?.bot,
                   let startedAt = model.thinkingStartDate else { return nil }
             return AnyView(
-                ChatThinkingTailView(mirror: mirror, bot: bot, startedAt: startedAt)
+                ChatThinkingTailView(mirror: mirror, bot: bot, threadId: conversationId, startedAt: startedAt)
                     .dynamicTypeSize(dynamicTypeSize)
             )
 
         case .tailSubagents:
             guard let bot = mirror.target(for: conversationId)?.bot else { return nil }
-            let subagents = mirror.subagents(for: bot)
+            let subagents = mirror.subagents(forThread: conversationId)
             let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
             return AnyView(
                 SubagentActivityPanel(
@@ -618,16 +612,6 @@ final class ChatTranscriptCollectionController: UIViewController {
                 .dynamicTypeSize(dynamicTypeSize)
             )
 
-        case .tailGroupTyping:
-            guard let group = mirror.target(for: conversationId)?.group else { return nil }
-            let busy = mirror.busyMembers(of: group)
-            return AnyView(
-                VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                    ForEach(busy, id: \.bot.id) { GroupTypingRow(bot: $0.bot) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .dynamicTypeSize(dynamicTypeSize)
-            )
         }
     }
 
@@ -819,13 +803,11 @@ final class ChatTranscriptCollectionController: UIViewController {
             _ = model.pendingCount
             _ = model.arrivedReplyId
             _ = mirror.bots
-            _ = mirror.groups
+            _ = mirror.threads
+            _ = mirror.threadStatuses
             _ = mirror.surfaces
-            _ = mirror.subagentsByBot
+            _ = mirror.subagentsByThread
             _ = mirror.isRexInstalled
-            if mirror.target(for: conversationId)?.group != nil {
-                _ = mirror.tasksByConversation[conversationId]
-            }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.scheduleSync()
@@ -848,7 +830,6 @@ final class ChatTranscriptCollectionController: UIViewController {
         let target = mirror.target(for: conversationId)
         let rows = model.displayRows
         let hiddenCount = model.hiddenCount
-        let mentionNames = mirror.bots.map(\.name)
 
         var nextItems: [ListItem] = []
         nextItems.reserveCapacity(rows.count + 3)
@@ -869,7 +850,6 @@ final class ChatTranscriptCollectionController: UIViewController {
             let senderBot = senderBot(for: row)
             let surfaceId: String? = if case .a2uiSurface(let sid) = row.kind { sid } else { nil }
             let surface = surfaceId.flatMap { model.surface(id: $0) }
-            let rowMentions: [String] = row.isGroupMember ? mentionNames : []
             let isRowExpanded: Bool = switch row.kind {
             case .userMessage: expandedRowIds.contains(row.id)
             default: false
@@ -881,7 +861,6 @@ final class ChatTranscriptCollectionController: UIViewController {
                 senderBot: senderBot,
                 surface: surface,
                 isSurfaceReadOnly: surfaceId.map { model.isArchivedSurface(id: $0) } ?? false,
-                mentionNames: rowMentions,
                 isRowExpanded: isRowExpanded,
                 dynamicTypeSize: dynamicTypeSize
             )
@@ -891,9 +870,8 @@ final class ChatTranscriptCollectionController: UIViewController {
 
         // 条件尾部行：空闲时不在 snapshot 中，消除 1pt EmptyView 占位
         var tailItemsChanged = false
-        switch target {
-        case .bot(let bot):
-            let subagents = mirror.subagents(for: bot)
+        if let target {
+            let subagents = mirror.subagents(forThread: conversationId)
             let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
             let thinkingStart = model.thinkingStartDate
             if thinkingStart != nil {
@@ -912,25 +890,10 @@ final class ChatTranscriptCollectionController: UIViewController {
             lastTailThinkingStart = thinkingStart
             lastSubagentSignature = subagents
             lastTailShowsRex = showsRex
-            lastGroupBusyIds = []
-
-        case .group(let group):
-            let busyIds = mirror.busyMembers(of: group).map(\.bot.id)
-            if !busyIds.isEmpty {
-                nextItems.append(.tailGroupTyping)
-                if forceReconfigureAll || lastGroupBusyIds != busyIds {
-                    itemsToReconfigure.append(.tailGroupTyping)
-                }
-            }
-            tailItemsChanged = (lastGroupBusyIds != busyIds)
+            _ = target
+        } else {
             lastTailThinkingStart = nil
             lastSubagentSignature = []
-            lastGroupBusyIds = busyIds
-
-        case nil:
-            lastTailThinkingStart = nil
-            lastSubagentSignature = []
-            lastGroupBusyIds = []
         }
 
         // 末项与尾行相邻关系定下来后再比对：末行要加列表底部留白或与尾行平分间距，尾行的顶部留白取决于上一块
@@ -948,7 +911,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         var nextTailLayouts: [ListItem: TailLayout] = [:]
         for (index, item) in nextItems.enumerated() {
             switch item {
-            case .tailThinking, .tailSubagents, .tailGroupTyping:
+            case .tailThinking, .tailSubagents:
                 let layout = TailLayout(
                     previous: index > 0 ? block(for: nextItems[index - 1], in: nextSnapshots) : nil,
                     isLast: index == nextItems.count - 1
@@ -1102,10 +1065,10 @@ final class ChatTranscriptCollectionController: UIViewController {
 
     private func senderBot(for row: TranscriptDisplayRow) -> Bot? {
         switch row.kind {
-        case .botPill(let senderId, _, _), .groupSpeaker(_, let senderId):
+        case .botPill(let senderId, _, _):
             return mirror.bots.first { $0.id == senderId }
-        case .notice(let task) where task.isGroupMemberTask:
-            return mirror.bots.first { $0.id == task.botId }
+        case .notice(let task):
+            return task.senderBotId.flatMap { senderId in mirror.bots.first { $0.id == senderId } }
         default:
             return nil
         }

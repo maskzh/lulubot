@@ -1,7 +1,6 @@
 package schedule
 
 import (
-	"crypto/md5"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -28,12 +27,6 @@ const (
 	scheduleIDPrefix = "sched-"
 	// defaultSlugFallback 名称无法提取 ASCII slug 时的默认回退段。
 	defaultSlugFallback = "task"
-	// scheduleSessionMarker 独立定时任务后台会话终端名中的标记段（<Bot 终端名>-sched-<8hex>）。
-	scheduleSessionMarker = "-sched-"
-	// scheduleSessionHashBytes 定时任务会话终端名里任务 ID 哈希截取的字节数（4 字节即 8 位十六进制）。
-	scheduleSessionHashBytes = 4
-	// scheduleSessionScope 定时任务后台会话派生 UUID 的作用域标识。
-	scheduleSessionScope = "schedule"
 	// envelopeTag 定时任务触发消息外层 XML 标签名。
 	envelopeTag = "lulubot"
 	// shortReminderBody 独立会话复用上下文且指令未变更时的简短提醒正文。
@@ -244,34 +237,6 @@ func escapeXMLAttr(v string) string {
 		`"`, "&quot;",
 		"\n", " ",
 	).Replace(v)
-}
-
-// SessionName 生成独立定时任务后台会话终端名：<Bot 终端名>-sched-<任务 ID 的 4 字节 MD5 十六进制>。
-func SessionName(baseSessionName, scheduleID string) string {
-	sum := md5.Sum([]byte(scheduleID))
-	return fmt.Sprintf("%s%s%x", baseSessionName, scheduleSessionMarker, sum[:scheduleSessionHashBytes])
-}
-
-// derivedSessionID 基于 botID、scheduleID 与会话代数派生确定性 RFC 4122 v3（MD5）小写 UUID。
-func derivedSessionID(botID, scheduleID string, sessionEpoch int) string {
-	scope := fmt.Sprintf("%s/%s/%d", scheduleSessionScope, scheduleID, sessionEpoch)
-	sum := md5.Sum([]byte(botID + "/" + scope))
-	sum[6] = (sum[6] & 0x0f) | 0x30
-	sum[8] = (sum[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
-}
-
-// ScheduleSession 派生独立定时任务专用的后台会话 Bot 副本（会话 ID 随 sessionEpoch 轮换）。
-func ScheduleSession(bot protocol.Bot, s protocol.BotSchedule, hasConversation bool) protocol.Bot {
-	session := bot
-	if bot.ScheduleAgentID != nil && *bot.ScheduleAgentID != "" {
-		session.AgentID = *bot.ScheduleAgentID
-	}
-	session.HerdrSessionName = SessionName(bot.HerdrSessionName, s.ID)
-	derived := derivedSessionID(bot.ID, s.ID, s.SessionEpoch)
-	session.SessionID = &derived
-	session.HasConversation = hasConversation
-	return session
 }
 
 // HasActiveScheduleStatus 判断独立定时会话当前运行态是否处于活跃执行、阻塞或报错态。

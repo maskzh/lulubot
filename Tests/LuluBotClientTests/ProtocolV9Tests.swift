@@ -3,7 +3,7 @@ import Testing
 import LuluBotCore
 @testable import LuluBotKit
 
-@Suite("Protocol v11 跨语言线协议黄金 JSON 校验")
+@Suite("Protocol v12 跨语言线协议黄金 JSON 校验")
 struct ProtocolV9Tests {
     /// 固定基准时间（2026-12-15T09:40:01.000Z）
     private static let fixedDate = Date(timeIntervalSince1970: 1_797_327_601)
@@ -14,9 +14,9 @@ struct ProtocolV9Tests {
         String(decoding: try EngineProtocol.encode(value), as: UTF8.self)
     }
 
-    @Test("协议版本号为 11")
-    func protocolVersionIsEleven() {
-        #expect(EngineProtocol.version == 11)
+    @Test("协议版本号为 12")
+    func protocolVersionIsTwelve() {
+        #expect(EngineProtocol.version == 12)
     }
 
     @Test("RFC3339 编解码保留毫秒精度并兼容整秒、微秒、纳秒与时区偏移")
@@ -51,24 +51,24 @@ struct ProtocolV9Tests {
         // 1. hello 带 token
         let helloWithToken = ClientFrame(
             id: 0,
-            request: .hello(protocolVersion: 11, build: "1234-1700000000", client: .mobile, token: "sec-tok")
+            request: .hello(protocolVersion: 12, build: "1234-1700000000", client: .mobile, token: "sec-tok")
         )
         #expect(
             try jsonString(helloWithToken)
-                == #"{"id":0,"method":"hello","params":{"build":"1234-1700000000","client":"mobile","protocolVersion":11,"token":"sec-tok"}}"#
+                == #"{"id":0,"method":"hello","params":{"build":"1234-1700000000","client":"mobile","protocolVersion":12,"token":"sec-tok"}}"#
         )
         let decodedHello = try EngineProtocol.decode(ClientFrame.self, from: EngineProtocol.encode(helloWithToken))
         guard case .hello(let v, let b, let c, let t) = decodedHello.request else {
             Issue.record("应解码为 hello")
             return
         }
-        #expect(decodedHello.id == 0 && v == 11 && b == "1234-1700000000" && c == .mobile && t == "sec-tok")
+        #expect(decodedHello.id == 0 && v == 12 && b == "1234-1700000000" && c == .mobile && t == "sec-tok")
 
         // 2. hello 不带 token（省略键）
-        let helloPlain = ClientFrame(id: 0, request: .hello(protocolVersion: 11, build: "dev", client: .app))
+        let helloPlain = ClientFrame(id: 0, request: .hello(protocolVersion: 12, build: "dev", client: .app))
         #expect(
             try jsonString(helloPlain)
-                == #"{"id":0,"method":"hello","params":{"build":"dev","client":"app","protocolVersion":11}}"#
+                == #"{"id":0,"method":"hello","params":{"build":"dev","client":"app","protocolVersion":12}}"#
         )
 
         // 3. 无参方法编码为 params: {}，解码兼容省略或 null
@@ -91,17 +91,17 @@ struct ProtocolV9Tests {
         #expect(try jsonString(resumeReq) == #"{"id":2,"method":"resume","params":{"epoch":"ep-1","seq":42}}"#)
 
         // 5. taskHistory
-        let historyReq = ClientFrame(id: 3, request: .taskHistory(conversationId: "bot-1", beforeTaskId: "t-9", limit: 50))
+        let historyReq = ClientFrame(id: 3, request: .taskHistory(threadId: "bot-1", beforeTaskId: "t-9", limit: 50))
         #expect(
             try jsonString(historyReq)
-                == #"{"id":3,"method":"taskHistory","params":{"beforeTaskId":"t-9","conversationId":"bot-1","limit":50}}"#
+                == #"{"id":3,"method":"taskHistory","params":{"beforeTaskId":"t-9","limit":50,"threadId":"bot-1"}}"#
         )
 
         // 6. markRead 使用 RFC3339 亚秒时间
-        let markReadReq = ClientFrame(id: 4, request: .markRead(conversationId: "bot-1", at: Self.fractionalDate))
+        let markReadReq = ClientFrame(id: 4, request: .markRead(threadId: "bot-1", at: Self.fractionalDate))
         #expect(
             try jsonString(markReadReq)
-                == #"{"id":4,"method":"markRead","params":{"at":"2026-12-15T09:40:01.123Z","conversationId":"bot-1"}}"#
+                == #"{"id":4,"method":"markRead","params":{"at":"2026-12-15T09:40:01.123Z","threadId":"bot-1"}}"#
         )
 
         // 7. uploadFile Base64 二进制
@@ -123,6 +123,56 @@ struct ProtocolV9Tests {
             try jsonString(macResultReq)
                 == #"{"id":6,"method":"macResult","params":{"id":"act-1","ok":true,"output":"done"}}"#
         )
+    }
+
+    @Test("话题管理请求与应答：createThread / closeThread / renameThread 与 thread 结果")
+    func threadRequestAndReplyGoldenJSON() throws {
+        let create = ClientFrame(id: 11, request: .createThread(botId: "bot-1", title: "调研", targetDir: "/tmp/a"))
+        #expect(
+            try jsonString(create)
+                == #"{"id":11,"method":"createThread","params":{"botId":"bot-1","targetDir":"\/tmp\/a","title":"调研"}}"#
+        )
+        let createMinimal = ClientFrame(id: 12, request: .createThread(botId: "bot-1", title: nil, targetDir: nil))
+        #expect(try jsonString(createMinimal) == #"{"id":12,"method":"createThread","params":{"botId":"bot-1"}}"#)
+        let close = ClientFrame(id: 13, request: .closeThread(threadId: "thread-1"))
+        #expect(try jsonString(close) == #"{"id":13,"method":"closeThread","params":{"threadId":"thread-1"}}"#)
+        let rename = ClientFrame(id: 14, request: .renameThread(threadId: "thread-1", title: "新标题"))
+        #expect(
+            try jsonString(rename)
+                == #"{"id":14,"method":"renameThread","params":{"threadId":"thread-1","title":"新标题"}}"#
+        )
+
+        // 按 threadId 寻址的其余请求
+        let dispatch = ClientFrame(id: 15, request: .dispatchUserMessage(threadId: "thread-1", prompt: "hi", displayPrompt: "hi", segments: nil, attachments: MessageAttachments(), sendNow: nil))
+        #expect(try jsonString(dispatch).contains(#""threadId":"thread-1""#))
+        #expect(!(try jsonString(dispatch).contains("conversationId")))
+        let stop = ClientFrame(id: 16, request: .stopConversation(threadId: "thread-1"))
+        #expect(try jsonString(stop) == #"{"id":16,"method":"stopConversation","params":{"threadId":"thread-1"}}"#)
+        let answered = ClientFrame(id: 17, request: .answerBlocked(threadId: "thread-1", text: "ok"))
+        #expect(try jsonString(answered) == #"{"id":17,"method":"answerBlocked","params":{"text":"ok","threadId":"thread-1"}}"#)
+        let permission = ClientFrame(id: 18, request: .respondToPermission(threadId: "thread-1", allow: true))
+        #expect(try jsonString(permission) == #"{"id":18,"method":"respondToPermission","params":{"allow":true,"threadId":"thread-1"}}"#)
+        let pin = ClientFrame(id: 19, request: .setConversationPinned(threadId: "thread-1", pinned: true))
+        #expect(try jsonString(pin) == #"{"id":19,"method":"setConversationPinned","params":{"pinned":true,"threadId":"thread-1"}}"#)
+
+        // thread 应答分支往返
+        let thread = BotThread(
+            id: "thread-1",
+            botId: "bot-1",
+            title: "调研",
+            kind: .user,
+            lastActiveAt: Self.fixedDate,
+            run: ThreadRun(terminalName: "th-123-g2")
+        )
+        let reply = ServerFrame.reply(id: 20, .thread(thread))
+        let encoded = try jsonString(reply)
+        #expect(encoded.contains(#""result":{"thread":{"#))
+        guard case .reply(20, .thread(let decoded)) = try EngineProtocol.decode(ServerFrame.self, from: EngineProtocol.encode(reply)) else {
+            Issue.record("应解码为 .thread")
+            return
+        }
+        #expect(decoded.id == "thread-1" && decoded.botId == "bot-1" && decoded.kind == .user)
+        #expect(decoded.run?.terminalName == "th-123-g2")
     }
 
     @Test("tailnetPeers：无参请求编码与设备列表往返")
@@ -310,18 +360,18 @@ struct ProtocolV9Tests {
     @Test("EngineSnapshot 的 imStatuses 编码为数组且 readCursors 使用 RFC3339")
     func snapshotWireFormat() throws {
         let imKey = IMChannelKey(botId: "bot-1", channelId: "feishu")
+        let thread = BotThread(id: "bot-1", botId: "bot-1", title: "Lulu", kind: .default)
         let snapshot = EngineSnapshot(
             bots: [],
             agents: [],
-            groups: [],
+            threads: [thread],
             tasks: [],
             surfaces: [],
             schedules: [],
-            botStatuses: [:],
+            threadStatuses: [:],
             sessionTitles: [:],
-            botActivities: [:],
-            subagentsByBot: [:],
-            scheduleSessionStatuses: [:],
+            threadActivities: [:],
+            subagentsByThread: [:],
             imStatuses: [imKey: .connected(botDisplayName: "Lulu")],
             serverSettings: ServerSettings(),
             sharedSkills: [],
@@ -335,6 +385,10 @@ struct ProtocolV9Tests {
         )
         let data = try EngineProtocol.encode(snapshot)
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let threads = try #require(object["threads"] as? [[String: Any]])
+        #expect(threads.count == 1 && threads[0]["id"] as? String == "bot-1")
+        #expect(object["groups"] == nil)
+        #expect(object["botStatuses"] == nil)
         let imArray = try #require(object["imStatuses"] as? [[String: Any]])
         #expect(imArray.count == 1)
         #expect(imArray[0]["botId"] as? String == "bot-1")
@@ -369,5 +423,51 @@ struct ProtocolV9Tests {
         client.handle(inbound)
         #expect(receivedEvents == 0)
         #expect(client.eventCursor == EventCursor(epoch: "ep-1", seq: 99))
+    }
+
+    @Test("话题事件与旧协议兼容字段：threads/threadStatuses/threadActivities/subagents 线格式")
+    func threadEventsWireFormat() throws {
+        let thread = BotThread(id: "t-1", botId: "bot-1", title: "新话题", kind: .user)
+        let delta = ThreadDelta(upserted: [thread], removedIds: ["t-2"])
+        let encoded = try jsonString(EngineEvent.threads(delta))
+        #expect(encoded.contains(#""event":"threads""#))
+        #expect(encoded.contains(#""removedIds":["t-2"]"#))
+        let decoded = try EngineProtocol.decode(EngineEvent.self, from: Data(encoded.utf8))
+        guard case .threads(let restored) = decoded else {
+            Issue.record("应解码为 threads 事件")
+            return
+        }
+        #expect(restored.upserted.map(\.id) == ["t-1"])
+        #expect(restored.removedIds == ["t-2"])
+
+        let statuses = try jsonString(EngineEvent.threadStatuses(["t-1": BotRuntimeStatus(state: .working)]))
+        #expect(statuses.contains(#""event":"threadStatuses""#))
+        #expect(statuses.contains(#""threadStatuses":{"t-1":{"state":"working"}}"#))
+        let activities = try jsonString(EngineEvent.threadActivities([:]))
+        #expect(activities.contains(#""event":"threadActivities""#))
+        let subagents = try jsonString(EngineEvent.subagents([:]))
+        #expect(subagents.contains(#""event":"subagents""#))
+        #expect(subagents.contains(#""subagentsByThread":{}"#))
+    }
+
+    @Test("v11 存量 JSON 与 v12 线格式兼容解码一致：旧任务缺 threadId 回退 botId、旧 Bot 忽略已移除字段")
+    func legacyV11JSONCompatDecodesUnderV12() throws {
+        let decoder = EngineProtocol.makeDecoder()
+        let legacyBot = Data(#"{"id":"b1","name":"Lulu","agentId":"codex","workspacePath":"/tmp/b1","memoryNamespace":"bot-lulu","enabledMCPs":[],"enabledSkills":[],"createdAt":"2026-12-15T09:40:01Z","isLead":false,"herdrSessionName":"bot-lulu","sessionId":"s-1","hasConversation":true}"#.utf8)
+        let bot = try decoder.decode(Bot.self, from: legacyBot)
+        #expect(bot.id == "b1" && bot.name == "Lulu")
+
+        let legacyTask = Data(#"{"id":"t1","botId":"b1","botName":"Lulu","prompt":"hi","groupId":"g1","createdAt":"2026-12-15T09:40:01Z","status":"completed"}"#.utf8)
+        let task = try decoder.decode(DispatchTask.self, from: legacyTask)
+        #expect(task.threadId == "b1" && task.conversationId == "b1")
+        #expect(task.fromThreadId == nil)
+
+        let legacyEvent = Data(#"{"event":"taskSteps","seq":1,"data":{"task":{"id":"t1","botId":"b1","botName":"Lulu","prompt":"hi","createdAt":"2026-12-15T09:40:01Z","status":"completed"}}}"#.utf8)
+        let inbound = try EngineProtocol.decodeServerFrame(from: legacyEvent)
+        guard case .frame(.event(.taskSteps(let stepped), seq: 1)) = inbound else {
+            Issue.record("旧 taskSteps 帧应兼容解码")
+            return
+        }
+        #expect(stepped.threadId == "b1")
     }
 }

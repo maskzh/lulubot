@@ -8,7 +8,7 @@ enum MessageDonation {
     private static func makeInteraction(for conversation: ConversationShortcut) -> INInteraction {
         let key = conversation.shortcutKey
         let image = conversation.avatar.map { INImage(imageData: $0) }
-        // 无论单聊还是群聊都必须提供非空 recipients；对非系统通讯录里的虚拟会话，同时设置 speakableGroupName、serviceName 与图片，分享建议行才能稳定识别
+        // 必须提供非空 recipients；对非系统通讯录里的虚拟会话，同时设置 speakableGroupName、serviceName 与图片，分享建议行才能稳定识别
         let recipient = INPerson(
             personHandle: INPersonHandle(value: key, type: .unknown),
             nameComponents: nil,

@@ -31,15 +31,14 @@ func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
 	return protocol.EngineSnapshot{
 		Bots:                       append([]protocol.Bot{}, e.bots...),
 		Agents:                     append([]protocol.ExternalAgent{}, e.agents...),
-		Groups:                     append([]protocol.BotGroup{}, e.groups...),
+		Threads:                    e.openThreadsSnapshotLocked(),
 		Tasks:                      protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation),
 		Surfaces:                   append([]protocol.BotSurface{}, e.surfaces...),
 		Schedules:                  append([]protocol.BotSchedule{}, e.schedules...),
-		BotStatuses:                copyMap(e.botStatuses),
+		ThreadStatuses:             copyMap(e.threadStatuses),
 		SessionTitles:              copyMap(e.sessionTitles),
-		BotActivities:              copyMap(e.botActivities),
-		SubagentsByBot:             copySubagentsMap(e.subagentsByBot),
-		ScheduleSessionStatuses:    copyMap(e.scheduleSessionStatuses),
+		ThreadActivities:           copyMap(e.threadActivities),
+		SubagentsByThread:          copySubagentsMap(e.subagentsByThread),
 		IMStatuses:                 append([]protocol.IMChannelStatusEntry{}, e.imStatuses...),
 		ServerSettings:             e.serverSettings,
 		SharedSkills:               append([]string{}, e.sharedSkills...),
@@ -126,11 +125,8 @@ func (e *Engine) dispatchBarkNotificationLocked(bot protocol.Bot, kind protocol.
 	if conversationID != nil && strings.TrimSpace(*conversationID) != "" {
 		targetKey = strings.TrimSpace(*conversationID)
 		if targetKey != bot.ID {
-			for _, g := range e.groups {
-				if g.ID == targetKey {
-					groupName = g.Name
-					break
-				}
+			if th, _, ok := e.findThreadLocked(targetKey); ok {
+				groupName = th.Title
 			}
 		}
 	}
@@ -198,6 +194,11 @@ func (e *Engine) broadcastReadCursorsLocked() {
 }
 
 func (e *Engine) reloadLocked(broadcast bool) {
+	e.reloadStateLocked(broadcast, true)
+}
+
+// reloadStateLocked 从磁盘重载引擎状态；reloadThreads=false 用于 MCP 任务/卡片/配置变更，避免整表重载话题覆盖引擎内已写状态。
+func (e *Engine) reloadStateLocked(broadcast bool, reloadThreads bool) {
 	nextBots := e.store.LoadBots()
 	if !reflect.DeepEqual(e.bots, nextBots) {
 		e.bots = nextBots
@@ -285,7 +286,9 @@ func (e *Engine) reloadLocked(broadcast bool) {
 	}
 
 	e.reloadTasksLocked(broadcast)
-	e.reloadGroupsLocked(broadcast)
+	if reloadThreads {
+		e.reloadThreadsLocked(broadcast)
+	}
 	e.reloadSurfacesLocked(broadcast)
 	e.reloadSchedulesLocked(broadcast, true)
 
@@ -329,13 +332,47 @@ func (e *Engine) reloadTasksLocked(broadcast bool) {
 	e.broadcastLocked(protocol.EventTasks, protocol.TasksEventData{Tasks: newWindow})
 }
 
-func (e *Engine) reloadGroupsLocked(broadcast bool) {
-	nextGroups := e.store.LoadGroups()
-	if !reflect.DeepEqual(e.groups, nextGroups) {
-		e.groups = nextGroups
-		if broadcast {
-			e.broadcastLocked(protocol.EventGroups, protocol.GroupsEventData{Groups: e.groups})
+// reloadThreadsLocked 从磁盘重读话题元数据，并以 threads 增量事件广播新增、变更或关闭移除的话题。
+func (e *Engine) reloadThreadsLocked(broadcast bool) {
+	nextThreads, err := e.store.LoadThreadsChecked()
+	if err != nil {
+		log.Printf("[engine] 读取话题索引失败，保留内存现状：%v", err)
+		return
+	}
+	if reflect.DeepEqual(e.threads, nextThreads) {
+		return
+	}
+	prevByID := make(map[string]protocol.Thread, len(e.threads))
+	for _, th := range e.threads {
+		prevByID[th.ID] = th
+	}
+	e.threads = nextThreads
+	if !broadcast {
+		return
+	}
+	var upserted []protocol.Thread
+	var removedIDs []string
+	nextByID := make(map[string]protocol.Thread, len(nextThreads))
+	for _, th := range nextThreads {
+		nextByID[th.ID] = th
+		if !th.IsOpen() {
+			continue
 		}
+		if prev, ok := prevByID[th.ID]; !ok || !reflect.DeepEqual(prev, th) {
+			upserted = append(upserted, th)
+		}
+	}
+	for id, prev := range prevByID {
+		if _, ok := nextByID[id]; !ok || !prev.IsOpen() {
+			continue
+		}
+		if cur, ok := nextByID[id]; ok && cur.IsOpen() {
+			continue
+		}
+		removedIDs = append(removedIDs, id)
+	}
+	if len(upserted) > 0 || len(removedIDs) > 0 {
+		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: upserted, RemovedIDs: removedIDs})
 	}
 }
 

@@ -111,23 +111,21 @@ func TestE2E(t *testing.T) {
 	_ = os.MkdirAll(ws2, 0o755)
 
 	b1 := protocol.Bot{
-		ID:               "bot-1",
-		Name:             "Lulu",
-		AgentID:          "codex",
-		WorkspacePath:    ws1,
-		HerdrSessionName: "bot-lulu",
-		MemoryNamespace:  "bot-lulu",
-		CreatedAt:        protocol.NewTimestamp(baseTime),
-		IsLead:           true,
+		ID:              "bot-1",
+		Name:            "Lulu",
+		AgentID:         "codex",
+		WorkspacePath:   ws1,
+		MemoryNamespace: "bot-lulu",
+		CreatedAt:       protocol.NewTimestamp(baseTime),
+		IsLead:          true,
 	}
 	b2 := protocol.Bot{
-		ID:               "bot-2",
-		Name:             "Coder",
-		AgentID:          "claude-code",
-		WorkspacePath:    ws2,
-		HerdrSessionName: "bot-coder",
-		MemoryNamespace:  "bot-coder",
-		CreatedAt:        protocol.NewTimestamp(baseTime.Add(time.Second)),
+		ID:              "bot-2",
+		Name:            "Coder",
+		AgentID:         "claude-code",
+		WorkspacePath:   ws2,
+		MemoryNamespace: "bot-coder",
+		CreatedAt:       protocol.NewTimestamp(baseTime.Add(time.Second)),
 	}
 	if err := st.SaveBots([]protocol.Bot{b1, b2}); err != nil {
 		t.Fatalf("SaveBots 失败: %v", err)
@@ -298,8 +296,8 @@ func TestE2E(t *testing.T) {
 	// markRead -> 触发 readCursors + clearNotifications 广播
 	readAt := latestReplyTime.Add(10 * time.Second)
 	if r := unixCall(1, protocol.MethodMarkRead, protocol.MarkReadParams{
-		ConversationID: "bot-1",
-		At:             protocol.NewTimestamp(readAt),
+		ThreadID: "bot-1",
+		At:       protocol.NewTimestamp(readAt),
 	}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("markRead 失败: %+v", r)
 	}
@@ -314,7 +312,7 @@ func TestE2E(t *testing.T) {
 
 	// markUnread -> 回退 0.001s 并广播 readCursors
 	if r := unixCall(2, protocol.MethodMarkUnread, protocol.MarkUnreadParams{
-		ConversationID: "bot-1",
+		ThreadID: "bot-1",
 	}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("markUnread 失败: %+v", r)
 	}
@@ -333,8 +331,8 @@ func TestE2E(t *testing.T) {
 
 	// setConversationPinned -> 广播 bots（置顶状态更新）
 	if r := unixCall(3, protocol.MethodSetConversationPinned, protocol.SetConversationPinnedParams{
-		ConversationID: "bot-2",
-		Pinned:         true,
+		ThreadID: "bot-2",
+		Pinned:   true,
 	}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("setConversationPinned 失败: %+v", r)
 	}
@@ -385,16 +383,16 @@ func TestE2E(t *testing.T) {
 
 	// 5. taskHistory 分页验证（跨 history.jsonl 与 tasks.json）
 	histReply := unixCall(4, protocol.MethodTaskHistory, protocol.TaskHistoryParams{
-		ConversationID: "bot-1",
-		Limit:          1,
+		ThreadID: "bot-1",
+		Limit:    1,
 	})
 	if histReply.Kind != protocol.ReplyKindTaskHistory || len(histReply.TaskHistory.Tasks) != 1 || histReply.TaskHistory.Tasks[0].ID != "task-new" || !histReply.TaskHistory.HasMore {
 		t.Fatalf("taskHistory 第一页不符: %+v", histReply.TaskHistory)
 	}
 	histReply2 := unixCall(5, protocol.MethodTaskHistory, protocol.TaskHistoryParams{
-		ConversationID: "bot-1",
-		BeforeTaskID:   strPtr("task-new"),
-		Limit:          5,
+		ThreadID:     "bot-1",
+		BeforeTaskID: strPtr("task-new"),
+		Limit:        5,
 	})
 	if histReply2.Kind != protocol.ReplyKindTaskHistory || len(histReply2.TaskHistory.Tasks) != 1 || histReply2.TaskHistory.Tasks[0].ID != "task-old" || histReply2.TaskHistory.HasMore {
 		t.Fatalf("taskHistory 第二页不符: %+v", histReply2.TaskHistory)

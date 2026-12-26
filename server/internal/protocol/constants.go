@@ -2,8 +2,8 @@ package protocol
 
 // 线协议核心参数常量。
 const (
-	// Version 当前线协议版本号（Protocol v11）。
-	Version = 11
+	// Version 当前线协议版本号（Protocol v12）。
+	Version = 12
 	// DefaultPort 远程 WebSocket 与同端口 HTTP 服务的默认监听端口。
 	DefaultPort = 7788
 	// HistoryLimitPerConversation 单会话推给客户端的最近任务窗口条数上限。
@@ -175,16 +175,12 @@ const (
 	MethodCancelTask = "cancelTask"
 	// MethodStopConversation 停止会话当前运行方法。
 	MethodStopConversation = "stopConversation"
-	// MethodCreateGroup 创建群聊方法。
-	MethodCreateGroup = "createGroup"
-	// MethodDeleteGroup 删除群聊方法。
-	MethodDeleteGroup = "deleteGroup"
-	// MethodRenameGroup 重命名群聊方法。
-	MethodRenameGroup = "renameGroup"
-	// MethodRemoveMember 移出群聊成员方法。
-	MethodRemoveMember = "removeMember"
-	// MethodPostGroupMessage 发送群聊消息方法。
-	MethodPostGroupMessage = "postGroupMessage"
+	// MethodCreateThread 在指定 Bot 下新建话题方法。
+	MethodCreateThread = "createThread"
+	// MethodCloseThread 关闭指定话题方法。
+	MethodCloseThread = "closeThread"
+	// MethodRenameThread 重命名指定话题方法。
+	MethodRenameThread = "renameThread"
 	// MethodRunScheduleNow 立即触发一次定时任务方法。
 	MethodRunScheduleNow = "runScheduleNow"
 	// MethodToggleScheduleEnabled 切换定时任务启用状态方法。
@@ -239,8 +235,8 @@ const (
 	EventAgents = "agents"
 	// EventInstalledAgents 已安装 Agent ID 列表替换事件。
 	EventInstalledAgents = "installedAgents"
-	// EventGroups 全量群聊列表替换事件。
-	EventGroups = "groups"
+	// EventThreads 话题列表增量变更事件（upserted / removedIds）。
+	EventThreads = "threads"
 	// EventTasks 最近任务窗口整份替换事件。
 	EventTasks = "tasks"
 	// EventTasksChanged 任务窗口增量变更事件。
@@ -251,16 +247,14 @@ const (
 	EventSurfaces = "surfaces"
 	// EventSchedules 定时任务列表替换事件。
 	EventSchedules = "schedules"
-	// EventBotStatuses 各 Bot 运行态字典替换事件。
-	EventBotStatuses = "botStatuses"
-	// EventSessionTitles 各 Bot 会话标题字典替换事件。
+	// EventThreadStatuses 各话题运行态字典替换事件。
+	EventThreadStatuses = "threadStatuses"
+	// EventSessionTitles 各话题会话标题字典替换事件。
 	EventSessionTitles = "sessionTitles"
-	// EventBotActivities 各 Bot 实时过程活动字典替换事件。
-	EventBotActivities = "botActivities"
-	// EventSubagents 各 Bot 子代理列表替换事件。
+	// EventThreadActivities 各话题实时过程活动字典替换事件。
+	EventThreadActivities = "threadActivities"
+	// EventSubagents 各话题子代理列表替换事件。
 	EventSubagents = "subagents"
-	// EventScheduleSessionStatuses 各独立定时会话运行态替换事件。
-	EventScheduleSessionStatuses = "scheduleSessionStatuses"
 	// EventIMStatuses 各 Bot IM 渠道连接状态列表替换事件。
 	EventIMStatuses = "imStatuses"
 	// EventServerSettings 服务端设置替换事件。

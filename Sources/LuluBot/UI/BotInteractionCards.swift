@@ -12,24 +12,27 @@ struct BotInteractionDock: View {
     @Bindable var state: AppState
     let connection: MacConnection
     let bot: Bot
+    let threadId: String
 
     /// 是否需要用浮动面板覆盖输入框
-    static func isNeeded(connection: MacConnection, bot: Bot) -> Bool {
-        connection.session.mirror.status(of: bot).state == .blocked
+    static func isNeeded(connection: MacConnection, threadId: String) -> Bool {
+        connection.session.mirror.status(ofThread: threadId).state == .blocked
     }
 
     var body: some View {
         let mirror = connection.session.mirror
-        Self.frame(BlockedPromptDock(BlockedPromptCard(
+        let status = mirror.status(ofThread: threadId)
+        return Self.frame(BlockedPromptDock(BlockedPromptCard(
             bot: bot,
-            prompt: mirror.status(of: bot).blocked,
+            prompt: status.blocked,
             agentName: mirror.agent(for: bot)?.name,
-            onRespond: { state.respondToPermission(bot, allow: $0, on: connection) },
-            onAnswer: { state.answerBlocked(bot, text: $0, on: connection) },
-            loadTerminalTail: { [runtime = state.runtime, bot] in
-                await runtime.readTailOutput(for: bot, lines: Self.terminalTailLines) ?? ""
+            onRespond: { state.respondToPermission(threadId: threadId, allow: $0, on: connection) },
+            onAnswer: { state.answerBlocked(threadId: threadId, text: $0, on: connection) },
+            loadTerminalTail: { [runtime = state.runtime, threadId, mirror] in
+                guard let terminalName = mirror.thread(id: threadId)?.terminalName else { return "" }
+                return await runtime.readTailOutput(forTerminal: terminalName, lines: Self.terminalTailLines) ?? ""
             },
-            terminalAction: state.sessionTerminalAction(for: bot, connection: connection)
+            terminalAction: state.sessionTerminalAction(forThreadId: threadId, owner: bot, connection: connection)
         )))
     }
 

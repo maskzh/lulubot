@@ -18,7 +18,7 @@ extension AppState {
     /// 是否存在多台服务器（侧栏多服标识与新建菜单分组用）
     var isMultiServer: Bool { pool.connections.count > 1 }
 
-    /// 划词浮条目标配置（按配置顺序，包含全部可用 Bot / 群聊的开关状态）
+    /// 划词浮条目标配置（按配置顺序，包含全部可用 Bot 的开关状态）
     var selectionPopupTargets: [ResolvedSelectionPopupTarget] {
         clientPreferences.resolvedSelectionPopupTargets(available: sortedConversationItems.map(\.ref))
     }
@@ -32,7 +32,7 @@ extension AppState {
         }
     }
 
-    /// 切换划词浮条中某个 Bot / 群聊的显示开关
+    /// 切换划词浮条中某个 Bot 的显示开关
     func setSelectionPopupTarget(_ ref: ConversationRef, enabled: Bool) {
         let available = sortedConversationItems.map(\.ref)
         var updated = clientPreferences
@@ -77,7 +77,7 @@ extension AppState {
         return connection.session.mirror.target(for: ref.conversationId) != nil
     }
 
-    /// 选中项失效（会话被删除 / 服务器被移除）时顺延到第一项
+    /// 选中项失效（话题被关闭 / 服务器被移除 / 选中态与默认话题不一致）时顺延到第一项
     func ensureValidSelection() {
         if let selected = selectedConversation, isConversationAvailable(selected) { return }
         guard let first = sortedConversationItems.first else { return }
@@ -87,14 +87,17 @@ extension AppState {
 
     /// @ 菜单目录（与 iOS 共用 `EngineMirror.mentionCatalog`）；仅本机服务器附带本机扫描到的 Bot 专属技能
     func buildMentionCatalog(for target: ChatTarget?, connection: MacConnection) -> [MentionItem] {
-        let key = target.map { ConversationRef(serverId: connection.id, conversationId: $0.id).compositeKey }
+        let key = target.map { ConversationRef(serverId: connection.id, conversationId: $0.bot.id).compositeKey }
         let botSkills = key.flatMap { cachedSkillsByBot[$0] }
         return connection.session.mirror.mentionCatalog(for: target, botSkills: botSkills, preferences: clientPreferences)
     }
 
-    /// 按 Bot 构造 @ 菜单目录
+    /// 按 Bot 构造 @ 菜单目录（使用默认话题）
     func buildMentionCatalog(for bot: Bot?, connection: MacConnection) -> [MentionItem] {
-        buildMentionCatalog(for: bot.map(ChatTarget.bot), connection: connection)
+        let target = bot.flatMap { bot in
+            connection.session.mirror.defaultThread(for: bot).map { ChatTarget(bot: bot, thread: $0) }
+        }
+        return buildMentionCatalog(for: target, connection: connection)
     }
 
     // MARK: 服务器展示信息

@@ -33,15 +33,11 @@ func (e *Engine) handleStatusLine(botID, sessionKey string, payload []byte) {
 		if !ok {
 			return
 		}
-		explicitKey := strings.TrimSpace(sessionKey)
-		key := explicitKey
-		if key == "" {
-			key = bot.HerdrSessionName
-		}
-		if key != "" && key != bot.HerdrSessionName {
+		th, _, valid := e.resolveCallerThreadLocked(bot.ID, sessionKey)
+		if !valid {
 			return
 		}
-		agent, ok := e.findAgentLocked(bot.AgentID)
+		agent, ok := e.threadAgentLocked(th, bot)
 		if !ok || agent.Integration != protocol.IntegrationClaudeCode {
 			return
 		}

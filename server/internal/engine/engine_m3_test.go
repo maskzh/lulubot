@@ -394,7 +394,7 @@ func TestM3IMRoundtrip(t *testing.T) {
 	drv.emitMessage(incoming) // 重复消息应被去重
 
 	waitUntil(t, 2*time.Second, "IM 入站任务送达 herdr", func() bool {
-		return len(h.runner.messagesFor(bot.HerdrSessionName)) == 1
+		return len(botMessages(h, h.runner, bot.ID)) == 1
 	})
 
 	var imTask protocol.DispatchTask
@@ -639,11 +639,9 @@ func TestM3All55Methods(t *testing.T) {
 		protocol.MethodRetryTask,
 		protocol.MethodCancelTask,
 		protocol.MethodStopConversation,
-		protocol.MethodCreateGroup,
-		protocol.MethodDeleteGroup,
-		protocol.MethodRenameGroup,
-		protocol.MethodRemoveMember,
-		protocol.MethodPostGroupMessage,
+		protocol.MethodCreateThread,
+		protocol.MethodCloseThread,
+		protocol.MethodRenameThread,
 		protocol.MethodRunScheduleNow,
 		protocol.MethodToggleScheduleEnabled,
 		protocol.MethodDeleteSchedule,
@@ -660,8 +658,8 @@ func TestM3All55Methods(t *testing.T) {
 		protocol.MethodSecretStatus,
 		protocol.MethodSetSecret,
 	}
-	if len(all56) != 57 {
-		t.Fatalf("Protocol v10 应精确包含 57 个方法, got %d", len(all56))
+	if len(all56) != 55 {
+		t.Fatalf("Protocol v12 应精确包含 55 个方法, got %d", len(all56))
 	}
 
 	for _, method := range all56 {

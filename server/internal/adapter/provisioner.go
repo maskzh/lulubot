@@ -1,8 +1,6 @@
 package adapter
 
 import (
-	"crypto/md5"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -32,10 +30,6 @@ const (
 	ManagedMCPServerName = "lulubot"
 	// retiredMemoryMCPName 早期独立 memory MCP 服务名，重新准备时自动清理。
 	retiredMemoryMCPName = "memory"
-	// scheduleSessionHashBytes 独立定时任务终端名后缀使用的 MD5 字节数（4 字节 = 8 位十六进制）。
-	scheduleSessionHashBytes = 4
-	// scheduleSessionScope 派生定时任务会话 UUID 使用的作用域标识。
-	scheduleSessionScope = "schedule"
 	// claudeSessionHeaderValue Claude Code .mcp.json 中展开会话终端名的模板值。
 	claudeSessionHeaderValue = "${" + SessionKeyEnvName + ":-}"
 	// piSessionHeaderValue Pi .pi/mcp.json 中展开会话终端名的模板值。
@@ -188,7 +182,98 @@ type PrepareOptions struct {
 
 // PrepareWorkspace 幂等准备 Bot 工作区：MCP 注入、过程与记忆钩子、共享 Skills 软链、指令托管块。
 func PrepareWorkspace(opts PrepareOptions) error {
-	workspace := opts.Bot.WorkspacePath
+	return prepareWorkspaceCore(opts.Bot.WorkspacePath, opts.Bot, opts.Agent, opts, nil)
+}
+
+// ThreadPrepareOptions 准备单个话题托管运行目录所需的上下文参数。
+type ThreadPrepareOptions struct {
+	Thread               protocol.Thread
+	Bot                  protocol.Bot
+	Agent                protocol.ExternalAgent
+	Helpers              Helpers
+	SharedMCPs           []protocol.SharedMCPServer
+	SharedSkillsDir      string
+	MemoryLocation       *memory.Location
+	SharedWorkspacePath  string
+	HomeDir              string
+	InstructionsTemplate string
+}
+
+// ResolveLaunchMode 按引擎能力与是否有目标目录决定新话题的启动模式。
+func ResolveLaunchMode(integration protocol.AgentIntegration, targetDir *string) string {
+	if targetDir != nil && strings.TrimSpace(*targetDir) != "" && integration == protocol.IntegrationClaudeCode {
+		return protocol.ThreadLaunchModeDirect
+	}
+	return protocol.ThreadLaunchModeHosted
+}
+
+// ThreadCWD 返回话题启动时的实际工作目录（direct 模式为授权目标目录，其余为托管运行目录）。
+func ThreadCWD(thread protocol.Thread, integration protocol.AgentIntegration) string {
+	if thread.LaunchMode == protocol.ThreadLaunchModeDirect && integration == protocol.IntegrationClaudeCode &&
+		thread.TargetDir != nil && strings.TrimSpace(*thread.TargetDir) != "" {
+		return *thread.TargetDir
+	}
+	return thread.RunDir
+}
+
+// PrepareThreadWorkspace 幂等准备话题托管运行目录：生成指令、引擎配置与目标目录软链，绝不写入外部目标目录。
+func PrepareThreadWorkspace(opts ThreadPrepareOptions) error {
+	runDir := strings.TrimSpace(opts.Thread.RunDir)
+	if runDir == "" {
+		return fmt.Errorf("话题 %s 缺少运行目录", opts.Thread.ID)
+	}
+	targetDir := ""
+	if opts.Thread.TargetDir != nil {
+		targetDir = strings.TrimSpace(*opts.Thread.TargetDir)
+	}
+	if targetDir != "" && opts.Thread.LaunchMode != protocol.ThreadLaunchModeDirect {
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			return err
+		}
+		if err := ensureTargetSymlink(runDir, targetDir); err != nil {
+			return err
+		}
+	}
+	base := PrepareOptions{
+		Bot:                  opts.Bot,
+		Agent:                opts.Agent,
+		Helpers:              opts.Helpers,
+		SharedMCPs:           opts.SharedMCPs,
+		SharedSkillsDir:      opts.SharedSkillsDir,
+		MemoryLocation:       opts.MemoryLocation,
+		SharedWorkspacePath:  opts.SharedWorkspacePath,
+		HomeDir:              opts.HomeDir,
+		InstructionsTemplate: opts.InstructionsTemplate,
+	}
+	var content *string
+	if filepath.Clean(runDir) != filepath.Clean(opts.Bot.WorkspacePath) {
+		if data, err := os.ReadFile(filepath.Join(opts.Bot.WorkspacePath, DefaultInstructionsFileName)); err == nil {
+			text := string(data)
+			content = &text
+		}
+	}
+	return prepareWorkspaceCore(runDir, opts.Bot, opts.Agent, base, content)
+}
+
+// ensureTargetSymlink 在托管运行目录内创建指向授权目标目录的 target 软链。
+func ensureTargetSymlink(runDir, targetDir string) error {
+	linkPath := filepath.Join(runDir, "target")
+	if info, err := os.Lstat(linkPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			if existing, readErr := os.Readlink(linkPath); readErr == nil && existing == targetDir {
+				return nil
+			}
+			if err := os.Remove(linkPath); err != nil {
+				return err
+			}
+		} else {
+			return nil
+		}
+	}
+	return os.Symlink(targetDir, linkPath)
+}
+
+func prepareWorkspaceCore(workspace string, bot protocol.Bot, agent protocol.ExternalAgent, opts PrepareOptions, seedInstructions *string) error {
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		return err
 	}
@@ -197,8 +282,8 @@ func PrepareWorkspace(opts PrepareOptions) error {
 		homeDir = os.Getenv(store.HomeEnvName)
 	}
 
-	servers := opts.Helpers.MCPServers(opts.Bot.ID, "", homeDir)
-	enabledMCPs := toSet(opts.Bot.EnabledMCPs)
+	servers := opts.Helpers.MCPServers(bot.ID, "", homeDir)
+	enabledMCPs := toSet(bot.EnabledMCPs)
 	managedNames := map[string]struct{}{
 		ManagedMCPServerName: {},
 		retiredMemoryMCPName: {},
@@ -211,20 +296,20 @@ func PrepareWorkspace(opts PrepareOptions) error {
 	}
 
 	// 实时过程钩子：失败不影响主流程
-	_ = WriteProgressHookScript(opts.Bot.ID, opts.Helpers.LulubotPath, workspace, homeDir)
+	_ = WriteProgressHookScript(bot.ID, opts.Helpers.LulubotPath, workspace, homeDir)
 
 	// 会话启动记忆召回钩子：有内置 ai-memory 且记忆工具组开启时写入
 	recallsMemory := false
-	if opts.Helpers.MemoryPath != "" && opts.MemoryLocation != nil && IsBotToolGroupEnabled(opts.Bot, protocol.ToolGroupMemory) {
-		if err := WriteMemoryBootScript(opts.Bot.MemoryNamespace, opts.Helpers.MemoryPath, *opts.MemoryLocation, workspace); err == nil {
+	if opts.Helpers.MemoryPath != "" && opts.MemoryLocation != nil && IsBotToolGroupEnabled(bot, protocol.ToolGroupMemory) {
+		if err := WriteMemoryBootScript(bot.MemoryNamespace, opts.Helpers.MemoryPath, *opts.MemoryLocation, workspace); err == nil {
 			recallsMemory = true
 		}
 	}
 
-	switch opts.Agent.Integration {
+	switch agent.Integration {
 	case protocol.IntegrationClaudeCode:
 		claudeServers := cloneSpecs(servers)
-		for k, v := range opts.Helpers.MCPServers(opts.Bot.ID, claudeSessionHeaderValue, homeDir) {
+		for k, v := range opts.Helpers.MCPServers(bot.ID, claudeSessionHeaderValue, homeDir) {
 			claudeServers[k] = v
 		}
 		if err := mergeMCPServers(claudeServers, managedNames, filepath.Join(workspace, ".mcp.json"), nil); err != nil {
@@ -237,7 +322,7 @@ func PrepareWorkspace(opts PrepareOptions) error {
 		}, localSettings); err != nil {
 			return err
 		}
-		statusLineCmd, _ := WriteStatusLineScript(workspace, opts.Bot.ID, opts.Helpers.LulubotPath, homeDir)
+		statusLineCmd, _ := WriteStatusLineScript(workspace, bot.ID, opts.Helpers.LulubotPath, homeDir)
 		mergeProgressHooks(localSettings, workspace, recallsMemory, statusLineCmd)
 
 	case protocol.IntegrationCodex:
@@ -245,7 +330,7 @@ func PrepareWorkspace(opts PrepareOptions) error {
 
 	case protocol.IntegrationAgy:
 		agyServers := cloneSpecs(servers)
-		for k, v := range opts.Helpers.StdioMCPServers(opts.Bot.ID, homeDir) {
+		for k, v := range opts.Helpers.StdioMCPServers(bot.ID, homeDir) {
 			agyServers[k] = v
 		}
 		if err := installAgyPlugin(agyServers, workspace, recallsMemory, filepath.Join(workspace, ".agents", "plugins")); err != nil {
@@ -254,7 +339,7 @@ func PrepareWorkspace(opts PrepareOptions) error {
 
 	case protocol.IntegrationPi:
 		piServers := cloneSpecs(servers)
-		for k, v := range opts.Helpers.MCPServers(opts.Bot.ID, piSessionHeaderValue, homeDir) {
+		for k, v := range opts.Helpers.MCPServers(bot.ID, piSessionHeaderValue, homeDir) {
 			piServers[k] = v
 		}
 		if err := mergeMCPServers(piServers, managedNames, filepath.Join(workspace, ".pi", "mcp.json"), func(name string, spec MCPServerSpec) map[string]any {
@@ -267,85 +352,131 @@ func PrepareWorkspace(opts PrepareOptions) error {
 		}); err != nil {
 			return err
 		}
+		if err := os.MkdirAll(filepath.Join(workspace, "sessions"), 0o755); err != nil {
+			return err
+		}
 		if err := WritePiExtension(workspace); err != nil {
 			return err
 		}
 	}
 
 	if opts.SharedSkillsDir != "" {
-		targetSkillsDir := filepath.Join(workspace, SkillsRelativePath(opts.Agent.Integration))
-		if err := linkSharedSkills(opts.Bot, opts.SharedSkillsDir, targetSkillsDir); err != nil {
+		targetSkillsDir := filepath.Join(workspace, SkillsRelativePath(agent.Integration))
+		if err := linkSharedSkills(bot, opts.SharedSkillsDir, targetSkillsDir); err != nil {
 			return err
 		}
 	}
 
+	if seedInstructions != nil {
+		if err := util.WriteFileAtomic(filepath.Join(workspace, DefaultInstructionsFileName), []byte(*seedInstructions), 0o644); err != nil {
+			return err
+		}
+	}
 	tmpl := opts.InstructionsTemplate
 	if strings.TrimSpace(tmpl) == "" {
 		tmpl = DefaultInstructionsTemplate
 	}
-	body := RenderInstructions(tmpl, opts.Bot, opts.SharedWorkspacePath)
-	return UpsertInstructionsFile(filepath.Join(workspace, DefaultInstructionsFileName), body)
+	body := RenderInstructions(tmpl, bot, opts.SharedWorkspacePath)
+	if err := UpsertInstructionsFile(filepath.Join(workspace, DefaultInstructionsFileName), body); err != nil {
+		return err
+	}
+	return ensureClaudeInstructionsLink(workspace)
 }
 
-// LaunchOptions 生成 Bot 主会话或定时会话启动命令的可选参数。
+// ensureClaudeInstructionsLink 在运行目录内维护 CLAUDE.md -> AGENTS.md 软链（保留用户已有普通文件）。
+func ensureClaudeInstructionsLink(workspace string) error {
+	linkPath := filepath.Join(workspace, ClaudeInstructionsFileName)
+	if info, err := os.Lstat(linkPath); err == nil {
+		if info.Mode()&os.ModeSymlink == 0 {
+			return nil
+		}
+		if target, readErr := os.Readlink(linkPath); readErr == nil && target == DefaultInstructionsFileName {
+			return nil
+		}
+		if err := os.Remove(linkPath); err != nil {
+			return err
+		}
+	}
+	return os.Symlink(DefaultInstructionsFileName, linkPath)
+}
+
+// LaunchOptions 生成话题启动命令的可选参数。
 type LaunchOptions struct {
-	ConversationID      string
 	SharedWorkspacePath string
 	HomeDir             string
+	// NewSession 首次启动 claude-code / pi 时使用 --session-id 创建预分配会话，否则按已绑定会话恢复。
+	NewSession bool
 }
 
 // SessionIDPlaceholder 外部 Agent 启动 / 恢复命令模板中的会话 ID 占位符。
 const SessionIDPlaceholder = "{session_id}"
 
-// LaunchCommand 为 Bot 生成启动命令。
-func LaunchCommand(bot protocol.Bot, agent protocol.ExternalAgent, helpers Helpers, opts LaunchOptions) []string {
+// LaunchCommand 为指定话题生成启动命令（按 LaunchMode 与引擎能力矩阵拼装参数）。
+func LaunchCommand(thread protocol.Thread, bot protocol.Bot, agent protocol.ExternalAgent, helpers Helpers, opts LaunchOptions) []string {
+	integration := agent.Integration
+	terminalName := ""
+	if thread.Run != nil {
+		terminalName = thread.Run.TerminalName
+	}
+	if terminalName == "" {
+		gen := thread.Generation
+		if gen < 1 {
+			gen = 1
+		}
+		terminalName = protocol.ThreadTerminalName(thread.ID, gen)
+	}
+	sessionID := thread.Session.ExternalID
 	template := agent.Command
-	switch agent.Integration {
+	switch integration {
 	case protocol.IntegrationClaudeCode, protocol.IntegrationPi:
-		if bot.HasConversation && len(agent.ResumeCommand) > 0 {
+		if !opts.NewSession && thread.Session.State == protocol.ThreadSessionBound && sessionID != "" && len(agent.ResumeCommand) > 0 {
 			template = agent.ResumeCommand
 		}
 	case protocol.IntegrationCodex, protocol.IntegrationAgy:
-		// Codex / AGY 只在记录了真实外部会话 ID 时恢复，否则冷启动新会话，避免串到最近一次会话
-		if opts.ConversationID != "" && len(agent.ResumeCommand) > 0 {
+		// 只在已绑定真实外部会话 ID 时恢复，未绑定冷启动新会话，避免串到最近一次会话
+		if thread.Session.State == protocol.ThreadSessionBound && sessionID != "" && len(agent.ResumeCommand) > 0 {
 			template = agent.ResumeCommand
 		}
 	default:
-		if bot.HasConversation && len(agent.ResumeCommand) > 0 {
+		if thread.Session.State == protocol.ThreadSessionBound && sessionID != "" && len(agent.ResumeCommand) > 0 {
 			template = agent.ResumeCommand
 		}
-	}
-	// 会话 ID 优先取钩子上报的记录；无记录时 Claude Code / Pi 用有效会话 ID，Codex / AGY 冷启动不再填占位符
-	sessionID := EffectiveSessionID(bot)
-	switch agent.Integration {
-	case protocol.IntegrationClaudeCode:
-		if bot.HasConversation && opts.ConversationID != "" {
-			sessionID = opts.ConversationID
-		}
-	case protocol.IntegrationCodex, protocol.IntegrationAgy:
-		if opts.ConversationID != "" {
-			sessionID = opts.ConversationID
-		}
-	case protocol.IntegrationPi:
-		sessionID = EffectiveSessionID(bot)
 	}
 	argv := ResumingTemplate(template, sessionID)
 	if len(argv) == 0 {
 		return nil
 	}
-	argv = append(argv, trustArguments(agent.Integration, bot.WorkspacePath, opts.SharedWorkspacePath)...)
-	argv = append(argv, ModelAndEffortArguments(agent.Integration, derefTrimmed(bot.Model), derefTrimmed(bot.Effort))...)
-	if agent.Integration == protocol.IntegrationCodex {
-		homeDir := opts.HomeDir
-		if homeDir == "" {
-			homeDir = os.Getenv(store.HomeEnvName)
+	runDir := thread.RunDir
+	cwd := ThreadCWD(thread, integration)
+	argv = append(argv, threadTrustArguments(integration, thread, cwd, opts.SharedWorkspacePath)...)
+	argv = append(argv, ModelAndEffortArguments(integration, derefTrimmed(bot.Model), derefTrimmed(bot.Effort))...)
+	homeDir := opts.HomeDir
+	if homeDir == "" {
+		homeDir = os.Getenv(store.HomeEnvName)
+	}
+
+	switch integration {
+	case protocol.IntegrationClaudeCode:
+		if thread.LaunchMode == protocol.ThreadLaunchModeDirect && thread.TargetDir != nil && strings.TrimSpace(*thread.TargetDir) != "" {
+			argv = append(argv,
+				"--append-system-prompt-file", filepath.Join(runDir, DefaultInstructionsFileName),
+				"--mcp-config", filepath.Join(runDir, ".mcp.json"),
+				"--settings", filepath.Join(runDir, ".claude", "settings.local.json"),
+			)
 		}
-		argv = append(argv, codexMCPArguments(helpers.MCPServers(bot.ID, bot.HerdrSessionName, homeDir))...)
+	case protocol.IntegrationPi:
+		argv = append(argv,
+			"--append-system-prompt", filepath.Join(runDir, DefaultInstructionsFileName),
+			"--session-dir", filepath.Join(runDir, "sessions"),
+		)
+	case protocol.IntegrationCodex:
+		argv = append(argv, codexMCPArguments(helpers.MCPServers(bot.ID, terminalName, homeDir))...)
 	}
 
 	extraEnv := append([]string(nil), nonInteractiveEnvironment...)
-	extraEnv = append(extraEnv, SessionKeyEnvName+"="+bot.HerdrSessionName)
-	switch agent.Integration {
+	extraEnv = append(extraEnv, SessionKeyEnvName+"="+terminalName)
+	extraEnv = append(extraEnv, ThreadKindEnvName+"="+thread.Kind)
+	switch integration {
 	case protocol.IntegrationCodex:
 		argv = append(argv,
 			"-c", fmt.Sprintf("mcp_servers.%s.tool_timeout_sec=%d", ManagedMCPServerName, RenderCardTimeoutSeconds),
@@ -411,47 +542,6 @@ func StripSessionBindingArguments(command []string) []string {
 	return out
 }
 
-// EffectiveSessionID 返回 Bot 传给外部 Agent 的有效会话 UUID（旧记录未设 sessionId 时沿用 bot.ID）。
-func EffectiveSessionID(bot protocol.Bot) string {
-	if bot.SessionID != nil && *bot.SessionID != "" {
-		return *bot.SessionID
-	}
-	return bot.ID
-}
-
-// ScheduleSession 派生独立定时任务后台会话所使用的 Bot 视图（保持与 Swift Bot.scheduleSession 一致）。
-func ScheduleSession(bot protocol.Bot, schedule protocol.BotSchedule, hasConversation bool) protocol.Bot {
-	session := bot
-	if bot.ScheduleAgentID != nil && *bot.ScheduleAgentID != "" {
-		session.AgentID = *bot.ScheduleAgentID
-	}
-	session.HerdrSessionName = ScheduleSessionName(bot.HerdrSessionName, schedule.ID)
-	sid := DerivedSessionID(bot.ID, fmt.Sprintf("%s/%s/%d", scheduleSessionScope, schedule.ID, schedule.SessionEpoch))
-	session.SessionID = &sid
-	session.HasConversation = hasConversation
-	return session
-}
-
-// ScheduleSessionName 生成独立定时任务后台会话的终端名：`<base>-sched-<md5前4字节hex>`。
-func ScheduleSessionName(base, scheduleID string) string {
-	sum := md5.Sum([]byte(scheduleID))
-	return base + ScheduleSessionMarker + hex.EncodeToString(sum[:scheduleSessionHashBytes])
-}
-
-// IsScheduleSessionName 判断终端名是否属于指定 Bot 的独立定时任务后台会话。
-func IsScheduleSessionName(name, base string) bool {
-	return strings.HasPrefix(name, base+ScheduleSessionMarker)
-}
-
-// DerivedSessionID 基于 botID 与 scope 派生 RFC 4122 v3（MD5）UUID，与 Swift Bot.derivedSessionId 字节一致。
-func DerivedSessionID(botID, scope string) string {
-	bytes := md5.Sum([]byte(botID + "/" + scope))
-	bytes[6] = (bytes[6] & 0x0F) | 0x30
-	bytes[8] = (bytes[8] & 0x3F) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		bytes[0:4], bytes[4:6], bytes[6:8], bytes[8:10], bytes[10:16])
-}
-
 func codexTrustProjectsArg(paths []string) string {
 	entries := make([]string, len(paths))
 	for i, p := range paths {
@@ -477,21 +567,36 @@ func subagentTrustArguments(integration protocol.AgentIntegration, workspace str
 	}
 }
 
-func trustArguments(integration protocol.AgentIntegration, workspace, sharedWorkspacePath string) []string {
-	paths := trustPaths(workspace)
+// threadTrustArguments 生成话题启动时的目录信任与授权参数（兼容 hosted 与 direct 模式）。
+func threadTrustArguments(integration protocol.AgentIntegration, thread protocol.Thread, cwd, sharedWorkspacePath string) []string {
+	basePaths := trustPaths(cwd)
+	runDir := thread.RunDir
+	targetDir := ""
+	if thread.TargetDir != nil {
+		targetDir = strings.TrimSpace(*thread.TargetDir)
+	}
+	var targetPaths []string
+	if targetDir != "" {
+		targetPaths = trustPaths(targetDir)
+		if thread.LaunchMode != protocol.ThreadLaunchModeDirect {
+			targetPaths = append(targetPaths, filepath.Join(runDir, "target"))
+		}
+	}
 	var sharedPaths []string
 	if strings.TrimSpace(sharedWorkspacePath) != "" {
 		sharedPaths = trustPaths(sharedWorkspacePath)
 	}
 	switch integration {
 	case protocol.IntegrationCodex:
-		args := make([]string, 0, 4)
+		args := make([]string, 0, 6)
+		paths := uniqueSorted(append(append([]string(nil), basePaths...), targetPaths...))
 		if len(paths) > 0 {
 			args = append(args, "-c", codexTrustProjectsArg(paths))
 		}
-		if len(sharedPaths) > 0 {
-			quoted := make([]string, len(sharedPaths))
-			for i, p := range sharedPaths {
+		writable := uniqueSorted(append(append([]string(nil), sharedPaths...), targetPaths...))
+		if len(writable) > 0 {
+			quoted := make([]string, len(writable))
+			for i, p := range writable {
 				quoted[i] = tomlQuoted(p)
 			}
 			args = append(args, "-c", "sandbox_workspace_write.writable_roots=["+strings.Join(quoted, ",")+"]")
@@ -499,7 +604,7 @@ func trustArguments(integration protocol.AgentIntegration, workspace, sharedWork
 		return args
 	case protocol.IntegrationAgy:
 		allow := []string{fmt.Sprintf("mcp(%s_%s/*)", AgyPluginName, ManagedMCPServerName)}
-		trusted := uniqueSorted(append(append([]string(nil), paths...), sharedPaths...))
+		trusted := uniqueSorted(append(append(append([]string(nil), basePaths...), targetPaths...), sharedPaths...))
 		settings := map[string]any{
 			"trustedWorkspaces": trusted,
 			"permissions":       map[string]any{"allow": allow},
@@ -510,28 +615,9 @@ func trustArguments(integration protocol.AgentIntegration, workspace, sharedWork
 			"--allowedTools", "mcp__" + ManagedMCPServerName,
 			"--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
 		}
-		if len(sharedPaths) > 0 {
-			var allow []string
-			for _, p := range sharedPaths {
-				norm := p
-				for len(norm) > 1 && strings.HasSuffix(norm, "/") {
-					norm = norm[:len(norm)-1]
-				}
-				pattern := "/" + norm + "/**"
-				if norm == "/" {
-					pattern = "//**"
-				}
-				for _, tool := range claudeSharedDirectoryTools {
-					allow = append(allow, fmt.Sprintf("%s(%s)", tool, pattern))
-				}
-			}
-			settings := map[string]any{
-				"permissions": map[string]any{
-					"additionalDirectories": sharedPaths,
-					"allow":                 allow,
-				},
-			}
-			args = append(args, "--settings", mustCompactJSON(settings))
+		addDirs := uniqueSorted(append(append([]string(nil), sharedPaths...), targetPaths...))
+		for _, dir := range addDirs {
+			args = append(args, "--add-dir", dir)
 		}
 		return args
 	case protocol.IntegrationPi:

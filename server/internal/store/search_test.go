@@ -23,8 +23,12 @@ func TestLoadSearchableMessagesCoversLiveHistoryAndTopics(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SaveBots 失败: %v", err)
 	}
-	if err := st.UpsertGroup(protocol.BotGroup{ID: "grp-1", Name: "测试群"}); err != nil {
-		t.Fatalf("UpsertGroup 失败: %v", err)
+	if err := st.UpsertThread(protocol.Thread{
+		ID: "bot-1", BotID: "bot-1", Title: "Lumi", Kind: protocol.ThreadKindDefault,
+		Status: protocol.ThreadStatusOpen, RunDir: botWorkspace,
+		LaunchMode: protocol.ThreadLaunchModeHosted,
+	}); err != nil {
+		t.Fatalf("UpsertThread 失败: %v", err)
 	}
 
 	// 活跃任务：单聊（含追问与过程说明）、群发言、群成员回复、系统事件
@@ -33,6 +37,7 @@ func TestLoadSearchableMessagesCoversLiveHistoryAndTopics(t *testing.T) {
 	liveTask := protocol.DispatchTask{
 		ID:        "t-live",
 		BotID:     "bot-1",
+		ThreadID:  "bot-1",
 		Prompt:    "帮我搜索历史话题",
 		CreatedAt: protocol.NewTimestamp(base),
 		Status:    protocol.TaskStatusCompleted,
@@ -44,34 +49,16 @@ func TestLoadSearchableMessagesCoversLiveHistoryAndTopics(t *testing.T) {
 		PostReplies: []protocol.TaskReply{livePost},
 		Reply:       &liveReply,
 	}
-	groupID := "grp-1"
-	groupPost := protocol.DispatchTask{
-		ID:        "t-gpost",
-		BotID:     groupID,
-		GroupID:   &groupID,
-		Prompt:    "群里问一下归档",
-		CreatedAt: protocol.NewTimestamp(base.Add(3 * time.Minute)),
-		Status:    protocol.TaskStatusCompleted,
-	}
-	groupReply := protocol.TaskReply{Text: "群成员的归档回复", CreatedAt: protocol.NewTimestamp(base.Add(4 * time.Minute))}
-	groupMember := protocol.DispatchTask{
-		ID:        "t-greply",
-		BotID:     "bot-1",
-		GroupID:   &groupID,
-		Prompt:    "群成员内部派发提示词",
-		CreatedAt: protocol.NewTimestamp(base.Add(3*time.Minute + 30*time.Second)),
-		Status:    protocol.TaskStatusCompleted,
-		Reply:     &groupReply,
-	}
 	systemTask := protocol.DispatchTask{
 		ID:            "t-system",
 		BotID:         "bot-1",
+		ThreadID:      "bot-1",
 		Prompt:        "系统事件不应被搜到",
 		CreatedAt:     protocol.NewTimestamp(base.Add(5 * time.Minute)),
 		Status:        protocol.TaskStatusCompleted,
 		IsSystemEvent: true,
 	}
-	for _, task := range []protocol.DispatchTask{liveTask, groupPost, groupMember, systemTask} {
+	for _, task := range []protocol.DispatchTask{liveTask, systemTask} {
 		if err := st.UpsertTask(task); err != nil {
 			t.Fatalf("UpsertTask 失败: %v", err)
 		}
@@ -81,21 +68,12 @@ func TestLoadSearchableMessagesCoversLiveHistoryAndTopics(t *testing.T) {
 	histTask := protocol.DispatchTask{
 		ID:        "t-hist",
 		BotID:     "bot-1",
+		ThreadID:  "bot-1",
 		Prompt:    "历史归档里的旧消息",
 		CreatedAt: protocol.NewTimestamp(base.Add(-2 * time.Hour)),
 		Status:    protocol.TaskStatusCompleted,
 	}
 	writeHistoryLine(t, filepath.Join(botWorkspace, HistoryFileName), histTask)
-	groupHistTask := protocol.DispatchTask{
-		ID:        "t-ghist",
-		BotID:     groupID,
-		GroupID:   &groupID,
-		Prompt:    "群聊归档里的旧消息",
-		CreatedAt: protocol.NewTimestamp(base.Add(-3 * time.Hour)),
-		Status:    protocol.TaskStatusCompleted,
-	}
-	writeHistoryLine(t, filepath.Join(root, "groups", groupID, HistoryFileName), groupHistTask)
-
 	// topics 归档：包含与活跃任务重复的消息，以及仅存于话题文件里的更早消息
 	topicsDir := filepath.Join(botWorkspace, "topics")
 	if err := os.MkdirAll(topicsDir, 0o755); err != nil {
@@ -110,11 +88,12 @@ func TestLoadSearchableMessagesCoversLiveHistoryAndTopics(t *testing.T) {
 			"taskId": "t-live",
 		}),
 		mustJSON(t, map[string]any{
-			"ts":     protocol.NewTimestamp(base.Add(-24 * time.Hour)).Time.Format(time.RFC3339),
-			"role":   "user",
-			"kind":   "prompt",
-			"text":   "很久以前的归档话题关键词",
-			"taskId": "t-topic-old",
+			"ts":       protocol.NewTimestamp(base.Add(-24 * time.Hour)).Time.Format(time.RFC3339),
+			"role":     "user",
+			"kind":     "prompt",
+			"text":     "很久以前的归档话题关键词",
+			"taskId":   "t-topic-old",
+			"threadId": "bot-1",
 		}),
 		mustJSON(t, map[string]any{
 			"ts":     protocol.NewTimestamp(base.Add(-24*time.Hour + time.Minute)).Time.Format(time.RFC3339),
@@ -150,17 +129,11 @@ func TestLoadSearchableMessagesCoversLiveHistoryAndTopics(t *testing.T) {
 		"历史归档里的旧消息",
 		"很久以前的归档话题关键词",
 		"归档话题里的旧回复",
-		"群里问一下归档",
-		"群成员的归档回复",
-		"群聊归档里的旧消息",
 	}
 	for _, text := range wantOnce {
 		if counts[text] != 1 {
 			t.Errorf("消息 %q 应恰好出现 1 次，实际 %d 次", text, counts[text])
 		}
-	}
-	if counts["群成员内部派发提示词"] != 0 {
-		t.Errorf("群成员内部派发 prompt 不应进入搜索语料")
 	}
 	if counts["系统事件不应被搜到"] != 0 {
 		t.Errorf("系统事件不应进入搜索语料")
@@ -184,10 +157,18 @@ func TestLoadSearchableMessagesSkipsSubagentWakePrompt(t *testing.T) {
 	if err := st.SaveBots([]protocol.Bot{{ID: "bot-1", Name: "Lumi", WorkspacePath: botWorkspace}}); err != nil {
 		t.Fatalf("SaveBots 失败: %v", err)
 	}
+	if err := st.UpsertThread(protocol.Thread{
+		ID: "bot-1", BotID: "bot-1", Title: "Lumi", Kind: protocol.ThreadKindDefault,
+		Status: protocol.ThreadStatusOpen, RunDir: botWorkspace,
+		LaunchMode: protocol.ThreadLaunchModeHosted,
+	}); err != nil {
+		t.Fatalf("UpsertThread 失败: %v", err)
+	}
 	sender := "bot-1"
 	wakeTask := protocol.DispatchTask{
 		ID:          "t-wake-live",
 		BotID:       "bot-1",
+		ThreadID:    "bot-1",
 		BotName:     "Lumi",
 		Prompt:      "异步编码子代理 `sub-1`（codex · cwd: /tmp/repo）已完成本轮工作。",
 		SenderBotID: &sender,

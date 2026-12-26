@@ -107,7 +107,7 @@ public enum DS {
     public enum TranscriptGap {
         /// T0 块内：引用→正文、来源标签→正文、分段、正文→附件 / Artifact / 挂载卡片、思考中→子代理
         public static let block: CGFloat = Spacing.lg
-        /// T1 同一发言人连续：主消息→追发、post→post→正式回复、群聊同一成员连续、用户→失败 / 停止状态行
+        /// T1 同一发言人连续：主消息→追发、post→post→正式回复、用户→失败 / 停止状态行
         public static let sameSpeaker: CGFloat = Spacing.sm
         /// T2 同一轮内换发言人：用户→回复 / 思考中、notice→本轮回复、独立卡片前后
         public static let speakerChange: CGFloat = Spacing.xxl
@@ -129,7 +129,7 @@ public enum DS {
         public static let sm: CGFloat = pt(20)
         /// 对话页顶部胶囊
         public static let md: CGFloat = pt(24)
-        /// 群聊气泡旁的发言者
+        /// 对话内大号头像
         public static let lg: CGFloat = pt(28)
         /// iOS 会话列表与快捷方式（iOS 44pt，对齐系统「信息」列表）
         public static let xl: CGFloat = pt(36)
@@ -254,7 +254,7 @@ public enum DS {
         }
     }
 
-    /// 对话气泡（用户消息、群成员发言、正在输入）
+    /// 对话气泡（用户消息、回复、正在输入）
     public enum Bubble {
         /// 气泡内容水平内边距
         public static let horizontalPadding: CGFloat = pt(13)
@@ -415,7 +415,7 @@ public enum DS {
         public static let sessionHeaderLeadingPadding: CGFloat = (Control.capsuleHeight - Avatar.md) / 2
         /// 顶栏会话胶囊右侧内边距（配合内容自带尾距，为名称与状态徽标留出舒展边距）
         public static let sessionHeaderTrailingPadding: CGFloat = Spacing.lg
-        /// 顶栏会话胶囊里名称的最大宽度：超长 Bot 名 / 群名截断，胶囊不压到两侧按钮（iOS 约 172pt，留出返回与菜单按钮）
+        /// 顶栏会话胶囊里名称的最大宽度：超长 Bot 名 / 话题标题截断，胶囊不压到两侧按钮（iOS 约 172pt，留出返回与菜单按钮）
         public static let sessionHeaderTitleMaxWidth: CGFloat = pt(140)
         /// 顶栏会话胶囊双行副标题（Agent + 模型名 + 思考仪表盘）的最大宽度
         public static let sessionHeaderSubtitleMaxWidth: CGFloat = pt(186)

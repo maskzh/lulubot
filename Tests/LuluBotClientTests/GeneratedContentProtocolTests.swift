@@ -30,9 +30,9 @@ struct GeneratedContentProtocolTests {
             updatedAt: Date(timeIntervalSince1970: 1_797_327_601)
         )
         let snapshot = EngineSnapshot(
-            bots: [], agents: [], groups: [], tasks: [], surfaces: [], schedules: [],
-            botStatuses: [:], sessionTitles: [:], botActivities: [:], subagentsByBot: [:],
-            scheduleSessionStatuses: [:], imStatuses: [:], serverSettings: ServerSettings(),
+            bots: [], agents: [], threads: [], tasks: [], surfaces: [], schedules: [],
+            threadStatuses: [:], sessionTitles: [:], threadActivities: [:], subagentsByThread: [:],
+            imStatuses: [:], serverSettings: ServerSettings(),
             sharedSkills: [], generatedContents: [meta]
         )
         let encoded = try EngineProtocol.encode(snapshot)

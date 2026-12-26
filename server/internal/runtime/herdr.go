@@ -83,6 +83,8 @@ const (
 	terminalStateLive = "live"
 	// terminalStateFinished herdr 终端记录中已结束状态的 state 值。
 	terminalStateFinished = "finished"
+	// TerminalStateLive 导出给引擎对账使用的存活终端状态值。
+	TerminalStateLive = terminalStateLive
 )
 
 // SendReceipt herdr-core `send` 回执。
@@ -338,17 +340,41 @@ func (h *HerdrRuntime) EnsureServerCurrent(ctx context.Context, socketPath strin
 	return action
 }
 
-// EnsureSession 确保 Bot 主会话终端运行；版本过期且空闲时自动重启，返回本次是否新启或重启了会话。
-func (h *HerdrRuntime) EnsureSession(ctx context.Context, bot protocol.Bot, command []string, trustPrompt *adapter.StartupTrustPrompt, buildID string) (bool, error) {
-	status := h.QueryTerminalStatus(ctx, bot.HerdrSessionName)
+// StartTerminal 启动全新终端并等待就绪（调用方负责执行意图持久化与旧终端清理）。
+func (h *HerdrRuntime) StartTerminal(ctx context.Context, terminalName, cwd string, command []string, trustPrompt *adapter.StartupTrustPrompt, buildID string) error {
+	if len(command) == 0 {
+		return &ExecutionError{Kind: ErrKindBinaryNotFound, Detail: "agent"}
+	}
+	if err := h.removeTerminalRecord(ctx, terminalName); err != nil {
+		return err
+	}
+	args := []string{
+		"run", "--bg", "--name", terminalName, "--cwd", cwd, "--no-parent",
+		"--label", TerminalLabel,
+	}
+	if buildID != "" {
+		args = append(args, "--label", BuildLabelKey+"="+buildID)
+	}
+	args = append(args, "--")
+	args = append(args, command...)
+	if _, err := h.runHC(ctx, args, cwd, true); err != nil {
+		return err
+	}
+	h.waitUntilReady(ctx, terminalName, trustPrompt)
+	return nil
+}
+
+// EnsureSession 确保指定话题终端运行；版本过期且空闲时自动重启，返回本次是否新启或重启了会话。
+func (h *HerdrRuntime) EnsureSession(ctx context.Context, terminalName, cwd string, command []string, trustPrompt *adapter.StartupTrustPrompt, buildID string) (bool, error) {
+	status := h.QueryTerminalStatus(ctx, terminalName)
 	if status.State != protocol.BotStateOffline {
 		if buildID == "" || status.State != protocol.BotStateIdle || (status.BuildID != nil && *status.BuildID == buildID) {
 			return false, nil
 		}
-		if err := h.StopTerminal(ctx, bot.HerdrSessionName); err != nil {
+		if err := h.StopTerminal(ctx, terminalName); err != nil {
 			return false, err
 		}
-	} else if err := h.removeTerminalRecord(ctx, bot.HerdrSessionName); err != nil {
+	} else if err := h.removeTerminalRecord(ctx, terminalName); err != nil {
 		return false, err
 	}
 	if len(command) == 0 {
@@ -356,7 +382,7 @@ func (h *HerdrRuntime) EnsureSession(ctx context.Context, bot protocol.Bot, comm
 	}
 
 	args := []string{
-		"run", "--bg", "--name", bot.HerdrSessionName, "--cwd", bot.WorkspacePath, "--no-parent",
+		"run", "--bg", "--name", terminalName, "--cwd", cwd, "--no-parent",
 		"--label", TerminalLabel,
 	}
 	if buildID != "" {
@@ -365,17 +391,11 @@ func (h *HerdrRuntime) EnsureSession(ctx context.Context, bot protocol.Bot, comm
 	args = append(args, "--")
 	args = append(args, command...)
 
-	if _, err := h.runHC(ctx, args, bot.WorkspacePath, true); err != nil {
+	if _, err := h.runHC(ctx, args, cwd, true); err != nil {
 		return false, err
 	}
-	h.waitUntilReady(ctx, bot.HerdrSessionName, trustPrompt)
+	h.waitUntilReady(ctx, terminalName, trustPrompt)
 	return true, nil
-}
-
-// EnsureScheduleSession 确保独立定时任务后台会话终端运行。
-func (h *HerdrRuntime) EnsureScheduleSession(ctx context.Context, bot protocol.Bot, schedule protocol.BotSchedule, hasConversation bool, command []string, trustPrompt *adapter.StartupTrustPrompt, buildID string) (bool, error) {
-	sessionBot := adapter.ScheduleSession(bot, schedule, hasConversation)
-	return h.EnsureSession(ctx, sessionBot, command, trustPrompt, buildID)
 }
 
 // MakeSubagentTerminalName 生成合法的 herdr 子代理终端名（1-32 位，仅含 a-z 0-9 - _）。
@@ -479,12 +499,12 @@ func (h *HerdrRuntime) StartSubagent(ctx context.Context, name, cwd, parentSessi
 	return nil
 }
 
-// Dispatch 向 Bot 主会话投递消息，返回消息送入时的 turn 与状态回执。
-func (h *HerdrRuntime) Dispatch(ctx context.Context, bot protocol.Bot, message string) (SendReceipt, error) {
-	out, err := h.runHCWhenSettled(ctx, []string{"send", bot.HerdrSessionName, message}, bot.WorkspacePath)
+// Dispatch 向指定话题终端投递消息，返回消息送入时的 turn 与状态回执。
+func (h *HerdrRuntime) Dispatch(ctx context.Context, terminalName, cwd, displayName, message string) (SendReceipt, error) {
+	out, err := h.runHCWhenSettled(ctx, []string{"send", terminalName, message}, cwd)
 	if err != nil {
 		if IsBlockedError(err) {
-			return SendReceipt{}, &ExecutionError{Kind: ErrKindSessionBlocked, Detail: bot.Name}
+			return SendReceipt{}, &ExecutionError{Kind: ErrKindSessionBlocked, Detail: displayName}
 		}
 		return SendReceipt{}, err
 	}
@@ -567,7 +587,7 @@ func (h *HerdrRuntime) DispatchInitialTask(ctx context.Context, name, message, c
 }
 
 // SendNow 在插话入队后按 Agent 的补键策略催促立即处理（补键失败静默忽略）。
-func (h *HerdrRuntime) SendNow(ctx context.Context, bot protocol.Bot, integration protocol.AgentIntegration) {
+func (h *HerdrRuntime) SendNow(ctx context.Context, terminalName, cwd string, integration protocol.AgentIntegration) {
 	plan := PlanSendNow(integration)
 	for _, step := range plan.Steps {
 		switch step.Kind {
@@ -576,9 +596,9 @@ func (h *HerdrRuntime) SendNow(ctx context.Context, bot protocol.Bot, integratio
 				return
 			}
 		case SendNowStepPress:
-			_ = h.PressKeys(ctx, bot, step.Keys)
+			_ = h.PressKeys(ctx, terminalName, cwd, step.Keys)
 		case SendNowStepWaitUntilIdle:
-			h.waitUntilIdle(ctx, bot.HerdrSessionName)
+			h.waitUntilIdle(ctx, terminalName)
 		}
 	}
 }
@@ -595,16 +615,16 @@ func (h *HerdrRuntime) waitUntilIdle(ctx context.Context, terminalName string) {
 	}
 }
 
-// Answer 向处于阻塞状态的 Bot 终端强制发送回复文本。
-func (h *HerdrRuntime) Answer(ctx context.Context, bot protocol.Bot, text string) error {
-	_, err := h.runHC(ctx, []string{"send", "--force", bot.HerdrSessionName, text}, bot.WorkspacePath, true)
+// Answer 向处于阻塞状态的终端强制发送回复文本。
+func (h *HerdrRuntime) Answer(ctx context.Context, terminalName, cwd, text string) error {
+	_, err := h.runHC(ctx, []string{"send", "--force", terminalName, text}, cwd, true)
 	return err
 }
 
-// PressKeys 向 Bot 终端发送按键序列（如 enter / esc / ctrl+enter）。
-func (h *HerdrRuntime) PressKeys(ctx context.Context, bot protocol.Bot, keys []string) error {
-	args := append([]string{"keys", bot.HerdrSessionName}, keys...)
-	_, err := h.runHC(ctx, args, bot.WorkspacePath, true)
+// PressKeys 向终端发送按键序列（如 enter / esc / ctrl+enter）。
+func (h *HerdrRuntime) PressKeys(ctx context.Context, terminalName, cwd string, keys []string) error {
+	args := append([]string{"keys", terminalName}, keys...)
+	_, err := h.runHC(ctx, args, cwd, true)
 	return err
 }
 
@@ -784,9 +804,18 @@ func (h *HerdrRuntime) readTerminalOutputChecked(ctx context.Context, name strin
 
 // QueryTerminalStatus 查询单个终端的运行态快照。
 func (h *HerdrRuntime) QueryTerminalStatus(ctx context.Context, name string) protocol.BotRuntimeStatus {
+	st, err := h.QueryTerminalStatusChecked(ctx, name)
+	if err != nil {
+		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
+	}
+	return st
+}
+
+// QueryTerminalStatusChecked 查询指定终端运行态；hc 不可用、执行失败或响应无法解析时返回错误，供对账与恢复确认区分“查询失败”与“已退出”。
+func (h *HerdrRuntime) QueryTerminalStatusChecked(ctx context.Context, name string) (protocol.BotRuntimeStatus, error) {
 	hc := h.ResolveHCBinary()
 	if hc == "" {
-		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
+		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, &ExecutionError{Kind: ErrKindBinaryNotFound, Detail: "hc"}
 	}
 	out, err := h.runner.Run(ctx, CommandSpec{
 		Executable: hc,
@@ -795,9 +824,34 @@ func (h *HerdrRuntime) QueryTerminalStatus(ctx context.Context, name string) pro
 		ExtraEnv:   map[string]string{"HC_SESSION": h.sessionName},
 	})
 	if err != nil {
-		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
+		if isHerdrNotFoundError(err) {
+			return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, nil
+		}
+		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, err
 	}
-	return ParseTerminalRecord([]byte(out))
+	var record map[string]any
+	if err := json.Unmarshal([]byte(out), &record); err != nil || record == nil {
+		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, fmt.Errorf("解析终端 %s 状态失败：%w", name, err)
+	}
+	return parseTerminalStatus(record), nil
+}
+
+// isHerdrNotFoundError 判断终端查询错误是否为 herdr-core 明确报告的 not_found（退出码 3 或 kind=not_found）。
+func isHerdrNotFoundError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var execErr *ExecutionError
+	if errors.As(err, &execErr) && execErr.Kind == ErrKindCommandFailed {
+		if execErr.ExitCode == 3 {
+			return true
+		}
+		if obj := parseHerdrErrorObject(execErr.Detail); obj != nil && obj["kind"] == "not_found" {
+			return true
+		}
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "not_found") || strings.Contains(lower, "terminal not found")
 }
 
 // GetSubagentInfo 查询单个编码子代理的完整终端快照。
@@ -818,57 +872,34 @@ func (h *HerdrRuntime) GetSubagentInfo(ctx context.Context, name string) *protoc
 	return ParseSubagentRecord([]byte(out), "")
 }
 
-// ListBotStatuses 并发查询给定 Bot 列表的主会话运行态，返回按 botID 索引的映射。
-func (h *HerdrRuntime) ListBotStatuses(ctx context.Context, bots []protocol.Bot) map[string]protocol.BotRuntimeStatus {
-	res := make(map[string]protocol.BotRuntimeStatus, len(bots))
-	if len(bots) == 0 {
+// QueryTerminalStatuses 并发查询给定终端名的运行态，返回按终端名索引的映射。
+func (h *HerdrRuntime) QueryTerminalStatuses(ctx context.Context, terminalNames []string) map[string]protocol.BotRuntimeStatus {
+	res := make(map[string]protocol.BotRuntimeStatus, len(terminalNames))
+	if len(terminalNames) == 0 {
 		return res
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	for _, bot := range bots {
+	for _, name := range terminalNames {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
 		wg.Add(1)
-		go func(b protocol.Bot) {
+		go func(terminalName string) {
 			defer wg.Done()
-			st := h.QueryTerminalStatus(ctx, b.HerdrSessionName)
+			st := h.QueryTerminalStatus(ctx, terminalName)
 			mu.Lock()
-			res[b.ID] = st
+			res[terminalName] = st
 			mu.Unlock()
-		}(bot)
+		}(name)
 	}
 	wg.Wait()
 	return res
 }
 
-// ListScheduleSessionStatuses 并发查询所有独立定时后台会话的运行态，返回按 scheduleID 索引的映射。
-func (h *HerdrRuntime) ListScheduleSessionStatuses(ctx context.Context, bots []protocol.Bot, schedules []protocol.BotSchedule) map[string]protocol.BotRuntimeStatus {
-	res := make(map[string]protocol.BotRuntimeStatus)
-	botByID := make(map[string]protocol.Bot, len(bots))
-	for _, b := range bots {
-		botByID[b.ID] = b
-	}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, sched := range schedules {
-		if sched.SessionMode != protocol.ScheduleSessionIsolated {
-			continue
-		}
-		bot, ok := botByID[sched.BotID]
-		if !ok {
-			continue
-		}
-		termName := adapter.ScheduleSessionName(bot.HerdrSessionName, sched.ID)
-		wg.Add(1)
-		go func(schedID, name string) {
-			defer wg.Done()
-			st := h.QueryTerminalStatus(ctx, name)
-			mu.Lock()
-			res[schedID] = st
-			mu.Unlock()
-		}(sched.ID, termName)
-	}
-	wg.Wait()
-	return res
+// ListTerminalStates 返回当前会话空间全部终端的状态映射（终端名 → state），用于启动对账。
+func (h *HerdrRuntime) ListTerminalStates(ctx context.Context) (map[string]string, error) {
+	return h.listTerminalStates(ctx)
 }
 
 // ListSubagents 列出指定父会话（为空时列全部）下的编码子代理终端快照；查询失败时返回空切片。

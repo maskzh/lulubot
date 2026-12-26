@@ -86,7 +86,7 @@ private struct UIKitMenuButton: UIViewRepresentable {
                     guard let coordinator else { return [] }
                     return NativeMenuBuilder.uiMenu(coordinator.menu()).children
                 }
-                if Thread.isMainThread {
+                if Foundation.Thread.isMainThread {
                     MainActor.assumeIsolated { completion(build()) }
                 } else {
                     DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }

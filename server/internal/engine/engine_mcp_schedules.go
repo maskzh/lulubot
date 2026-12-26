@@ -19,9 +19,12 @@ const (
 
 // --- 定时任务 MCP 工具（schedule_create / schedule_list / schedule_update / schedule_delete） ---
 
-func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller protocol.Bot, params mcp.ScheduleCreateParams) (string, error) {
+func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, params mcp.ScheduleCreateParams) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	item, err := schedule.BuildNewSchedule(schedule.CreateParams{
-		BotID:             caller.ID,
+		BotID:             caller.Bot.ID,
 		Name:              params.Name,
 		Prompt:            params.Prompt,
 		Cron:              params.Cron,
@@ -34,14 +37,38 @@ func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller protocol.Bot
 	if err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
 	}
-	if err := b.eng.store.UpsertSchedule(item); err != nil {
-		return "", err
+	var createErr error
+	b.eng.doSync(func() {
+		bot, ok := b.eng.findBotLocked(caller.Bot.ID)
+		if !ok {
+			createErr = fmt.Errorf("Bot 不存在")
+			return
+		}
+		if item.SessionMode == protocol.ScheduleSessionIsolated {
+			th, err := b.eng.createScheduleThreadRecordLocked(item, bot, "")
+			if err != nil {
+				createErr = err
+				return
+			}
+			item.ThreadID = th.ID
+		} else {
+			item.ThreadID = bot.ID
+		}
+		if err := b.eng.store.UpsertSchedule(item); err != nil {
+			createErr = err
+			return
+		}
+		b.eng.reloadSchedulesLocked(true, false)
+		b.eng.reloadLocked(true)
+		b.eng.completeRepliedTasksLocked()
+	})
+	if createErr != nil {
+		return "", createErr
 	}
-	b.notifyStoreChanged()
 	return "已创建定时任务：\n" + formatScheduleDetail(item, false), nil
 }
 
-func (b *engineMCPBackend) ScheduleList(_ context.Context, caller protocol.Bot, params mcp.ScheduleListParams) (string, error) {
+func (b *engineMCPBackend) ScheduleList(_ context.Context, caller mcp.Caller, params mcp.ScheduleListParams) (string, error) {
 	items := b.eng.store.LoadSchedules()
 	if params.ID != nil && strings.TrimSpace(*params.ID) != "" {
 		targetID := strings.TrimSpace(*params.ID)
@@ -49,7 +76,7 @@ func (b *engineMCPBackend) ScheduleList(_ context.Context, caller protocol.Bot, 
 			if sc.ID != targetID {
 				continue
 			}
-			if sc.BotID != caller.ID {
+			if sc.BotID != caller.Bot.ID {
 				return "", mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权查看", targetID)}
 			}
 			return formatScheduleDetail(sc, true), nil
@@ -58,15 +85,15 @@ func (b *engineMCPBackend) ScheduleList(_ context.Context, caller protocol.Bot, 
 	}
 	var owned []protocol.BotSchedule
 	for _, sc := range items {
-		if sc.BotID == caller.ID && (params.IncludeDisabled || sc.Enabled) {
+		if sc.BotID == caller.Bot.ID && (params.IncludeDisabled || sc.Enabled) {
 			owned = append(owned, sc)
 		}
 	}
 	if len(owned) == 0 {
 		if params.IncludeDisabled {
-			return fmt.Sprintf("当前「%s」还没有定时任务。", caller.Name), nil
+			return fmt.Sprintf("当前「%s」还没有定时任务。", caller.Bot.Name), nil
 		}
-		return fmt.Sprintf("当前「%s」没有已启用的定时任务。", caller.Name), nil
+		return fmt.Sprintf("当前「%s」没有已启用的定时任务。", caller.Bot.Name), nil
 	}
 	lines := make([]string, len(owned))
 	for i, sc := range owned {
@@ -75,13 +102,16 @@ func (b *engineMCPBackend) ScheduleList(_ context.Context, caller protocol.Bot, 
 	return strings.Join(lines, "\n"), nil
 }
 
-func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller protocol.Bot, params mcp.ScheduleUpdateParams) (string, error) {
+func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, params mcp.ScheduleUpdateParams) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	targetID := strings.TrimSpace(params.ID)
 	if targetID == "" {
 		return "", mcp.ToolError{Message: "id 不能为空"}
 	}
 	apply := func(existing protocol.BotSchedule) (protocol.BotSchedule, error) {
-		if existing.BotID != caller.ID {
+		if existing.BotID != caller.Bot.ID {
 			return protocol.BotSchedule{}, mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权修改", targetID)}
 		}
 		updated, err := schedule.ApplyUpdate(existing, schedule.UpdateParams{
@@ -106,6 +136,7 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller protocol.Bot
 			}
 			return "", err
 		}
+		b.syncScheduleThreadTitle(updated)
 		return "已更新定时任务：\n" + formatScheduleDetail(updated, false), nil
 	}
 	var existing *protocol.BotSchedule
@@ -126,11 +157,31 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller protocol.Bot
 	if err := b.eng.store.UpsertSchedule(updated); err != nil {
 		return "", err
 	}
+	b.syncScheduleThreadTitle(updated)
 	b.notifyStoreChanged()
 	return "已更新定时任务：\n" + formatScheduleDetail(updated, false), nil
 }
 
-func (b *engineMCPBackend) ScheduleDelete(_ context.Context, caller protocol.Bot, id string) (string, error) {
+// syncScheduleThreadTitle 同步定时任务话题标题与任务名称一致。
+func (b *engineMCPBackend) syncScheduleThreadTitle(sc protocol.BotSchedule) {
+	if sc.ThreadID == "" || strings.TrimSpace(sc.Name) == "" {
+		return
+	}
+	b.eng.doSync(func() {
+		_, _, _ = b.eng.mutateThreadLocked(sc.ThreadID, func(cur *protocol.Thread) bool {
+			if cur.Title == sc.Name {
+				return false
+			}
+			cur.Title = sc.Name
+			return true
+		})
+	})
+}
+
+func (b *engineMCPBackend) ScheduleDelete(_ context.Context, caller mcp.Caller, id string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	targetID := strings.TrimSpace(id)
 	if targetID == "" {
 		return "", mcp.ToolError{Message: "id 不能为空"}
@@ -146,7 +197,7 @@ func (b *engineMCPBackend) ScheduleDelete(_ context.Context, caller protocol.Bot
 	if existing == nil {
 		return "", mcp.ToolError{Message: fmt.Sprintf("未找到定时任务「%s」，请先用 schedule_list 查看", targetID)}
 	}
-	if existing.BotID != caller.ID {
+	if existing.BotID != caller.Bot.ID {
 		return "", mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权删除", targetID)}
 	}
 	if b.eng.scheduler != nil {

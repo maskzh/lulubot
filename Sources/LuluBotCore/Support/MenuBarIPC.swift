@@ -35,7 +35,7 @@ public enum MenuBarIPC {
         return totalUnread > maxDisplayedUnreadCount ? "\(maxDisplayedUnreadCount)+" : "\(totalUnread)"
     }
 
-    /// 菜单栏会话头像描述（用于单聊 Bot 与群聊成员拼图的跨进程传递）
+    /// 菜单栏会话头像描述（用于 Bot 头像的跨进程传递）
     public struct AvatarDescriptor: Codable, Equatable, Sendable {
         public let name: String
         public let avatar: String?
@@ -51,20 +51,14 @@ public enum MenuBarIPC {
         }
     }
 
-    /// 菜单栏下拉列表中的单个会话条目（单聊 Bot 与群聊统一建模，按侧栏顺序排列）
+    /// 菜单栏下拉列表中的单个会话条目（按侧栏顺序排列）
     public struct ConversationItem: Codable, Equatable, Sendable, Identifiable {
-        /// 群聊拼图头像最多携带的成员数量（与 `GroupAvatar` 一致）
-        public static let maxGroupAvatarMembers = BotGroup.maxMembers
-
         public let id: String
         /// 所属服务器的规范化标识（旧数据缺省时按本机处理）
         public let serverId: String?
         public let name: String
-        public let isGroup: Bool
-        /// 单聊 Bot 的头像标识（内置鹿鹿标识、本地图片路径或 emoji；为空时渲染首字）
+        /// Bot 的头像标识（内置鹿鹿标识、本地图片路径或 emoji；为空时渲染首字）
         public let avatar: String?
-        /// 群聊成员头像列表（最多 4 位，单聊为空数组）
-        public let memberAvatars: [AvatarDescriptor]
         public let unreadCount: Int
         public let hotKey: HotKeyCombo?
         /// 工作状态标记（「工作中」「待处理」），显示在未读数的位置；空闲或离线时为 nil
@@ -74,9 +68,7 @@ public enum MenuBarIPC {
             id: String,
             serverId: String? = nil,
             name: String,
-            isGroup: Bool,
             avatar: String? = nil,
-            memberAvatars: [AvatarDescriptor] = [],
             unreadCount: Int,
             hotKey: HotKeyCombo? = nil,
             activity: String? = nil
@@ -84,9 +76,7 @@ public enum MenuBarIPC {
             self.id = id
             self.serverId = serverId
             self.name = name
-            self.isGroup = isGroup
             self.avatar = avatar
-            self.memberAvatars = Array(memberAvatars.prefix(Self.maxGroupAvatarMembers))
             self.unreadCount = unreadCount
             self.hotKey = hotKey
             self.activity = activity
@@ -101,7 +91,7 @@ public enum MenuBarIPC {
             }
         }
 
-        /// 单聊头像描述（用于统一头像渲染管线）
+        /// Bot 头像描述（用于统一头像渲染管线）
         public var singleAvatar: AvatarDescriptor {
             AvatarDescriptor(name: name, avatar: avatar)
         }
@@ -135,7 +125,7 @@ public enum MenuBarIPC {
     /// 动作指令负载
     public enum Action: Equatable, Sendable {
         case openChat
-        /// 打开指定服务器的会话（单聊 Bot id 或群聊 id）独立窗口
+        /// 打开指定服务器的会话（默认话题 / Bot id）独立窗口
         case openConversation(serverId: String, id: String)
         case openSettings
         case quitCompletely

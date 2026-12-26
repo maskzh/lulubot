@@ -75,25 +75,15 @@ struct TranscriptEmptyState: View {
     var body: some View {
         ContentUnavailableView {
             VStack(spacing: DS.Spacing.lg) {
-                Group {
-                    switch target {
-                    case .bot(let bot): BotAvatar(bot: bot, size: Self.avatarSize)
-                    case .group: GroupAvatar(members: connection.session.mirror.members(of: target), size: Self.avatarSize)
-                    }
-                }
-                .background { FawnSpots().frame(width: Self.avatarSize * Self.spotsScale, height: Self.avatarSize * Self.spotsScale) }
-                Text(target.name)
+                BotAvatar(bot: target.bot, size: Self.avatarSize)
+                    .background { FawnSpots().frame(width: Self.avatarSize * Self.spotsScale, height: Self.avatarSize * Self.spotsScale) }
+                Text(target.bot.name)
                     .font(.title2.weight(.semibold))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
             }
         } description: {
-            switch target {
-            case .bot(let bot):
-                Text(bot.summary ?? L("输入消息开始对话，按 @ 可调用工具与上下文", "Type a message to start chatting. Press @ for tools and context."))
-            case .group:
-                Text(L("发消息所有成员都会回应，@ 某个 Bot 就只有它回应；@ 群外的 Bot 会拉它进群", "Everyone responds to your message; @ a Bot to ask only that Bot. @ a Bot outside the group to invite it."))
-            }
+            Text(target.bot.summary ?? L("输入消息开始对话，按 @ 可调用工具与上下文", "Type a message to start chatting. Press @ for tools and context."))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -108,8 +98,6 @@ struct FlatTranscriptRowView: View, Equatable {
     let surface: BotSurface?
     /// 历史归档卡片只读渲染
     let isSurfaceReadOnly: Bool
-    /// 群发言里要高亮的 @ 名字（仅群聊成员发言的行有）
-    let mentionNames: [String]
     let language: ResolvedLanguage
     let chatFontSize: ChatFontSize
     let isRowExpanded: Bool
@@ -127,7 +115,6 @@ struct FlatTranscriptRowView: View, Equatable {
             && lhs.senderBot == rhs.senderBot
             && lhs.surface == rhs.surface
             && lhs.isSurfaceReadOnly == rhs.isSurfaceReadOnly
-            && lhs.mentionNames == rhs.mentionNames
             && lhs.language == rhs.language
             && lhs.chatFontSize == rhs.chatFontSize
             && lhs.isRowExpanded == rhs.isRowExpanded
@@ -182,7 +169,7 @@ struct FlatTranscriptRowView: View, Equatable {
         }
     }
 
-    /// 依赖 Mac 能力的行：带内联胶囊的用户消息、群聊发言头、附件（Quick Look）、交互卡片与悬停操作栏
+    /// 依赖 Mac 能力的行：带内联胶囊的用户消息、附件（Quick Look）、交互卡片与悬停操作栏
     @ViewBuilder
     private var macRow: some View {
         switch row.kind {
@@ -204,11 +191,6 @@ struct FlatTranscriptRowView: View, Equatable {
                 }
             )
             .equatable()
-
-        case .groupSpeaker:
-            if let senderBot {
-                GroupSpeakerHeader(bot: senderBot) { EmptyView() }
-            }
 
         case .replyAttachments(_, let items, let imagePixelSizes, let fileSubtitles):
             MediaAttachmentGallery(

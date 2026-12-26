@@ -8,7 +8,7 @@ public struct SystemNotificationRoute: Equatable, Sendable {
     /// 通知 `userInfo` 中保存所属服务器标识的键
     public static let serverIdKey = "serverId"
 
-    /// 目标会话（单聊 Bot 或群聊）
+    /// 目标会话（话题）
     public let ref: ConversationRef
 
     public init(ref: ConversationRef) {

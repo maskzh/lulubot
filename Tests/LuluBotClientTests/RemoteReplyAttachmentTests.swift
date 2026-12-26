@@ -27,7 +27,7 @@ struct RemoteReplyAttachmentTests {
     @Test("回复附件按模型注入的 fileExists 判断（远程文件本机不存在也要出卡片）")
     func modelUsesInjectedFileExists() async throws {
         let path = "/nonexistent-\(UUID().uuidString)/demo.mp3"
-        var task = DispatchTask(id: "r1", botId: "a", botName: "A", prompt: "问题", groupId: nil, createdAt: Date(timeIntervalSince1970: 1))
+        var task = DispatchTask(id: "r1", botId: "a", botName: "A", prompt: "问题", threadId: "a",  createdAt: Date(timeIntervalSince1970: 1))
         task.status = .completed
         task.reply = TaskReply(text: "文件在 `\(path)`", createdAt: Date(timeIntervalSince1970: 2))
         let model = BotConversationModel(botId: "a", fileExists: { _ in true })
@@ -50,7 +50,7 @@ struct RemoteReplyAttachmentTests {
         let pdf = FileManager.default.temporaryDirectory.appendingPathComponent("谱-\(UUID().uuidString).pdf")
         try Data("x".utf8).write(to: pdf)
         defer { try? FileManager.default.removeItem(at: pdf) }
-        var task = DispatchTask(id: "r3", botId: "a", botName: "A", prompt: "问题", groupId: nil, createdAt: Date(timeIntervalSince1970: 1))
+        var task = DispatchTask(id: "r3", botId: "a", botName: "A", prompt: "问题", threadId: "a",  createdAt: Date(timeIntervalSince1970: 1))
         task.status = .completed
         task.reply = TaskReply(text: "已下载到本机：\n\n`\(pdf.path)`", createdAt: Date(timeIntervalSince1970: 2))
         let model = BotConversationModel(botId: "a", fileExists: { FileManager.default.fileExists(atPath: $0) })
@@ -73,7 +73,7 @@ struct RemoteReplyAttachmentTests {
     func userMessageTildeExpandsWithServerHome() async throws {
         let prompt = "看下 ~/notes/remote-\(UUID().uuidString).md"
 
-        let taskA = DispatchTask(id: "u1", botId: "a", botName: "A", prompt: prompt, groupId: nil, createdAt: Date(timeIntervalSince1970: 1))
+        let taskA = DispatchTask(id: "u1", botId: "a", botName: "A", prompt: prompt, threadId: "a",  createdAt: Date(timeIntervalSince1970: 1))
         let modelA = BotConversationModel(botId: "a", fileExists: { _ in true }, homeDirectory: { "/Users/server-a" })
         modelA.update(tasks: [taskA])
 
@@ -94,7 +94,7 @@ struct RemoteReplyAttachmentTests {
         }
         #expect(userLinkPath(modelA)?.hasPrefix("/Users/server-a/notes/remote-") == true)
 
-        let taskB = DispatchTask(id: "u2", botId: "b", botName: "B", prompt: prompt, groupId: nil, createdAt: Date(timeIntervalSince1970: 2))
+        let taskB = DispatchTask(id: "u2", botId: "b", botName: "B", prompt: prompt, threadId: "b",  createdAt: Date(timeIntervalSince1970: 2))
         let modelB = BotConversationModel(botId: "b", fileExists: { _ in true }, homeDirectory: { "/Users/server-b" })
         modelB.update(tasks: [taskB])
 
@@ -105,7 +105,7 @@ struct RemoteReplyAttachmentTests {
         #expect(userLinkPath(modelB)?.hasPrefix("/Users/server-b/notes/remote-") == true)
 
         // 切回 server-a 时应直接命中 server-a 的缓存（同步立即可得，不串到 server-b）
-        let taskC = DispatchTask(id: "u3", botId: "c", botName: "C", prompt: prompt, groupId: nil, createdAt: Date(timeIntervalSince1970: 3))
+        let taskC = DispatchTask(id: "u3", botId: "c", botName: "C", prompt: prompt, threadId: "c",  createdAt: Date(timeIntervalSince1970: 3))
         let modelC = BotConversationModel(botId: "c", fileExists: { _ in true }, homeDirectory: { "/Users/server-a" })
         modelC.update(tasks: [taskC])
         #expect(userLinkPath(modelC)?.hasPrefix("/Users/server-a/notes/remote-") == true)

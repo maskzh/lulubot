@@ -18,7 +18,7 @@ struct ConversationHistoryPagingTests {
         DispatchTask(
             botId: botId,
             botName: "Bot",
-            prompt: "\(index)",
+            prompt: "\(index)", threadId: botId,
             createdAt: base.addingTimeInterval(TimeInterval(index)),
             completedAt: base.addingTimeInterval(TimeInterval(index)),
             status: .completed,
@@ -85,7 +85,7 @@ struct ConversationHistoryPagingTests {
 
     @Test("taskHistory 请求与应答可编解码")
     func taskHistoryCodableRoundTrip() throws {
-        let requestFrame = ClientFrame(id: 7, request: .taskHistory(conversationId: "c-1", beforeTaskId: "t-1", limit: 50))
+        let requestFrame = ClientFrame(id: 7, request: .taskHistory(threadId: "c-1", beforeTaskId: "t-1", limit: 50))
         let requestData = try EngineProtocol.encode(requestFrame)
         let decodedRequest = try EngineProtocol.decode(ClientFrame.self, from: requestData)
         guard case .taskHistory(let conversationId, let beforeTaskId, let limit) = decodedRequest.request else {

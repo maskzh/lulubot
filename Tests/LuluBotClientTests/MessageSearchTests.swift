@@ -7,7 +7,7 @@ import Testing
 struct MessageSearchTests {
     @Test("searchMessages 请求与应答可编解码")
     func searchMessagesCodableRoundTrip() throws {
-        let requestFrame = ClientFrame(id: 9, request: .searchMessages(query: "归档", conversationId: "bot-1", limit: 20))
+        let requestFrame = ClientFrame(id: 9, request: .searchMessages(query: "归档", threadId: "bot-1", limit: 20))
         let requestData = try EngineProtocol.encode(requestFrame)
         let decodedRequest = try EngineProtocol.decode(ClientFrame.self, from: requestData)
         guard case .searchMessages(let query, let conversationId, let limit) = decodedRequest.request else {
@@ -32,7 +32,6 @@ struct MessageSearchTests {
                 SearchConversationGroup(
                     conversationId: "bot-1",
                     name: "Lumi",
-                    isGroup: false,
                     totalHits: 3,
                     hits: [hit]
                 ),
@@ -75,7 +74,7 @@ struct MessageSearchTests {
         // 协议编解码保留 postIndex
         let page = SearchMessagesPage(
             conversations: [
-                SearchConversationGroup(conversationId: "bot-1", name: "Lumi", isGroup: false, totalHits: 1, hits: [post]),
+                SearchConversationGroup(conversationId: "bot-1", name: "Lumi", totalHits: 1, hits: [post]),
             ],
             totalHits: 1,
             hasMore: false

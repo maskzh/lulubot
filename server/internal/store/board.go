@@ -60,6 +60,7 @@ type BoardEntry struct {
 type SubagentWatch struct {
 	SubagentID          string `json:"subagentId"`
 	OwnerBotID          string `json:"ownerBotId"`
+	ParentThreadID      string `json:"parentThreadId,omitempty"`
 	AgentID             string `json:"agentId"`
 	CWD                 string `json:"cwd"`
 	ParentTaskID        string `json:"parentTaskId,omitempty"`
@@ -89,15 +90,42 @@ type WatchedSubagentRef struct {
 
 // BoardState 共享协作板的持久化元数据（board-state.json）。
 type BoardState struct {
-	RootTaskID                string                   `json:"rootTaskId"`
-	CoordinatorBotID          string                   `json:"coordinatorBotId,omitempty"`
-	LastSeq                   int                      `json:"lastSeq"`
-	WakeCount                 int                      `json:"wakeCount"`
-	CircuitBroken             bool                     `json:"circuitBroken,omitempty"`
-	ReadSeqByBot              map[string]int           `json:"readSeqByBot"`
-	PendingWakeByBot          map[string]bool          `json:"pendingWakeByBot,omitempty"`
-	PendingWakeRequesterByBot map[string]string        `json:"pendingWakeRequesterByBot,omitempty"`
-	Subagents                 map[string]SubagentWatch `json:"subagents,omitempty"`
+	RootTaskID                   string                   `json:"rootTaskId"`
+	CoordinatorBotID             string                   `json:"coordinatorBotId,omitempty"`
+	LastSeq                      int                      `json:"lastSeq"`
+	WakeCount                    int                      `json:"wakeCount"`
+	CircuitBroken                bool                     `json:"circuitBroken,omitempty"`
+	ReadSeqByThread              map[string]int           `json:"readSeqByThread"`
+	PendingWakeByThread          map[string]bool          `json:"pendingWakeByThread,omitempty"`
+	PendingWakeRequesterByThread map[string]string        `json:"pendingWakeRequesterByThread,omitempty"`
+	Subagents                    map[string]SubagentWatch `json:"subagents,omitempty"`
+}
+
+// UnmarshalJSON 兼容读取旧版按 Bot 命名的协作板水位字段（默认话题 ID 与 Bot ID 相同，语义直接沿用）。
+func (b *BoardState) UnmarshalJSON(data []byte) error {
+	type alias BoardState
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	var legacy struct {
+		ReadSeqByThread              map[string]int    `json:"readSeqByBot"`
+		PendingWakeByThread          map[string]bool   `json:"pendingWakeByBot"`
+		PendingWakeRequesterByThread map[string]string `json:"pendingWakeRequesterByBot"`
+	}
+	if err := json.Unmarshal(data, &legacy); err == nil {
+		if len(a.ReadSeqByThread) == 0 && len(legacy.ReadSeqByThread) > 0 {
+			a.ReadSeqByThread = legacy.ReadSeqByThread
+		}
+		if len(a.PendingWakeByThread) == 0 && len(legacy.PendingWakeByThread) > 0 {
+			a.PendingWakeByThread = legacy.PendingWakeByThread
+		}
+		if len(a.PendingWakeRequesterByThread) == 0 && len(legacy.PendingWakeRequesterByThread) > 0 {
+			a.PendingWakeRequesterByThread = legacy.PendingWakeRequesterByThread
+		}
+	}
+	*b = BoardState(a)
+	return nil
 }
 
 // isSafeBoardName 判断名称是否仅包含字母、数字、-、_，用于防止路径穿越。
@@ -212,8 +240,8 @@ func (s *FileStore) AppendBoardEntry(rootTaskID string, entry BoardEntry) (Board
 
 		state.RootTaskID = rootTaskID
 		state.LastSeq = entry.Seq
-		if state.ReadSeqByBot == nil {
-			state.ReadSeqByBot = map[string]int{}
+		if state.ReadSeqByThread == nil {
+			state.ReadSeqByThread = map[string]int{}
 		}
 		if err := writeJSONAtomic(s.boardStatePath(rootTaskID), state, true); err != nil {
 			return err
@@ -236,8 +264,8 @@ func (s *FileStore) AppendSubagentBoardReport(rootTaskID string, entry BoardEntr
 		entriesPath := filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName)
 		entries, maxSeq := readBoardEntriesUnlocked(entriesPath)
 		state := readBoardStateUnlocked(s.boardStatePath(rootTaskID), rootTaskID)
-		if state.ReadSeqByBot == nil {
-			state.ReadSeqByBot = map[string]int{}
+		if state.ReadSeqByThread == nil {
+			state.ReadSeqByThread = map[string]int{}
 		}
 		if mutate == nil || !mutate(&state) {
 			return nil
@@ -306,20 +334,20 @@ func (s *FileStore) LoadBoardState(rootTaskID string) (BoardState, error) {
 	return readBoardStateUnlocked(s.boardStatePath(rootTaskID), rootTaskID), nil
 }
 
-// MarkBoardRead 在 store 锁内单调推进指定 Bot 在该协作板上的已读水位（只增不减；若板目录尚不存在则静默跳过）。
-func (s *FileStore) MarkBoardRead(rootTaskID, botID string, seq int) error {
+// MarkBoardRead 在 store 锁内单调推进指定话题在该协作板上的已读水位（只增不减；若板目录尚不存在则静默跳过）。
+func (s *FileStore) MarkBoardRead(rootTaskID, threadID string, seq int) error {
 	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
 		return err
 	}
-	trimmedBotID := strings.TrimSpace(botID)
-	if trimmedBotID == "" || seq <= 0 {
+	trimmedThreadID := strings.TrimSpace(threadID)
+	if trimmedThreadID == "" || seq <= 0 {
 		return nil
 	}
 	_, _, err := s.UpdateBoardState(rootTaskID, func(state *BoardState) bool {
-		if seq <= state.ReadSeqByBot[trimmedBotID] {
+		if seq <= state.ReadSeqByThread[trimmedThreadID] {
 			return false
 		}
-		state.ReadSeqByBot[trimmedBotID] = seq
+		state.ReadSeqByThread[trimmedThreadID] = seq
 		if seq > state.LastSeq {
 			state.LastSeq = seq
 		}
@@ -342,16 +370,16 @@ func (s *FileStore) UpdateBoardState(rootTaskID string, mutate func(*BoardState)
 			return nil
 		}
 		state := readBoardStateUnlocked(statePath, rootTaskID)
-		if state.ReadSeqByBot == nil {
-			state.ReadSeqByBot = map[string]int{}
+		if state.ReadSeqByThread == nil {
+			state.ReadSeqByThread = map[string]int{}
 		}
 		if !mutate(&state) {
 			result = state
 			return nil
 		}
 		state.RootTaskID = rootTaskID
-		if state.ReadSeqByBot == nil {
-			state.ReadSeqByBot = map[string]int{}
+		if state.ReadSeqByThread == nil {
+			state.ReadSeqByThread = map[string]int{}
 		}
 		if err := writeJSONAtomic(statePath, state, true); err != nil {
 			return err
@@ -373,16 +401,16 @@ func (s *FileStore) UpsertBoardState(rootTaskID string, mutate func(*BoardState)
 	err := s.withLock(func() error {
 		statePath := s.boardStatePath(rootTaskID)
 		state := readBoardStateUnlocked(statePath, rootTaskID)
-		if state.ReadSeqByBot == nil {
-			state.ReadSeqByBot = map[string]int{}
+		if state.ReadSeqByThread == nil {
+			state.ReadSeqByThread = map[string]int{}
 		}
 		if mutate != nil && !mutate(&state) {
 			result = state
 			return nil
 		}
 		state.RootTaskID = rootTaskID
-		if state.ReadSeqByBot == nil {
-			state.ReadSeqByBot = map[string]int{}
+		if state.ReadSeqByThread == nil {
+			state.ReadSeqByThread = map[string]int{}
 		}
 		if err := os.MkdirAll(s.boardDir(rootTaskID), dirPerm); err != nil {
 			return err
@@ -397,10 +425,10 @@ func (s *FileStore) UpsertBoardState(rootTaskID string, mutate func(*BoardState)
 	return result, updated, err
 }
 
-// ListPendingBoardsForBot 按目录名有序扫描 bots/shared 下待唤醒指定 Bot 的协作板 rootTaskID 列表。
-func (s *FileStore) ListPendingBoardsForBot(botID string) ([]string, error) {
-	trimmedBotID := strings.TrimSpace(botID)
-	if trimmedBotID == "" {
+// ListPendingBoardsForThread 按目录名有序扫描 bots/shared 下待唤醒指定话题的协作板 rootTaskID 列表。
+func (s *FileStore) ListPendingBoardsForThread(threadID string) ([]string, error) {
+	trimmedThreadID := strings.TrimSpace(threadID)
+	if trimmedThreadID == "" {
 		return nil, nil
 	}
 	dirEntries, err := os.ReadDir(s.botsSharedDir)
@@ -420,7 +448,7 @@ func (s *FileStore) ListPendingBoardsForBot(botID string) ([]string, error) {
 			continue
 		}
 		state := readBoardStateUnlocked(s.boardStatePath(rootID), rootID)
-		if state.PendingWakeByBot[trimmedBotID] {
+		if state.PendingWakeByThread[trimmedThreadID] {
 			pending = append(pending, rootID)
 		}
 	}
@@ -490,8 +518,8 @@ func readBoardEntriesUnlocked(path string) ([]BoardEntry, int) {
 
 func readBoardStateUnlocked(path, rootTaskID string) BoardState {
 	empty := BoardState{
-		RootTaskID:   rootTaskID,
-		ReadSeqByBot: map[string]int{},
+		RootTaskID:      rootTaskID,
+		ReadSeqByThread: map[string]int{},
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -504,8 +532,8 @@ func readBoardStateUnlocked(path, rootTaskID string) BoardState {
 	if state.RootTaskID == "" {
 		state.RootTaskID = rootTaskID
 	}
-	if state.ReadSeqByBot == nil {
-		state.ReadSeqByBot = map[string]int{}
+	if state.ReadSeqByThread == nil {
+		state.ReadSeqByThread = map[string]int{}
 	}
 	return state
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,10 @@ const (
 
 // --- 编码子代理 MCP 工具（subagent_*） ---
 
-func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bot, params mcp.SubagentStartParams) (string, error) {
+func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller mcp.Caller, params mcp.SubagentStartParams) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if b.eng.runtime == nil {
 		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
 	}
@@ -44,7 +48,7 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 	if err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
 	}
-	agent, err := b.resolveSubagentAgent(caller, params.AgentID)
+	agent, err := b.resolveSubagentAgent(caller.Bot, params.AgentID)
 	if err != nil {
 		return "", err
 	}
@@ -56,13 +60,13 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 	if params.Name != nil {
 		label = *params.Name
 	}
-	model, effort := resolveSubagentModelAndEffort(caller, agent, params)
+	model, effort := resolveSubagentModelAndEffort(caller.Bot, agent, params)
 	termName := rt.MakeSubagentTerminalName(label, "")
 	launchCmd := adapter.Wrap(adapter.SubagentLaunchCommand(agent, resolvedCWD, adapter.SubagentLaunchOptions{Model: model, Effort: effort}), "")
 	var asyncBoardRoot, asyncParentID, deliverablePath, launchID string
 	if params.Async {
 		var resolveErr error
-		asyncBoardRoot, asyncParentID, resolveErr = b.eng.resolveAsyncSubagentBoardRoot(caller, termName, params.TaskID)
+		asyncBoardRoot, asyncParentID, resolveErr = b.eng.resolveAsyncSubagentBoardRoot(caller.Bot, caller.ThreadID, termName, params.TaskID)
 		if resolveErr != nil {
 			return "", mcp.ToolError{Message: resolveErr.Error()}
 		}
@@ -74,12 +78,12 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 			return "", mcp.ToolError{Message: fmt.Sprintf("创建协作板目录失败：%v", err)}
 		}
 		// 先持久化登记执行意图再启动终端，写盘失败则不得启动终端
-		launchID, err = b.eng.registerAsyncSubagentWatch(caller, termName, agent.ID, resolvedCWD, asyncBoardRoot, asyncParentID, deliverablePath)
+		launchID, err = b.eng.registerAsyncSubagentWatch(caller.Bot, caller.ThreadID, caller.TerminalName, termName, agent.ID, resolvedCWD, asyncBoardRoot, asyncParentID, deliverablePath)
 		if err != nil {
 			return "", mcp.ToolError{Message: err.Error()}
 		}
 	}
-	if err := b.eng.runtime.StartSubagent(ctx, termName, resolvedCWD, caller.HerdrSessionName, agent.ID, launchCmd, adapter.StartupTrustPromptFor(agent.Integration)); err != nil {
+	if err := b.eng.runtime.StartSubagent(ctx, termName, resolvedCWD, caller.TerminalName, agent.ID, launchCmd, adapter.StartupTrustPromptFor(agent.Integration)); err != nil {
 		// 尚未尝试 run（如启动前清理失败/同名活跃占用）：本次未创建终端，不得按名 kill 其他任务
 		if rt.IsSubagentRunNotAttempted(err) {
 			if params.Async {
@@ -95,10 +99,10 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 		var cleanupErr error
 		if params.Async {
 			cleanupErr = b.eng.cleanupFailedAsyncStart(ctx, asyncBoardRoot, termName, launchID)
-		} else if b.eng.confirmSubagentOwnership(ctx, termName, caller.HerdrSessionName, agent.ID, resolvedCWD) {
+		} else if b.eng.confirmSubagentOwnership(ctx, termName, caller.TerminalName, agent.ID, resolvedCWD) {
 			cleanupErr = b.eng.stopSubagentWithBoundedContext(ctx, termName)
 			if cleanupErr != nil {
-				b.eng.recordFailedSubagentCleanup(ctx, termName, caller.ID)
+				log.Printf("[subagent] 清理未能确认启动的子代理 %s 失败：%v", termName, cleanupErr)
 			}
 		} else {
 			cleanupErr = fmt.Errorf("无法确认子代理终端归属，未执行清理")
@@ -116,10 +120,10 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 		var cleanupErr error
 		if params.Async {
 			cleanupErr = b.eng.cleanupFailedAsyncStart(ctx, asyncBoardRoot, termName, launchID)
-		} else if b.eng.confirmSubagentOwnership(ctx, termName, caller.HerdrSessionName, agent.ID, resolvedCWD) {
+		} else if b.eng.confirmSubagentOwnership(ctx, termName, caller.TerminalName, agent.ID, resolvedCWD) {
 			cleanupErr = b.eng.stopSubagentWithBoundedContext(ctx, termName)
 			if cleanupErr != nil {
-				b.eng.recordFailedSubagentCleanup(ctx, termName, caller.ID)
+				log.Printf("[subagent] 清理未能确认启动的子代理 %s 失败：%v", termName, cleanupErr)
 			}
 		} else {
 			cleanupErr = fmt.Errorf("无法确认子代理终端归属，未执行清理")
@@ -131,7 +135,7 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 		return "", mcp.ToolError{Message: err.Error()}
 	}
 	if params.Async {
-		if err := b.eng.recordAsyncSubagentDispatch(caller, termName, agent.ID, resolvedCWD, trimmedTask, asyncBoardRoot, asyncParentID); err != nil {
+		if err := b.eng.recordAsyncSubagentDispatch(caller.Bot, caller.ThreadID, caller.TerminalName, termName, agent.ID, resolvedCWD, trimmedTask, asyncBoardRoot, asyncParentID); err != nil {
 			b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
 			return "", mcp.ToolError{Message: fmt.Sprintf("子代理已启动并投递首条任务，但写入派发日志失败（已保留启动登记待对账恢复）：%v", err)}
 		}
@@ -197,12 +201,12 @@ func formatSubagentStartReply(termName string, agent protocol.ExternalAgent, mod
 	return fmt.Sprintf("已启动编码子代理：\n- id: %s\n- agent: %s (%s)\n- model: %s\n- effort: %s\n- cwd: %s\n- status: 运行中（已投递初始任务）\n\n接下来可用 `subagent_wait` 等待完成或阻塞并获取输出，`subagent_send` 追问或纠偏，完成后调用 `subagent_stop` 清理。", termName, agent.Name, agent.ID, modelDisplay, effortDisplay, resolvedCWD)
 }
 
-func (b *engineMCPBackend) SubagentModels(ctx context.Context, caller protocol.Bot, agentID string) (string, error) {
+func (b *engineMCPBackend) SubagentModels(ctx context.Context, caller mcp.Caller, agentID string) (string, error) {
 	trimmed := strings.TrimSpace(agentID)
 	if trimmed == "" {
 		return "", mcp.ToolError{Message: "agent 不能为空"}
 	}
-	agent, err := b.resolveSubagentAgent(caller, &trimmed)
+	agent, err := b.resolveSubagentAgent(caller.Bot, &trimmed)
 	if err != nil {
 		return "", err
 	}
@@ -248,13 +252,13 @@ func formatSubagentModelsReply(agent protocol.ExternalAgent, models []protocol.A
 	return strings.Join(lines, "\n")
 }
 
-func (b *engineMCPBackend) SubagentList(ctx context.Context, caller protocol.Bot, includeFinished bool) (string, error) {
+func (b *engineMCPBackend) SubagentList(ctx context.Context, caller mcp.Caller, includeFinished bool) (string, error) {
 	if b.eng.runtime == nil {
-		return fmt.Sprintf("当前没有由「%s」启动的子代理。", caller.Name), nil
+		return fmt.Sprintf("当前没有由「%s」启动的子代理。", caller.Bot.Name), nil
 	}
-	items := b.eng.runtime.ListSubagents(ctx, caller.HerdrSessionName, includeFinished)
+	items := b.eng.runtime.ListSubagents(ctx, caller.TerminalName, includeFinished)
 	if len(items) == 0 {
-		return fmt.Sprintf("当前没有由「%s」启动的子代理。", caller.Name), nil
+		return fmt.Sprintf("当前没有由「%s」启动的子代理。", caller.Bot.Name), nil
 	}
 	lines := make([]string, len(items))
 	for i, item := range items {
@@ -263,7 +267,7 @@ func (b *engineMCPBackend) SubagentList(ctx context.Context, caller protocol.Bot
 	return strings.Join(lines, "\n"), nil
 }
 
-func (b *engineMCPBackend) SubagentWait(ctx context.Context, caller protocol.Bot, params mcp.SubagentWaitParams) (string, error) {
+func (b *engineMCPBackend) SubagentWait(ctx context.Context, caller mcp.Caller, params mcp.SubagentWaitParams) (string, error) {
 	if b.eng.runtime == nil {
 		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
 	}
@@ -305,7 +309,7 @@ func (b *engineMCPBackend) SubagentWait(ctx context.Context, caller protocol.Bot
 		return strings.Join(parts, "\n\n"), nil
 	}
 
-	owned := b.eng.runtime.ListSubagents(ctx, caller.HerdrSessionName, false)
+	owned := b.eng.runtime.ListSubagents(ctx, caller.TerminalName, false)
 	if len(owned) == 0 {
 		return "当前没有运行中的子代理。", nil
 	}
@@ -313,12 +317,12 @@ func (b *engineMCPBackend) SubagentWait(ctx context.Context, caller protocol.Bot
 	if params.Mode == "all" {
 		mode = "all"
 	}
-	rawWait, err := b.eng.runtime.WaitChildren(ctx, caller.HerdrSessionName, mode, timeoutSec)
+	rawWait, err := b.eng.runtime.WaitChildren(ctx, caller.TerminalName, mode, timeoutSec)
 	if err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
 	}
 	reason := extractWaitReason(rawWait)
-	updated := b.eng.runtime.ListSubagents(ctx, caller.HerdrSessionName, true)
+	updated := b.eng.runtime.ListSubagents(ctx, caller.TerminalName, true)
 
 	var sections []string
 	if reason != "" {
@@ -349,7 +353,7 @@ func (b *engineMCPBackend) SubagentWait(ctx context.Context, caller protocol.Bot
 	return strings.Join(sections, "\n\n"), nil
 }
 
-func (b *engineMCPBackend) SubagentRead(ctx context.Context, caller protocol.Bot, id string, lines int) (string, error) {
+func (b *engineMCPBackend) SubagentRead(ctx context.Context, caller mcp.Caller, id string, lines int) (string, error) {
 	if b.eng.runtime == nil {
 		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
 	}
@@ -370,7 +374,10 @@ func (b *engineMCPBackend) SubagentRead(ctx context.Context, caller protocol.Bot
 	return formatSubagentSummaryLine(info) + "\n\n```\n" + out + "\n```", nil
 }
 
-func (b *engineMCPBackend) SubagentSend(ctx context.Context, caller protocol.Bot, id, message string, force bool) (string, error) {
+func (b *engineMCPBackend) SubagentSend(ctx context.Context, caller mcp.Caller, id, message string, force bool) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if b.eng.runtime == nil {
 		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
 	}
@@ -397,7 +404,10 @@ func (b *engineMCPBackend) SubagentSend(ctx context.Context, caller protocol.Bot
 	return fmt.Sprintf("已发送给子代理「%s」。可用 `subagent_wait` 等待它完成本轮。", trimmedID), nil
 }
 
-func (b *engineMCPBackend) SubagentInterrupt(ctx context.Context, caller protocol.Bot, id string) (string, error) {
+func (b *engineMCPBackend) SubagentInterrupt(ctx context.Context, caller mcp.Caller, id string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if b.eng.runtime == nil {
 		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
 	}
@@ -415,7 +425,10 @@ func (b *engineMCPBackend) SubagentInterrupt(ctx context.Context, caller protoco
 	return fmt.Sprintf("已向子代理「%s」发送停止中断信号（会话保留，可继续发送新指令或停止清理）。", trimmedID), nil
 }
 
-func (b *engineMCPBackend) SubagentStop(ctx context.Context, caller protocol.Bot, id string) (string, error) {
+func (b *engineMCPBackend) SubagentStop(ctx context.Context, caller mcp.Caller, id string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if b.eng.runtime == nil {
 		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
 	}
@@ -432,8 +445,8 @@ func (b *engineMCPBackend) SubagentStop(ctx context.Context, caller protocol.Bot
 	return fmt.Sprintf("已停止并清理子代理「%s」。", trimmedID), nil
 }
 
-func (b *engineMCPBackend) verifySubagentOwnership(ctx context.Context, caller protocol.Bot, id string) (protocol.SubagentTerminalInfo, error) {
-	owned := b.eng.runtime.ListSubagents(ctx, caller.HerdrSessionName, true)
+func (b *engineMCPBackend) verifySubagentOwnership(ctx context.Context, caller mcp.Caller, id string) (protocol.SubagentTerminalInfo, error) {
+	owned := b.eng.runtime.ListSubagents(ctx, caller.TerminalName, true)
 	for _, item := range owned {
 		if item.Name == id {
 			return item, nil

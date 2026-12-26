@@ -250,6 +250,12 @@ func (m *subagentMockRunner) subagentJSONLocked(sub *mockSubagentState) map[stri
 	return rec
 }
 
+func (m *subagentMockRunner) allMessages() []sentMessageRecord {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]sentMessageRecord(nil), m.sentMessages...)
+}
+
 func (m *subagentMockRunner) messagesFor(terminal string) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -344,6 +350,7 @@ func TestAsyncSubagentLifecycle(t *testing.T) {
 
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
+	installThreadRunForTest(t, h, c, lead.ID)
 	repoDir := t.TempDir()
 
 	// 1. 同步模式（async 默认 false）不建共享板、不自动唤醒
@@ -360,15 +367,15 @@ func TestAsyncSubagentLifecycle(t *testing.T) {
 	runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	time.Sleep(60 * time.Millisecond)
-	if len(runner.messagesFor(lead.HerdrSessionName)) != 0 {
+	if len(botMessages(h, runner, lead.ID)) != 0 {
 		t.Fatalf("同步子代理不应自动唤醒父 Bot")
 	}
 
 	// 2. 用户给 Lead 发根任务，Lead 以 async=true + task_id 启动异步子代理并先 reply 释放自己
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "重构模块 X 并跑通测试", "displayPrompt": "重构模块 X 并跑通测试",
+		"threadId": lead.ID, "prompt": "重构模块 X 并跑通测试", "displayPrompt": "重构模块 X 并跑通测试",
 	})
-	waitUntil(t, 2*time.Second, "Lead 收到根任务", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	waitUntil(t, 2*time.Second, "Lead 收到根任务", func() bool { return len(botMessages(h, runner, lead.ID)) == 1 })
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == lead.ID {
@@ -396,7 +403,7 @@ func TestAsyncSubagentLifecycle(t *testing.T) {
 	// 3. 子代理仍处于 working 时刷新状态，不应触发唤醒
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	time.Sleep(50 * time.Millisecond)
-	if len(runner.messagesFor(lead.HerdrSessionName)) != 1 {
+	if len(botMessages(h, runner, lead.ID)) != 1 {
 		t.Fatalf("子代理仍在 working 时不应唤醒父 Bot")
 	}
 
@@ -409,8 +416,8 @@ func TestAsyncSubagentLifecycle(t *testing.T) {
 	runner.mu.Unlock()
 
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到子代理阻塞唤醒", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
-	blockedEnv := runner.messagesFor(lead.HerdrSessionName)[1]
+	waitUntil(t, 2*time.Second, "Lead 收到子代理阻塞唤醒", func() bool { return len(botMessages(h, runner, lead.ID)) == 2 })
+	blockedEnv := botMessages(h, runner, lead.ID)[1]
 	if !strings.Contains(blockedEnv, "进入阻塞等待处理") || !strings.Contains(blockedEnv, msgText) {
 		t.Fatalf("阻塞唤醒正文不符:\n%s", blockedEnv)
 	}
@@ -426,7 +433,7 @@ func TestAsyncSubagentLifecycle(t *testing.T) {
 	}
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	time.Sleep(50 * time.Millisecond)
-	if len(runner.messagesFor(lead.HerdrSessionName)) != 2 {
+	if len(botMessages(h, runner, lead.ID)) != 2 {
 		t.Fatalf("同一阻塞态不应重复唤醒 Lead")
 	}
 
@@ -439,8 +446,8 @@ func TestAsyncSubagentLifecycle(t *testing.T) {
 	runner.mu.Unlock()
 
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到子代理完成唤醒", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 3 })
-	doneEnv := runner.messagesFor(lead.HerdrSessionName)[2]
+	waitUntil(t, 2*time.Second, "Lead 收到子代理完成唤醒", func() bool { return len(botMessages(h, runner, lead.ID)) == 3 })
+	doneEnv := botMessages(h, runner, lead.ID)[2]
 	if !strings.Contains(doneEnv, "已完成本轮工作") || !strings.Contains(doneEnv, "PASS: 模块 X 全部 12 项单测通过") {
 		t.Fatalf("完成唤醒正文不符:\n%s", doneEnv)
 	}
@@ -465,8 +472,8 @@ func TestAsyncSubagentLifecycle(t *testing.T) {
 	runner.subagents[subID].Output = "基准测试 120ns/op 已补全"
 	runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到第二轮完成唤醒", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 4 })
-	if !strings.Contains(runner.messagesFor(lead.HerdrSessionName)[3], "基准测试 120ns/op 已补全") {
+	waitUntil(t, 2*time.Second, "Lead 收到第二轮完成唤醒", func() bool { return len(botMessages(h, runner, lead.ID)) == 4 })
+	if !strings.Contains(botMessages(h, runner, lead.ID)[3], "基准测试 120ns/op 已补全") {
 		t.Fatalf("第二轮完成唤醒内容不符")
 	}
 
@@ -481,8 +488,8 @@ func TestAsyncSubagentLifecycle(t *testing.T) {
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_stop", "arguments": string(stopArgs)})
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	time.Sleep(60 * time.Millisecond)
-	if len(runner.messagesFor(lead.HerdrSessionName)) != 4 {
-		t.Fatalf("主动 subagent_stop 清理后不应发多余退出通知: got %d", len(runner.messagesFor(lead.HerdrSessionName)))
+	if len(botMessages(h, runner, lead.ID)) != 4 {
+		t.Fatalf("主动 subagent_stop 清理后不应发多余退出通知: got %d", len(botMessages(h, runner, lead.ID)))
 	}
 }
 
@@ -496,9 +503,9 @@ func TestAsyncSubagentBusyMergeAndExit(t *testing.T) {
 
 	// Lead 处于 running（忙）状态，同时拉起 2 个异步子代理挂到同一根任务
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{
-		"bot": lead, "prompt": "并行改造前后端", "displayPrompt": "并行改造前后端",
+		"threadId": lead.ID, "prompt": "并行改造前后端", "displayPrompt": "并行改造前后端",
 	})
-	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(botMessages(h, runner, lead.ID)) == 1 })
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == lead.ID {
@@ -528,7 +535,7 @@ func TestAsyncSubagentBusyMergeAndExit(t *testing.T) {
 
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	time.Sleep(60 * time.Millisecond)
-	if len(runner.messagesFor(lead.HerdrSessionName)) != 1 {
+	if len(botMessages(h, runner, lead.ID)) != 1 {
 		t.Fatalf("Lead 仍在 running 时不应并发打断")
 	}
 
@@ -537,9 +544,9 @@ func TestAsyncSubagentBusyMergeAndExit(t *testing.T) {
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(leadAck)})
 
 	waitUntil(t, 2*time.Second, "Lead 空闲后合并收到两个子代理汇报", func() bool {
-		return len(runner.messagesFor(lead.HerdrSessionName)) == 2
+		return len(botMessages(h, runner, lead.ID)) == 2
 	})
-	merged := runner.messagesFor(lead.HerdrSessionName)[1]
+	merged := botMessages(h, runner, lead.ID)[1]
 	if !strings.Contains(merged, "后端接口改造完成") || !strings.Contains(merged, "异常退出（exit=1）") || !strings.Contains(merged, "npm run build failed") {
 		t.Fatalf("Lead 合并拉取内容不完整:\n%s", merged)
 	}
@@ -551,8 +558,8 @@ func startAsyncSub(t *testing.T, h *testHarness, c *unixRPCClient, runner *subag
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
 	repoDir := t.TempDir()
-	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": lead, "prompt": prompt, "displayPrompt": prompt})
-	waitUntil(t, 2*time.Second, "Lead 收到根任务", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": lead.ID, "prompt": prompt, "displayPrompt": prompt})
+	waitUntil(t, 2*time.Second, "Lead 收到根任务", func() bool { return len(botMessages(h, runner, lead.ID)) == 1 })
 	rootID := ""
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == lead.ID {
@@ -598,8 +605,8 @@ func TestAsyncTailTrim(t *testing.T) {
 	runner.mu.Unlock()
 
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到汇总", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
-	env := runner.messagesFor(lead.HerdrSessionName)[1]
+	waitUntil(t, 2*time.Second, "Lead 收到汇总", func() bool { return len(botMessages(h, runner, lead.ID)) == 2 })
+	env := botMessages(h, runner, lead.ID)[1]
 	if !strings.Contains(env, "最终结论：42 项测试全部通过") {
 		t.Fatalf("截尾摘要应保留底部最终结论:\n%s", env)
 	}
@@ -636,8 +643,8 @@ func TestAsyncDeliverable(t *testing.T) {
 	runner.mu.Unlock()
 
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到交付文件汇总", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
-	env := runner.messagesFor(lead.HerdrSessionName)[1]
+	waitUntil(t, 2*time.Second, "Lead 收到交付文件汇总", func() bool { return len(botMessages(h, runner, lead.ID)) == 2 })
+	env := botMessages(h, runner, lead.ID)[1]
 	if !strings.Contains(env, "交付文件结论：修复完成，测试通过") || !strings.Contains(env, "交付文件") {
 		t.Fatalf("应优先使用交付文件内容并标明来源:\n%s", env)
 	}
@@ -670,8 +677,8 @@ func TestAsyncDeliverableMulti(t *testing.T) {
 	runner.subagents[subID].Output = "第一轮终端输出"
 	runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到第一轮汇总", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
-	if !strings.Contains(runner.messagesFor(lead.HerdrSessionName)[1], "第一轮交付结论") {
+	waitUntil(t, 2*time.Second, "Lead 收到第一轮汇总", func() bool { return len(botMessages(h, runner, lead.ID)) == 2 })
+	if !strings.Contains(botMessages(h, runner, lead.ID)[1], "第一轮交付结论") {
 		t.Fatalf("第一轮应读取交付文件")
 	}
 	finishLeadTasks(t, h, c, lead.ID, "第一轮收到")
@@ -687,8 +694,8 @@ func TestAsyncDeliverableMulti(t *testing.T) {
 	runner.subagents[subID].Output = "第二轮终端结论"
 	runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到第二轮汇总", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 3 })
-	second := runner.messagesFor(lead.HerdrSessionName)[2]
+	waitUntil(t, 2*time.Second, "Lead 收到第二轮汇总", func() bool { return len(botMessages(h, runner, lead.ID)) == 3 })
+	second := botMessages(h, runner, lead.ID)[2]
 	if strings.Contains(second, "第一轮交付结论") {
 		t.Fatalf("第二轮未更新交付文件时不应复读旧内容:\n%s", second)
 	}
@@ -710,8 +717,8 @@ func TestAsyncDeliverableMulti(t *testing.T) {
 	runner.subagents[subID].Output = "第三轮终端结论"
 	runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到第三轮汇总", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 4 })
-	third := runner.messagesFor(lead.HerdrSessionName)[3]
+	waitUntil(t, 2*time.Second, "Lead 收到第三轮汇总", func() bool { return len(botMessages(h, runner, lead.ID)) == 4 })
+	third := botMessages(h, runner, lead.ID)[3]
 	if !strings.Contains(third, "第三轮新交付结论") || strings.Contains(third, "第三轮终端结论") {
 		t.Fatalf("第三轮更新交付文件后应优先读取新内容:\n%s", third)
 	}
@@ -730,7 +737,7 @@ func TestSubagentWakeBudget(t *testing.T) {
 	runner.subagents[subID].Output = "第一轮汇报"
 	runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到第 1 次子代理汇报", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
+	waitUntil(t, 2*time.Second, "Lead 收到第 1 次子代理汇报", func() bool { return len(botMessages(h, runner, lead.ID)) == 2 })
 	finishLeadTasks(t, h, c, lead.ID, "收到第一轮")
 
 	// 第 2 次汇报：超过唤醒上限触发熔断，只发一次系统熔断通知且不再继续唤醒
@@ -740,9 +747,9 @@ func TestSubagentWakeBudget(t *testing.T) {
 	runner.subagents[subID].Output = "第二轮汇报"
 	runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到熔断通知", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 3 })
-	if !strings.Contains(runner.messagesFor(lead.HerdrSessionName)[2], "协作自动唤醒次数已达上限") {
-		t.Fatalf("超过唤醒上限应熔断并通知协调者:\n%s", runner.messagesFor(lead.HerdrSessionName)[2])
+	waitUntil(t, 2*time.Second, "Lead 收到熔断通知", func() bool { return len(botMessages(h, runner, lead.ID)) == 3 })
+	if !strings.Contains(botMessages(h, runner, lead.ID)[2], "协作自动唤醒次数已达上限") {
+		t.Fatalf("超过唤醒上限应熔断并通知协调者:\n%s", botMessages(h, runner, lead.ID)[2])
 	}
 	finishLeadTasks(t, h, c, lead.ID, "已处理熔断")
 
@@ -754,7 +761,7 @@ func TestSubagentWakeBudget(t *testing.T) {
 	runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	time.Sleep(80 * time.Millisecond)
-	if got := len(runner.messagesFor(lead.HerdrSessionName)); got != 3 {
+	if got := len(botMessages(h, runner, lead.ID)); got != 3 {
 		t.Fatalf("熔断后不应继续唤醒 Lead，实际消息数 %d", got)
 	}
 	st, err := h.store.LoadBoardState(rootID)
@@ -775,8 +782,8 @@ func TestSubagentStartRollback(t *testing.T) {
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
 	repoDir := t.TempDir()
-	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": lead, "prompt": "测试启动失败", "displayPrompt": "测试启动失败"})
-	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": lead.ID, "prompt": "测试启动失败", "displayPrompt": "测试启动失败"})
+	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(botMessages(h, runner, lead.ID)) == 1 })
 	var rootTask protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == lead.ID {
@@ -839,7 +846,7 @@ func TestSubagentStartRollback(t *testing.T) {
 	// 回滚后刷新不应产生误报唤醒
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
 	time.Sleep(60 * time.Millisecond)
-	if got := len(runner.messagesFor(lead.HerdrSessionName)); got != 1 {
+	if got := len(botMessages(h, runner, lead.ID)); got != 1 {
 		t.Fatalf("启动失败回滚后不应唤醒父 Bot，实际消息数 %d", got)
 	}
 }

@@ -35,12 +35,13 @@ type SearchableMessage struct {
 
 // searchTopicEntry 话题 JSONL 归档中用于搜索的字段子集。
 type searchTopicEntry struct {
-	TS     protocol.Timestamp `json:"ts"`
-	Role   string             `json:"role"`
-	Kind   string             `json:"kind"`
-	Text   string             `json:"text"`
-	TaskID string             `json:"taskId"`
-	Bot    string             `json:"bot"`
+	TS       protocol.Timestamp `json:"ts"`
+	Role     string             `json:"role"`
+	Kind     string             `json:"kind"`
+	Text     string             `json:"text"`
+	TaskID   string             `json:"taskId"`
+	Bot      string             `json:"bot"`
+	ThreadID string             `json:"threadId"`
 }
 
 // LoadSearchableMessages 读取全部可搜索消息：活跃任务、history.jsonl 归档与 topics/*.jsonl 话题归档。
@@ -67,26 +68,16 @@ func (s *FileStore) LoadSearchableMessages() []SearchableMessage {
 		appendTask(task)
 	}
 
-	groups := s.LoadGroups()
-	for _, group := range groups {
-		for _, rec := range s.loadHistoryRecords(group.ID) {
+	for _, th := range s.LoadThreads() {
+		for _, rec := range s.loadHistoryRecords(th.ID) {
 			task := rec.Task
-			if task.GroupID == nil || *task.GroupID == "" {
-				gid := group.ID
-				task.GroupID = &gid
+			if task.ThreadID == "" {
+				task.ThreadID = th.ID
 			}
 			appendTask(task)
 		}
 	}
-
 	for _, bot := range s.LoadBots() {
-		for _, rec := range s.loadHistoryRecords(bot.ID) {
-			task := rec.Task
-			if task.ConversationID() == "" {
-				task.BotID = bot.ID
-			}
-			appendTask(task)
-		}
 		s.appendTopicMessages(bot, appendMessage)
 	}
 	return messages
@@ -142,8 +133,12 @@ func (s *FileStore) appendTopicMessages(bot protocol.Bot, appendMessage func(Sea
 			if role == protocol.MessageRoleBot {
 				sender = item.Bot
 			}
+			threadID := item.ThreadID
+			if threadID == "" {
+				threadID = bot.ID
+			}
 			appendMessage(SearchableMessage{
-				ConversationID: bot.ID,
+				ConversationID: threadID,
 				TaskID:         item.TaskID,
 				Role:           role,
 				Kind:           kind,
@@ -155,28 +150,13 @@ func (s *FileStore) appendTopicMessages(bot protocol.Bot, appendMessage func(Sea
 	}
 }
 
-// appendTaskMessages 将单个任务展平为可见消息（跳过系统事件、上下文重置与群成员任务的内部派发 prompt）。
+// appendTaskMessages 将单个任务展平为可见消息（跳过系统事件与上下文重置的内部派发 prompt）。
 func appendTaskMessages(task protocol.DispatchTask, appendMessage func(SearchableMessage)) {
 	if task.Status == protocol.TaskStatusContextReset || task.IsSystemMessage() {
 		return
 	}
 	conversationID := task.ConversationID()
 	if conversationID == "" {
-		return
-	}
-	isGroupMember := task.GroupID != nil && *task.GroupID != "" && task.BotID != *task.GroupID
-	if isGroupMember {
-		if task.Reply != nil {
-			appendMessage(SearchableMessage{
-				ConversationID: conversationID,
-				TaskID:         task.ID,
-				Role:           protocol.MessageRoleBot,
-				Kind:           protocol.MessageKindReply,
-				Sender:         task.BotName,
-				Text:           task.Reply.Text,
-				CreatedAt:      task.Reply.CreatedAt,
-			})
-		}
 		return
 	}
 	if task.Label == nil {

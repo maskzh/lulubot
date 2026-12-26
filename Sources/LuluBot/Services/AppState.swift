@@ -58,18 +58,17 @@ final class AppState {
     var agents: [ExternalAgent] { mirror.agents }
     /// 已安装的 Agent id：后台探测后写入，界面只读这个集合（判断 alias / 函数要启动登录 shell，不能在主线程做）
     private(set) var installedAgentIds: Set<String> = []
-    var groups: [BotGroup] { mirror.groups }
+    var threads: [BotThread] { mirror.threads }
     var tasks: [DispatchTask] { mirror.tasks }
     var surfaces: [BotSurface] { mirror.surfaces }
     var schedules: [BotSchedule] { mirror.schedules }
-    var botStatuses: [String: BotRuntimeStatus] { mirror.botStatuses }
+    var threadStatuses: [String: BotRuntimeStatus] { mirror.threadStatuses }
     var sessionTitles: [String: String] { mirror.sessionTitles }
     var botModels: [String: String] { mirror.botModels }
     var agentModels: [String: [AgentModelOption]] { mirror.agentModels }
     var botUsages: [String: BotUsage] { mirror.botUsages }
-    var botActivities: [String: BotActivity] { mirror.botActivities }
-    var subagentsByBot: [String: [SubagentTerminalInfo]] { mirror.subagentsByBot }
-    var scheduleSessionStatuses: [String: BotRuntimeStatus] { mirror.scheduleSessionStatuses }
+    var threadActivities: [String: BotActivity] { mirror.threadActivities }
+    var subagentsByThread: [String: [SubagentTerminalInfo]] { mirror.subagentsByThread }
     var imStatuses: [IMChannelKey: IMConnectionState] { mirror.imStatuses }
     var serverSettings: ServerSettings { mirror.serverSettings }
     var sharedSkills: [String] { mirror.sharedSkills }
@@ -202,10 +201,13 @@ final class AppState {
     // MARK: - 派生状态查询
 
     func subagents(for bot: Bot) -> [SubagentTerminalInfo] { mirror.subagents(for: bot) }
+    func subagents(forThread threadId: String) -> [SubagentTerminalInfo] { mirror.subagents(forThread: threadId) }
     func pendingBlockingSurfaces(for bot: Bot) -> [BotSurface] { mirror.pendingBlockingSurfaces(for: bot) }
-    func surfaces(for botId: String) -> [BotSurface] { mirror.surfaces(for: botId) }
+    func pendingBlockingSurfaces(forThread threadId: String) -> [BotSurface] { mirror.pendingBlockingSurfaces(forThread: threadId) }
+    func surfaces(for threadId: String) -> [BotSurface] { mirror.surfaces(for: threadId) }
     func surface(id: String) -> BotSurface? { mirror.surface(id: id) }
     func status(of bot: Bot) -> BotRuntimeStatus { mirror.status(of: bot) }
+    func status(of thread: BotThread, bot: Bot? = nil) -> BotRuntimeStatus { mirror.status(of: thread, bot: bot) }
 
     var effectiveFeatures: EffectiveFeatures {
         EffectiveFeatures.evaluate(
@@ -225,8 +227,9 @@ final class AppState {
 
     /// 本机服务器当前选中的 Bot（单服/设置与引导用）
     var selectedBot: Bot? {
-        if let selected = selectedConversation, selected.serverId == ServerIdentifier.local {
-            return bots.first { $0.id == selected.conversationId } ?? bots.first
+        if let selected = selectedConversation, selected.serverId == ServerIdentifier.local,
+           let bot = localConnection.session.mirror.target(for: selected.conversationId)?.bot {
+            return bot
         }
         return bots.first
     }
@@ -244,34 +247,18 @@ final class AppState {
             let connection = item.connection
             let mirror = connection.session.mirror
             let remoteFiles = connection.session.remoteFiles
+            let bot = item.target.bot
             // 读取 RemoteFiles.revision：远程自定义头像落盘后及时刷新菜单栏同步载荷
             _ = remoteFiles.revision
-            switch item.target {
-            case .bot(let bot):
-                return MenuBarIPC.ConversationItem(
-                    id: bot.id,
-                    serverId: connection.id,
-                    name: bot.name,
-                    isGroup: false,
-                    avatar: resolvedMenuBarAvatar(bot.avatar, remoteFiles: remoteFiles),
-                    unreadCount: mirror.unreadCount(for: bot.id),
-                    hotKey: bot.hotKey,
-                    activity: MenuBarIPC.ConversationItem.activityText(for: mirror.status(of: bot))
-                )
-            case .group(let group):
-                let memberAvatars = mirror.members(of: group)
-                    .prefix(MenuBarIPC.ConversationItem.maxGroupAvatarMembers)
-                    .map { MenuBarIPC.AvatarDescriptor(name: $0.name, avatar: resolvedMenuBarAvatar($0.avatar, remoteFiles: remoteFiles)) }
-                return MenuBarIPC.ConversationItem(
-                    id: group.id,
-                    serverId: connection.id,
-                    name: group.name,
-                    isGroup: true,
-                    memberAvatars: Array(memberAvatars),
-                    unreadCount: mirror.unreadCount(for: group.id),
-                    hotKey: nil
-                )
-            }
+            return MenuBarIPC.ConversationItem(
+                id: bot.id,
+                serverId: connection.id,
+                name: bot.name,
+                avatar: resolvedMenuBarAvatar(bot.avatar, remoteFiles: remoteFiles),
+                unreadCount: mirror.unreadCount(forBot: bot),
+                hotKey: bot.hotKey,
+                activity: MenuBarIPC.ConversationItem.activityText(for: mirror.status(of: bot))
+            )
         }
         return MenuBarIPC.StatePayload(
             hasActiveTasks: MenuBarIPC.hasActiveWork(activeTaskCount: activeTaskCount, conversations: items),
@@ -428,7 +415,7 @@ final class AppState {
         }
         guard changed else { return }
         switch event {
-        case .bots, .groups:
+        case .bots, .threads, .threadsSnapshot:
             ensureValidSelection()
             if serverId == ServerIdentifier.local {
                 rebuildSkillCache()
@@ -544,16 +531,9 @@ final class AppState {
     func deleteBot(_ bot: Bot, purgeData: Bool = false, on connection: MacConnection? = nil) {
         send(.deleteBot(bot, purgeData: purgeData), on: connection)
     }
+    /// 清空默认话题上下文（轮换会话），仅默认话题菜单的「清空上下文」入口使用
     func resetBotContext(_ bot: Bot, on connection: MacConnection? = nil) {
-        let target = connection ?? localConnection
-        if target.session.mirror.hasSubagents(bot) {
-            target.session.showToast(
-                L("子代理运行中，暂无法开启新话题", "A subagent is running. Cannot start a new topic now"),
-                conversationId: bot.id
-            )
-            return
-        }
-        send(.resetBotContext(bot), on: target)
+        send(.resetBotContext(bot), on: connection)
     }
     func switchBotAgent(_ bot: Bot, to agent: ExternalAgent, on connection: MacConnection? = nil) {
         send(.switchBotAgent(bot, agent: agent), on: connection)

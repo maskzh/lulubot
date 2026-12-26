@@ -11,7 +11,6 @@ struct ChatRowCell: View {
     let surface: BotSurface?
     /// 历史归档卡片只读，不响应交互
     let isSurfaceReadOnly: Bool
-    let mentionNames: [String]
     let chatFontSize: ChatFontSize
     let isRowExpanded: Bool
     let onToggleRowExpanded: (String) -> Void
@@ -54,10 +53,6 @@ struct ChatRowCell: View {
                 }
             )
             .equatable()
-        case .groupSpeaker:
-            if let senderBot {
-                GroupSpeakerHeader(bot: senderBot) { EmptyView() }
-            }
         case .replyAttachments(_, let items, _, let fileSubtitles):
             RemoteAttachmentList(allItems: items, fileSubtitles: fileSubtitles)
         case .a2uiSurface:
@@ -73,15 +68,16 @@ struct ChatRowCell: View {
     }
 }
 
-/// 独立思考态尾行视图：只订阅当前 Bot 的实时状态与工具活动，高频更新不触发列表 snapshot diff
+/// 独立思考态尾行视图：只订阅当前话题的实时状态与工具活动，高频更新不触发列表 snapshot diff
 struct ChatThinkingTailView: View {
     let mirror: EngineMirror
     let bot: Bot
+    let threadId: String
     let startedAt: Date
 
     var body: some View {
-        let status = mirror.status(of: bot)
-        let isWaitingForUser = mirror.isWaitingForUser(bot)
+        let status = mirror.status(ofThread: threadId)
+        let isWaitingForUser = mirror.isWaitingForUser(threadId: threadId)
         let label = status.thinkingLabel(agentName: mirror.agent(for: bot)?.name, isWaitingForUser: isWaitingForUser)
         ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
             .frame(maxWidth: .infinity, alignment: .leading)

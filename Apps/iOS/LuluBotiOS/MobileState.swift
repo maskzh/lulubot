@@ -69,11 +69,14 @@ final class MobileState {
         connections.filter { $0.session.mirror.hasLoadedSnapshot }.map(\.id)
     }
 
-    /// 各连接会话列表与快照状态签名（驱动导航容器在增删改排序会话时同步预热与清理缓存）
+    /// 各连接开放话题复合键与快照状态签名（驱动导航容器在增删话题时同步预热与清理缓存）
     var railSignature: String {
         connections.map { connection in
             let mirror = connection.session.mirror
-            return "\(connection.id):\(mirror.hasLoadedSnapshot):\(mirror.railIds.joined(separator: ","))"
+            let openKeys = mirror.threads.map {
+                ConversationRef(serverId: connection.id, conversationId: $0.id).compositeKey
+            }.sorted()
+            return "\(connection.id):\(mirror.hasLoadedSnapshot):\(openKeys.joined(separator: ","))"
         }.joined(separator: ";")
     }
 
@@ -407,12 +410,12 @@ final class MobileState {
             isForeground: isSceneActive
         ), let bot = connection.session.mirror.bots.first(where: { $0.id == botId }) else { return }
         let mirror = connection.session.mirror
-        let groupName = targetId == botId ? nil : mirror.groups.first(where: { $0.id == targetId })?.name
+        let topicTitle = targetId == botId ? nil : mirror.thread(id: targetId)?.title
         connection.session.showNotice(ReplyToastPolicy.buildNotice(
             kind: kind,
             botId: botId,
             botName: bot.name,
-            groupName: groupName,
+            topicTitle: topicTitle,
             serverId: serverId,
             conversationId: targetId
         ))
@@ -429,8 +432,7 @@ final class MobileState {
         guard let targetId = pendingDeepLinkConversationId else { return }
         for connection in connections where connection.session.mirror.hasLoadedSnapshot {
             let mirror = connection.session.mirror
-            let matched = mirror.bots.contains(where: { $0.id == targetId })
-                || mirror.groups.contains(where: { $0.id == targetId })
+            let matched = mirror.target(for: targetId) != nil
             if matched {
                 pendingDeepLinkConversationId = nil
                 NavigationRequest.shared.conversationRef = ConversationRef(serverId: connection.id, conversationId: targetId)
@@ -617,7 +619,7 @@ final class MobileState {
     ) -> ChatTarget? {
         if let preferredId, let target = mirror.target(for: preferredId) { return target }
         let candidates = mirror.railIds.compactMap(mirror.target(for:)).map {
-            ShareTargetCandidate(id: $0.id, isGroup: $0.group != nil)
+            ShareTargetCandidate(id: $0.id)
         }
         var lastOpenedId: String?
         if let ref = SharedStore.lastConversationRef {

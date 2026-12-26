@@ -51,7 +51,6 @@ struct ConversationSearchModelTests {
             SearchConversationGroup(
                 conversationId: item.id,
                 name: item.id,
-                isGroup: false,
                 totalHits: 1,
                 hits: [hit(item.id, at: item.seconds)]
             )

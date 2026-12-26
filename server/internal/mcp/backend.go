@@ -13,10 +13,8 @@ import (
 const (
 	// BotIDEnvName 标识当前调用方 Bot ID 的环境变量名。
 	BotIDEnvName = "LULUBOT_BOT_ID"
-	// SessionKeyEnvName 标识当前调用会话终端名的环境变量名。
+	// SessionKeyEnvName 标识当前话题终端名的环境变量名。
 	SessionKeyEnvName = "LULUBOT_SESSION_KEY"
-	// ScheduleSessionMarker 独立定时任务后台会话终端名中的标记段（<herdrSessionName>-sched-…）。
-	ScheduleSessionMarker = "-sched-"
 	// SharedMemoryNamespace 所有 Bot 共享的记忆命名空间名。
 	SharedMemoryNamespace = "shared"
 	// AllMemoryNamespaces 表示全部命名空间的参数值（仅 Lead 可用）。
@@ -145,33 +143,42 @@ type MemoryRecord struct {
 	UpdatedAt string   `json:"updatedAt"`
 }
 
+// Caller MCP 调用方完整身份：所属 Bot 与当前终端绑定的 (threadId, generation)。
+type Caller struct {
+	Bot          protocol.Bot
+	ThreadID     string
+	TerminalName string
+	Generation   int
+}
+
 // Backend 由 engine 注入的业务执行后端接口，承接协作、定时任务、子代理、交互卡片与 Mac 系统能力调用。
 type Backend interface {
-	Reply(ctx context.Context, caller protocol.Bot, taskID, text string) (string, error)
-	Post(ctx context.Context, caller protocol.Bot, taskID, text, label string) (string, error)
-	UpdateProfile(ctx context.Context, caller protocol.Bot, params ProfileUpdateParams) (string, error)
-	RenderCard(ctx context.Context, caller protocol.Bot, params RenderCardParams) (string, error)
+	Reply(ctx context.Context, caller Caller, taskID, text string) (string, error)
+	Post(ctx context.Context, caller Caller, taskID, text, label string) (string, error)
+	UpdateProfile(ctx context.Context, caller Caller, params ProfileUpdateParams) (string, error)
+	RenderCard(ctx context.Context, caller Caller, params RenderCardParams) (string, error)
 
-	ListBots(ctx context.Context, caller protocol.Bot) (string, error)
-	SendBotMessage(ctx context.Context, caller protocol.Bot, targetBot, message, parentTaskID string) (string, error)
+	ListBots(ctx context.Context, caller Caller) (string, error)
+	SendBotMessage(ctx context.Context, caller Caller, targetBot, message, parentTaskID, thread string) (string, error)
+	CancelBotMessage(ctx context.Context, caller Caller, taskID, reason string) (string, error)
 
-	CreateBot(ctx context.Context, caller protocol.Bot, params CreateBotParams) (string, error)
-	UpdateBot(ctx context.Context, caller protocol.Bot, params UpdateBotParams) (string, error)
-	DeleteBot(ctx context.Context, caller protocol.Bot, botName string, purgeData bool) (string, error)
+	CreateBot(ctx context.Context, caller Caller, params CreateBotParams) (string, error)
+	UpdateBot(ctx context.Context, caller Caller, params UpdateBotParams) (string, error)
+	DeleteBot(ctx context.Context, caller Caller, botName string, purgeData bool) (string, error)
 
-	ScheduleCreate(ctx context.Context, caller protocol.Bot, params ScheduleCreateParams) (string, error)
-	ScheduleList(ctx context.Context, caller protocol.Bot, params ScheduleListParams) (string, error)
-	ScheduleUpdate(ctx context.Context, caller protocol.Bot, params ScheduleUpdateParams) (string, error)
-	ScheduleDelete(ctx context.Context, caller protocol.Bot, id string) (string, error)
+	ScheduleCreate(ctx context.Context, caller Caller, params ScheduleCreateParams) (string, error)
+	ScheduleList(ctx context.Context, caller Caller, params ScheduleListParams) (string, error)
+	ScheduleUpdate(ctx context.Context, caller Caller, params ScheduleUpdateParams) (string, error)
+	ScheduleDelete(ctx context.Context, caller Caller, id string) (string, error)
 
-	SubagentStart(ctx context.Context, caller protocol.Bot, params SubagentStartParams) (string, error)
-	SubagentModels(ctx context.Context, caller protocol.Bot, agentID string) (string, error)
-	SubagentList(ctx context.Context, caller protocol.Bot, includeFinished bool) (string, error)
-	SubagentWait(ctx context.Context, caller protocol.Bot, params SubagentWaitParams) (string, error)
-	SubagentRead(ctx context.Context, caller protocol.Bot, id string, lines int) (string, error)
-	SubagentSend(ctx context.Context, caller protocol.Bot, id, message string, force bool) (string, error)
-	SubagentInterrupt(ctx context.Context, caller protocol.Bot, id string) (string, error)
-	SubagentStop(ctx context.Context, caller protocol.Bot, id string) (string, error)
+	SubagentStart(ctx context.Context, caller Caller, params SubagentStartParams) (string, error)
+	SubagentModels(ctx context.Context, caller Caller, agentID string) (string, error)
+	SubagentList(ctx context.Context, caller Caller, includeFinished bool) (string, error)
+	SubagentWait(ctx context.Context, caller Caller, params SubagentWaitParams) (string, error)
+	SubagentRead(ctx context.Context, caller Caller, id string, lines int) (string, error)
+	SubagentSend(ctx context.Context, caller Caller, id, message string, force bool) (string, error)
+	SubagentInterrupt(ctx context.Context, caller Caller, id string) (string, error)
+	SubagentStop(ctx context.Context, caller Caller, id string) (string, error)
 
 	InvokeMac(ctx context.Context, req protocol.SystemActionRequest) (string, error)
 }
@@ -188,7 +195,10 @@ type MemoryBackend interface {
 // ToolboxConfig 构造 MCPToolbox 所需的全部依赖配置。
 type ToolboxConfig struct {
 	Caller                     protocol.Bot
-	SessionKey                 string
+	ThreadID                   string
+	TerminalName               string
+	Generation                 int
+	ThreadKind                 string
 	Agents                     []AgentOption
 	Backend                    Backend
 	GeneratedContents          *store.GeneratedContentStore
@@ -243,18 +253,6 @@ func ToolGroupTitle(group string) string {
 	}
 }
 
-// IsScheduleSession 判断 sessionKey 是否为该 Bot 的独立定时任务后台会话终端名。
-func IsScheduleSession(sessionKey, herdrSessionName string) bool {
-	key := strings.TrimSpace(sessionKey)
-	if key == "" {
-		return false
-	}
-	if herdrSessionName != "" {
-		return strings.HasPrefix(key, herdrSessionName+ScheduleSessionMarker)
-	}
-	return strings.Contains(key, ScheduleSessionMarker)
-}
-
 // IsToolGroupEnabled 判断某个工具组是否对给定 Bot 开启（core 始终开启）。
 func IsToolGroupEnabled(bot protocol.Bot, group string) bool {
 	if group == protocol.ToolGroupCore {
@@ -263,10 +261,10 @@ func IsToolGroupEnabled(bot protocol.Bot, group string) bool {
 	return !slices.Contains(bot.DisabledToolGroups, group)
 }
 
-// EffectiveCaller 根据请求会话键计算 MCP 调用方快照：
-// 独立定时任务后台会话按白名单与 Bot 自身开关取交集，其余会话保持 Bot 自身配置。
-func EffectiveCaller(bot protocol.Bot, sessionKey string) protocol.Bot {
-	if !IsScheduleSession(sessionKey, bot.HerdrSessionName) {
+// EffectiveCaller 按话题种类计算 MCP 调用方工具权限：
+// 定时任务话题按白名单与 Bot 自身开关取交集，其余话题保持 Bot 自身配置。
+func EffectiveCaller(bot protocol.Bot, threadKind string) protocol.Bot {
+	if threadKind != protocol.ThreadKindSchedule {
 		return bot
 	}
 	allowed := ScheduleSessionAllowedToolGroups()

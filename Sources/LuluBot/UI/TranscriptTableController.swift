@@ -8,7 +8,7 @@ import SwiftUI
 /// Mac 原生对话流（与 iOS `ChatTranscriptCollectionController` 同构）：
 /// - `NSTableView` 只为可见行建单元格并复用；回复正文用原生 `TranscriptMarkdownView`，其余行托管 `LuluBotDesign` 共享行视图
 /// - 行高按宽度测量并缓存，托管行内容自己变高（图片加载、卡片状态）时上报并只刷新该行
-/// - 尾部思考态 / 子 Agent / 群聊输入中、「加载更早」与空状态都是条件行，空闲时不占位
+/// - 尾部思考态 / 子 Agent、「加载更早」与空状态都是条件行，空闲时不占位
 /// - 滚动交给 `TranscriptScrollDriver`（共用 `TranscriptScrollEngine`）
 @MainActor
 final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -17,7 +17,6 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         case row(String)
         case tailThinking
         case tailSubagents
-        case tailGroupTyping
         case empty
     }
 
@@ -33,7 +32,6 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         let surface: BotSurface?
         /// 历史归档卡片只读渲染
         let isSurfaceReadOnly: Bool
-        let mentionNames: [String]
         let isRowExpanded: Bool
         let language: ResolvedLanguage
         let chatFontSize: ChatFontSize
@@ -180,17 +178,15 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             _ = model.pendingCount
             _ = model.arrivedReplyId
             _ = mirror.bots
-            _ = mirror.groups
+            _ = mirror.threads
+            _ = mirror.threadStatuses
             _ = mirror.surfaces
-            _ = mirror.subagentsByBot
+            _ = mirror.subagentsByThread
             _ = state.clientPreferences.chatFontSize
             _ = state.clientPreferences.language
             _ = state.focusedConversation
             _ = state.unreadCount(for: ref)
             _ = scrollDriver.scrollAwayState.isAway
-            if mirror.target(for: conversationId)?.group != nil {
-                _ = mirror.tasksByConversation[conversationId]
-            }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.scheduleSync() }
         }
@@ -225,7 +221,6 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         let target = mirror.target(for: conversationId)
         let rows = model.displayRows
         let hiddenCount = model.hiddenCount
-        let mentionNames = mirror.bots.map(\.name)
         let language = L10n.resolved
         let chatFontSize = state.clientPreferences.chatFontSize
 
@@ -240,14 +235,12 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             case .userMessage: expandedRowIds.contains(row.id)
             default: false
             }
-            let rowMentions: [String] = row.isGroupMember ? mentionNames : []
             nextSnapshots[row.id] = RowSnapshot(
                 row: row,
                 isFirst: hiddenCount == 0 && index == 0,
                 senderBot: senderBot(for: row),
                 surface: surface,
                 isSurfaceReadOnly: surfaceId.map { model.isArchivedSurface(id: $0) } ?? false,
-                mentionNames: rowMentions,
                 isRowExpanded: isRowExpanded,
                 language: language,
                 chatFontSize: chatFontSize
@@ -256,28 +249,17 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         }
 
         var nextTailSignature: [AnyHashable] = []
-        switch target {
-        case .bot(let bot):
-            let subagents = mirror.subagents(for: bot)
-            if let thinkingStart = model.thinkingStartDate {
-                nextItems.append(.tailThinking)
-                nextTailSignature.append(thinkingStart)
-            }
-            if !subagents.isEmpty {
-                nextItems.append(.tailSubagents)
-                nextTailSignature.append(subagents.map(\.name))
-            }
-        case .group(let group):
-            let busyIds = mirror.busyMembers(of: group).map(\.bot.id)
-            if !busyIds.isEmpty {
-                nextItems.append(.tailGroupTyping)
-                nextTailSignature.append(busyIds)
-            }
-        case nil:
-            break
+        let subagents = mirror.subagents(forThread: conversationId)
+        if let thinkingStart = model.thinkingStartDate {
+            nextItems.append(.tailThinking)
+            nextTailSignature.append(thinkingStart)
         }
-        let hasPendingBlocking = target?.bot.map { !mirror.pendingBlockingSurfaces(for: $0).isEmpty } ?? false
-        let isThinking = target?.bot != nil && model.thinkingStartDate != nil
+        if !subagents.isEmpty {
+            nextItems.append(.tailSubagents)
+            nextTailSignature.append(subagents.map(\.name))
+        }
+        let hasPendingBlocking = !mirror.pendingBlockingSurfaces(forThread: conversationId).isEmpty
+        let isThinking = target != nil && model.thinkingStartDate != nil
         if rows.isEmpty, hiddenCount == 0, !isThinking, !hasPendingBlocking {
             nextItems = [.empty]
         }
@@ -300,7 +282,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         for (id, snap) in nextSnapshots where snapshots[id] != snap {
             changedItems.insert(.row(id))
         }
-        changedItems.formUnion([.loadEarlier, .tailThinking, .tailSubagents, .tailGroupTyping])
+        changedItems.formUnion([.loadEarlier, .tailThinking, .tailSubagents])
         for item in changedItems { heights[item] = nil }
         snapshots = nextSnapshots
 
@@ -427,7 +409,6 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         case .row(let id): snapshots[id]?.row.block
         case .tailThinking: .thinking
         case .tailSubagents: .subagents
-        case .tailGroupTyping: .groupTyping
         case .loadEarlier, .empty: nil
         }
     }
@@ -445,7 +426,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             return DS.TranscriptGap.listTop
         case .row(let id):
             return snapshots[id]?.isFirst == true ? TranscriptSpacing.splitBottom(DS.TranscriptGap.listTop) : 0
-        case .tailThinking, .tailSubagents, .tailGroupTyping:
+        case .tailThinking, .tailSubagents:
             guard let block = block(for: item), let index = items.firstIndex(of: item) else { return 0 }
             let previous = index > 0 ? self.block(for: items[index - 1]) : nil
             return TranscriptSpacing.topPadding(after: previous, for: block)
@@ -461,7 +442,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             guard snapshots[id]?.isLast == true else { return 0 }
             let trailing = TranscriptSpacing.listBottomInset(after: block(for: item))
             return TranscriptSpacing.splitTop(trailing)
-        case .tailThinking, .tailSubagents, .tailGroupTyping:
+        case .tailThinking, .tailSubagents:
             return items.last == item ? TranscriptSpacing.listBottomInset(after: block(for: item)) : 0
         case .loadEarlier, .empty:
             return 0
@@ -511,7 +492,6 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             proactiveBar: row.proactiveBar,
             outerTopPadding: row.topPadding,
             outerBottomPadding: row.bottomPadding,
-            mentionNames: snap.mentionNames,
             homeDirectory: connection.session.remoteFiles.homeDirectory
         )
     }
@@ -527,19 +507,10 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         case .tailThinking:
             guard let bot = mirror.target(for: conversationId)?.bot,
                   let startedAt = model.thinkingStartDate else { return nil }
-            view = AnyView(AssistantThinkingView(state: state, connection: connection, bot: bot, startedAt: startedAt))
+            view = AnyView(AssistantThinkingView(state: state, connection: connection, bot: bot, threadId: conversationId, startedAt: startedAt))
         case .tailSubagents:
             guard let bot = mirror.target(for: conversationId)?.bot else { return nil }
-            view = AnyView(SubagentPanel(state: state, connection: connection, bot: bot))
-        case .tailGroupTyping:
-            guard let group = mirror.target(for: conversationId)?.group else { return nil }
-            let busy = mirror.busyMembers(of: group)
-            view = AnyView(
-                VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                    ForEach(busy, id: \.bot.id) { GroupTypingRow(bot: $0.bot) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            )
+            view = AnyView(SubagentPanel(state: state, connection: connection, bot: bot, threadId: conversationId))
         case .empty:
             guard let target = mirror.target(for: conversationId) else { return nil }
             view = AnyView(TranscriptEmptyState(state: state, connection: connection, target: target))
@@ -563,7 +534,6 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             senderBot: snap.senderBot,
             surface: snap.surface,
             isSurfaceReadOnly: snap.isSurfaceReadOnly,
-            mentionNames: snap.mentionNames,
             language: snap.language,
             chatFontSize: snap.chatFontSize,
             isRowExpanded: snap.isRowExpanded,
@@ -609,10 +579,10 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
 
     private func senderBot(for row: TranscriptDisplayRow) -> Bot? {
         switch row.kind {
-        case .botPill(let senderId, _, _), .groupSpeaker(_, let senderId):
+        case .botPill(let senderId, _, _):
             mirror.bots.first { $0.id == senderId }
-        case .notice(let task) where task.isGroupMemberTask:
-            mirror.bots.first { $0.id == task.botId }
+        case .notice(let task):
+            task.senderBotId.flatMap { senderId in mirror.bots.first { $0.id == senderId } }
         default:
             nil
         }

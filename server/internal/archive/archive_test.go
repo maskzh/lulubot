@@ -128,18 +128,17 @@ func setupSourceServer(t *testing.T) (*store.FileStore, *fakeMemoryBackend, prot
 	}
 
 	bot := protocol.Bot{
-		ID:               "bot-1",
-		Name:             "Lumi",
-		AgentID:          "agy",
-		WorkspacePath:    wsPath,
-		HerdrSessionName: "bot-lumi01",
-		MemoryNamespace:  "bot-lumi01",
-		CreatedAt:        protocol.Timestamp{Time: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)},
-		Summary:          strPtr("个人助理"),
-		Avatar:           &avatarPath,
-		IsLead:           true,
-		Model:            strPtr("gemini-4-neon"),
-		Effort:           strPtr("medium"),
+		ID:              "bot-1",
+		Name:            "Lumi",
+		AgentID:         "agy",
+		WorkspacePath:   wsPath,
+		MemoryNamespace: "bot-lumi01",
+		CreatedAt:       protocol.Timestamp{Time: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)},
+		Summary:         strPtr("个人助理"),
+		Avatar:          &avatarPath,
+		IsLead:          true,
+		Model:           strPtr("gemini-4-neon"),
+		Effort:          strPtr("medium"),
 		IMChannels: []protocol.IMChannelConfig{
 			{
 				ID:      "feishu",
@@ -157,7 +156,7 @@ func setupSourceServer(t *testing.T) (*store.FileStore, *fakeMemoryBackend, prot
 		t.Fatal(err)
 	}
 
-	// 单聊任务（应导出）与群聊任务（不应导出）
+	// 单聊任务（应导出）
 	now := protocol.Timestamp{Time: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
 	if err := st.UpsertTask(protocol.DispatchTask{
 		ID:        "task-1",
@@ -175,18 +174,6 @@ func setupSourceServer(t *testing.T) (*store.FileStore, *fakeMemoryBackend, prot
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertTask(protocol.DispatchTask{
-		ID:        "group-task-1",
-		BotID:     bot.ID,
-		BotName:   bot.Name,
-		GroupID:   strPtr("grp-1"),
-		Prompt:    "群聊消息不应导出",
-		Status:    protocol.TaskStatusCompleted,
-		CreatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
 	if err := st.UpsertSurface(protocol.BotSurface{
 		ID:        "surf-1",
 		BotID:     bot.ID,

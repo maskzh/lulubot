@@ -7,6 +7,10 @@ import Testing
 @MainActor
 @Suite("共享输入草稿：引用、胶囊与附件")
 struct ComposerDraftsTests {
+    private func target(_ bot: Bot) -> ChatTarget {
+        ChatTarget(bot: bot, thread: BotThread(id: bot.id, botId: bot.id, title: bot.name, kind: .default))
+    }
+
     @Test("引用回复插入引用胶囊并记入上下文，重复引用不叠加")
     func quoteReplyInsertsTokenOnce() {
         let drafts = ComposerDrafts()
@@ -21,7 +25,7 @@ struct ComposerDraftsTests {
         #expect(!drafts.quoteMessage(taskId: "t2", text: "  ", for: "b1"))
     }
 
-    @Test("引用用户主消息、单聊追发与群聊用户发言：精准跳转、独立去重且拦截空内容")
+    @Test("引用用户主消息与追发：精准跳转、独立去重且拦截空内容")
     func quoteUserMessagesAndFollowUps() throws {
         let drafts = ComposerDrafts()
         #expect(drafts.quoteMessage(taskId: "t1", source: .user, text: "请帮我查一下日志", for: "b1"))
@@ -46,7 +50,7 @@ struct ComposerDraftsTests {
         #expect(quotes[1].source == .user && quotes[1].followUpId == "fu1")
         #expect(quotes[2].source == .reply && quotes[2].followUpId == nil)
 
-        // 群聊用户发言同样走 .user 来源并可正常编解码
+        // 其他话题的用户消息同样走 .user 来源并可正常编解码
         #expect(drafts.quoteMessage(taskId: "gp1", source: .user, text: "@Lulu 看看这个方案", for: "g1"))
         let encoded = try JSONEncoder().encode(drafts.attachments(for: "g1").quotedMessages)
         let decoded = try JSONDecoder().decode([QuotedMessage].self, from: encoded)
@@ -123,7 +127,7 @@ struct ComposerDraftsTests {
         drafts.syncFromEditor([.text("请用"), .token(token), .text("记一下")], for: "b1")
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
         guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _, _) = ComposerDrafts.request(
-            to: .bot(bot), segments: drafts.draft(for: "b1").segments, catalog: []
+            to: target(bot), segments: drafts.draft(for: "b1").segments, catalog: []
         ) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
@@ -152,7 +156,7 @@ struct ComposerDraftsTests {
         let token = InlineToken(kind: .selection, title: "选区", symbol: "text.quote", detail: "Hello", attachmentKey: "selection")
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
         guard case .dispatchUserMessage(_, let prompt, _, _, _, _) = ComposerDrafts.request(
-            to: .bot(bot), segments: [.text("翻译"), .token(token), .text("成中文")], catalog: []
+            to: target(bot), segments: [.text("翻译"), .token(token), .text("成中文")], catalog: []
         ) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
@@ -228,7 +232,7 @@ struct ComposerDraftsTests {
         let attachments = MessageAttachments(selectedText: "Hello World")
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
 
-        guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _, _) = ComposerDrafts.request(to: .bot(bot), segments: segments, attachments: attachments, catalog: []) else {
+        guard case .dispatchUserMessage(_, let prompt, let displayPrompt, let sent, _, _) = ComposerDrafts.request(to: target(bot), segments: segments, attachments: attachments, catalog: []) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
         }
@@ -236,18 +240,9 @@ struct ComposerDraftsTests {
         #expect(displayPrompt == "翻译 @Feishu Selection (10 chars)")
         #expect(sent == segments)
 
-        // 群聊同样展开；附件里没有原文时退回胶囊的 detail
-        let group = BotGroup(id: "g", name: "群", memberIds: ["b1"])
-        guard case .postGroupMessage(_, let groupPrompt, let groupSegments, _) = ComposerDrafts.request(to: .group(group), segments: segments, catalog: []) else {
-            Issue.record("群聊应发 postGroupMessage")
-            return
-        }
-        #expect(groupPrompt == "翻译 Hello Worl")
-        #expect(groupSegments == segments)
-
         // 超过上限截断并加省略号，完整原文投递时放进 <selection>
         let long = String(repeating: "字", count: MessageAttachments.maxInlineSelectionLength + 10)
-        guard case .dispatchUserMessage(_, let longPrompt, _, _, _, _) = ComposerDrafts.request(to: .bot(bot), segments: [.token(token)], attachments: MessageAttachments(selectedText: long), catalog: []) else {
+        guard case .dispatchUserMessage(_, let longPrompt, _, _, _, _) = ComposerDrafts.request(to: target(bot), segments: [.token(token)], attachments: MessageAttachments(selectedText: long), catalog: []) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
         }
@@ -257,14 +252,14 @@ struct ComposerDraftsTests {
     @Test("立即发送标记随单聊请求下发；旧 JSON 缺该字段仍可解码")
     func sendNowTravelsWithRequestAndDecodesTolerantly() throws {
         let bot = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "/tmp/b1")
-        let request = ComposerDrafts.request(to: .bot(bot), segments: [.text("马上改")], catalog: [], sendNow: true)
+        let request = ComposerDrafts.request(to: target(bot), segments: [.text("马上改")], catalog: [], sendNow: true)
         guard case .dispatchUserMessage(_, _, _, _, _, let sendNow) = request else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
         }
         #expect(sendNow == true)
         // 普通发送不带该标记
-        guard case .dispatchUserMessage(_, _, _, _, _, let plain) = ComposerDrafts.request(to: .bot(bot), segments: [.text("慢慢改")], catalog: []) else {
+        guard case .dispatchUserMessage(_, _, _, _, _, let plain) = ComposerDrafts.request(to: target(bot), segments: [.text("慢慢改")], catalog: []) else {
             Issue.record("单聊应发 dispatchUserMessage")
             return
         }

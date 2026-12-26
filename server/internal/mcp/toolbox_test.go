@@ -30,84 +30,90 @@ type stubBackend struct {
 	lastDeletedPurge   bool
 }
 
-func (b *stubBackend) Reply(_ context.Context, _ protocol.Bot, taskID, text string) (string, error) {
+func (b *stubBackend) Reply(_ context.Context, _ Caller, taskID, text string) (string, error) {
 	b.lastReplyTaskID = taskID
 	b.lastReplyText = text
 	return "replied:" + taskID, nil
 }
-func (b *stubBackend) Post(_ context.Context, _ protocol.Bot, taskID, text, label string) (string, error) {
+func (b *stubBackend) Post(_ context.Context, _ Caller, taskID, text, label string) (string, error) {
 	b.lastPostTaskID = taskID
 	b.lastPostLabel = label
 	return "posted:" + text, nil
 }
-func (b *stubBackend) UpdateProfile(_ context.Context, _ protocol.Bot, p ProfileUpdateParams) (string, error) {
+func (b *stubBackend) UpdateProfile(_ context.Context, _ Caller, p ProfileUpdateParams) (string, error) {
 	if p.Name != nil {
 		return "updated:" + *p.Name, nil
 	}
 	return "updated", nil
 }
-func (b *stubBackend) RenderCard(_ context.Context, _ protocol.Bot, p RenderCardParams) (string, error) {
+func (b *stubBackend) RenderCard(_ context.Context, _ Caller, p RenderCardParams) (string, error) {
 	b.lastRender = p
 	return `{"surface_id":"s-1","status":"active"}`, nil
 }
-func (b *stubBackend) ListBots(_ context.Context, _ protocol.Bot) (string, error) {
+func (b *stubBackend) ListBots(_ context.Context, _ Caller) (string, error) {
 	return "- Ops（codex · 空闲）", nil
 }
-func (b *stubBackend) SendBotMessage(_ context.Context, _ protocol.Bot, targetBot, message, parentTaskID string) (string, error) {
+func (b *stubBackend) SendBotMessage(_ context.Context, _ Caller, targetBot, message, parentTaskID, thread string) (string, error) {
 	if parentTaskID != "" {
 		return "sent:" + targetBot + ":" + message + ":" + parentTaskID, nil
 	}
+	if thread != "" {
+		return "sent:" + targetBot + ":" + message + ":" + thread, nil
+	}
 	return "sent:" + targetBot + ":" + message, nil
 }
-func (b *stubBackend) CreateBot(_ context.Context, _ protocol.Bot, p CreateBotParams) (string, error) {
+func (b *stubBackend) CancelBotMessage(_ context.Context, _ Caller, taskID, reason string) (string, error) {
+	return "cancelled:" + taskID + ":" + reason, nil
+}
+func (b *stubBackend) CreateBot(_ context.Context, _ Caller, p CreateBotParams) (string, error) {
 	b.lastCreatedBot = p
 	return "created:" + p.Name, nil
 }
-func (b *stubBackend) UpdateBot(_ context.Context, _ protocol.Bot, p UpdateBotParams) (string, error) {
+func (b *stubBackend) UpdateBot(_ context.Context, _ Caller, p UpdateBotParams) (string, error) {
 	return "bot-updated:" + p.BotName, nil
 }
-func (b *stubBackend) DeleteBot(_ context.Context, _ protocol.Bot, name string, purgeData bool) (string, error) {
+func (b *stubBackend) DeleteBot(_ context.Context, _ Caller, name string, purgeData bool) (string, error) {
 	b.lastDeletedBot = name
 	b.lastDeletedPurge = purgeData
 	return "bot-deleted:" + name, nil
 }
-func (b *stubBackend) ScheduleCreate(_ context.Context, _ protocol.Bot, p ScheduleCreateParams) (string, error) {
+func (b *stubBackend) ScheduleCreate(_ context.Context, _ Caller, p ScheduleCreateParams) (string, error) {
 	b.lastSchedule = p
 	return "sched-created:" + p.Name, nil
 }
-func (b *stubBackend) ScheduleList(_ context.Context, _ protocol.Bot, _ ScheduleListParams) (string, error) {
+func (b *stubBackend) ScheduleList(_ context.Context, _ Caller, _ ScheduleListParams) (string, error) {
 	return "sched-list", nil
 }
-func (b *stubBackend) ScheduleUpdate(_ context.Context, _ protocol.Bot, p ScheduleUpdateParams) (string, error) {
+func (b *stubBackend) ScheduleUpdate(_ context.Context, _ Caller, p ScheduleUpdateParams) (string, error) {
 	return "sched-updated:" + p.ID, nil
 }
-func (b *stubBackend) ScheduleDelete(_ context.Context, _ protocol.Bot, id string) (string, error) {
+func (b *stubBackend) ScheduleDelete(_ context.Context, _ Caller, id string) (string, error) {
 	return "sched-deleted:" + id, nil
 }
-func (b *stubBackend) SubagentStart(_ context.Context, _ protocol.Bot, p SubagentStartParams) (string, error) {
+func (b *stubBackend) SubagentStart(_ context.Context, _ Caller, p SubagentStartParams) (string, error) {
 	b.lastSubagentStart = p
 	return "sub-started", nil
 }
-func (b *stubBackend) SubagentModels(_ context.Context, _ protocol.Bot, agentID string) (string, error) {
+func (b *stubBackend) SubagentModels(_ context.Context, _ Caller, agentID string) (string, error) {
 	b.lastSubagentModels = agentID
 	return "models-ok", nil
 }
-func (b *stubBackend) SubagentList(_ context.Context, _ protocol.Bot, _ bool) (string, error) {
+func (b *stubBackend) SubagentList(_ context.Context, _ Caller, _ bool) (string, error) {
 	return "sub-list", nil
 }
-func (b *stubBackend) SubagentWait(_ context.Context, _ protocol.Bot, _ SubagentWaitParams) (string, error) {
+func (b *stubBackend) SubagentWait(_ context.Context, _ Caller, _ SubagentWaitParams) (string, error) {
 	return "sub-wait", nil
 }
-func (b *stubBackend) SubagentRead(_ context.Context, _ protocol.Bot, id string, _ int) (string, error) {
+func (b *stubBackend) SubagentRead(_ context.Context, _ Caller, id string, _ int) (string, error) {
 	return "sub-read:" + id, nil
 }
-func (b *stubBackend) SubagentSend(_ context.Context, _ protocol.Bot, id, _ string, _ bool) (string, error) {
+func (b *stubBackend) SubagentSend(_ context.Context, _ Caller, id, _ string, _ bool) (string, error) {
 	return "sub-send:" + id, nil
 }
-func (b *stubBackend) SubagentInterrupt(_ context.Context, _ protocol.Bot, id string) (string, error) {
+func (b *stubBackend) SubagentInterrupt(_ context.Context, _ Caller, id string) (string, error) {
 	return "sub-int:" + id, nil
 }
-func (b *stubBackend) SubagentStop(_ context.Context, _ protocol.Bot, id string) (string, error) {
+func (b *stubBackend) SubagentStop(_ context.Context, _ Caller, id string) (string, error) {
 	return "sub-stop:" + id, nil
 }
 func (b *stubBackend) InvokeMac(_ context.Context, req protocol.SystemActionRequest) (string, error) {
@@ -146,7 +152,6 @@ func sampleBot(isLead bool, disabled ...string) protocol.Bot {
 		ID:                 "bot-1",
 		Name:               "Lulu",
 		AgentID:            "claude-code",
-		HerdrSessionName:   "bot-lulu",
 		MemoryNamespace:    "bot-1",
 		IsLead:             isLead,
 		DisabledToolGroups: disabled,
@@ -224,7 +229,7 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 		{ID: "pi", Name: "Pi", IsInstalled: false},
 	}
 
-	// Lead 开启全量工具（含记忆、subagent_models 与 3 个 Lead 专属 Bot 管理工具，共 42 个）
+	// Lead 开启全量工具（含记忆、subagent_models 与 3 个 Lead 专属 Bot 管理工具，共 43 个）
 	leadTB := NewToolbox(ToolboxConfig{
 		Caller:            sampleBot(true),
 		Agents:            agents,
@@ -232,8 +237,8 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 		GeneratedContents: artStore,
 		Memory:            mem,
 	})
-	if len(leadTB.Tools()) != 42 {
-		t.Fatalf("Lead 全量工具数量预期 42，实际 %d", len(leadTB.Tools()))
+	if len(leadTB.Tools()) != 43 {
+		t.Fatalf("Lead 全量工具数量预期 43，实际 %d", len(leadTB.Tools()))
 	}
 
 	// 检查 subagent_start 包含可选 model 与 effort，且 subagent_models 必传 agent
@@ -288,7 +293,7 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 	// 定时任务后台会话按白名单裁剪：只允许 core + artifacts + memory + appleServices（且与自身禁用项取交集）
 	schedTB := NewToolbox(ToolboxConfig{
 		Caller:            sampleBot(false, protocol.ToolGroupMemory),
-		SessionKey:        "bot-lulu-sched-a1b2c3d4",
+		ThreadKind:        protocol.ThreadKindSchedule,
 		Agents:            agents,
 		Backend:           backend,
 		GeneratedContents: artStore,

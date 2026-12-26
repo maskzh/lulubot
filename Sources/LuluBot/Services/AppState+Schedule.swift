@@ -35,10 +35,14 @@ extension AppState {
         (connection ?? localConnection).session.mirror.scheduleAlertSummary(for: bot)
     }
 
-    /// 在系统终端中 attach 到该定时任务的后台会话（用于排查 blocked / error）
+    /// 在系统终端中 attach 到该定时任务关联话题的终端（用于排查 blocked / error）
     func openScheduleSessionInTerminal(for schedule: BotSchedule, of bot: Bot, connection: MacConnection? = nil) {
-        guard ensureLocalSession(for: connection) else { return }
-        let sessionName = Bot.scheduleSessionName(base: bot.herdrSessionName, scheduleId: schedule.id)
+        let target = connection ?? localConnection
+        guard ensureLocalSession(for: target) else { return }
+        guard let sessionName = scheduleTerminalName(for: schedule, on: target) else {
+            target.session.toast = L("会话尚未启动", "Session not started")
+            return
+        }
         let title = L(
             "\(L10n.appName) · \(bot.name) · \(schedule.name)（关闭窗口不中断后台）",
             "\(L10n.appName) · \(bot.name) · \(schedule.name) (Closing keeps background running)"

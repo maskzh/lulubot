@@ -3,13 +3,15 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log"
 	"reflect"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/maskzh/lulubot/server/internal/group"
+	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/schedule"
 )
 
@@ -93,7 +95,7 @@ func (e *Engine) scheduleBlockedRecheckLocked(terminal string, status protocol.B
 	e.turnState.blockedRecheckTimers[terminal] = timer
 }
 
-// startFollowingEvents 启动后台协程持续消费 `hc events --json`，并在启动时执行一次全量状态同步。
+// startFollowingEvents 启动后台协程持续消费 `hc events --json`，并在启动及每次重连时执行启动对账与全量状态同步。
 func (e *Engine) startFollowingEvents() {
 	e.spawn(func(ctx context.Context) {
 		e.runtime.EnsureServerCurrent(ctx, "")
@@ -105,7 +107,9 @@ func (e *Engine) startFollowingEvents() {
 			}
 			evCh, err := e.runtime.FollowEvents(ctx)
 			if err == nil {
-				// 首次启动及每次断线重连后都执行一次全量状态同步，补回断连窗口内漏掉的终态迁移
+				if recErr := e.reconcileThreadRuns(ctx); recErr != nil {
+					log.Printf("[engine] 启动对账失败：%v", recErr)
+				}
 				e.refreshBotStates(ctx, "")
 				isFirstConnect = false
 				for ev := range evCh {
@@ -132,21 +136,160 @@ func (e *Engine) startFollowingEvents() {
 	})
 }
 
+// runtimeAvailable 判断 herdr 运行时是否可用。
+func (e *Engine) runtimeAvailable() bool {
+	return e.runtime != nil && e.runtime.IsAvailable()
+}
+
+// reconcileThreadRuns 启动/重连对账：对每个话题走同一串行入口，区分 live / finished / 查询失败，续停 stopping、回收旧代次 th- 终端。
+func (e *Engine) reconcileThreadRuns(ctx context.Context) error {
+	if e.runtime == nil || !e.runtime.IsAvailable() {
+		return nil
+	}
+	states, err := e.runtime.ListTerminalStates(ctx)
+	if err != nil {
+		return err
+	}
+	var threadIDs []string
+	if !e.doSync(func() {
+		for _, th := range e.threads {
+			threadIDs = append(threadIDs, th.ID)
+		}
+	}) {
+		return fmt.Errorf("引擎正在停止")
+	}
+	for _, threadID := range threadIDs {
+		e.reconcileThreadRun(ctx, threadID)
+	}
+	var owned map[string]struct{}
+	if !e.doSync(func() {
+		owned = make(map[string]struct{}, len(e.threads))
+		for _, th := range e.threads {
+			if th.Run != nil && th.Run.TerminalName != "" {
+				owned[th.Run.TerminalName] = struct{}{}
+			} else if th.Run == nil {
+				// 话题已无当前 Run，其旧终端进入孤儿清理
+			}
+		}
+	}) {
+		return fmt.Errorf("引擎正在停止")
+	}
+	prefix := protocol.ThreadTerminalPrefix()
+	for name, state := range states {
+		if _, ok := owned[name]; ok {
+			continue
+		}
+		if strings.HasPrefix(name, prefix) {
+			if state == rt.TerminalStateLive {
+				if err := e.runtime.StopTerminal(ctx, name); err != nil {
+					log.Printf("[engine] 回收旧代次或已关闭话题终端 %s 失败：%v", name, err)
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(name, subagentTerminalPrefix) {
+			continue
+		}
+		log.Printf("[engine] 启动对账发现无法判定归属的终端，予以保留：%s", name)
+		e.doSync(func() {
+			if lead, ok := e.leadBotLocked(); ok {
+				reason := fmt.Sprintf("发现无法判定归属的终端：%s", name)
+				e.notifyLocked(lead, protocol.BotNotificationKind{
+					Kind:   protocol.NotifyKindTaskFailed,
+					Reason: &reason,
+				}, nil)
+			}
+		})
+	}
+	return nil
+}
+
+// reconcileThreadRun 在话题串行锁内对账单个话题的执行意图。
+func (e *Engine) reconcileThreadRun(ctx context.Context, threadID string) {
+	lock := e.threadOpMutex(threadID)
+	lock.Lock()
+	defer lock.Unlock()
+	var (
+		run    *protocol.ThreadRun
+		closed bool
+		found  bool
+	)
+	if !e.doSync(func() {
+		th, _, ok := e.findThreadLocked(threadID)
+		if !ok || th.Run == nil {
+			return
+		}
+		cp := *th.Run
+		run = &cp
+		closed = !th.IsOpen()
+		found = true
+	}) || !found || run == nil {
+		return
+	}
+	switch run.State {
+	case protocol.ThreadRunStopping:
+		if err := e.stopThreadRunLocked(ctx, threadID, run.Generation); err != nil {
+			log.Printf("[engine] 对账续停话题 %s 终端 %s 失败：%v", threadID, run.TerminalName, err)
+		}
+	case protocol.ThreadRunStarting, protocol.ThreadRunRunning:
+		if closed {
+			if err := e.stopThreadRunLocked(ctx, threadID, run.Generation); err != nil {
+				log.Printf("[engine] 对账停止已关闭话题 %s 失败：%v", threadID, err)
+			}
+			return
+		}
+		st, queryErr := e.runtime.QueryTerminalStatusChecked(ctx, run.TerminalName)
+		if queryErr != nil {
+			log.Printf("[engine] 对账查询话题 %s 终端状态失败，保留原状：%v", threadID, queryErr)
+			return
+		}
+		if st.State != protocol.BotStateOffline {
+			if run.State == protocol.ThreadRunStarting {
+				var marked bool
+				var markErr error
+				e.doSync(func() {
+					_, marked, markErr = e.markThreadRunRunningLocked(threadID, run.Generation)
+				})
+				if markErr != nil {
+					log.Printf("[engine] 对账推进话题 %s running 失败：%v", threadID, markErr)
+				} else if !marked {
+					log.Printf("[engine] 对账发现话题 %s 第 %d 代状态已变化，跳过推进", threadID, run.Generation)
+				}
+			}
+			return
+		}
+		var clearErr error
+		e.doSync(func() {
+			_, clearErr = e.clearThreadRunLocked(threadID, run.Generation)
+		})
+		if clearErr != nil {
+			log.Printf("[engine] 对账清理失联话题 %s Run 失败：%v", threadID, clearErr)
+		}
+	}
+}
+
+func (e *Engine) leadBotLocked() (protocol.Bot, bool) {
+	for _, b := range e.bots {
+		if b.IsLead {
+			return b, true
+		}
+	}
+	return protocol.Bot{}, false
+}
+
 func (e *Engine) applySessionTitleEvent(terminal, title string) {
 	e.doAsync(func() {
-		for _, bot := range e.bots {
-			st := e.botStatuses[bot.ID]
-			addrMatch := st.Address != nil && *st.Address == terminal
-			if bot.HerdrSessionName != terminal && !addrMatch {
+		for _, th := range e.threads {
+			if th.Run == nil || th.Run.TerminalName != terminal {
 				continue
 			}
 			if title == "" {
-				if _, exists := e.sessionTitles[bot.ID]; exists {
-					delete(e.sessionTitles, bot.ID)
+				if _, exists := e.sessionTitles[th.ID]; exists {
+					delete(e.sessionTitles, th.ID)
 					e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
 				}
-			} else if e.sessionTitles[bot.ID] != title {
-				e.sessionTitles[bot.ID] = title
+			} else if e.sessionTitles[th.ID] != title {
+				e.sessionTitles[th.ID] = title
 				e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
 			}
 			return
@@ -154,7 +297,27 @@ func (e *Engine) applySessionTitleEvent(terminal, title string) {
 	})
 }
 
-// refreshBotStates 并发查询 Bot 主会话、独立定时会话、群会话与子代理状态，推进任务结束判定与阻塞通知。
+// refreshThreadStateByTerminal 按终端名刷新对应话题状态。
+func (e *Engine) refreshThreadStateByTerminal(ctx context.Context, terminalName string) {
+	e.refreshBotStates(ctx, terminalName)
+}
+
+// refreshThreadStateByID 按话题 ID 刷新对应话题状态。
+func (e *Engine) refreshThreadStateByID(ctx context.Context, threadID string) {
+	var terminal string
+	e.doSync(func() {
+		if th, _, ok := e.findThreadLocked(threadID); ok && th.Run != nil {
+			terminal = th.Run.TerminalName
+		}
+	})
+	if terminal == "" {
+		e.refreshBotStates(ctx, "")
+		return
+	}
+	e.refreshBotStates(ctx, terminal)
+}
+
+// refreshBotStates 并发查询话题终端与子代理状态，推进任务结束判定与阻塞通知（terminalName 为空时刷新全部）。
 func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
 		return
@@ -166,32 +329,18 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 		return
 	}
 
-	type schedTarget struct {
-		sched   protocol.BotSchedule
-		bot     protocol.Bot
-		session protocol.Bot
-	}
-	type groupTarget struct {
-		session protocol.Bot
-		groupID string
-	}
-
 	var (
-		botTargets             []protocol.Bot
-		scheduleTargets        []schedTarget
-		groupTargets           []groupTarget
-		shouldRefreshBots      bool
+		targets                []protocol.Thread
 		shouldRefreshSubagents bool
 		shouldNotifyTransition bool
 	)
-
 	if !e.doSync(func() {
 		isSubagent := false
 		if terminalName != "" {
 			if strings.HasPrefix(terminalName, subagentTerminalPrefix) {
 				isSubagent = true
 			} else {
-				for _, list := range e.subagentsByBot {
+				for _, list := range e.subagentsByThread {
 					for _, item := range list {
 						if item.Address != nil && *item.Address == terminalName {
 							isSubagent = true
@@ -201,280 +350,215 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 				}
 			}
 		}
-
-		var matchedBots []protocol.Bot
-		if terminalName != "" {
-			for _, b := range e.bots {
-				st := e.botStatuses[b.ID]
-				if b.HerdrSessionName == terminalName || (st.Address != nil && *st.Address == terminalName) {
-					matchedBots = append(matchedBots, b)
-				}
-			}
-		}
-
-		allIsolated := e.isolatedScheduleSessionsLocked()
-		var matchedSched []schedTarget
-		if terminalName != "" {
-			for _, item := range allIsolated {
-				st := e.scheduleSessionStatuses[item.sched.ID]
-				if item.session.HerdrSessionName == terminalName || (st.Address != nil && *st.Address == terminalName) {
-					matchedSched = append(matchedSched, schedTarget{sched: item.sched, bot: item.bot, session: item.session})
-				}
-			}
-		}
-		isSched := terminalName != "" && len(matchedSched) > 0
-
-		runningGroups := e.runningGroupSessionsLocked()
-		for _, g := range runningGroups {
-			if terminalName == "" || g.session.HerdrSessionName == terminalName {
-				groupTargets = append(groupTargets, groupTarget{session: g.session, groupID: g.groupID})
-			}
-		}
-		isGroup := terminalName != "" && len(groupTargets) > 0
-
-		shouldRefreshBots = !isSubagent && !isGroup && !isSched
-		shouldRefreshSubagents = terminalName == "" || isSubagent || (len(matchedBots) == 0 && !isGroup && !isSched)
 		shouldNotifyTransition = e.hasLoadedInitialRuntimeStates
-
-		if isSched {
-			scheduleTargets = matchedSched
-		} else if terminalName == "" {
-			for _, item := range allIsolated {
-				scheduleTargets = append(scheduleTargets, schedTarget{sched: item.sched, bot: item.bot, session: item.session})
+		if isSubagent {
+			shouldRefreshSubagents = true
+			return
+		}
+		if terminalName == "" {
+			for _, th := range e.threads {
+				if th.IsOpen() {
+					targets = append(targets, cloneThread(th))
+				}
+			}
+			shouldRefreshSubagents = true
+			return
+		}
+		for _, th := range e.threads {
+			if !th.IsOpen() {
+				continue
+			}
+			st := e.threadStatuses[th.ID]
+			addrMatch := st.Address != nil && *st.Address == terminalName
+			if (th.Run != nil && th.Run.TerminalName == terminalName) || addrMatch {
+				targets = append(targets, cloneThread(th))
 			}
 		}
-		if shouldRefreshBots {
-			if len(matchedBots) > 0 {
-				botTargets = matchedBots
-			} else {
-				botTargets = append([]protocol.Bot(nil), e.bots...)
+		if len(targets) == 0 {
+			// 未知终端：刷新子代理与全量话题状态
+			for _, th := range e.threads {
+				if th.IsOpen() {
+					targets = append(targets, cloneThread(th))
+				}
 			}
+			shouldRefreshSubagents = true
 		}
 	}) {
 		return
 	}
 
-	// 1. 并发刷新独立定时任务后台会话
-	if len(scheduleTargets) > 0 {
-		type schedResult struct {
-			target schedTarget
-			status protocol.BotRuntimeStatus
-		}
-		results := make([]schedResult, len(scheduleTargets))
-		var wg sync.WaitGroup
-		for i, t := range scheduleTargets {
-			wg.Add(1)
-			go func(idx int, tgt schedTarget) {
-				defer wg.Done()
-				results[idx] = schedResult{target: tgt, status: e.runtime.QueryTerminalStatus(ctx, tgt.session.HerdrSessionName)}
-			}(i, t)
-		}
-		wg.Wait()
-		e.doSync(func() {
-			for _, r := range results {
-				e.applyScheduleSessionStatusLocked(r.status, r.target.sched, r.target.bot, shouldNotifyTransition)
-			}
-		})
+	type threadResult struct {
+		thread protocol.Thread
+		status protocol.BotRuntimeStatus
 	}
-
-	// 2. 并发刷新活跃群会话以判定群任务是否结束
-	if len(groupTargets) > 0 {
-		type groupResult struct {
-			botID   string
-			groupID string
-			status  protocol.BotRuntimeStatus
-		}
-		results := make([]groupResult, len(groupTargets))
-		var wg sync.WaitGroup
-		for i, g := range groupTargets {
-			wg.Add(1)
-			go func(idx int, tgt groupTarget) {
-				defer wg.Done()
-				results[idx] = groupResult{
-					botID:   tgt.session.ID,
-					groupID: tgt.groupID,
-					status:  e.runtime.QueryTerminalStatus(ctx, tgt.session.HerdrSessionName),
-				}
-			}(i, g)
-		}
-		wg.Wait()
-		e.doSync(func() {
-			for _, r := range results {
-				gid := r.groupID
-				e.settlePendingTasksLocked(r.botID, &gid, r.status)
+	results := make([]threadResult, len(targets))
+	var wg sync.WaitGroup
+	for i, th := range targets {
+		wg.Add(1)
+		go func(idx int, t protocol.Thread) {
+			defer wg.Done()
+			st := protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
+			if t.Run != nil && t.Run.TerminalName != "" {
+				st = e.runtime.QueryTerminalStatus(ctx, t.Run.TerminalName)
 			}
-		})
+			results[idx] = threadResult{thread: t, status: st}
+		}(i, th)
 	}
+	wg.Wait()
 
-	// 3. 并发刷新 Bot 主会话状态
-	if shouldRefreshBots {
-		type botResult struct {
-			bot    protocol.Bot
-			status protocol.BotRuntimeStatus
-		}
-		results := make([]botResult, len(botTargets))
-		var wg sync.WaitGroup
-		for i, b := range botTargets {
-			wg.Add(1)
-			go func(idx int, tgt protocol.Bot) {
-				defer wg.Done()
-				results[idx] = botResult{bot: tgt, status: e.runtime.QueryTerminalStatus(ctx, tgt.HerdrSessionName)}
-			}(i, b)
-		}
-		wg.Wait()
-
-		e.doSync(func() {
-			statusesChanged := false
-			titlesChanged := false
-			for _, r := range results {
-				botID := r.bot.ID
-				st := r.status
-				if st.Title != nil && *st.Title != "" {
-					if e.sessionTitles[botID] != *st.Title {
-						e.sessionTitles[botID] = *st.Title
-						titlesChanged = true
-					}
-				} else if _, existed := e.sessionTitles[botID]; existed {
-					delete(e.sessionTitles, botID)
+	e.doSync(func() {
+		statusesChanged := false
+		titlesChanged := false
+		activitiesChanged := false
+		for _, r := range results {
+			th := r.thread
+			bot, botOK := e.findBotLocked(th.BotID)
+			if !botOK {
+				continue
+			}
+			threadID := th.ID
+			st := r.status
+			if st.Title != nil && *st.Title != "" {
+				if e.sessionTitles[threadID] != *st.Title {
+					e.sessionTitles[threadID] = *st.Title
 					titlesChanged = true
 				}
-				st.Title = nil
+			} else if _, existed := e.sessionTitles[threadID]; existed {
+				delete(e.sessionTitles, threadID)
+				titlesChanged = true
+			}
+			st.Title = nil
 
-				hasPendingSingle := false
-				for _, tk := range e.tasks {
-					if tk.BotID == botID && tk.GroupID == nil && protocol.IsPendingTaskStatus(tk.Status) {
-						hasPendingSingle = true
-						break
-					}
+			hasPending := false
+			for _, tk := range e.tasks {
+				if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
+					hasPending = true
+					break
 				}
-				if hasPendingSingle || !schedule.HasActiveScheduleStatus(st) {
-					delete(e.activeMainScheduleIDs, botID)
-					st.ActiveScheduleID = nil
-				} else if sid := e.activeMainScheduleIDs[botID]; sid != "" {
-					s := sid
-					st.ActiveScheduleID = &s
-				}
+			}
+			if hasPending || !schedule.HasActiveScheduleStatus(st) {
+				delete(e.activeMainScheduleIDs, threadID)
+				st.ActiveScheduleID = nil
+			} else if sid := e.activeMainScheduleIDs[threadID]; sid != "" {
+				s := sid
+				st.ActiveScheduleID = &s
+			}
 
-				now := e.clock().UTC()
-				if grace, ok := e.turnState.postReplyGraces[botID]; ok {
-					fgCmd := ""
-					if st.ForegroundCommand != nil {
-						fgCmd = strings.TrimSpace(*st.ForegroundCommand)
-					}
-					sameTurn := grace.turn == nil || st.Turn == nil || *st.Turn == *grace.turn
-					newForegroundCmd := fgCmd != "" && fgCmd != grace.lastFgCmd
-					if !hasPendingSingle &&
-						e.activeMainScheduleIDs[botID] == "" &&
-						st.State == protocol.BotStateWorking &&
-						sameTurn &&
-						!newForegroundCmd &&
-						now.Before(grace.until) {
-						st.State = protocol.BotStateIdle
-					} else {
-						e.turnState.cancelPostReplyGrace(botID)
-					}
+			now := e.clock().UTC()
+			if grace, ok := e.turnState.postReplyGraces[threadID]; ok {
+				fgCmd := ""
+				if st.ForegroundCommand != nil {
+					fgCmd = strings.TrimSpace(*st.ForegroundCommand)
 				}
-				if !hasPendingSingle && st.State != protocol.BotStateWorking {
-					if _, ok := e.botActivities[botID]; ok {
-						delete(e.botActivities, botID)
-						e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
-					}
+				sameTurn := grace.turn == nil || st.Turn == nil || *st.Turn == *grace.turn
+				newForegroundCmd := fgCmd != "" && fgCmd != grace.lastFgCmd
+				if !hasPending &&
+					e.activeMainScheduleIDs[threadID] == "" &&
+					st.State == protocol.BotStateWorking &&
+					sameTurn &&
+					!newForegroundCmd &&
+					now.Before(grace.until) {
+					st.State = protocol.BotStateIdle
+				} else {
+					e.turnState.cancelPostReplyGrace(threadID)
 				}
+			}
+			if !hasPending && st.State != protocol.BotStateWorking {
+				if _, ok := e.threadActivities[threadID]; ok {
+					delete(e.threadActivities, threadID)
+					activitiesChanged = true
+				}
+			}
 
-				if prev, exists := e.botStatuses[botID]; !exists || !reflect.DeepEqual(prev, st) {
-					e.botStatuses[botID] = st
-					statusesChanged = true
-				}
-				e.recordProcessStepLocked(botID)
-				e.settlePendingTasksLocked(botID, nil, st)
+			if prev, exists := e.threadStatuses[threadID]; !exists || !reflect.DeepEqual(prev, st) {
+				e.threadStatuses[threadID] = st
+				statusesChanged = true
+			}
+			e.recordProcessStepLocked(threadID)
+			e.settlePendingTasksLocked(threadID, st)
 
-				e.scheduleBlockedRecheckLocked(r.bot.HerdrSessionName, st, now)
-				if e.blockedAlerts.shouldAlert(r.bot.HerdrSessionName, st, e.runtime.IsAutoConfirming(r.bot.HerdrSessionName), now) && shouldNotifyTransition {
-					e.notifyLocked(r.bot, protocol.BotNotificationKind{
+			if th.Run != nil && th.Run.TerminalName != "" {
+				terminal := th.Run.TerminalName
+				e.scheduleBlockedRecheckLocked(terminal, st, now)
+				if e.blockedAlerts.shouldAlert(terminal, st, e.runtime.IsAutoConfirming(terminal), now) && shouldNotifyTransition {
+					var convID *string
+					if threadID != bot.ID {
+						cid := threadID
+						convID = &cid
+					}
+					e.notifyLocked(bot, protocol.BotNotificationKind{
 						Kind:   protocol.NotifyKindBlocked,
 						Prompt: st.Blocked,
-					}, nil)
+					}, convID)
 				}
 			}
-			if titlesChanged {
-				e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
-			}
-			if statusesChanged {
-				e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
-			}
-			if terminalName == "" || len(botTargets) == len(e.bots) {
-				e.hasLoadedInitialRuntimeStates = true
-			}
-		})
-	}
+		}
+		if titlesChanged {
+			e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
+		}
+		if activitiesChanged {
+			e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
+		}
+		if statusesChanged {
+			e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
+		}
+		if terminalName == "" {
+			e.hasLoadedInitialRuntimeStates = true
+		}
+	})
 
-	// 4. 刷新编码子代理列表
 	if shouldRefreshSubagents {
 		e.refreshSubagents(ctx)
 	}
 }
 
-type runningGroupSession struct {
-	session protocol.Bot
-	groupID string
-}
-
-func (e *Engine) runningGroupSessionsLocked() []runningGroupSession {
-	byTerm := make(map[string]runningGroupSession)
-	for _, tk := range e.tasks {
-		if tk.Status != protocol.TaskStatusRunning || !group.IsGroupMemberTask(tk) || tk.GroupID == nil {
-			continue
-		}
-		bot, ok := e.findBotLocked(tk.BotID)
-		if !ok {
-			continue
-		}
-		sess := group.GroupSession(bot, *tk.GroupID, false)
-		byTerm[sess.HerdrSessionName] = runningGroupSession{session: sess, groupID: *tk.GroupID}
-	}
-	out := make([]runningGroupSession, 0, len(byTerm))
-	for _, item := range byTerm {
-		out = append(out, item)
-	}
-	return out
-}
-
-func (e *Engine) answerBlocked(bot protocol.Bot, text string) {
+func (e *Engine) answerBlocked(threadID, text string) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return
 	}
+	thread, bot, agent, found := e.threadRuntimeTarget(threadID)
+	if !found || thread.Run == nil || thread.Run.TerminalName == "" {
+		return
+	}
 	var err error
 	if e.runtime != nil {
-		err = e.runtime.Answer(e.ctx, bot, trimmed)
+		cwd := adapter.ThreadCWD(thread, agent.Integration)
+		err = e.runtime.Answer(e.ctx, thread.Run.TerminalName, cwd, trimmed)
 	}
 	e.doSync(func() {
 		if err != nil {
-			e.toastLocked(fmt.Sprintf("发送失败：%v", err), bot.ID)
+			e.toastLocked(fmt.Sprintf("发送失败：%v", err), threadID)
 			return
 		}
-		e.markConversationReadToLatestLocked(bot.ID)
-		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: bot.ID})
+		e.markConversationReadToLatestLocked(threadID)
+		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: threadID})
 	})
-	termName := bot.HerdrSessionName
+	termName := thread.Run.TerminalName
 	e.spawn(func(ctx context.Context) {
 		e.refreshBotStates(ctx, termName)
 	})
+	_ = bot
 }
 
-func (e *Engine) respondToPermission(bot protocol.Bot, allow bool) {
+func (e *Engine) respondToPermission(threadID string, allow bool) {
+	thread, _, agent, found := e.threadRuntimeTarget(threadID)
+	if !found || thread.Run == nil || thread.Run.TerminalName == "" {
+		return
+	}
 	key := "esc"
 	if allow {
 		key = "enter"
 	}
+	cwd := adapter.ThreadCWD(thread, agent.Integration)
 	if e.runtime != nil {
-		_ = e.runtime.PressKeys(e.ctx, bot, []string{key})
+		_ = e.runtime.PressKeys(e.ctx, thread.Run.TerminalName, cwd, []string{key})
 	}
 	e.doSync(func() {
-		e.markConversationReadToLatestLocked(bot.ID)
-		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: bot.ID})
+		e.markConversationReadToLatestLocked(threadID)
+		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: threadID})
 	})
-	termName := bot.HerdrSessionName
+	termName := thread.Run.TerminalName
 	e.spawn(func(ctx context.Context) {
 		e.refreshBotStates(ctx, termName)
 	})
