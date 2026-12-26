@@ -27,8 +27,8 @@ func TestExportImportCoversAllGeneratedContentKinds(t *testing.T) {
 	}
 	bot := protocol.Bot{
 		ID: "bot-content", Name: "Content", AgentID: "pi", WorkspacePath: ws,
-		HerdrSessionName: "bot-content", MemoryNamespace: "bot-content",
-		CreatedAt: protocol.NewTimestamp(time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)),
+		MemoryNamespace: "bot-content",
+		CreatedAt:       protocol.NewTimestamp(time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)),
 	}
 	if err := srcStore.SaveBots([]protocol.Bot{bot}); err != nil {
 		t.Fatal(err)
@@ -114,8 +114,8 @@ func TestImportIgnoresLegacyArtifactsDir(t *testing.T) {
 	}
 	bot := protocol.Bot{
 		ID: "legacy-bot", Name: "Legacy", AgentID: "pi", WorkspacePath: "/tmp/legacy-bot",
-		HerdrSessionName: "bot-legacy", MemoryNamespace: "bot-legacy",
-		CreatedAt: protocol.NewTimestamp(time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)),
+		MemoryNamespace: "bot-legacy",
+		CreatedAt:       protocol.NewTimestamp(time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)),
 	}
 	manifestJSON, _ := json.Marshal(map[string]any{
 		"formatVersion": 1, "exportedAt": "2026-12-01T08:00:00Z", "botId": bot.ID, "botName": bot.Name,

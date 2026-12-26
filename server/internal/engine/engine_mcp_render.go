@@ -92,7 +92,7 @@ func convertMemoryRecords(src []memory.Record) []mcp.MemoryRecord {
 }
 
 // RenderCard 渲染或原地更新 A2UI 卡片：interactive 立即返回；blocking 阻塞等待 submitSurfaceAction / dismissSurface / 超时。
-func (b *engineMCPBackend) RenderCard(ctx context.Context, caller protocol.Bot, params mcp.RenderCardParams) (string, error) {
+func (b *engineMCPBackend) RenderCard(ctx context.Context, caller mcp.Caller, params mcp.RenderCardParams) (string, error) {
 	surfaceID := util.NewUUID()
 	if params.SurfaceID != nil && strings.TrimSpace(*params.SurfaceID) != "" {
 		surfaceID = strings.TrimSpace(*params.SurfaceID)
@@ -112,13 +112,13 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller protocol.Bot, 
 		if linkedTask == nil {
 			return "", mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", tid)}
 		}
-		if linkedTask.BotID != caller.ID {
-			return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于你", tid)}
+		if linkedTask.BotID != caller.Bot.ID || (caller.ThreadID != "" && linkedTask.ThreadID != caller.ThreadID) {
+			return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于当前话题", tid)}
 		}
 		resolvedTaskID = &tid
 	} else {
 		for _, tk := range b.eng.store.LoadTasks() {
-			if tk.BotID == caller.ID && tk.Status == protocol.TaskStatusRunning && tk.IMSource != nil {
+			if tk.BotID == caller.Bot.ID && tk.ThreadID == caller.ThreadID && tk.Status == protocol.TaskStatusRunning && tk.IMSource != nil {
 				if linkedTask == nil || tk.CreatedAt.After(linkedTask.CreatedAt.Time) {
 					cp := tk
 					linkedTask = &cp
@@ -155,9 +155,9 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller protocol.Bot, 
 	}
 	var surface protocol.BotSurface
 	if existing != nil {
-		if existing.BotID != caller.ID {
+		if existing.BotID != caller.Bot.ID || (existing.ThreadID != "" && existing.ThreadID != caller.ThreadID) {
 			b.eng.surfaceStoreMu.Unlock()
-			return "", mcp.ToolError{Message: fmt.Sprintf("卡片 %s 不属于当前 Bot", surfaceID)}
+			return "", mcp.ToolError{Message: fmt.Sprintf("卡片 %s 不属于当前话题", surfaceID)}
 		}
 		var targetIMSource *protocol.IMMessageSource
 		if linkedTask != nil {
@@ -188,6 +188,8 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller protocol.Bot, 
 		if targetIMSource != nil && existing.IMMessageID == nil {
 			surface.IMSource = targetIMSource
 		}
+		surface.ThreadID = caller.ThreadID
+		surface.Generation = caller.Generation
 		surface.Mode = mode
 		surface.Status = protocol.SurfaceStatusActive
 		if mode == protocol.SurfaceModeInteractive {
@@ -207,7 +209,9 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller protocol.Bot, 
 		}
 		surface = protocol.BotSurface{
 			ID:         surfaceID,
-			BotID:      caller.ID,
+			BotID:      caller.Bot.ID,
+			ThreadID:   caller.ThreadID,
+			Generation: caller.Generation,
 			TaskID:     resolvedTaskID,
 			IMSource:   imSrc,
 			Mode:       mode,

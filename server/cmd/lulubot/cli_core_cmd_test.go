@@ -45,11 +45,11 @@ func startCoreCLITestServer(t *testing.T) string {
 	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 	lead := protocol.Bot{
 		ID: "bot-1", Name: "Lulu", AgentID: "claude-code", WorkspacePath: filepath.Join(root, "bots", "lulu"),
-		HerdrSessionName: "bot-lulu", MemoryNamespace: "bot-lulu", CreatedAt: protocol.NewTimestamp(now), IsLead: true,
+		MemoryNamespace: "bot-lulu", CreatedAt: protocol.NewTimestamp(now), IsLead: true,
 	}
 	helper := protocol.Bot{
 		ID: "bot-2", Name: "小助手", AgentID: "codex", WorkspacePath: filepath.Join(root, "bots", "helper"),
-		HerdrSessionName: "bot-helper", MemoryNamespace: "bot-helper", CreatedAt: protocol.NewTimestamp(now),
+		MemoryNamespace: "bot-helper", CreatedAt: protocol.NewTimestamp(now),
 	}
 	for _, b := range []protocol.Bot{lead, helper} {
 		if err := st.UpsertBot(b); err != nil {
@@ -62,11 +62,6 @@ func startCoreCLITestServer(t *testing.T) string {
 		Reply: &protocol.TaskReply{Text: "hi back", CreatedAt: protocol.NewTimestamp(now.Add(time.Second))},
 	}); err != nil {
 		t.Fatalf("UpsertTask 失败: %v", err)
-	}
-	if err := st.UpsertGroup(protocol.BotGroup{
-		ID: "group-1", Name: "讨论组", MemberIDs: []string{"bot-1", "bot-2"}, CreatedAt: protocol.NewTimestamp(now),
-	}); err != nil {
-		t.Fatalf("UpsertGroup 失败: %v", err)
 	}
 	if err := st.UpsertSchedule(protocol.BotSchedule{
 		ID: "sched-1", BotID: "bot-2", Name: "日报", Kind: protocol.ScheduleKind{Type: protocol.ScheduleKindCron, Expression: strPtr("0 9 * * *")},
@@ -181,17 +176,6 @@ func TestCLICoreCommands(t *testing.T) {
 	if out := assertCLIOK(t, "subagent", "list"); !strings.Contains(out, "没有编码子代理") {
 		t.Fatalf("subagent list 输出不符: %q", out)
 	}
-
-	// 群聊
-	if out := assertCLIOK(t, "group", "list"); !strings.Contains(out, "讨论组") || !strings.Contains(out, "Lulu") {
-		t.Fatalf("group list 输出不符: %q", out)
-	}
-	if out := assertCLIOK(t, "group", "create", "新群", "Lulu", "助手2"); !strings.Contains(out, "已创建群聊") {
-		t.Fatalf("group create 输出不符: %q", out)
-	}
-	assertCLIOK(t, "group", "rename", "新群", "改名牌")
-	assertCLIOK(t, "group", "remove-member", "改名牌", "助手2")
-	assertCLIOK(t, "group", "delete", "改名牌")
 
 	// 定时任务
 	if out := assertCLIOK(t, "schedule", "list", "助手2"); !strings.Contains(out, "sched-1") || !strings.Contains(out, "cron 0 9 * * *") {

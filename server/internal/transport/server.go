@@ -551,7 +551,11 @@ func (s *Server) handleHelloFrame(conn *Conn, frame protocol.ClientFrame) bool {
 
 	// 1. 协议版本校验
 	if params.ProtocolVersion != protocol.Version {
-		msg := fmt.Sprintf("协议版本不一致：server %d，客户端 %d", protocol.Version, params.ProtocolVersion)
+		hint := "请升级服务端"
+		if params.ProtocolVersion < protocol.Version {
+			hint = "请升级客户端"
+		}
+		msg := fmt.Sprintf("协议版本不一致：server %d，客户端 %d，%s", protocol.Version, params.ProtocolVersion, hint)
 		if conn.IsRemote() {
 			s.logf("远程客户端握手被拒：%s，构建 %s，来自 %s：%s", clientLabel, params.Build, conn.Peer(), msg)
 		}

@@ -100,8 +100,8 @@ func TestSubagentBoardWriteFail(t *testing.T) {
 	h, runner := newSubagentHarness(t)
 	c := h.dialUnix(protocol.ClientKindTool)
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
-	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": lead, "prompt": "根任务", "displayPrompt": "根任务"})
-	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": lead.ID, "prompt": "根任务", "displayPrompt": "根任务"})
+	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(botMessages(h, runner, lead.ID)) == 1 })
 	rootID := ""
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == lead.ID {
@@ -130,8 +130,8 @@ func TestSubagentStartCleanupFail(t *testing.T) {
 	c := h.dialUnix(protocol.ClientKindTool)
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
-	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": lead, "prompt": "测试清理失败保留登记", "displayPrompt": "测试清理失败保留登记"})
-	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": lead.ID, "prompt": "测试清理失败保留登记", "displayPrompt": "测试清理失败保留登记"})
+	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(botMessages(h, runner, lead.ID)) == 1 })
 	rootID := ""
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == lead.ID {
@@ -360,7 +360,7 @@ func TestSubagentStopRaceScan(t *testing.T) {
 	if boardHasExitEntry(t, h, rootID) {
 		t.Fatalf("主动停止与后台扫描并发时不应写入自然退出报告")
 	}
-	if msgs := runner.messagesFor(lead.HerdrSessionName); len(msgs) != 0 {
+	if msgs := botMessages(h, runner, lead.ID); len(msgs) != 0 {
 		t.Fatalf("主动停止后不应向父 Bot 发送退出唤醒，实际 %d 条", len(msgs))
 	}
 	st, _ := h.store.LoadBoardState(rootID)

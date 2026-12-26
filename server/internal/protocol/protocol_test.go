@@ -193,11 +193,11 @@ func TestNonNilCollectionsAndMCPSessionNull(t *testing.T) {
 	}
 	text := string(raw)
 	for _, field := range []string{
-		`"bots":[]`, `"agents":[]`, `"groups":[]`,
+		`"bots":[]`, `"agents":[]`, `"threads":[]`,
 		`"tasks":[]`, `"surfaces":[]`, `"schedules":[]`, `"imStatuses":[]`,
 		`"sharedSkills":[]`, `"installedAgentIds":[]`,
-		`"botStatuses":{}`, `"sessionTitles":{}`, `"botActivities":{}`,
-		`"subagentsByBot":{}`, `"scheduleSessionStatuses":{}`,
+		`"threadStatuses":{}`, `"sessionTitles":{}`, `"threadActivities":{}`,
+		`"subagentsByThread":{}`,
 		`"readCursors":{}`, `"botModels":{}`, `"botUsages":{}`,
 	} {
 		if !strings.Contains(text, field) {

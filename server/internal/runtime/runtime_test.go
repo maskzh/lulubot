@@ -341,20 +341,11 @@ func TestListStatusesUsageAndRex(t *testing.T) {
 	}
 	rt := NewHerdrRuntime(HerdrOptions{Runner: fr, BundledHCPath: hc, SessionName: DefaultCoreSessionName, Timings: fastTimings()})
 
-	bots := []protocol.Bot{{ID: "b1", Name: "A", HerdrSessionName: "bot-a"}}
-	statuses := rt.ListBotStatuses(context.Background(), bots)
-	if statuses["b1"].State != protocol.BotStateIdle {
-		t.Fatalf("ListBotStatuses 异常: %+v", statuses)
+	statuses := rt.QueryTerminalStatuses(context.Background(), []string{"bot-a", "bot-b"})
+	if statuses["bot-a"].State != protocol.BotStateIdle || statuses["bot-b"].State != protocol.BotStateWorking {
+		t.Fatalf("QueryTerminalStatuses 异常: %+v", statuses)
 	}
-
-	scheds := []protocol.BotSchedule{
-		{ID: "s1", BotID: "b1", SessionMode: protocol.ScheduleSessionIsolated},
-		{ID: "s2", BotID: "b1", SessionMode: protocol.ScheduleSessionMain},
-	}
-	schedStatuses := rt.ListScheduleSessionStatuses(context.Background(), bots, scheds)
-	if len(schedStatuses) != 1 || schedStatuses["s1"].State != protocol.BotStateWorking {
-		t.Fatalf("ListScheduleSessionStatuses 异常: %+v", schedStatuses)
-	}
+	bots := []protocol.Bot{{ID: "b1", Name: "A"}}
 
 	usage := rt.FetchAgyUsage(context.Background(), fakeAgy, "Gemini 3 Pro")
 	if usage == nil || usage.FiveHourUsedPercent == nil || *usage.FiveHourUsedPercent != 75 || usage.SevenDayUsedPercent == nil || *usage.SevenDayUsedPercent != 40 {
@@ -451,8 +442,7 @@ func TestEnsureSessionTrustConfirmAndSendNow(t *testing.T) {
 			ended = name
 		},
 	})
-	bot := protocol.Bot{ID: "b1", Name: "Claude", WorkspacePath: tmp, HerdrSessionName: "bot-claude"}
-	started, err := rt.EnsureSession(context.Background(), bot, []string{"claude"}, adapter.StartupTrustPromptFor(protocol.IntegrationClaudeCode), "build-1")
+	started, err := rt.EnsureSession(context.Background(), "bot-claude", tmp, []string{"claude"}, adapter.StartupTrustPromptFor(protocol.IntegrationClaudeCode), "build-1")
 	if err != nil || !started {
 		t.Fatalf("EnsureSession 失败: started=%v err=%v", started, err)
 	}
@@ -465,7 +455,7 @@ func TestEnsureSessionTrustConfirmAndSendNow(t *testing.T) {
 
 	// SendNow（Pi 策略：esc -> waitUntilIdle -> enter）
 	keysSent = nil
-	rt.SendNow(context.Background(), bot, protocol.IntegrationPi)
+	rt.SendNow(context.Background(), "bot-claude", tmp, protocol.IntegrationPi)
 	if len(keysSent) != 2 || !slices.Equal(keysSent[0], []string{"esc"}) || !slices.Equal(keysSent[1], []string{"enter"}) {
 		t.Fatalf("Pi SendNow 补键序列不符: %v", keysSent)
 	}
@@ -750,7 +740,6 @@ func TestParseSubagentListCheckedRejectsIncompleteResponses(t *testing.T) {
 func TestEnsureSessionPropagatesCleanupFailures(t *testing.T) {
 	tmp := t.TempDir()
 	hc := makeFakeHC(t, tmp)
-	bot := protocol.Bot{ID: "b1", Name: "Claude", WorkspacePath: tmp, HerdrSessionName: "term-ensure"}
 	run := func(getOut, lsOut string, killErr, rmErr error) error {
 		fr := &fakeRunner{handler: func(_ context.Context, spec CommandSpec) (string, error) {
 			switch spec.Args[0] {
@@ -766,7 +755,7 @@ func TestEnsureSessionPropagatesCleanupFailures(t *testing.T) {
 			return "", nil
 		}}
 		rt := NewHerdrRuntime(HerdrOptions{Runner: fr, BundledHCPath: hc, SessionName: "test-ensure", Timings: fastTimings()})
-		_, err := rt.EnsureSession(context.Background(), bot, []string{"claude"}, nil, "new-build")
+		_, err := rt.EnsureSession(context.Background(), "term-ensure", tmp, []string{"claude"}, nil, "new-build")
 		return err
 	}
 

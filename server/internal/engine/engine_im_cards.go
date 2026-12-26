@@ -169,14 +169,18 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 	e.notifySurfaceWaiter(updated.ID)
 
 	var callbackBot *protocol.Bot
+	var callbackThread protocol.Thread
 	e.doSync(func() {
 		e.surfaceSync.syncedIMUpdated[updated.ID] = updated.UpdatedAt.Time
 		e.reloadSurfacesLocked(true)
 		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.BotID})
 		if updated.Mode != protocol.SurfaceModeBlocking {
-			if bot, found := e.findBotLocked(updated.BotID); found {
-				cp := bot
-				callbackBot = &cp
+			if th, ok := e.surfaceCallbackThreadLocked(updated); ok {
+				callbackThread = th
+				if bot, found := e.findBotLocked(updated.BotID); found {
+					cp := bot
+					callbackBot = &cp
+				}
 			}
 		}
 	})
@@ -202,7 +206,7 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 			}
 			callbackSource = &src
 		}
-		e.dispatchInteractiveSurfaceCallbackWithIMSource(updated, record, *callbackBot, callbackSource)
+		e.dispatchInteractiveSurfaceCallbackWithIMSource(updated, record, *callbackBot, callbackThread, callbackSource)
 	}
 	return &im.CardActionResponse{ToastType: "info", ToastContent: "已收到，处理中"}
 }

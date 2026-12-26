@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/maskzh/lulubot/server/internal/group"
+	"github.com/maskzh/lulubot/server/internal/envelope"
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -59,13 +59,13 @@ const (
 )
 
 // resolveParentTaskForBotSend 解析 bot_message_send 对应的父任务：
-// 优先采用显式传入的 parentTaskID（须归属 caller 且非群聊）；缺省时仅当 caller 当前恰好存在 1 条运行中单聊任务时采纳，避免并发歧义串树。
-func (e *Engine) resolveParentTaskForBotSend(callerID, explicitParentTaskID string) *protocol.DispatchTask {
+// 优先采用显式传入的 parentTaskID（须归属 caller 当前话题）；缺省时仅当该话题恰好存在 1 条运行中任务时采纳，避免并发歧义串树。
+func (e *Engine) resolveParentTaskForBotSend(callerID, callerThreadID, explicitParentTaskID string) *protocol.DispatchTask {
 	tasks := e.store.LoadTasks()
 	trimmed := strings.TrimSpace(explicitParentTaskID)
 	if trimmed != "" {
 		for _, tk := range tasks {
-			if tk.ID == trimmed && tk.BotID == callerID && tk.GroupID == nil {
+			if tk.ID == trimmed && tk.BotID == callerID && (callerThreadID == "" || tk.ThreadID == callerThreadID) {
 				cp := tk
 				return &cp
 			}
@@ -76,7 +76,7 @@ func (e *Engine) resolveParentTaskForBotSend(callerID, explicitParentTaskID stri
 	var matched *protocol.DispatchTask
 	count := 0
 	for _, tk := range tasks {
-		if tk.BotID == callerID && tk.GroupID == nil && tk.Status == protocol.TaskStatusRunning {
+		if tk.BotID == callerID && (callerThreadID == "" || tk.ThreadID == callerThreadID) && tk.Status == protocol.TaskStatusRunning {
 			cp := tk
 			matched = &cp
 			count++
@@ -153,9 +153,6 @@ func (e *Engine) ensureBoardCoordinator(rootTaskID, coordinatorBotID string) {
 
 // appendBoardReply 将协作树内单聊任务的回复写入共享板并推进发言方自身的已读水位。
 func (e *Engine) appendBoardReply(task protocol.DispatchTask, caller protocol.Bot, body, dedupKey string) {
-	if task.GroupID != nil && *task.GroupID != "" {
-		return
-	}
 	if task.RootTaskID == nil || strings.TrimSpace(*task.RootTaskID) == "" {
 		return
 	}
@@ -291,22 +288,42 @@ func stripMarkdownCode(text string) string {
 	return b.String()
 }
 
-func (e *Engine) isBotBusySingleChatLocked(botID string) bool {
+func (e *Engine) isThreadBusyLocked(threadID string) bool {
 	for _, tk := range e.tasks {
-		if tk.BotID == botID && tk.GroupID == nil && protocol.IsPendingTaskStatus(tk.Status) {
+		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
 			return true
 		}
 	}
 	return false
 }
 
-func (e *Engine) isBotRunningSingleChatLocked(botID string) bool {
-	for _, tk := range e.tasks {
-		if tk.BotID == botID && tk.GroupID == nil && tk.Status == protocol.TaskStatusRunning {
-			return true
+// threadOwnerBotIDLocked 返回话题所属 Bot ID；话题已不存在时按默认话题 ID 兜底视为 Bot ID。
+func (e *Engine) threadOwnerBotIDLocked(threadID string) string {
+	if th, _, ok := e.findThreadLocked(threadID); ok {
+		return th.BotID
+	}
+	return threadID
+}
+
+// boardWakeThreadForBotLocked 返回协作板唤醒指定 Bot 时优先使用的话题：已有绑定该板的发起话题则复用，否则使用默认话题。
+func (e *Engine) boardWakeThreadForBotLocked(rootID, botID, preferredThreadID string) string {
+	if preferredThreadID != "" {
+		if th, _, ok := e.findThreadLocked(preferredThreadID); ok && th.BotID == botID && th.IsOpen() {
+			return th.ID
 		}
 	}
-	return false
+	for _, tk := range e.tasks {
+		if tk.BotID != botID || tk.ThreadID == "" || tk.ThreadID == botID {
+			continue
+		}
+		if tk.RootTaskID == nil || strings.TrimSpace(*tk.RootTaskID) != rootID {
+			continue
+		}
+		if th, _, ok := e.findThreadLocked(tk.ThreadID); ok && th.IsOpen() {
+			return th.ID
+		}
+	}
+	return botID
 }
 
 // resolveQuotedBoardRoute 根据用户消息附带的引用（QuotedMessages 或内联胶囊 SourceTaskID）解析目标协作板。
@@ -341,7 +358,7 @@ func (e *Engine) resolveQuotedBoardRoute(
 	resolvedParent := ""
 	for _, tid := range refIDs {
 		tk, ok := e.store.FindTaskByID(conversationID, tid)
-		if !ok || tk.GroupID != nil {
+		if !ok {
 			continue
 		}
 		if tk.RootTaskID == nil || strings.TrimSpace(*tk.RootTaskID) == "" {
@@ -430,9 +447,6 @@ func (e *Engine) resolveUpstreamRequesterLocked(task protocol.DispatchTask, targ
 // routeFailedOrCancelledTaskLocked 协作任务失败或取消时的异常回流：
 // 在共享板记录 system 条目，并将异常结果回流唤醒给真实上游 requester（不计入熔断唤醒额度，确保协作链不静默中断）。
 func (e *Engine) routeFailedOrCancelledTaskLocked(task protocol.DispatchTask, isCancel bool, reason string) {
-	if task.GroupID != nil && *task.GroupID != "" {
-		return
-	}
 	notice := formatBoardFailureNotice(task.BotName, isCancel, reason)
 	statusTag := "failed"
 	if isCancel {
@@ -464,6 +478,7 @@ func (e *Engine) routeFailedOrCancelledTaskLocked(task protocol.DispatchTask, is
 			DisplayPrompt: &notice,
 			SenderBotID:   &senderID,
 			ParentTaskID:  &parentTaskID,
+			ThreadID:      e.boardWakeThreadForBotLocked(rootID, requester.ID, ptrValue(task.FromThreadID)),
 			RelayDepth:    task.RelayDepth + 1,
 			CreatedAt:     protocol.NewTimestamp(now),
 			Status:        protocol.TaskStatusQueued,
@@ -472,10 +487,10 @@ func (e *Engine) routeFailedOrCancelledTaskLocked(task protocol.DispatchTask, is
 			Steps:         []protocol.TaskStep{},
 		}
 		if err := e.store.UpsertTask(forwarded); err != nil {
-			e.toastLocked(fmt.Sprintf("回流「%s」的异常状态失败：%v", task.BotName, err), requester.ID)
+			e.toastLocked(fmt.Sprintf("回流「%s」的异常状态失败：%v", task.BotName, err), forwarded.ThreadID)
 			return
 		}
-		e.deliverTaskLocked(forwarded, requester)
+		e.enqueueOrDeliverTaskLocked(forwarded, requester)
 		return
 	}
 
@@ -531,9 +546,11 @@ func (e *Engine) routeFailedOrCancelledTaskLocked(task protocol.DispatchTask, is
 		return
 	}
 	fromPtr := e.resolveUpstreamRequesterLocked(task, target.ID, coordinatorID)
+	wakeThreadID := e.boardWakeThreadForBotLocked(rootID, target.ID, ptrValue(task.FromThreadID))
 	_, _ = e.enqueueOrDeliverBoardWakeLocked(
 		rootID,
 		target,
+		wakeThreadID,
 		task.BotID,
 		fromPtr,
 		task.ID,
@@ -583,9 +600,11 @@ func (e *Engine) routeCompletedTaskLocked(task protocol.DispatchTask) {
 				req := caller.ID
 				fromPtr = &req
 			}
+			targetThreadID := e.boardWakeThreadForBotLocked(rootID, target.ID, "")
 			_, broken := e.enqueueOrDeliverBoardWakeLocked(
 				rootID,
 				target,
+				targetThreadID,
 				caller.ID,
 				fromPtr,
 				task.ID,
@@ -607,9 +626,11 @@ func (e *Engine) routeCompletedTaskLocked(task protocol.DispatchTask) {
 	}
 	fromPtr := e.resolveUpstreamRequesterLocked(task, requester.ID, coordinatorID)
 	countWake := requester.ID != coordinatorID
+	targetThreadID := e.boardWakeThreadForBotLocked(rootID, requester.ID, ptrValue(task.FromThreadID))
 	_, _ = e.enqueueOrDeliverBoardWakeLocked(
 		rootID,
 		requester,
+		targetThreadID,
 		caller.ID,
 		fromPtr,
 		task.ID,
@@ -619,10 +640,11 @@ func (e *Engine) routeCompletedTaskLocked(task protocol.DispatchTask) {
 	)
 }
 
-// enqueueOrDeliverBoardWakeLocked 在深度/次数保护下向目标 Bot 投递或挂起协作唤醒。
+// enqueueOrDeliverBoardWakeLocked 在深度/次数保护下向目标话题投递或挂起协作唤醒。
 func (e *Engine) enqueueOrDeliverBoardWakeLocked(
 	rootID string,
 	target protocol.Bot,
+	targetThreadID string,
 	senderID string,
 	fromBotID *string,
 	parentTaskID string,
@@ -664,12 +686,18 @@ func (e *Engine) enqueueOrDeliverBoardWakeLocked(
 		}
 	}
 
-	if e.isBotBusySingleChatLocked(target.ID) {
+	if strings.TrimSpace(targetThreadID) == "" {
+		targetThreadID = target.ID
+	}
+	if th, _, ok := e.findThreadLocked(targetThreadID); !ok || !th.IsOpen() || th.BotID != target.ID {
+		targetThreadID = target.ID
+	}
+	if e.isThreadBusyLocked(targetThreadID) {
 		reqID := ""
 		if fromBotID != nil {
 			reqID = strings.TrimSpace(*fromBotID)
 		}
-		e.markBoardPendingWakeLocked(rootID, target.ID, reqID)
+		e.markBoardPendingWakeLocked(rootID, targetThreadID, reqID)
 		return false, false
 	}
 
@@ -685,6 +713,15 @@ func (e *Engine) enqueueOrDeliverBoardWakeLocked(
 		s := senderID
 		senderPtr = &s
 	}
+	var fromThreadPtr *string
+	if fromBotID != nil && strings.TrimSpace(*fromBotID) != "" {
+		// 默认回传到发起 Bot 的默认话题；若发起任务有明确来源话题由调用方指定
+		ft := targetThreadID
+		if th, _, ok := e.findThreadLocked(targetThreadID); ok && th.BotID != *fromBotID {
+			ft = *fromBotID
+		}
+		fromThreadPtr = &ft
+	}
 	summary := prompt
 	task := protocol.DispatchTask{
 		ID:            makeTaskID(now),
@@ -693,9 +730,11 @@ func (e *Engine) enqueueOrDeliverBoardWakeLocked(
 		Prompt:        summary,
 		DisplayPrompt: &summary,
 		FromBotID:     fromBotID,
+		FromThreadID:  fromThreadPtr,
 		SenderBotID:   senderPtr,
 		RootTaskID:    &rootCopy,
 		ParentTaskID:  parentPtr,
+		ThreadID:      targetThreadID,
 		RelayDepth:    relayDepth,
 		CreatedAt:     protocol.NewTimestamp(now),
 		Status:        protocol.TaskStatusQueued,
@@ -704,30 +743,30 @@ func (e *Engine) enqueueOrDeliverBoardWakeLocked(
 		Steps:         []protocol.TaskStep{},
 	}
 	if err := e.store.UpsertTask(task); err != nil {
-		e.toastLocked(fmt.Sprintf("投递协作消息给「%s」失败：%v", target.Name, err), target.ID)
+		e.toastLocked(fmt.Sprintf("投递协作消息给「%s」失败：%v", target.Name, err), targetThreadID)
 		return false, false
 	}
-	e.deliverTaskLocked(task, target)
+	e.enqueueOrDeliverTaskLocked(task, target)
 	return true, false
 }
 
-func (e *Engine) markBoardPendingWakeLocked(rootID, botID, requesterBotID string) {
+func (e *Engine) markBoardPendingWakeLocked(rootID, threadID, requesterBotID string) {
 	req := strings.TrimSpace(requesterBotID)
 	_, _, _ = e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
 		changed := false
-		if state.PendingWakeByBot == nil {
-			state.PendingWakeByBot = map[string]bool{}
+		if state.PendingWakeByThread == nil {
+			state.PendingWakeByThread = map[string]bool{}
 		}
-		if !state.PendingWakeByBot[botID] {
-			state.PendingWakeByBot[botID] = true
+		if !state.PendingWakeByThread[threadID] {
+			state.PendingWakeByThread[threadID] = true
 			changed = true
 		}
 		if req != "" {
-			if state.PendingWakeRequesterByBot == nil {
-				state.PendingWakeRequesterByBot = map[string]string{}
+			if state.PendingWakeRequesterByThread == nil {
+				state.PendingWakeRequesterByThread = map[string]string{}
 			}
-			if state.PendingWakeRequesterByBot[botID] != req {
-				state.PendingWakeRequesterByBot[botID] = req
+			if state.PendingWakeRequesterByThread[threadID] != req {
+				state.PendingWakeRequesterByThread[threadID] = req
 				changed = true
 			}
 		}
@@ -745,10 +784,10 @@ func (e *Engine) triggerBoardCircuitBreakLocked(rootID, senderID, parentTaskID s
 		}
 		state.CircuitBroken = true
 		// 熔断后清除除协调者外的所有待唤醒标记，防止残余挂起继续接力
-		for bid := range state.PendingWakeByBot {
-			if bid != coordinatorID {
-				delete(state.PendingWakeByBot, bid)
-				delete(state.PendingWakeRequesterByBot, bid)
+		for tid := range state.PendingWakeByThread {
+			if e.threadOwnerBotIDLocked(tid) != coordinatorID {
+				delete(state.PendingWakeByThread, tid)
+				delete(state.PendingWakeRequesterByThread, tid)
 			}
 		}
 		triggered = true
@@ -777,9 +816,11 @@ func (e *Engine) triggerBoardCircuitBreakLocked(rootID, senderID, parentTaskID s
 		return
 	}
 	// 向协调者投递收口通知（若协调者正忙，则自动走 pendingWake 等其空闲合并拉取）
+	coordThreadID := e.boardWakeThreadForBotLocked(rootID, coordinator.ID, "")
 	_, _ = e.enqueueOrDeliverBoardWakeLocked(
 		rootID,
 		coordinator,
+		coordThreadID,
 		senderID,
 		nil,
 		parentTaskID,
@@ -789,21 +830,25 @@ func (e *Engine) triggerBoardCircuitBreakLocked(rootID, senderID, parentTaskID s
 	)
 }
 
-// flushPendingBoardWakesLocked 在指定 Bot 单聊回到空闲时，优先拉起最早排队的单聊任务，再拉取挂起协作板的未读增量。
-func (e *Engine) flushPendingBoardWakesLocked(botID string) {
-	if strings.TrimSpace(botID) == "" || e.isBotRunningSingleChatLocked(botID) {
+// flushPendingBoardWakesLocked 在指定话题回到空闲时，优先拉起最早排队的任务，再拉取挂起协作板的未读增量。
+func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
+	if strings.TrimSpace(threadID) == "" || e.hasRunningTaskOnThreadLocked(threadID) {
 		return
 	}
+	th, _, ok := e.findThreadLocked(threadID)
+	if !ok || !th.IsOpen() {
+		return
+	}
+	botID := th.BotID
 	bot, ok := e.findBotLocked(botID)
 	if !ok {
 		return
 	}
 
-	// 优先按创建时间正序出队最早一条排队中的单聊任务（例如跨协作板引用反馈时排队的用户任务）
 	var oldestQueued *protocol.DispatchTask
 	for i := range e.tasks {
 		tk := e.tasks[i]
-		if tk.BotID != botID || tk.GroupID != nil || tk.Status != protocol.TaskStatusQueued {
+		if tk.ThreadID != threadID || tk.Status != protocol.TaskStatusQueued {
 			continue
 		}
 		if oldestQueued == nil || tk.CreatedAt.Before(oldestQueued.CreatedAt.Time) {
@@ -816,7 +861,7 @@ func (e *Engine) flushPendingBoardWakesLocked(botID string) {
 		return
 	}
 
-	pendingRoots, err := e.store.ListPendingBoardsForBot(botID)
+	pendingRoots, err := e.store.ListPendingBoardsForThread(threadID)
 	if err != nil || len(pendingRoots) == 0 {
 		return
 	}
@@ -826,23 +871,21 @@ func (e *Engine) flushPendingBoardWakesLocked(botID string) {
 		if err != nil {
 			continue
 		}
-		// 原子读取并清除本次待唤醒标记及对应的真实 requester
 		pendingRequester := ""
 		_, _, _ = e.store.UpdateBoardState(rootID, func(st *store.BoardState) bool {
 			changed := false
-			if st.PendingWakeByBot[botID] {
-				delete(st.PendingWakeByBot, botID)
+			if st.PendingWakeByThread[threadID] {
+				delete(st.PendingWakeByThread, threadID)
 				changed = true
 			}
-			if req, exists := st.PendingWakeRequesterByBot[botID]; exists {
+			if req, exists := st.PendingWakeRequesterByThread[threadID]; exists {
 				pendingRequester = strings.TrimSpace(req)
-				delete(st.PendingWakeRequesterByBot, botID)
+				delete(st.PendingWakeRequesterByThread, threadID)
 				changed = true
 			}
 			return changed
 		})
 
-		// 若已熔断且当前 Bot 不是协调者，直接跳过
 		if state.CircuitBroken && botID != state.CoordinatorBotID {
 			continue
 		}
@@ -851,7 +894,7 @@ func (e *Engine) flushPendingBoardWakesLocked(botID string) {
 		if err != nil || len(entries) == 0 {
 			continue
 		}
-		lastRead := state.ReadSeqByBot[botID]
+		lastRead := state.ReadSeqByThread[threadID]
 		unread := make([]store.BoardEntry, 0)
 		for _, entry := range entries {
 			if entry.Seq <= lastRead {
@@ -882,7 +925,6 @@ func (e *Engine) flushPendingBoardWakesLocked(botID string) {
 		var fromPtr *string
 		reqID := pendingRequester
 		if reqID == "" && botID != state.CoordinatorBotID {
-			// 兼容旧版 board-state.json（无 pendingWakeRequesterByBot）：优先取最新条目的发送方，再兜底协调者
 			if latest.FromBotID != "" && latest.FromBotID != botID && latest.Kind != store.BoardEntryKindSubagent {
 				reqID = latest.FromBotID
 			} else if state.CoordinatorBotID != "" {
@@ -901,6 +943,7 @@ func (e *Engine) flushPendingBoardWakesLocked(botID string) {
 		delivered, _ := e.enqueueOrDeliverBoardWakeLocked(
 			rootID,
 			bot,
+			threadID,
 			senderID,
 			fromPtr,
 			parentTaskID,
@@ -909,16 +952,15 @@ func (e *Engine) flushPendingBoardWakesLocked(botID string) {
 			false,
 		)
 		if delivered {
-			// 单 Bot 同一时间只启动 1 个单聊任务，其余挂起板待本轮结束后继续出队
 			return
 		}
 	}
 }
 
 // formatBoardContextForTask 为协作树内任务生成增量 <board> 注入段，并返回本次看到的最新 seq（供送达后推进水位）。
-func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient protocol.Bot) (string, int) {
-	if task.GroupID != nil && *task.GroupID != "" {
-		return "", 0
+func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient protocol.Bot, threadID string) (string, int) {
+	if threadID == "" {
+		threadID = recipient.ID
 	}
 	if task.RootTaskID == nil || strings.TrimSpace(*task.RootTaskID) == "" {
 		return "", 0
@@ -934,7 +976,7 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 	}
 
 	maxSeq := entries[len(entries)-1].Seq
-	lastRead := state.ReadSeqByBot[recipient.ID]
+	lastRead := state.ReadSeqByThread[threadID]
 
 	unread := make([]store.BoardEntry, 0, len(entries))
 	for _, entry := range entries {
@@ -976,12 +1018,12 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 	}
 	if len(unread) == 0 {
 		if len(pendingNames) > 0 {
-			boardAttrs := []group.Attr{
-				group.AttrString("root", rootID),
-				group.AttrString("path", e.store.BoardFilePath(rootID)),
-				group.AttrString(boardAttrPending, strings.Join(pendingNames, ", ")),
+			boardAttrs := []envelope.Attr{
+				envelope.AttrString("root", rootID),
+				envelope.AttrString("path", e.store.BoardFilePath(rootID)),
+				envelope.AttrString(boardAttrPending, strings.Join(pendingNames, ", ")),
 			}
-			return group.FormatElement(boardEnvelopeTag, boardAttrs, ""), maxSeq
+			return envelope.FormatElement(boardEnvelopeTag, boardAttrs, ""), maxSeq
 		}
 		return "", maxSeq
 	}
@@ -1019,41 +1061,41 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 
 	lines := make([]string, 0, len(shown)+1)
 	if omittedCount > 0 {
-		lines = append(lines, group.FormatElement(boardOmittedTag, []group.Attr{
-			group.AttrString("count", strconv.Itoa(omittedCount)),
-			group.AttrString(boardAttrFromSeq, strconv.Itoa(omittedEntries[0].Seq)),
-			group.AttrString(boardAttrToSeq, strconv.Itoa(omittedEntries[len(omittedEntries)-1].Seq)),
+		lines = append(lines, envelope.FormatElement(boardOmittedTag, []envelope.Attr{
+			envelope.AttrString("count", strconv.Itoa(omittedCount)),
+			envelope.AttrString(boardAttrFromSeq, strconv.Itoa(omittedEntries[0].Seq)),
+			envelope.AttrString(boardAttrToSeq, strconv.Itoa(omittedEntries[len(omittedEntries)-1].Seq)),
 		}, ""))
 	}
 	for i, entry := range shown {
-		attrs := []group.Attr{
-			group.AttrString("seq", strconv.Itoa(entry.Seq)),
-			group.AttrString("kind", entry.Kind),
-			group.AttrString("from", entry.FromName),
+		attrs := []envelope.Attr{
+			envelope.AttrString("seq", strconv.Itoa(entry.Seq)),
+			envelope.AttrString("kind", entry.Kind),
+			envelope.AttrString("from", entry.FromName),
 		}
 		if entry.TargetName != "" {
-			attrs = append(attrs, group.AttrString("to", entry.TargetName))
+			attrs = append(attrs, envelope.AttrString("to", entry.TargetName))
 		}
 		if entryTruncated[i] {
 			anyTruncated = true
-			attrs = append(attrs, group.AttrString(boardAttrTruncated, "true"))
+			attrs = append(attrs, envelope.AttrString(boardAttrTruncated, "true"))
 		}
 		body := escapeBoardClosingTags(truncatedTexts[i])
-		lines = append(lines, group.FormatElement(boardEntryTag, attrs, body))
+		lines = append(lines, envelope.FormatElement(boardEntryTag, attrs, body))
 	}
 
-	boardAttrs := []group.Attr{
-		group.AttrString("root", rootID),
-		group.AttrString("path", e.store.BoardFilePath(rootID)),
-		group.AttrString(boardAttrFromSeq, strconv.Itoa(shown[0].Seq)),
+	boardAttrs := []envelope.Attr{
+		envelope.AttrString("root", rootID),
+		envelope.AttrString("path", e.store.BoardFilePath(rootID)),
+		envelope.AttrString(boardAttrFromSeq, strconv.Itoa(shown[0].Seq)),
 	}
 	if anyTruncated {
-		boardAttrs = append(boardAttrs, group.AttrString(boardAttrTruncated, "true"))
+		boardAttrs = append(boardAttrs, envelope.AttrString(boardAttrTruncated, "true"))
 	}
 	if len(pendingNames) > 0 {
-		boardAttrs = append(boardAttrs, group.AttrString(boardAttrPending, strings.Join(pendingNames, ", ")))
+		boardAttrs = append(boardAttrs, envelope.AttrString(boardAttrPending, strings.Join(pendingNames, ", ")))
 	}
-	return group.FormatElement(boardEnvelopeTag, boardAttrs, strings.Join(lines, "\n")), maxSeq
+	return envelope.FormatElement(boardEnvelopeTag, boardAttrs, strings.Join(lines, "\n")), maxSeq
 }
 
 // isIrrelevantBoardDispatch 判断一条板记录是否为发给其他 Bot 的无关派单（协调者视角保留全部派单以便全局统筹）。
@@ -1087,7 +1129,7 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID st
 	}
 
 	for _, tk := range e.store.LoadTasks() {
-		if tk.ID == excludeTaskID || tk.GroupID != nil || tk.BotID == selfBotID {
+		if tk.ID == excludeTaskID || tk.BotID == selfBotID {
 			continue
 		}
 		if tk.RootTaskID == nil || strings.TrimSpace(*tk.RootTaskID) != rootID {
@@ -1104,11 +1146,12 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID st
 	}
 
 	if state, err := e.store.LoadBoardState(rootID); err == nil {
-		for bid, pending := range state.PendingWakeByBot {
-			if !pending || bid == selfBotID {
+		for tid, pending := range state.PendingWakeByThread {
+			owner := e.threadOwnerBotIDLocked(tid)
+			if !pending || owner == selfBotID {
 				continue
 			}
-			addName(e.botNameByID(bid))
+			addName(e.botNameByID(owner))
 		}
 		for id, watch := range state.Subagents {
 			if watch.Completed {
@@ -1129,9 +1172,6 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID st
 // canSilentlyCompleteOnTurnEndLocked 判断协调者单聊任务在回合结束且未调用 reply 时是否允许静默收口：
 // 仅当协作板上仍有未完成的下游成员，或本板已有待合并回流给自己的挂起唤醒时放行；全部收口后仍保留 reminder 兜底。
 func (e *Engine) canSilentlyCompleteOnTurnEndLocked(task protocol.DispatchTask) bool {
-	if task.GroupID != nil && *task.GroupID != "" {
-		return false
-	}
 	if task.FromBotID != nil && strings.TrimSpace(*task.FromBotID) != "" {
 		return false
 	}
@@ -1142,7 +1182,11 @@ func (e *Engine) canSilentlyCompleteOnTurnEndLocked(task protocol.DispatchTask) 
 	if len(e.pendingBoardDownstreamNames(rootID, task.ID, task.BotID)) > 0 {
 		return true
 	}
-	if state, err := e.store.LoadBoardState(rootID); err == nil && state.PendingWakeByBot[task.BotID] {
+	threadID := task.ThreadID
+	if threadID == "" {
+		threadID = task.BotID
+	}
+	if state, err := e.store.LoadBoardState(rootID); err == nil && state.PendingWakeByThread[threadID] {
 		return true
 	}
 	return false
@@ -1190,4 +1234,11 @@ func (e *Engine) botNameByID(botID string) string {
 		}
 	}
 	return fmt.Sprintf("%s", botID)
+}
+
+func ptrValue(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return strings.TrimSpace(*v)
 }

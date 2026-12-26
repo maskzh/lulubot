@@ -33,11 +33,11 @@ func (e *Engine) completeRepliedTasksLocked() {
 	}
 }
 
-func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status protocol.BotRuntimeStatus) {
+func (e *Engine) settlePendingTasksLocked(threadID string, status protocol.BotRuntimeStatus) {
 	now := e.clock()
 	var running []protocol.DispatchTask
 	for _, tk := range e.tasks {
-		if tk.BotID == botID && equalStrPtr(tk.GroupID, groupID) && tk.Status == protocol.TaskStatusRunning {
+		if tk.ThreadID == threadID && tk.Status == protocol.TaskStatusRunning {
 			running = append(running, tk)
 		}
 	}
@@ -54,11 +54,6 @@ func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status 
 			if _, exists := e.turnState.settleChecks[tk.ID]; exists {
 				continue
 			}
-			bot, ok := e.findBotLocked(botID)
-			if !ok {
-				continue
-			}
-			termName := e.sessionForTask(bot, groupID).HerdrSessionName
 			taskID := tk.ID
 			delay := progress.Remaining + turnSettleTimerPadding
 			var timer *time.Timer
@@ -75,7 +70,17 @@ func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status 
 				if !matched || e.ctx.Err() != nil {
 					return
 				}
-				e.refreshBotStates(e.ctx, termName)
+				var terminal string
+				e.doSync(func() {
+					if th, _, ok := e.findThreadLocked(threadID); ok && th.Run != nil {
+						terminal = th.Run.TerminalName
+					}
+				})
+				if terminal != "" {
+					e.refreshBotStates(e.ctx, terminal)
+				} else {
+					e.refreshBotStates(e.ctx, "")
+				}
 			})
 			e.turnState.settleChecks[taskID] = timer
 		case turnProgressEnded:
@@ -95,7 +100,7 @@ func (e *Engine) settlePendingTasksLocked(botID string, groupID *string, status 
 			} else if e.canSilentlyCompleteOnTurnEndLocked(*latest) {
 				e.completeTaskLocked(*latest)
 			} else if !latest.ReplyReminded {
-				if bot, ok := e.findBotLocked(botID); ok {
+				if bot, ok := e.findBotLocked(tk.BotID); ok {
 					e.remindReplyLocked(*latest, bot)
 				}
 			} else {
@@ -116,8 +121,11 @@ func (e *Engine) remindReplyLocked(task protocol.DispatchTask, bot protocol.Bot)
 		tk.AwaitTurnAfter = nil
 	})
 	e.reloadTasksLocked(true)
-	sess := e.sessionForTask(bot, task.GroupID)
-	e.sendInBackground(task.ID, sess.HerdrSessionName, func(ctx context.Context) error {
+	threadID := task.ThreadID
+	if threadID == "" {
+		threadID = bot.ID
+	}
+	e.sendInBackground(task.ID, threadID, func(ctx context.Context) error {
 		return e.deliverReplyReminderToRuntime(ctx, task, bot)
 	})
 }
@@ -132,24 +140,24 @@ func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
 		return
 	}
 	e.dismissActiveBlockingSurfacesForEndedTaskLocked(updated)
-	if updated.GroupID != nil && *updated.GroupID != "" {
-		e.finishGroupTaskLocked(updated)
-	} else {
-		e.routeCompletedTaskLocked(updated)
-		e.forwardReplyToIMIfNeededLocked(updated)
-	}
+	e.routeCompletedTaskLocked(updated)
+	e.forwardReplyToIMIfNeededLocked(updated)
 	if updated.FromBotID == nil && updated.IMSource == nil && updated.Reply != nil && updated.Label == nil {
 		if bot, found := e.findBotLocked(updated.BotID); found {
 			summary := updated.Reply.Text
+			var convID *string
+			if updated.ThreadID != "" && updated.ThreadID != bot.ID {
+				cid := updated.ThreadID
+				convID = &cid
+			}
 			e.notifyLocked(bot, protocol.BotNotificationKind{
 				Kind:    protocol.NotifyKindReply,
 				Summary: &summary,
-			}, updated.GroupID)
+			}, convID)
 		}
 	}
-	if updated.GroupID == nil {
-		e.flushPendingBoardWakesLocked(updated.BotID)
-	}
+	e.flushThreadQueueLocked(updated.ThreadID)
+	e.flushPendingBoardWakesLocked(updated.ThreadID)
 }
 
 func (e *Engine) forwardReplyIfNeededLocked(task protocol.DispatchTask) {
@@ -169,6 +177,10 @@ func (e *Engine) forwardReplyIfNeededLocked(task protocol.DispatchTask) {
 		rootTaskID = &r
 	}
 	parentTaskID := task.ID
+	targetThreadID := requester.ID
+	if task.FromThreadID != nil && strings.TrimSpace(*task.FromThreadID) != "" {
+		targetThreadID = *task.FromThreadID
+	}
 	forwarded := protocol.DispatchTask{
 		ID:            makeTaskID(now),
 		BotID:         requester.ID,
@@ -178,6 +190,7 @@ func (e *Engine) forwardReplyIfNeededLocked(task protocol.DispatchTask) {
 		SenderBotID:   &senderID,
 		RootTaskID:    rootTaskID,
 		ParentTaskID:  &parentTaskID,
+		ThreadID:      targetThreadID,
 		RelayDepth:    task.RelayDepth + 1,
 		CreatedAt:     protocol.NewTimestamp(now),
 		Status:        protocol.TaskStatusQueued,
@@ -186,10 +199,10 @@ func (e *Engine) forwardReplyIfNeededLocked(task protocol.DispatchTask) {
 		Steps:         []protocol.TaskStep{},
 	}
 	if err := e.store.UpsertTask(forwarded); err != nil {
-		e.toastLocked(fmt.Sprintf("转交「%s」的回复失败：%v", task.BotName, err), requester.ID)
+		e.toastLocked(fmt.Sprintf("转交「%s」的回复失败：%v", task.BotName, err), targetThreadID)
 		return
 	}
-	e.deliverTaskLocked(forwarded, requester)
+	e.enqueueOrDeliverTaskLocked(forwarded, requester)
 }
 
 func (e *Engine) failTaskLocked(taskID, reason string) {
@@ -204,34 +217,30 @@ func (e *Engine) failTaskLocked(taskID, reason string) {
 		return
 	}
 	e.dismissActiveBlockingSurfacesForEndedTaskLocked(updated)
-	if updated.GroupID != nil && *updated.GroupID != "" {
-		e.finishGroupTaskLocked(updated)
-	} else {
-		e.routeFailedOrCancelledTaskLocked(updated, false, reason)
-		e.forwardFailureToIMIfNeededLocked(updated, reason)
-	}
+	e.routeFailedOrCancelledTaskLocked(updated, false, reason)
+	e.forwardFailureToIMIfNeededLocked(updated, reason)
 	if bot, found := e.findBotLocked(updated.BotID); found {
+		var convID *string
+		if updated.ThreadID != "" && updated.ThreadID != bot.ID {
+			cid := updated.ThreadID
+			convID = &cid
+		}
 		e.notifyLocked(bot, protocol.BotNotificationKind{
 			Kind:   protocol.NotifyKindTaskFailed,
 			Reason: &r,
-		}, updated.GroupID)
+		}, convID)
 	}
-	if updated.GroupID == nil {
-		e.flushPendingBoardWakesLocked(updated.BotID)
-	}
+	e.flushThreadQueueLocked(updated.ThreadID)
+	e.flushPendingBoardWakesLocked(updated.ThreadID)
 }
 
 func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool) {
 	e.turnState.cancelSettle(taskID)
 	updated, ok, err := e.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
-		// 已进入终态（cancelled / completed / failed）的任务不再被旧异步回调覆盖
 		if !protocol.IsPendingTaskStatus(tk.Status) {
 			return false
 		}
 		mutate(tk)
-		if bot, found := e.findBotLocked(tk.BotID); found {
-			e.captureTerminalAgentBindingLocked(tk, bot)
-		}
 		return true
 	})
 	e.reloadTasksLocked(true)
@@ -244,23 +253,24 @@ func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.Dispat
 }
 
 func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
-	botID := task.BotID
+	threadID := task.ThreadID
+	if threadID == "" {
+		threadID = task.BotID
+	}
 	for _, tk := range e.tasks {
-		if tk.BotID == botID && protocol.IsPendingTaskStatus(tk.Status) {
+		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
 			return
 		}
 	}
-	if _, ok := e.botActivities[botID]; ok {
-		delete(e.botActivities, botID)
-		e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
+	if _, ok := e.threadActivities[threadID]; ok {
+		delete(e.threadActivities, threadID)
+		e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
 	}
-	// 收到 reply 结单后先隐藏 loading 一段静默窗口（默认 10s）；
-	// 期间若触发新工具调用或满窗仍在工作，再恢复显示 working。
-	if task.Reply != nil && task.GroupID == nil && e.activeMainScheduleIDs[botID] == "" {
-		e.startPostReplyGraceLocked(botID, task)
+	if task.Reply != nil && e.activeMainScheduleIDs[threadID] == "" {
+		e.startPostReplyGraceLocked(threadID, task)
 	}
-	if bot, ok := e.findBotLocked(botID); ok {
-		termName := bot.HerdrSessionName
+	if th, _, ok := e.findThreadLocked(threadID); ok && th.Run != nil && th.Run.TerminalName != "" {
+		termName := th.Run.TerminalName
 		e.spawn(func(ctx context.Context) {
 			e.refreshBotStates(ctx, termName)
 		})
@@ -268,12 +278,12 @@ func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
 }
 
 // startPostReplyGraceLocked 在 reply 结单时启动静默窗口并立即将 working 暂隐为 idle。
-func (e *Engine) startPostReplyGraceLocked(botID string, task protocol.DispatchTask) {
-	e.turnState.cancelPostReplyGrace(botID)
+func (e *Engine) startPostReplyGraceLocked(threadID string, task protocol.DispatchTask) {
+	e.turnState.cancelPostReplyGrace(threadID)
 	now := e.clock().UTC()
 	var turnCopy *int
 	lastFgCmd := ""
-	if st, ok := e.botStatuses[botID]; ok {
+	if st, ok := e.threadStatuses[threadID]; ok {
 		if st.Turn != nil {
 			v := *st.Turn
 			turnCopy = &v
@@ -283,18 +293,19 @@ func (e *Engine) startPostReplyGraceLocked(botID string, task protocol.DispatchT
 		}
 		if st.State == protocol.BotStateWorking {
 			st.State = protocol.BotStateIdle
-			e.botStatuses[botID] = st
-			e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+			e.threadStatuses[threadID] = st
+			e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 		}
 	}
-	if turnCopy == nil && task.AwaitTurnAfter != nil {
+	// 迟到的旧刷新可能把状态回合写回旧值，静默基线取状态与任务等待回合的较大值
+	if task.AwaitTurnAfter != nil && (turnCopy == nil || *task.AwaitTurnAfter > *turnCopy) {
 		v := *task.AwaitTurnAfter
 		turnCopy = &v
 	}
 
 	termName := ""
-	if bot, ok := e.findBotLocked(botID); ok {
-		termName = bot.HerdrSessionName
+	if th, _, ok := e.findThreadLocked(threadID); ok && th.Run != nil {
+		termName = th.Run.TerminalName
 	}
 	grace := &postReplyGrace{
 		turn:      turnCopy,
@@ -304,8 +315,8 @@ func (e *Engine) startPostReplyGraceLocked(botID string, task protocol.DispatchT
 	grace.timer = time.AfterFunc(e.postReplyGraceDuration, func() {
 		expired := false
 		if !e.doSync(func() {
-			if e.turnState.postReplyGraces[botID] == grace {
-				delete(e.turnState.postReplyGraces, botID)
+			if e.turnState.postReplyGraces[threadID] == grace {
+				delete(e.turnState.postReplyGraces, threadID)
 				expired = true
 			}
 		}) {
@@ -314,26 +325,28 @@ func (e *Engine) startPostReplyGraceLocked(botID string, task protocol.DispatchT
 		if !expired || e.ctx.Err() != nil {
 			return
 		}
-		e.refreshBotStates(e.ctx, termName)
+		if termName != "" {
+			e.refreshBotStates(e.ctx, termName)
+		}
 	})
-	e.turnState.postReplyGraces[botID] = grace
+	e.turnState.postReplyGraces[threadID] = grace
 }
 
 // breakPostReplyGraceLocked 在静默窗口内检测到新工具调用时提前结束隐藏，立即恢复 working 并同步真实运行态。
-func (e *Engine) breakPostReplyGraceLocked(botID string) {
-	if _, ok := e.turnState.postReplyGraces[botID]; !ok {
+func (e *Engine) breakPostReplyGraceLocked(threadID string) {
+	if _, ok := e.turnState.postReplyGraces[threadID]; !ok {
 		return
 	}
-	e.turnState.cancelPostReplyGrace(botID)
-	if st, ok := e.botStatuses[botID]; ok && st.State == protocol.BotStateIdle {
+	e.turnState.cancelPostReplyGrace(threadID)
+	if st, ok := e.threadStatuses[threadID]; ok && st.State == protocol.BotStateIdle {
 		nowTS := protocol.NewTimestamp(e.clock().UTC())
 		st.State = protocol.BotStateWorking
 		st.StatusSince = &nowTS
-		e.botStatuses[botID] = st
-		e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+		e.threadStatuses[threadID] = st
+		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 	}
-	if bot, ok := e.findBotLocked(botID); ok {
-		termName := bot.HerdrSessionName
+	if th, _, ok := e.findThreadLocked(threadID); ok && th.Run != nil && th.Run.TerminalName != "" {
+		termName := th.Run.TerminalName
 		e.spawn(func(ctx context.Context) {
 			e.refreshBotStates(ctx, termName)
 		})

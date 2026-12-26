@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/asr"
-	"github.com/maskzh/lulubot/server/internal/group"
 	"github.com/maskzh/lulubot/server/internal/im"
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/memory"
@@ -87,6 +87,10 @@ type Options struct {
 	MaxBoardRelayDepth int
 	// MaxBoardWakes 协作板单树允许的最大自动唤醒总次数（<=0 时采用默认值）。
 	MaxBoardWakes int
+	// MaxActiveThreadsPerBot 每 Bot 允许同时活跃的话题数上限（<=0 表示不限制）。
+	MaxActiveThreadsPerBot int
+	// MaxActiveThreadsPerServer 每服务器允许同时活跃的话题终端数上限（<=0 表示不限制）。
+	MaxActiveThreadsPerServer int
 }
 
 // clientPresence 单个在线客户端上报的前后台活跃状态与当前聚焦会话（由 runLoop 单协程独占访问）。
@@ -98,45 +102,46 @@ type clientPresence struct {
 
 // Engine 单 goroutine 主状态循环（单写者）实现的业务引擎。
 type Engine struct {
-	store                  store.Store
-	build                  string
-	homeDirectory          string
-	runtime                *rt.HerdrRuntime
-	disableEventFollower   bool
-	disableScheduleLoop    bool
-	memoryClient           *memory.Client
-	groupSvc               *group.Service
-	scheduler              *schedule.Scheduler
-	renderCardTimeout      time.Duration
-	turnSettleDuration     time.Duration
-	postReplyGraceDuration time.Duration
-	scheduleCheckInterval  time.Duration
-	idleReclaimDuration    time.Duration
-	idleReclaimCheckEvery  time.Duration
-	clock                  func() time.Time
-	rexInstalledDetector   func() bool
-	agentInstalledLookup   func(executable string) bool
-	hasCustomAgentLookup   bool
-	loginShell             *adapter.LoginShell
-	modelCommandRunner     adapter.ModelCommandRunner
-	modelStdioRunner       adapter.ModelStdioRunner
-	modelRetryDelay        time.Duration
-	mcpPortOpt             *int
-	mcpHandlerOpts         []mcp.HTTPHandlerOption
-	imManager              *im.Manager
-	imSyncMu               sync.Mutex
-	secrets                *secrets.Secrets
-	transcriber            *asr.Transcriber
-	secretMu               sync.Mutex
-	secretStatuses         map[string]protocol.SecretStatus
-	refreshSecretsOnStart  bool
-	tailnetMu              sync.Mutex
-	tailnetCtrl            tailnet.Controller
-	forceEnableTailnet     bool
-	tailnetHostname        string
-	barkSender             *notify.BarkSender
-	maxBoardRelayDepth     int
-	maxBoardWakes          int
+	store                     store.Store
+	build                     string
+	homeDirectory             string
+	runtime                   *rt.HerdrRuntime
+	disableEventFollower      bool
+	disableScheduleLoop       bool
+	memoryClient              *memory.Client
+	scheduler                 *schedule.Scheduler
+	renderCardTimeout         time.Duration
+	turnSettleDuration        time.Duration
+	postReplyGraceDuration    time.Duration
+	scheduleCheckInterval     time.Duration
+	idleReclaimDuration       time.Duration
+	idleReclaimCheckEvery     time.Duration
+	clock                     func() time.Time
+	rexInstalledDetector      func() bool
+	agentInstalledLookup      func(executable string) bool
+	hasCustomAgentLookup      bool
+	loginShell                *adapter.LoginShell
+	modelCommandRunner        adapter.ModelCommandRunner
+	modelStdioRunner          adapter.ModelStdioRunner
+	modelRetryDelay           time.Duration
+	mcpPortOpt                *int
+	mcpHandlerOpts            []mcp.HTTPHandlerOption
+	imManager                 *im.Manager
+	imSyncMu                  sync.Mutex
+	secrets                   *secrets.Secrets
+	transcriber               *asr.Transcriber
+	secretMu                  sync.Mutex
+	secretStatuses            map[string]protocol.SecretStatus
+	refreshSecretsOnStart     bool
+	tailnetMu                 sync.Mutex
+	tailnetCtrl               tailnet.Controller
+	forceEnableTailnet        bool
+	tailnetHostname           string
+	barkSender                *notify.BarkSender
+	maxBoardRelayDepth        int
+	maxBoardWakes             int
+	maxActiveThreadsPerBot    int
+	maxActiveThreadsPerServer int
 
 	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / GeneratedContentBaseURL / Helpers）
 	metaMu                  sync.RWMutex
@@ -156,15 +161,14 @@ type Engine struct {
 	bots                       []protocol.Bot
 	agents                     []protocol.ExternalAgent
 	installedAgentIDs          []string
-	groups                     []protocol.BotGroup
+	threads                    []protocol.Thread
 	tasks                      []protocol.DispatchTask
 	surfaces                   []protocol.BotSurface
 	schedules                  []protocol.BotSchedule
-	botStatuses                map[string]protocol.BotRuntimeStatus
+	threadStatuses             map[string]protocol.BotRuntimeStatus
 	sessionTitles              map[string]string
-	botActivities              map[string]protocol.BotActivity
-	subagentsByBot             map[string][]protocol.SubagentTerminalInfo
-	scheduleSessionStatuses    map[string]protocol.BotRuntimeStatus
+	threadActivities           map[string]protocol.BotActivity
+	subagentsByThread          map[string][]protocol.SubagentTerminalInfo
 	imStatuses                 []protocol.IMChannelStatusEntry
 	serverSettings             protocol.ServerSettings
 	sharedSkills               []string
@@ -181,10 +185,8 @@ type Engine struct {
 	hasLoadedInitialSubagents     bool
 	activeMainScheduleIDs         map[string]string
 	stoppingScheduleIDs           map[string]struct{}
-	reclaimingBotIDs              map[string]struct{}
-	stoppingBotIDs                map[string]struct{}
-	pendingTerminalCleanups       map[string]pendingTerminalCleanup
-	reclaimingTerminalCleanups    map[string]struct{}
+	reclaimingThreadIDs           map[string]struct{}
+	stoppingThreadIDs             map[string]struct{}
 	terminalOpMu                  sync.Mutex
 	terminalOpLocks               map[string]*sync.Mutex
 	lastIdleReclaimCheckAt        time.Time
@@ -345,7 +347,6 @@ func New(st store.Store, opts Options) *Engine {
 		disableEventFollower:       opts.DisableEventFollower,
 		disableScheduleLoop:        opts.DisableScheduleLoop,
 		memoryClient:               memClient,
-		groupSvc:                   group.NewService(st),
 		renderCardTimeout:          renderTimeout,
 		turnSettleDuration:         settleDur,
 		postReplyGraceDuration:     postReplyGraceDur,
@@ -377,15 +378,14 @@ func New(st store.Store, opts Options) *Engine {
 		bots:                       []protocol.Bot{},
 		agents:                     []protocol.ExternalAgent{},
 		installedAgentIDs:          []string{},
-		groups:                     []protocol.BotGroup{},
+		threads:                    []protocol.Thread{},
 		tasks:                      []protocol.DispatchTask{},
 		surfaces:                   []protocol.BotSurface{},
 		schedules:                  []protocol.BotSchedule{},
-		botStatuses:                map[string]protocol.BotRuntimeStatus{},
+		threadStatuses:             map[string]protocol.BotRuntimeStatus{},
 		sessionTitles:              map[string]string{},
-		botActivities:              map[string]protocol.BotActivity{},
-		subagentsByBot:             map[string][]protocol.SubagentTerminalInfo{},
-		scheduleSessionStatuses:    map[string]protocol.BotRuntimeStatus{},
+		threadActivities:           map[string]protocol.BotActivity{},
+		subagentsByThread:          map[string][]protocol.SubagentTerminalInfo{},
 		imStatuses:                 []protocol.IMChannelStatusEntry{},
 		serverSettings:             protocol.DefaultServerSettings(),
 		sharedSkills:               []string{},
@@ -396,12 +396,12 @@ func New(st store.Store, opts Options) *Engine {
 		speechRecognitionAvailable: speechAvailable,
 		surfaceSync:                newSurfaceSyncState(),
 		turnState:                  newTurnLifecycleState(),
+		maxActiveThreadsPerBot:     opts.MaxActiveThreadsPerBot,
+		maxActiveThreadsPerServer:  opts.MaxActiveThreadsPerServer,
 		activeMainScheduleIDs:      make(map[string]string),
 		stoppingScheduleIDs:        make(map[string]struct{}),
-		reclaimingBotIDs:           make(map[string]struct{}),
-		stoppingBotIDs:             make(map[string]struct{}),
-		pendingTerminalCleanups:    map[string]pendingTerminalCleanup{},
-		reclaimingTerminalCleanups: make(map[string]struct{}),
+		reclaimingThreadIDs:        make(map[string]struct{}),
+		stoppingThreadIDs:          make(map[string]struct{}),
 		terminalOpLocks:            make(map[string]*sync.Mutex),
 		blockedAlerts:              newBlockedAlertTracker(),
 		topicArchives:              make(map[string]*topicArchiveWriter),
@@ -449,6 +449,12 @@ func (e *Engine) Start() error {
 	})
 	for _, b := range botsSnapshot {
 		_ = e.prepareWorkspace(b)
+	}
+	if e.runtime != nil && e.runtime.IsAvailable() {
+		if err := e.reconcileThreadRuns(e.ctx); err != nil {
+			log.Printf("[engine] 启动对账失败：%v", err)
+		}
+		e.refreshBotStates(e.ctx, "")
 	}
 	if !e.disableEventFollower && e.runtime != nil && e.runtime.IsAvailable() {
 		e.startFollowingEvents()
@@ -623,10 +629,11 @@ func (e *Engine) doSync(fn func()) bool {
 		return false
 	case e.cmdCh <- wrapped:
 	}
+	// 命令一旦入队，要么等它在主循环内执行完成返回 true，要么等主循环退出确认它不会再执行后返回 false，避免调用方读取尚未落定的闭包结果
 	select {
 	case <-done:
 		return true
-	case <-e.stopCh:
+	case <-e.doneCh:
 		return false
 	}
 }
@@ -659,12 +666,16 @@ func (e *Engine) bootstrapLocked() error {
 		return err
 	}
 	_ = e.store.ResetUploads()
+	if err := e.store.Migrate(); err != nil {
+		return err
+	}
 	_, _ = e.store.EnsureLead()
 	_ = e.store.PruneOrphanedState()
 
 	e.reloadLocked(false)
+	e.normalizeThreadsStateLocked()
 	e.normalizeStaleBlockingSurfacesLocked()
-	e.botActivities = make(map[string]protocol.BotActivity)
+	e.threadActivities = make(map[string]protocol.BotActivity)
 	e.initializeReadCursorsIfNeededLocked(e.clock().UTC())
 	for _, sf := range e.surfaces {
 		if sf.Mode == protocol.SurfaceModeBlocking && sf.Status == protocol.SurfaceStatusActive {

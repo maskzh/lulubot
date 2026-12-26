@@ -2,7 +2,6 @@ package engine
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,10 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/maskzh/lulubot/server/internal/adapter"
-	"github.com/maskzh/lulubot/server/internal/group"
 	"github.com/maskzh/lulubot/server/internal/protocol"
-	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 // 话题 JSONL 归档与会话轮换常量。
@@ -38,6 +34,7 @@ type topicArchiveEntry struct {
 	Kind           string             `json:"kind"`
 	Text           string             `json:"text"`
 	TaskID         string             `json:"taskId"`
+	ThreadID       string             `json:"threadId"`
 	Bot            string             `json:"bot"`
 	AgentID        *string            `json:"agentId,omitempty"`
 	AgentName      *string            `json:"agentName,omitempty"`
@@ -62,12 +59,16 @@ func newTopicArchiveWriter(workspacePath string) *topicArchiveWriter {
 }
 
 func (e *Engine) archiveTopicTaskLocked(task protocol.DispatchTask) {
-	if task.GroupID != nil || protocol.IsPendingTaskStatus(task.Status) || task.Status == protocol.TaskStatusContextReset {
+	if protocol.IsPendingTaskStatus(task.Status) || task.Status == protocol.TaskStatusContextReset {
 		return
 	}
 	bot, ok := e.findBotLocked(task.BotID)
 	if !ok {
 		return
+	}
+	threadID := task.ThreadID
+	if threadID == "" {
+		threadID = bot.ID
 	}
 	writer, exists := e.topicArchives[bot.ID]
 	if !exists {
@@ -76,14 +77,18 @@ func (e *Engine) archiveTopicTaskLocked(task protocol.DispatchTask) {
 	}
 	var topicStart *time.Time
 	for _, tk := range e.tasks {
-		if tk.BotID == bot.ID && tk.GroupID == nil && tk.Status == protocol.TaskStatusContextReset && !tk.CreatedAt.After(task.CreatedAt.Time) {
+		tkThreadID := tk.ThreadID
+		if tkThreadID == "" {
+			tkThreadID = tk.BotID
+		}
+		if tk.BotID == bot.ID && tkThreadID == threadID && tk.Status == protocol.TaskStatusContextReset && !tk.CreatedAt.After(task.CreatedAt.Time) {
 			if topicStart == nil || tk.CreatedAt.After(*topicStart) {
 				t := tk.CreatedAt.Time
 				topicStart = &t
 			}
 		}
 	}
-	writer.appendTask(task, bot.Name, adapter.EffectiveSessionID(bot), topicStart, e.clock())
+	writer.appendTask(task, bot.Name, threadID, topicStart, e.clock())
 }
 
 func (w *topicArchiveWriter) appendTask(task protocol.DispatchTask, botName, sessionID string, topicStart *time.Time, now time.Time) bool {
@@ -141,9 +146,10 @@ func (w *topicArchiveWriter) resolveTopicFile(sessionID string, topicStart *time
 }
 
 func renderTopicJSONL(task protocol.DispatchTask, botName string) string {
-	if task.Status == protocol.TaskStatusContextReset || task.IsSystemMessage() || group.IsGroupMemberTask(task) {
+	if task.Status == protocol.TaskStatusContextReset || task.IsSystemMessage() {
 		return ""
 	}
+	threadID := task.ThreadID
 	type indexedEntry struct {
 		idx   int
 		entry topicArchiveEntry
@@ -168,6 +174,7 @@ func renderTopicJSONL(task protocol.DispatchTask, botName string) string {
 			Kind:           kind,
 			Text:           text,
 			TaskID:         task.ID,
+			ThreadID:       threadID,
 			Bot:            botName,
 			AgentID:        task.AgentID,
 			AgentName:      task.AgentName,
@@ -240,55 +247,34 @@ func renderTopicJSONL(task protocol.DispatchTask, botName string) string {
 // --- 新话题轮换与 Agent 切换 ---
 
 func (e *Engine) resetBotContext(bot protocol.Bot) error {
-	return e.resetSessionAndPrepare(bot, nil)
+	return e.resetDefaultThread(bot, nil)
 }
 
 func (e *Engine) switchBotAgent(bot protocol.Bot, agent protocol.ExternalAgent) error {
 	if bot.AgentID == agent.ID {
 		return nil
 	}
-	return e.resetSessionAndPrepare(bot, &agent)
+	return e.resetDefaultThread(bot, &agent)
 }
 
-func (e *Engine) isBotBusyLocked(botID string) bool {
-	if e.hasPendingMainTaskLocked(botID) {
-		return true
-	}
-	if e.activeMainScheduleIDs[botID] != "" {
-		return true
-	}
-	if st, ok := e.botStatuses[botID]; ok {
-		if st.State == protocol.BotStateWorking || st.State == protocol.BotStateBlocked {
-			return true
-		}
-	}
-	return false
-}
-
-// hasActiveSubagentsLocked 判断 Bot 名下是否存在运行中的子代理（与客户端聊天区底部子代理条口径一致）。
-func (e *Engine) hasActiveSubagentsLocked(botID string) bool {
-	return len(e.subagentsByBot[botID]) > 0
-}
-
-func (e *Engine) hasActiveTopicLocked(bot protocol.Bot) bool {
-	if bot.HasConversation {
-		return true
-	}
-	if st, ok := e.botStatuses[bot.ID]; ok && st.State != protocol.BotStateOffline {
-		return true
-	}
-	return false
-}
-
-func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.ExternalAgent) error {
-	var existing protocol.Bot
-	var blocked bool
+// resetDefaultThread 重置 Bot 默认话题：确认旧终端停止后清理会话与映射，按需切换 Agent。
+func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.ExternalAgent) error {
+	var (
+		existing protocol.Bot
+		thread   protocol.Thread
+		blocked  bool
+	)
 	e.doSync(func() {
 		found, ok := e.findBotLocked(bot.ID)
 		if !ok {
 			found = bot
 		}
-		if e.isBotBusyLocked(found.ID) {
+		th, ok := e.defaultThreadForBotLocked(found.ID)
+		if !ok {
+			blocked = true
+			return
+		}
+		if e.hasPendingThreadTaskLocked(th.ID) || e.activeMainScheduleIDs[th.ID] != "" || e.isThreadRunningLocked(th.ID) {
 			blocked = true
 			if newAgent != nil {
 				e.toastLocked("任务进行中，暂无法切换 Agent", found.ID)
@@ -297,52 +283,56 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 			}
 			return
 		}
-		if newAgent == nil && e.hasActiveSubagentsLocked(found.ID) {
-			blocked = true
-			e.toastLocked("子代理运行中，暂无法开启新话题", found.ID)
-			return
-		}
-		if newAgent == nil && !e.hasActiveTopicLocked(found) {
+		if newAgent == nil && th.Generation == 0 && !e.hasAnyTaskOnThreadLocked(th.ID) {
 			blocked = true
 			e.toastLocked("当前已是新话题", found.ID)
 			return
 		}
-		if _, busy := e.stoppingBotIDs[found.ID]; busy {
+		if _, busy := e.stoppingThreadIDs[th.ID]; busy {
 			blocked = true
 			return
 		}
-		e.stoppingBotIDs[found.ID] = struct{}{}
+		e.stoppingThreadIDs[th.ID] = struct{}{}
 		existing = found
+		thread = th
 	})
 	if blocked {
 		return nil
 	}
 	clearGuard := func() {
 		e.doSync(func() {
-			delete(e.stoppingBotIDs, existing.ID)
+			delete(e.stoppingThreadIDs, thread.ID)
 		})
 	}
 
-	// 先阻止同名新投递并确认旧终端停止，再提交重置/切换与清映射；失败保持原会话可重试
-	if !e.runtimeAvailable() {
-		clearGuard()
-		return fmt.Errorf("herdr 运行时不可用，无法确认旧会话终端 %s 已停止，请稍后重试", existing.HerdrSessionName)
+	var terminalName string
+	var generation int
+	if thread.Run != nil {
+		terminalName = thread.Run.TerminalName
+		generation = thread.Run.Generation
 	}
-	{
-		lock := e.terminalOpMutex(existing.HerdrSessionName)
+	if terminalName != "" {
+		if !e.runtimeAvailable() {
+			clearGuard()
+			return fmt.Errorf("herdr 运行时不可用，无法确认旧会话终端 %s 已停止，请稍后重试", terminalName)
+		}
+		lock := e.terminalOpMutex("thread:" + thread.ID)
 		lock.Lock()
-		stopErr := e.runtime.StopTerminal(e.ctx, existing.HerdrSessionName)
+		stopErr := e.runtime.StopTerminal(e.ctx, terminalName)
 		if stopErr == nil {
-			e.clearPendingTerminalCleanup(existing.HerdrSessionName)
+			e.doSync(func() {
+				e.clearThreadRunLocked(thread.ID, generation)
+			})
 		}
 		lock.Unlock()
 		if stopErr != nil {
 			clearGuard()
-			return fmt.Errorf("停止旧会话终端 %s 失败：%w", existing.HerdrSessionName, stopErr)
+			return fmt.Errorf("停止旧会话终端 %s 失败：%w", terminalName, stopErr)
 		}
 	}
 
 	var updated protocol.Bot
+	var updatedThread protocol.Thread
 	e.doSync(func() {
 		found, ok := e.findBotLocked(existing.ID)
 		if ok {
@@ -351,19 +341,18 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 		now := e.clock().UTC()
 		nowTS := protocol.NewTimestamp(now)
 		for _, pending := range e.tasks {
-			if pending.BotID != existing.ID || !protocol.IsPendingTaskStatus(pending.Status) {
+			if pending.ThreadID != thread.ID || !protocol.IsPendingTaskStatus(pending.Status) {
 				continue
 			}
 			if cancelled, ok := e.mutateTask(pending.ID, func(tk *protocol.DispatchTask) {
 				tk.Status = protocol.TaskStatusCancelled
 				tk.CompletedAt = &nowTS
-				e.captureTerminalAgentBindingLocked(tk, existing)
 			}); ok {
 				e.archiveTopicTaskLocked(cancelled)
 			}
 		}
 		e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool {
-			return sf.BotID == existing.ID
+			return e.surfaceThreadID(sf) == thread.ID
 		})
 
 		updated = existing
@@ -372,56 +361,52 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 			updated.Model = nil
 			updated.Effort = nil
 		}
-		newSID := util.NewUUID()
-		updated.SessionID = &newSID
-		updated.HasConversation = false
 		_ = e.store.UpsertBot(updated)
-		termName := existing.HerdrSessionName
-		_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
 
+		latestThread, idx, ok := e.findThreadLocked(thread.ID)
+		if ok {
+			latestThread.Run = nil
+			latestThread.Session = protocol.ThreadSession{State: protocol.ThreadSessionNone}
+			if newAgent != nil {
+				latestThread.AgentID = newAgent.ID
+			}
+			latestThread.UpdatedAt = protocol.NowTimestamp()
+			e.threads[idx] = latestThread
+			_ = e.store.UpsertThread(latestThread)
+			updatedThread = latestThread
+		}
 		if newAgent != nil {
-			e.stopGroupSessionsLocked(updated, func(string) bool { return true })
 			e.stopScheduleSessionsLocked(updated)
 		}
-		delete(e.activeMainScheduleIDs, existing.ID)
-		e.turnState.cancelPostReplyGrace(existing.ID)
+		delete(e.activeMainScheduleIDs, thread.ID)
+		e.turnState.cancelPostReplyGrace(thread.ID)
+		e.turnState.cancelSettle(thread.ID)
 
 		marker := newContextResetTask(updated, now)
 		_ = e.store.UpsertTask(marker)
 
-		e.botStatuses[existing.ID] = protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
-		e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
-		if _, ok := e.sessionTitles[existing.ID]; ok {
-			delete(e.sessionTitles, existing.ID)
-			e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
+		delete(e.sessionTitles, thread.ID)
+		e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
+		if _, ok := e.threadActivities[thread.ID]; ok {
+			delete(e.threadActivities, thread.ID)
+			e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
 		}
-		if _, ok := e.botModels[existing.ID]; ok {
-			delete(e.botModels, existing.ID)
-			e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
+		if _, ok := e.subagentsByThread[thread.ID]; ok {
+			delete(e.subagentsByThread, thread.ID)
+			e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByThread: copySubagentsMap(e.subagentsByThread)})
 		}
 		if newAgent != nil {
-			if _, ok := e.botUsages[existing.ID]; ok {
-				delete(e.botUsages, existing.ID)
+			if _, ok := e.botModels[updated.ID]; ok {
+				delete(e.botModels, updated.ID)
+				e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
+			}
+			if _, ok := e.botUsages[updated.ID]; ok {
+				delete(e.botUsages, updated.ID)
 				e.broadcastLocked(protocol.EventBotUsages, protocol.BotUsagesEventData{BotUsages: copyMap(e.botUsages)})
 			}
-		} else if usage, ok := e.botUsages[existing.ID]; ok {
-			usage.ContextUsedPercent = nil
-			if usage.ContextUsedPercent == nil && usage.FiveHourUsedPercent == nil && usage.SevenDayUsedPercent == nil {
-				delete(e.botUsages, existing.ID)
-			} else {
-				e.botUsages[existing.ID] = usage
-			}
-			e.broadcastLocked(protocol.EventBotUsages, protocol.BotUsagesEventData{BotUsages: copyMap(e.botUsages)})
 		}
-		if _, ok := e.botActivities[existing.ID]; ok {
-			delete(e.botActivities, existing.ID)
-			e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
-		}
-		if _, ok := e.subagentsByBot[existing.ID]; ok {
-			delete(e.subagentsByBot, existing.ID)
-			e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByBot: copySubagentsMap(e.subagentsByBot)})
-		}
-		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: existing.ID})
+		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.ID})
+		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{updatedThread}, RemovedIDs: []string{}})
 		e.reloadLocked(true)
 
 		if newAgent != nil {
@@ -429,17 +414,13 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 		} else {
 			e.toastLocked(fmt.Sprintf("已为「%s」开启新话题", updated.Name), updated.ID)
 		}
-		delete(e.stoppingBotIDs, existing.ID)
+		delete(e.stoppingThreadIDs, thread.ID)
 	})
 
 	if newAgent != nil {
 		_ = e.prepareWorkspace(updated)
 	}
-	target := updated
-	e.refreshAgentModelsForAgentAsync(target.AgentID)
-	e.spawn(func(ctx context.Context) {
-		e.refreshBotStates(ctx, target.HerdrSessionName)
-	})
+	e.refreshAgentModelsForAgentAsync(updated.AgentID)
 	return nil
 }
 
@@ -450,6 +431,7 @@ func newContextResetTask(bot protocol.Bot, now time.Time) protocol.DispatchTask 
 		ID:            "reset-" + makeTaskID(now),
 		BotID:         bot.ID,
 		BotName:       bot.Name,
+		ThreadID:      bot.ID,
 		Prompt:        label,
 		DisplayPrompt: &label,
 		CreatedAt:     ts,
@@ -459,23 +441,4 @@ func newContextResetTask(bot protocol.Bot, now time.Time) protocol.DispatchTask 
 		PostReplies:   []protocol.TaskReply{},
 		Steps:         []protocol.TaskStep{},
 	}
-}
-
-func (e *Engine) captureTerminalAgentBindingLocked(task *protocol.DispatchTask, bot protocol.Bot) {
-	aid := bot.AgentID
-	task.AgentID = &aid
-	if ag, ok := e.findAgentLocked(bot.AgentID); ok {
-		name := ag.Name
-		integ := string(ag.Integration)
-		task.AgentName = &name
-		task.Integration = &integ
-	}
-	sessions := e.store.LoadAgentSessions()
-	sid := sessions[bot.HerdrSessionName]
-	if sid == "" {
-		sid = adapter.EffectiveSessionID(bot)
-	}
-	task.AgentSessionID = &sid
-	cwd := bot.WorkspacePath
-	task.CWD = &cwd
 }

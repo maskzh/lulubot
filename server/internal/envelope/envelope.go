@@ -1,11 +1,22 @@
-package group
+package envelope
 
 import (
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+)
+
+// 消息封包与附件内联格式化常量。
+const (
+	// envelopeTag 投递消息外层 XML 封包标签名。
+	envelopeTag = "lulubot"
+	// maxInlineSelectionLength 划词选区直接展开进正文的最大字符数（超出在 <selection> 附全文）。
+	maxInlineSelectionLength = 2000
+	// screenshotFileName 归档截图默认文件名。
+	screenshotFileName = "screenshot.png"
+	// attachmentKindImage 图片类型附件标识。
+	attachmentKindImage = "image"
 )
 
 // Attr XML 标签键值对；Value 为 nil 时省略该属性。
@@ -78,70 +89,6 @@ func WrapEnvelope(attrs []Attr, body string) string {
 	return FormatElement(envelopeTag, attrs, escaped)
 }
 
-// buildPrompt 拼装投递给群成员的消息上下文正文：
-// 非补充消息附带 <members> 列表；超上限时附带 <omitted count="N"/>；每条未读发言包为 <message from="..." [mentions_you="true"]>。
-func buildPrompt(
-	group protocol.BotGroup,
-	recipient protocol.Bot,
-	unseen []groupMessage,
-	bots []protocol.Bot,
-	isFollowUp bool,
-) string {
-	botByID := make(map[string]protocol.Bot, len(bots))
-	for _, b := range bots {
-		botByID[b.ID] = b
-	}
-
-	senderName := func(senderBotID *string) string {
-		if senderBotID == nil {
-			return userSenderName
-		}
-		if b, ok := botByID[*senderBotID]; ok {
-			return b.Name
-		}
-		return userSenderName
-	}
-
-	memberNames := make([]string, 0, len(group.MemberIDs))
-	for _, id := range group.MemberIDs {
-		b, ok := botByID[id]
-		if !ok || !isCollaborationEnabled(b) {
-			continue
-		}
-		if b.ID == recipient.ID {
-			memberNames = append(memberNames, b.Name+"（你）")
-		} else {
-			memberNames = append(memberNames, b.Name)
-		}
-	}
-
-	shown := unseen
-	omitted := 0
-	if len(unseen) > maxContextMessages {
-		omitted = len(unseen) - maxContextMessages
-		shown = unseen[omitted:]
-	}
-
-	lines := make([]string, 0, len(shown)+2)
-	if !isFollowUp {
-		membersText := escapeAttribute(strings.Join(memberNames, "、"))
-		lines = append(lines, "<members>"+membersText+"、"+userSenderName+"</members>")
-	}
-	if omitted > 0 {
-		lines = append(lines, fmt.Sprintf(`<omitted count="%d"/>`, omitted))
-	}
-	for _, msg := range shown {
-		attrs := []Attr{AttrString("from", senderName(msg.SenderBotID))}
-		if mentionsBot(msg.Text, recipient) {
-			attrs = append(attrs, AttrString("mentions_you", "true"))
-		}
-		body := escapeClosingTags(msg.Text, messageTag, envelopeTag)
-		lines = append(lines, FormatElement(messageTag, attrs, body))
-	}
-	return strings.Join(lines, "\n")
-}
-
-// formatGroupEnvelope 相关的通用附件格式化函数。
 // FormatAttachmentElements 将附件中的划词、截图、文件与引用格式化为内联给 Agent 的 XML 子标签。
 func FormatAttachmentElements(att *protocol.MessageAttachments) string {
 	if att == nil {

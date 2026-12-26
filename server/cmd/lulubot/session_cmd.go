@@ -126,7 +126,7 @@ func runChatHistory(args []string, stdout, stderr io.Writer) int {
 		return exitCodeErr
 	}
 	convID := resolveConversationID(snap, target)
-	params := map[string]any{"conversationId": convID, "limit": *limit}
+	params := map[string]any{"threadId": convID, "limit": *limit}
 	if strings.TrimSpace(*before) != "" {
 		params["beforeTaskId"] = strings.TrimSpace(*before)
 	}
@@ -192,7 +192,7 @@ func runChatSearch(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintf(stderr, "%v\n", err)
 			return exitCodeErr
 		}
-		params["conversationId"] = resolveConversationID(snap, *conversation)
+		params["threadId"] = resolveConversationID(snap, *conversation)
 	}
 	reply, err := callRPC(protocol.MethodSearchMessages, params)
 	if err != nil {
@@ -232,7 +232,7 @@ func runChatStop(args []string, stdout, stderr io.Writer) int {
 		return exitCodeErr
 	}
 	convID := resolveConversationID(snap, args[0])
-	if _, err := callRPC(protocol.MethodStopConversation, map[string]any{"conversationId": convID}); err != nil {
+	if _, err := callRPC(protocol.MethodStopConversation, map[string]any{"threadId": convID}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "停止会话失败：%v\n", err)
 		return exitCodeErr
 	}
@@ -271,7 +271,7 @@ func runChatRead(args []string, stdout, stderr io.Writer) int {
 		return exitCodeErr
 	}
 	convID := resolveConversationID(snap, target)
-	if _, err := callRPC(protocol.MethodMarkRead, map[string]any{"conversationId": convID, "at": at}); err != nil {
+	if _, err := callRPC(protocol.MethodMarkRead, map[string]any{"threadId": convID, "at": at}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "标记已读失败：%v\n", err)
 		return exitCodeErr
 	}
@@ -290,7 +290,7 @@ func runChatUnread(args []string, stdout, stderr io.Writer) int {
 		return exitCodeErr
 	}
 	convID := resolveConversationID(snap, args[0])
-	if _, err := callRPC(protocol.MethodMarkUnread, map[string]any{"conversationId": convID}); err != nil {
+	if _, err := callRPC(protocol.MethodMarkUnread, map[string]any{"threadId": convID}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "标记未读失败：%v\n", err)
 		return exitCodeErr
 	}
@@ -309,7 +309,7 @@ func runChatPin(args []string, pinned bool, stdout, stderr io.Writer) int {
 		return exitCodeErr
 	}
 	convID := resolveConversationID(snap, args[0])
-	if _, err := callRPC(protocol.MethodSetConversationPinned, map[string]any{"conversationId": convID, "pinned": pinned}); err != nil {
+	if _, err := callRPC(protocol.MethodSetConversationPinned, map[string]any{"threadId": convID, "pinned": pinned}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "设置置顶失败：%v\n", err)
 		return exitCodeErr
 	}
@@ -508,17 +508,25 @@ func runSubagentList(args []string, stdout, stderr io.Writer) int {
 		}
 		botID = bot.ID
 	}
-	botIDs := make([]string, 0, len(snap.SubagentsByBot))
-	for id := range snap.SubagentsByBot {
-		botIDs = append(botIDs, id)
+	threadOwner := make(map[string]string, len(snap.Threads))
+	for _, th := range snap.Threads {
+		threadOwner[th.ID] = th.BotID
 	}
-	sort.Strings(botIDs)
+	threadIDs := make([]string, 0, len(snap.SubagentsByThread))
+	for id := range snap.SubagentsByThread {
+		threadIDs = append(threadIDs, id)
+	}
+	sort.Strings(threadIDs)
 	count := 0
-	for _, id := range botIDs {
-		if botID != "" && id != botID {
+	for _, id := range threadIDs {
+		ownerID := threadOwner[id]
+		if ownerID == "" {
+			ownerID = id
+		}
+		if botID != "" && ownerID != botID {
 			continue
 		}
-		for _, info := range snap.SubagentsByBot[id] {
+		for _, info := range snap.SubagentsByThread[id] {
 			count++
 			live := "已结束"
 			if info.IsLive {
@@ -528,8 +536,8 @@ func runSubagentList(args []string, stdout, stderr io.Writer) int {
 			if state == "" {
 				state = "-"
 			}
-			_, _ = fmt.Fprintf(stdout, "%s  Bot=%s  [%s/%s]  Agent=%s  %s  %s\n",
-				info.Name, scheduleBotName(snap, id), live, state, info.AgentID, defaultDash(info.CWD), formatOptionalText(info.Reason))
+			_, _ = fmt.Fprintf(stdout, "%s  Bot=%s  Thread=%s  [%s/%s]  Agent=%s  %s  %s\n",
+				info.Name, scheduleBotName(snap, ownerID), id, live, state, info.AgentID, defaultDash(info.CWD), formatOptionalText(info.Reason))
 		}
 	}
 	if count == 0 {

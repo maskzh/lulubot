@@ -149,14 +149,13 @@ func TestPrepareWorkspaceFourAgents(t *testing.T) {
 	// 1. Claude Code
 	claudeWS := filepath.Join(tmp, "ws-claude")
 	botClaude := protocol.Bot{
-		ID:               "b-claude",
-		Name:             "ClaudeBot",
-		AgentID:          "claude-code",
-		WorkspacePath:    claudeWS,
-		HerdrSessionName: "bot-claudebot",
-		MemoryNamespace:  "bot-claudebot",
-		EnabledMCPs:      []string{"custom-mcp"},
-		EnabledSkills:    []string{"skill-a"},
+		ID:              "b-claude",
+		Name:            "ClaudeBot",
+		AgentID:         "claude-code",
+		WorkspacePath:   claudeWS,
+		MemoryNamespace: "bot-claudebot",
+		EnabledMCPs:     []string{"custom-mcp"},
+		EnabledSkills:   []string{"skill-a"},
 	}
 	// 预先放一个用户自有 MCP 与自定义技能目录，验证不被覆盖
 	if err := writeJSONPretty(filepath.Join(claudeWS, ".mcp.json"), map[string]any{
@@ -241,7 +240,7 @@ func TestPrepareWorkspaceFourAgents(t *testing.T) {
 	// 2. Codex
 	codexWS := filepath.Join(tmp, "ws-codex")
 	if err := PrepareWorkspace(PrepareOptions{
-		Bot:             protocol.Bot{ID: "b-codex", Name: "CodexBot", AgentID: "codex", WorkspacePath: codexWS, HerdrSessionName: "bot-codex", MemoryNamespace: "bot-codex"},
+		Bot:             protocol.Bot{ID: "b-codex", Name: "CodexBot", AgentID: "codex", WorkspacePath: codexWS, MemoryNamespace: "bot-codex"},
 		Agent:           byIntegration[protocol.IntegrationCodex],
 		Helpers:         helpers,
 		SharedSkillsDir: sharedSkills,
@@ -256,7 +255,7 @@ func TestPrepareWorkspaceFourAgents(t *testing.T) {
 	// 3. AGY
 	agyWS := filepath.Join(tmp, "ws-agy")
 	if err := PrepareWorkspace(PrepareOptions{
-		Bot:             protocol.Bot{ID: "b-agy", Name: "AgyBot", AgentID: "agy", WorkspacePath: agyWS, HerdrSessionName: "bot-agy", MemoryNamespace: "bot-agy"},
+		Bot:             protocol.Bot{ID: "b-agy", Name: "AgyBot", AgentID: "agy", WorkspacePath: agyWS, MemoryNamespace: "bot-agy"},
 		Agent:           byIntegration[protocol.IntegrationAgy],
 		Helpers:         helpers,
 		SharedSkillsDir: sharedSkills,
@@ -285,7 +284,7 @@ func TestPrepareWorkspaceFourAgents(t *testing.T) {
 	// 4. Pi
 	piWS := filepath.Join(tmp, "ws-pi")
 	if err := PrepareWorkspace(PrepareOptions{
-		Bot:             protocol.Bot{ID: "b-pi", Name: "PiBot", AgentID: "pi", WorkspacePath: piWS, HerdrSessionName: "bot-pi", MemoryNamespace: "bot-pi"},
+		Bot:             protocol.Bot{ID: "b-pi", Name: "PiBot", AgentID: "pi", WorkspacePath: piWS, MemoryNamespace: "bot-pi"},
 		Agent:           byIntegration[protocol.IntegrationPi],
 		Helpers:         helpers,
 		SharedSkillsDir: sharedSkills,
@@ -318,16 +317,26 @@ func TestLaunchAndSubagentCommands(t *testing.T) {
 	pi := builtins[3]
 
 	bot := protocol.Bot{
-		ID:               "uuid-1",
-		Name:             "Alpha",
-		WorkspacePath:    tmp,
-		HerdrSessionName: "bot-alpha",
-		HasConversation:  true,
+		ID:            "uuid-1",
+		Name:          "Alpha",
+		WorkspacePath: tmp,
+	}
+	makeThread := func(id string, integration protocol.AgentIntegration, sessionID string) protocol.Thread {
+		return protocol.Thread{
+			ID:         id,
+			BotID:      bot.ID,
+			Title:      "话题",
+			Kind:       protocol.ThreadKindUser,
+			Status:     protocol.ThreadStatusOpen,
+			RunDir:     filepath.Join(tmp, "threads", id),
+			LaunchMode: protocol.ThreadLaunchModeHosted,
+			Session:    protocol.ThreadSession{Integration: string(integration), ExternalID: sessionID, State: protocol.ThreadSessionBound},
+		}
 	}
 
-	// Claude 恢复指定 conversationId
-	claudeCmd := LaunchCommand(bot, claude, helpers, LaunchOptions{
-		ConversationID:      "conv-99",
+	// Claude 恢复指定会话 ID，并注入托管目录指令与 MCP 配置
+	claudeThread := makeThread("th-claude", protocol.IntegrationClaudeCode, "conv-99")
+	claudeCmd := LaunchCommand(claudeThread, bot, claude, helpers, LaunchOptions{
 		SharedWorkspacePath: filepath.Join(tmp, "shared"),
 	})
 	joined := strings.Join(claudeCmd, " ")
@@ -335,21 +344,24 @@ func TestLaunchAndSubagentCommands(t *testing.T) {
 		t.Fatalf("Claude 恢复命令异常: %s", joined)
 	}
 
-	// Codex 恢复指定 conversationId 并带 HTTP MCP 参数与 codex_hooks
-	codexCmd := LaunchCommand(bot, codex, helpers, LaunchOptions{ConversationID: "cx-42"})
+	// Codex 恢复指定会话 ID 并带 HTTP MCP 参数与 codex_hooks
+	codexThread := makeThread("th-codex", protocol.IntegrationCodex, "cx-42")
+	codexCmd := LaunchCommand(codexThread, bot, codex, helpers, LaunchOptions{})
 	codexJoined := strings.Join(codexCmd, " ")
 	if !strings.Contains(codexJoined, "codex resume cx-42") || !strings.Contains(codexJoined, "features.codex_hooks=true") || !strings.Contains(codexJoined, `mcp_servers.lulubot.url="http://127.0.0.1:7789/mcp/uuid-1"`) {
 		t.Fatalf("Codex 恢复命令异常: %s", codexJoined)
 	}
 
 	// AGY 恢复使用 --conversation 加记录的会话 ID
-	agyCmd := LaunchCommand(bot, agy, helpers, LaunchOptions{ConversationID: "agy-77"})
+	agyThread := makeThread("th-agy", protocol.IntegrationAgy, "agy-77")
+	agyCmd := LaunchCommand(agyThread, bot, agy, helpers, LaunchOptions{})
 	if !containsPair(agyCmd, "--conversation", "agy-77") || slices.Contains(agyCmd, "--continue") {
 		t.Fatalf("AGY 恢复命令替换失败: %v", agyCmd)
 	}
 
 	// Pi 带 PI_PROGRAM_STATUS=1 与 --approve
-	piCmd := LaunchCommand(bot, pi, helpers, LaunchOptions{})
+	piThread := makeThread("th-pi", protocol.IntegrationPi, "pi-sess")
+	piCmd := LaunchCommand(piThread, bot, pi, helpers, LaunchOptions{})
 	if !slices.Contains(piCmd, "PI_PROGRAM_STATUS=1") || !slices.Contains(piCmd, "--approve") {
 		t.Fatalf("Pi 启动命令异常: %v", piCmd)
 	}
@@ -376,16 +388,6 @@ func TestLaunchAndSubagentCommands(t *testing.T) {
 	if _, ok := parsed["trustedWorkspaces"]; !ok {
 		t.Fatalf("AGY 子代理 --settings 缺少 trustedWorkspaces: %+v", parsed)
 	}
-
-	// ScheduleSession 派生检查
-	sched := protocol.BotSchedule{ID: "sched-abc", BotID: bot.ID, SessionEpoch: 2}
-	schedBot := ScheduleSession(bot, sched, false)
-	if !IsScheduleSessionName(schedBot.HerdrSessionName, bot.HerdrSessionName) {
-		t.Fatalf("定时任务终端名格式异常: %s", schedBot.HerdrSessionName)
-	}
-	if schedBot.SessionID == nil || len(*schedBot.SessionID) != 36 {
-		t.Fatalf("定时任务派生 UUID 异常: %v", schedBot.SessionID)
-	}
 }
 
 func TestLaunchCommandSessionIDPlaceholders(t *testing.T) {
@@ -394,10 +396,19 @@ func TestLaunchCommandSessionIDPlaceholders(t *testing.T) {
 	helpers := Helpers{LulubotPath: "/usr/local/bin/lulubot"}
 
 	effectiveID := "11111111-2222-3333-4444-555555555555"
-	fresh := protocol.Bot{ID: "bot-id", Name: "Alpha", WorkspacePath: t.TempDir(), HerdrSessionName: "bot-alpha", SessionID: &effectiveID}
-	withSession := fresh
-	withSession.HasConversation = true
-
+	bot := protocol.Bot{ID: "bot-id", Name: "Alpha", WorkspacePath: t.TempDir()}
+	makeThread := func(integration protocol.AgentIntegration, state, externalID string) protocol.Thread {
+		return protocol.Thread{
+			ID:         "th-1",
+			BotID:      bot.ID,
+			Title:      "话题",
+			Kind:       protocol.ThreadKindUser,
+			Status:     protocol.ThreadStatusOpen,
+			RunDir:     filepath.Join(bot.WorkspacePath, "threads", "th-1"),
+			LaunchMode: protocol.ThreadLaunchModeHosted,
+			Session:    protocol.ThreadSession{Integration: string(integration), ExternalID: externalID, State: state},
+		}
+	}
 	noPlaceholder := func(name string, cmd []string) {
 		t.Helper()
 		for _, arg := range cmd {
@@ -407,67 +418,52 @@ func TestLaunchCommandSessionIDPlaceholders(t *testing.T) {
 		}
 	}
 
-	// Claude Code：首次启动用有效会话 ID；有记录用记录 ID；无记录回退有效会话 ID
-	claudeFresh := LaunchCommand(fresh, claude, helpers, LaunchOptions{})
+	// Claude Code：首次启动用 --session-id；已绑定且非新会话用 --resume
+	claudeFresh := LaunchCommand(makeThread(protocol.IntegrationClaudeCode, protocol.ThreadSessionBound, effectiveID), bot, claude, helpers, LaunchOptions{NewSession: true})
 	noPlaceholder("Claude 首次启动", claudeFresh)
 	if !containsPair(claudeFresh, "--session-id", effectiveID) {
-		t.Fatalf("Claude 首次启动应使用有效会话 ID: %v", claudeFresh)
+		t.Fatalf("Claude 首次启动应使用预分配会话 ID: %v", claudeFresh)
 	}
-	claudeResume := LaunchCommand(withSession, claude, helpers, LaunchOptions{ConversationID: "conv-99"})
+	claudeResume := LaunchCommand(makeThread(protocol.IntegrationClaudeCode, protocol.ThreadSessionBound, effectiveID), bot, claude, helpers, LaunchOptions{})
 	noPlaceholder("Claude 恢复", claudeResume)
-	if !containsPair(claudeResume, "--resume", "conv-99") {
-		t.Fatalf("Claude 恢复应使用记录的会话 ID: %v", claudeResume)
-	}
-	claudeFallback := LaunchCommand(withSession, claude, helpers, LaunchOptions{})
-	noPlaceholder("Claude 无记录恢复", claudeFallback)
-	if !containsPair(claudeFallback, "--resume", effectiveID) {
-		t.Fatalf("Claude 无记录恢复应使用有效会话 ID: %v", claudeFallback)
+	if !containsPair(claudeResume, "--resume", effectiveID) {
+		t.Fatalf("Claude 恢复应使用绑定的会话 ID: %v", claudeResume)
 	}
 
-	// Codex：首次启动不带恢复参数；有记录恢复指定 ID；无记录冷启动且不出现 --last
-	codexFresh := LaunchCommand(fresh, codex, helpers, LaunchOptions{})
+	// Codex：未绑定冷启动不带恢复参数；已绑定恢复指定 ID；绝不出现 --last
+	codexFresh := LaunchCommand(makeThread(protocol.IntegrationCodex, protocol.ThreadSessionNone, ""), bot, codex, helpers, LaunchOptions{})
 	noPlaceholder("Codex 首次启动", codexFresh)
 	if slices.Contains(codexFresh, "resume") || slices.Contains(codexFresh, "--last") {
 		t.Fatalf("Codex 首次启动不应带恢复参数: %v", codexFresh)
 	}
-	codexResume := LaunchCommand(withSession, codex, helpers, LaunchOptions{ConversationID: "cx-42"})
+	codexResume := LaunchCommand(makeThread(protocol.IntegrationCodex, protocol.ThreadSessionBound, "cx-42"), bot, codex, helpers, LaunchOptions{})
 	noPlaceholder("Codex 恢复", codexResume)
 	if !containsPair(codexResume, "resume", "cx-42") || slices.Contains(codexResume, "--last") {
 		t.Fatalf("Codex 恢复应使用记录的会话 ID: %v", codexResume)
 	}
-	codexFallback := LaunchCommand(withSession, codex, helpers, LaunchOptions{})
-	noPlaceholder("Codex 无记录冷启动", codexFallback)
-	if slices.Contains(codexFallback, "resume") || slices.Contains(codexFallback, "--last") {
-		t.Fatalf("Codex 无记录时应冷启动且不含 --last: %v", codexFallback)
-	}
 
-	// AGY：首次启动不带恢复参数；有记录用 --conversation；无记录冷启动且不出现 --continue
-	agyFresh := LaunchCommand(fresh, agy, helpers, LaunchOptions{})
+	// AGY：未绑定冷启动不带恢复参数且不含 --continue；已绑定用 --conversation
+	agyFresh := LaunchCommand(makeThread(protocol.IntegrationAgy, protocol.ThreadSessionNone, ""), bot, agy, helpers, LaunchOptions{})
 	noPlaceholder("AGY 首次启动", agyFresh)
 	if slices.Contains(agyFresh, "--conversation") || slices.Contains(agyFresh, "--continue") {
 		t.Fatalf("AGY 首次启动不应带恢复参数: %v", agyFresh)
 	}
-	agyResume := LaunchCommand(withSession, agy, helpers, LaunchOptions{ConversationID: "agy-77"})
+	agyResume := LaunchCommand(makeThread(protocol.IntegrationAgy, protocol.ThreadSessionBound, "agy-77"), bot, agy, helpers, LaunchOptions{})
 	noPlaceholder("AGY 恢复", agyResume)
 	if !containsPair(agyResume, "--conversation", "agy-77") || slices.Contains(agyResume, "--continue") {
 		t.Fatalf("AGY 恢复应使用记录的会话 ID: %v", agyResume)
 	}
-	agyFallback := LaunchCommand(withSession, agy, helpers, LaunchOptions{})
-	noPlaceholder("AGY 无记录冷启动", agyFallback)
-	if slices.Contains(agyFallback, "--conversation") || slices.Contains(agyFallback, "--continue") {
-		t.Fatalf("AGY 无记录时应冷启动且不含 --continue: %v", agyFallback)
-	}
 
-	// Pi：启动与恢复都使用有效会话 ID
-	piFresh := LaunchCommand(fresh, pi, helpers, LaunchOptions{})
+	// Pi：首次启动与恢复都使用预分配会话 ID
+	piFresh := LaunchCommand(makeThread(protocol.IntegrationPi, protocol.ThreadSessionBound, effectiveID), bot, pi, helpers, LaunchOptions{NewSession: true})
 	noPlaceholder("Pi 首次启动", piFresh)
 	if !containsPair(piFresh, "--session-id", effectiveID) {
-		t.Fatalf("Pi 启动应使用有效会话 ID: %v", piFresh)
+		t.Fatalf("Pi 启动应使用预分配会话 ID: %v", piFresh)
 	}
-	piResume := LaunchCommand(withSession, pi, helpers, LaunchOptions{ConversationID: "pi-conv"})
+	piResume := LaunchCommand(makeThread(protocol.IntegrationPi, protocol.ThreadSessionBound, effectiveID), bot, pi, helpers, LaunchOptions{})
 	noPlaceholder("Pi 恢复", piResume)
-	if !containsPair(piResume, "--session-id", effectiveID) || slices.Contains(piResume, "pi-conv") {
-		t.Fatalf("Pi 恢复应忽略钩子记录并沿用有效会话 ID: %v", piResume)
+	if !containsPair(piResume, "--session", effectiveID) {
+		t.Fatalf("Pi 恢复应使用 --session 恢复绑定会话 ID: %v", piResume)
 	}
 
 	// 编码子代理：剥离所有会话绑定参数
@@ -521,6 +517,7 @@ func TestCodexTrustArgumentsUseInlineProjectsTable(t *testing.T) {
 		}
 	}
 
-	check("Bot 启动", trustArguments(protocol.IntegrationCodex, ws, shared))
+	thread := protocol.Thread{ID: "th-codex", RunDir: ws, LaunchMode: protocol.ThreadLaunchModeHosted}
+	check("话题启动", threadTrustArguments(protocol.IntegrationCodex, thread, ws, shared))
 	check("子代理启动", subagentTrustArguments(protocol.IntegrationCodex, ws))
 }

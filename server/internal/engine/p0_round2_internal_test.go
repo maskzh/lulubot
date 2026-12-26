@@ -17,6 +17,7 @@ func seedCompletedQA(t *testing.T, st *store.FileStore, botID, id string, at tim
 	if err := st.UpsertTask(protocol.DispatchTask{
 		ID:            id,
 		BotID:         botID,
+		ThreadID:      botID,
 		Prompt:        prompt,
 		DisplayPrompt: &prompt,
 		Reply:         &protocol.TaskReply{Text: reply, CreatedAt: ts},
@@ -81,10 +82,10 @@ func TestRecentHistorySeparatorBudgetStrictlyWithinLimit(t *testing.T) {
 func TestColdStartSpeakerLabelAndDerivedSessionBoundary(t *testing.T) {
 	st := store.NewFileStore(t.TempDir())
 	now := protocol.NewTimestamp(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	if err := st.UpsertBot(protocol.Bot{ID: "bot-from", Name: "Bob", HerdrSessionName: "bot-from"}); err != nil {
+	if err := st.UpsertBot(protocol.Bot{ID: "bot-from", Name: "Bob"}); err != nil {
 		t.Fatalf("写入 Bot 失败: %v", err)
 	}
-	if err := st.UpsertBot(protocol.Bot{ID: "bot-to", Name: "Alice", HerdrSessionName: "bot-to"}); err != nil {
+	if err := st.UpsertBot(protocol.Bot{ID: "bot-to", Name: "Alice"}); err != nil {
 		t.Fatalf("写入 Bot 失败: %v", err)
 	}
 	from := "bot-from"
@@ -94,6 +95,7 @@ func TestColdStartSpeakerLabelAndDerivedSessionBoundary(t *testing.T) {
 	if err := st.UpsertTask(protocol.DispatchTask{
 		ID:            "dispatch-task",
 		BotID:         "bot-to",
+		ThreadID:      "bot-to",
 		Prompt:        prompt,
 		DisplayPrompt: &prompt,
 		FromBotID:     &from,
@@ -108,12 +110,6 @@ func TestColdStartSpeakerLabelAndDerivedSessionBoundary(t *testing.T) {
 		t.Fatalf("Bot 间派单不应标为「用户」:\n%s", got)
 	}
 
-	// 派生会话（群聊/协作会话）与不能确定归属的输入不补主聊历史
-	groupID := "group-1"
-	derivedTask := protocol.DispatchTask{BotID: "bot-to", GroupID: &groupID, Reply: &protocol.TaskReply{Text: "ok"}}
-	if input := e.coldStartHistoryInputForTask(derivedTask, ""); input.Allowed {
-		t.Fatalf("派生会话不应允许补注主聊历史: %+v", input)
-	}
 }
 
 func TestColdStartPendingFollowUpKeepsOriginalPromptOnly(t *testing.T) {
@@ -121,8 +117,9 @@ func TestColdStartPendingFollowUpKeepsOriginalPromptOnly(t *testing.T) {
 	e := &Engine{store: st}
 	orig := "原始任务问题"
 	task := protocol.DispatchTask{
-		BotID:  "bot-fu",
-		Prompt: orig,
+		BotID:    "bot-fu",
+		ThreadID: "bot-fu",
+		Prompt:   orig,
 		FollowUps: []protocol.TaskFollowUp{
 			{ID: "fu-old", Prompt: "更早的追问"},
 			{ID: "fu-now", Prompt: "本次追问"},
@@ -140,7 +137,7 @@ func TestColdStartPendingFollowUpKeepsOriginalPromptOnly(t *testing.T) {
 		t.Fatalf("待答上下文不应包含本次追问本身: %q", joined)
 	}
 	// 任务首投信封已包含原问题，按发送类型不重复附加待答提示
-	first := protocol.DispatchTask{BotID: "bot-fu", Prompt: orig}
+	first := protocol.DispatchTask{BotID: "bot-fu", ThreadID: "bot-fu", Prompt: orig}
 	if in := e.coldStartHistoryInputForSend(first, coldStartEnvelopeDispatch, ""); len(in.PendingPrompts) != 0 {
 		t.Fatalf("任务首投不应把当前任务作为未答历史重复附加: %+v", in)
 	}

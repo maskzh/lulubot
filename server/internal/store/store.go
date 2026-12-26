@@ -36,8 +36,6 @@ const (
 	HistoryFileName = "history.jsonl"
 	// scheduleSessionMarker 独立定时任务终端名中的标记段。
 	scheduleSessionMarker = "-sched-"
-	// groupSessionMarker 群聊终端名中的标记段。
-	groupSessionMarker = "-g"
 	// botSessionPrefix Bot 终端名前缀。
 	botSessionPrefix = "bot-"
 	// dirPerm 创建数据目录使用的默认权限。
@@ -53,8 +51,10 @@ type Store interface {
 	LogsDir() string
 	UploadsDir() string
 	AvatarsDir() string
+	ThreadsDir() string
 	Bootstrap() error
 	ResetUploads() error
+	Migrate() error
 	PruneOrphanedState() error
 
 	LoadBots() []protocol.Bot
@@ -63,6 +63,10 @@ type Store interface {
 	DeleteBot(id string) error
 	EnsureLead() (bool, error)
 	SetLead(botID string) error
+
+	LoadThreads() []protocol.Thread
+	SaveThreads(threads []protocol.Thread) error
+	UpsertThread(thread protocol.Thread) error
 
 	LoadAgents() []protocol.ExternalAgent
 	SaveAgents(agents []protocol.ExternalAgent) error
@@ -84,10 +88,6 @@ type Store interface {
 	UpsertSchedule(schedule protocol.BotSchedule) error
 	DeleteSchedule(id string) (bool, error)
 
-	LoadGroups() []protocol.BotGroup
-	UpsertGroup(group protocol.BotGroup) error
-	DeleteGroup(id string) error
-
 	LoadReadCursors() (map[string]time.Time, bool)
 	SaveReadCursors(cursors map[string]time.Time) error
 
@@ -97,10 +97,6 @@ type Store interface {
 	SaveSharedMCPs(servers []protocol.SharedMCPServer) error
 	ListSharedSkills() []string
 
-	LoadAgentSessions() map[string]string
-	RecordAgentSession(terminal, conversationID string) error
-	RemoveAgentSessions(shouldRemove func(string) bool) error
-
 	BoardFilePath(rootTaskID string) string
 	BoardExists(rootTaskID string) bool
 	EnsureBoardDir(rootTaskID string) error
@@ -109,10 +105,10 @@ type Store interface {
 	AppendSubagentBoardReport(rootTaskID string, entry BoardEntry, mutate func(*BoardState) bool) (bool, bool, error)
 	LoadBoardEntries(rootTaskID string) ([]BoardEntry, error)
 	LoadBoardState(rootTaskID string) (BoardState, error)
-	MarkBoardRead(rootTaskID, botID string, seq int) error
+	MarkBoardRead(rootTaskID, threadID string, seq int) error
 	UpdateBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error)
 	UpsertBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error)
-	ListPendingBoardsForBot(botID string) ([]string, error)
+	ListPendingBoardsForThread(threadID string) ([]string, error)
 	ListWatchedSubagents() (map[string]WatchedSubagentRef, error)
 
 	GeneratedContentStore() *GeneratedContentStore
@@ -136,7 +132,7 @@ type FileStore struct {
 	sharedSkillsDir    string
 	botsDir            string
 	botsSharedDir      string
-	groupsDir          string
+	threadsDir         string
 	avatarsDir         string
 	lockFile           string
 	botsFile           string
@@ -144,7 +140,8 @@ type FileStore struct {
 	tasksFile          string
 	surfacesFile       string
 	schedulesFile      string
-	groupsFile         string
+	threadsFile        string
+	schemaFile         string
 	readCursorsFile    string
 	serverSettingsFile string
 	agentSessionsFile  string
@@ -188,7 +185,7 @@ func NewFileStore(rootDir string) *FileStore {
 		sharedSkillsDir:    filepath.Join(sharedDir, "skills"),
 		botsDir:            botsDir,
 		botsSharedDir:      filepath.Join(botsDir, BotsSharedDirName),
-		groupsDir:          filepath.Join(rootDir, "groups"),
+		threadsDir:         filepath.Join(rootDir, ThreadsDirName),
 		avatarsDir:         filepath.Join(rootDir, "avatars"),
 		lockFile:           filepath.Join(runDir, "store.lock"),
 		botsFile:           filepath.Join(stateDir, "bots.json"),
@@ -196,7 +193,8 @@ func NewFileStore(rootDir string) *FileStore {
 		tasksFile:          filepath.Join(stateDir, "tasks.json"),
 		surfacesFile:       filepath.Join(stateDir, "surfaces.json"),
 		schedulesFile:      filepath.Join(stateDir, "schedules.json"),
-		groupsFile:         filepath.Join(stateDir, "groups.json"),
+		threadsFile:        filepath.Join(stateDir, "threads.json"),
+		schemaFile:         filepath.Join(stateDir, "schema.json"),
 		readCursorsFile:    filepath.Join(stateDir, "read-cursors.json"),
 		serverSettingsFile: filepath.Join(configDir, "server.json"),
 		agentSessionsFile:  filepath.Join(stateDir, "agent-sessions.json"),
@@ -210,6 +208,7 @@ func (s *FileStore) RunDir() string     { return s.runDir }
 func (s *FileStore) LogsDir() string    { return s.logsDir }
 func (s *FileStore) UploadsDir() string { return s.uploadsDir }
 func (s *FileStore) AvatarsDir() string { return s.avatarsDir }
+func (s *FileStore) ThreadsDir() string { return s.threadsDir }
 
 // GeneratedContentStore 返回同根目录下的统一生成内容存储。
 func (s *FileStore) GeneratedContentStore() *GeneratedContentStore {
@@ -221,7 +220,7 @@ func (s *FileStore) Bootstrap() error {
 	dirs := []string{
 		s.rootDir, s.configDir, s.stateDir, s.runDir, s.logsDir,
 		s.sharedDir, s.sharedSkillsDir, s.botsDir, s.botsSharedDir,
-		s.groupsDir, s.avatarsDir,
+		s.threadsDir, s.avatarsDir,
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, dirPerm); err != nil {
@@ -354,7 +353,7 @@ func (s *FileStore) UpsertBot(bot protocol.Bot) error {
 	})
 }
 
-// DeleteBot 删除指定 Bot 及关联卡片、定时任务、单聊任务、已读游标、排序与会话记录。
+// DeleteBot 删除指定 Bot 及其话题、关联卡片、定时任务、任务、已读游标与历史归档。
 func (s *FileStore) DeleteBot(id string) error {
 	return s.withLock(func() error {
 		bots := s.LoadBots()
@@ -373,6 +372,21 @@ func (s *FileStore) DeleteBot(id string) error {
 		}
 		if err := writeJSONAtomic(s.botsFile, keptBots, false); err != nil {
 			return err
+		}
+		threads := s.LoadThreads()
+		removedThreads := make(map[string]struct{})
+		keptThreads := make([]protocol.Thread, 0, len(threads))
+		for _, th := range threads {
+			if th.BotID == id {
+				removedThreads[th.ID] = struct{}{}
+				continue
+			}
+			keptThreads = append(keptThreads, th)
+		}
+		if len(removedThreads) > 0 {
+			if err := writeJSONAtomic(s.threadsFile, keptThreads, false); err != nil {
+				return err
+			}
 		}
 		if fileExists(s.surfacesFile) {
 			surfaces := s.LoadSurfaces()
@@ -402,7 +416,10 @@ func (s *FileStore) DeleteBot(id string) error {
 			tasks := s.LoadTasks()
 			kept := make([]protocol.DispatchTask, 0, len(tasks))
 			for _, tk := range tasks {
-				if tk.BotID == id && tk.GroupID == nil {
+				if tk.BotID == id {
+					continue
+				}
+				if _, removed := removedThreads[tk.ThreadID]; removed {
 					continue
 				}
 				kept = append(kept, tk)
@@ -412,27 +429,23 @@ func (s *FileStore) DeleteBot(id string) error {
 			}
 		}
 		if cursors, ok := s.readReadCursorsUnlocked(); ok {
-			if _, exists := cursors[id]; exists {
-				delete(cursors, id)
+			changed := false
+			for threadID := range removedThreads {
+				if _, exists := cursors[threadID]; exists {
+					delete(cursors, threadID)
+					changed = true
+				}
+			}
+			if changed {
 				if err := s.writeReadCursorsUnlocked(cursors); err != nil {
 					return err
 				}
 			}
 		}
-		if target != nil {
-			sessions := s.LoadAgentSessions()
-			kept := make(map[string]string, len(sessions))
-			for k, v := range sessions {
-				if !isSessionOfBot(*target, k) {
-					kept[k] = v
-				}
+		for _, th := range threads {
+			if th.BotID == id && th.RunDir != "" {
+				_ = os.Remove(filepath.Join(th.RunDir, HistoryFileName))
 			}
-			if len(kept) != len(sessions) {
-				if err := writeJSONAtomic(s.agentSessionsFile, kept, false); err != nil {
-					return err
-				}
-			}
-			_ = os.Remove(filepath.Join(target.WorkspacePath, HistoryFileName))
 		}
 		return nil
 	})
@@ -534,86 +547,6 @@ func (s *FileStore) SaveAgents(agents []protocol.ExternalAgent) error {
 	}
 	return s.withLock(func() error {
 		return writeJSONAtomic(s.agentsFile, changed, false)
-	})
-}
-
-// LoadGroups 读取 state/groups.json。
-func (s *FileStore) LoadGroups() []protocol.BotGroup {
-	groups := readJSON[[]protocol.BotGroup](s.groupsFile, []protocol.BotGroup{})
-	if groups == nil {
-		return []protocol.BotGroup{}
-	}
-	return groups
-}
-
-// UpsertGroup 新增或更新群聊。
-func (s *FileStore) UpsertGroup(group protocol.BotGroup) error {
-	return s.withLock(func() error {
-		groups := s.LoadGroups()
-		found := false
-		for i := range groups {
-			if groups[i].ID == group.ID {
-				groups[i] = group
-				found = true
-				break
-			}
-		}
-		if !found {
-			groups = append(groups, group)
-		}
-		return writeJSONAtomic(s.groupsFile, groups, false)
-	})
-}
-
-// DeleteGroup 删除群聊及其关联任务、已读游标与群目录（仅当目标群确实存在且 ID 合法时执行删除）。
-func (s *FileStore) DeleteGroup(id string) error {
-	if !isSafeSingleSegmentID(id) {
-		return nil
-	}
-	return s.withLock(func() error {
-		groups, err := readJSONStrict[[]protocol.BotGroup](s.groupsFile, []protocol.BotGroup{})
-		if err != nil {
-			return err
-		}
-		keptGroups := make([]protocol.BotGroup, 0, len(groups))
-		matchedID := ""
-		for _, g := range groups {
-			if g.ID == id {
-				matchedID = g.ID
-				continue
-			}
-			keptGroups = append(keptGroups, g)
-		}
-		if matchedID == "" {
-			return nil
-		}
-		if err := writeJSONAtomic(s.groupsFile, keptGroups, false); err != nil {
-			return err
-		}
-		if fileExists(s.tasksFile) {
-			tasks := s.LoadTasks()
-			keptTasks := make([]protocol.DispatchTask, 0, len(tasks))
-			for _, tk := range tasks {
-				if tk.GroupID == nil || *tk.GroupID != matchedID {
-					keptTasks = append(keptTasks, tk)
-				}
-			}
-			if err := writeJSONAtomic(s.tasksFile, keptTasks, true); err != nil {
-				return err
-			}
-		}
-		if cursors, ok := s.readReadCursorsUnlocked(); ok {
-			if _, exists := cursors[matchedID]; exists {
-				delete(cursors, matchedID)
-				if err := s.writeReadCursorsUnlocked(cursors); err != nil {
-					return err
-				}
-			}
-		}
-		if isSafeSingleSegmentID(matchedID) {
-			_ = os.RemoveAll(filepath.Join(s.groupsDir, matchedID))
-		}
-		return nil
 	})
 }
 
@@ -738,44 +671,6 @@ func (s *FileStore) ListSharedSkills() []string {
 	return skills
 }
 
-// LoadAgentSessions 读取 state/agent-sessions.json。
-func (s *FileStore) LoadAgentSessions() map[string]string {
-	sessions := readJSON[map[string]string](s.agentSessionsFile, map[string]string{})
-	if sessions == nil {
-		return map[string]string{}
-	}
-	return sessions
-}
-
-// RecordAgentSession 记录指定终端的 Agent 会话 ID（无变化时不写盘）。
-func (s *FileStore) RecordAgentSession(terminal, conversationID string) error {
-	if s.LoadAgentSessions()[terminal] == conversationID {
-		return nil
-	}
-	return s.withLock(func() error {
-		sessions := s.LoadAgentSessions()
-		sessions[terminal] = conversationID
-		return writeJSONAtomic(s.agentSessionsFile, sessions, false)
-	})
-}
-
-// RemoveAgentSessions 移除满足条件的终端会话记录。
-func (s *FileStore) RemoveAgentSessions(shouldRemove func(string) bool) error {
-	return s.withLock(func() error {
-		sessions := s.LoadAgentSessions()
-		kept := make(map[string]string, len(sessions))
-		for k, v := range sessions {
-			if !shouldRemove(k) {
-				kept[k] = v
-			}
-		}
-		if len(kept) == len(sessions) {
-			return nil
-		}
-		return writeJSONAtomic(s.agentSessionsFile, kept, false)
-	})
-}
-
 // LoadSchedules 逐条容错读取 state/schedules.json 并按创建时间升序排列。
 func (s *FileStore) LoadSchedules() []protocol.BotSchedule {
 	items := readLossyArray[protocol.BotSchedule](s.schedulesFile)
@@ -825,37 +720,38 @@ func (s *FileStore) DeleteSchedule(id string) (bool, error) {
 	return deleted, err
 }
 
-// PruneOrphanedState 启动时清理对不上现有 Bot 或群聊的孤儿记录与孤儿 history.jsonl。
-// 若 bots.json 或 groups.json 读取/解码失败，立即中止清理以免误删有效任务与历史记录。
+// PruneOrphanedState 启动时清理对不上现有 Bot 或话题的孤儿记录与孤儿 history.jsonl。
+// 若 bots.json 或 threads.json 读取/解码失败，立即中止清理以免误删有效任务与历史记录。
 func (s *FileStore) PruneOrphanedState() error {
 	var (
-		bots   []protocol.Bot
-		groups []protocol.BotGroup
+		threads []protocol.Thread
 	)
 	if err := s.withLock(func() error {
-		var err error
-		bots, err = readJSONStrict[[]protocol.Bot](s.botsFile, []protocol.Bot{})
+		bots, err := readJSONStrict[[]protocol.Bot](s.botsFile, []protocol.Bot{})
 		if err != nil {
 			return err
 		}
-		groups, err = readJSONStrict[[]protocol.BotGroup](s.groupsFile, []protocol.BotGroup{})
+		threads, err = readJSONStrict[[]protocol.Thread](s.threadsFile, []protocol.Thread{})
 		if err != nil {
 			return err
 		}
-		ids := make(map[string]struct{}, len(bots)+len(groups))
-		sessionNames := make(map[string]struct{}, len(bots))
+		botIDs := make(map[string]struct{}, len(bots))
 		for _, b := range bots {
-			ids[b.ID] = struct{}{}
-			sessionNames[b.HerdrSessionName] = struct{}{}
+			botIDs[b.ID] = struct{}{}
 		}
-		for _, g := range groups {
-			ids[g.ID] = struct{}{}
+		threadIDs := make(map[string]struct{}, len(threads))
+		sessionNames := make(map[string]struct{}, len(threads))
+		for _, th := range threads {
+			threadIDs[th.ID] = struct{}{}
+			if th.Run != nil && th.Run.TerminalName != "" {
+				sessionNames[th.Run.TerminalName] = struct{}{}
+			}
 		}
 
 		tasks := s.LoadTasks()
 		keptTasks := make([]protocol.DispatchTask, 0, len(tasks))
 		for _, tk := range tasks {
-			if _, ok := ids[tk.ConversationID()]; ok {
+			if _, ok := threadIDs[tk.ConversationID()]; ok {
 				keptTasks = append(keptTasks, tk)
 			}
 		}
@@ -868,7 +764,7 @@ func (s *FileStore) PruneOrphanedState() error {
 		surfaces := s.LoadSurfaces()
 		keptSurfaces := make([]protocol.BotSurface, 0, len(surfaces))
 		for _, sf := range surfaces {
-			if _, ok := ids[sf.BotID]; ok {
+			if _, ok := botIDs[sf.BotID]; ok {
 				keptSurfaces = append(keptSurfaces, sf)
 			}
 		}
@@ -881,7 +777,7 @@ func (s *FileStore) PruneOrphanedState() error {
 		if cursors, ok := s.readReadCursorsUnlocked(); ok {
 			keptCursors := make(map[string]time.Time, len(cursors))
 			for k, v := range cursors {
-				if _, exists := ids[k]; exists {
+				if _, exists := threadIDs[k]; exists {
 					keptCursors[k] = v
 				}
 			}
@@ -892,7 +788,7 @@ func (s *FileStore) PruneOrphanedState() error {
 			}
 		}
 
-		sessions := s.LoadAgentSessions()
+		sessions := s.loadAgentSessionsUnlocked()
 		keptSessions := make(map[string]string, len(sessions))
 		for k, v := range sessions {
 			if isLiveAgentSession(k, sessionNames) {
@@ -909,47 +805,48 @@ func (s *FileStore) PruneOrphanedState() error {
 		return err
 	}
 
-	s.pruneOrphanedHistoryFiles(bots, groups)
+	s.pruneOrphanedHistoryFiles(threads)
 	return nil
 }
 
-func isSessionOfBot(bot protocol.Bot, key string) bool {
-	base := bot.HerdrSessionName
-	return key == base ||
-		strings.HasPrefix(key, base+scheduleSessionMarker) ||
-		strings.HasPrefix(key, base+groupSessionMarker)
-}
-
 func isLiveAgentSession(key string, sessionNames map[string]struct{}) bool {
-	if !strings.HasPrefix(key, botSessionPrefix) {
-		return true
-	}
 	if _, ok := sessionNames[key]; ok {
 		return true
 	}
+	if strings.HasPrefix(key, protocol.ThreadTerminalPrefix()) {
+		return true
+	}
+	if !strings.HasPrefix(key, botSessionPrefix) {
+		return true
+	}
 	for base := range sessionNames {
-		if strings.HasPrefix(key, base+scheduleSessionMarker) || strings.HasPrefix(key, base+groupSessionMarker) {
+		if strings.HasPrefix(key, base+scheduleSessionMarker) {
 			return true
 		}
 	}
 	return false
 }
 
-func (s *FileStore) pruneOrphanedHistoryFiles(bots []protocol.Bot, groups []protocol.BotGroup) {
+func (s *FileStore) pruneOrphanedHistoryFiles(threads []protocol.Thread) {
 	botDirs := map[string]struct{}{BotsSharedDirName: {}}
-	for _, b := range bots {
-		botDirs[filepath.Base(b.WorkspacePath)] = struct{}{}
-	}
-	groupIDs := make(map[string]struct{}, len(groups))
-	for _, g := range groups {
-		groupIDs[g.ID] = struct{}{}
+	threadDirs := make(map[string]struct{}, len(threads))
+	for _, th := range threads {
+		if th.RunDir == "" {
+			continue
+		}
+		parent := filepath.Dir(filepath.Clean(th.RunDir))
+		if filepath.Clean(parent) == filepath.Clean(s.threadsDir) {
+			threadDirs[filepath.Base(th.RunDir)] = struct{}{}
+		} else if filepath.Clean(parent) == filepath.Clean(s.botsDir) {
+			botDirs[filepath.Base(th.RunDir)] = struct{}{}
+		}
 	}
 	targets := []struct {
 		dir   string
 		known map[string]struct{}
 	}{
 		{s.botsDir, botDirs},
-		{s.groupsDir, groupIDs},
+		{s.threadsDir, threadDirs},
 	}
 	for _, t := range targets {
 		entries, err := os.ReadDir(t.dir)

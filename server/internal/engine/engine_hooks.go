@@ -19,49 +19,46 @@ const (
 	activityDetailMaxRunes = 500
 )
 
-// handleHook 解析 Agent 生命周期钩子载荷，记录会话 ID、更新模型名、推进活动并追加任务过程步骤。
+// handleHook 按终端绑定表解析 Hook 所属话题，记录会话 ID、更新模型名、推进活动并追加任务过程步骤。
 func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
-	var mainSessionName string
-	e.doSync(func() {
-		if bot, ok := e.findBotLocked(botID); ok {
-			mainSessionName = bot.HerdrSessionName
-		}
-	})
-	explicitKey := strings.TrimSpace(sessionKey)
-	key := explicitKey
-	if key == "" {
-		key = mainSessionName
-	}
-
 	var raw map[string]any
 	if err := json.Unmarshal(payload, &raw); err != nil || raw == nil {
 		return
 	}
-
-	if key != "" {
-		if cid := extractHookConversationID(raw); cid != "" {
-			_ = e.store.RecordAgentSession(key, cid)
-		}
-	}
-
-	isNonMain := key != "" && mainSessionName != "" && mainSessionName != key
-	if strings.TrimSpace(botID) == "" || isNonMain {
-		return
-	}
-
 	var refreshAgentID string
-	model := extractHookModelName(raw)
 	now := e.clock().UTC()
 
 	e.doSync(func() {
-		if mainSessionName != "" && model != "" && e.botModels[botID] != model {
-			// Codex 切换提供方后，旧目录可能仍在缓存中。仅在上报模型变化时补查。
-			if bot, ok := e.findBotLocked(botID); ok {
-				if agent, ok := e.findAgentLocked(bot.AgentID); ok && agent.Integration == protocol.IntegrationCodex {
-					catalog := e.agentModels[bot.AgentID]
-					if !slices.ContainsFunc(catalog, func(option protocol.AgentModelOption) bool { return option.ID == model }) {
-						refreshAgentID = bot.AgentID
-					}
+		bot, ok := e.findBotLocked(botID)
+		if !ok {
+			return
+		}
+		thread, _, ok := e.resolveCallerThreadLocked(botID, sessionKey)
+		if !ok {
+			return
+		}
+		threadID := thread.ID
+
+		if cid := extractHookConversationID(raw); cid != "" {
+			agent, _ := e.threadAgentLocked(thread, bot)
+			session := thread.Session
+			integration := session.Integration
+			if integration == "" {
+				integration = string(agent.Integration)
+			}
+			if session.ExternalID != cid || session.State != protocol.ThreadSessionBound || session.Integration != integration {
+				session.Integration = integration
+				session.ExternalID = cid
+				session.State = protocol.ThreadSessionBound
+				e.updateThreadSessionLocked(threadID, session)
+			}
+		}
+
+		if model := extractHookModelName(raw); model != "" && e.botModels[botID] != model {
+			if agent, ok := e.threadAgentLocked(thread, bot); ok && agent.Integration == protocol.IntegrationCodex {
+				catalog := e.agentModels[agent.ID]
+				if !slices.ContainsFunc(catalog, func(option protocol.AgentModelOption) bool { return option.ID == model }) {
+					refreshAgentID = agent.ID
 				}
 			}
 			e.botModels[botID] = model
@@ -69,31 +66,30 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 		}
 		evName, _ := normalizeHookEvent(raw)
 		var prev *protocol.BotActivity
-		if cur, ok := e.botActivities[botID]; ok {
+		if cur, ok := e.threadActivities[threadID]; ok {
 			cp := cur
 			prev = &cp
 		}
 		nextAct, shouldClear := processHookActivity(raw, botID, prev, now)
 		if shouldClear {
-			if _, ok := e.botActivities[botID]; ok {
-				delete(e.botActivities, botID)
-				e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
+			if _, ok := e.threadActivities[threadID]; ok {
+				delete(e.threadActivities, threadID)
+				e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
 			}
 			return
 		}
-		if _, inGrace := e.turnState.postReplyGraces[botID]; inGrace {
-			// reply 自身的 PostToolUse 往往在结单之后才到达，不得打断静默窗口；只有新一轮 PreToolUse 才重新显示 loading
+		if _, inGrace := e.turnState.postReplyGraces[threadID]; inGrace {
 			if evName != "PreToolUse" || nextAct == nil {
 				return
 			}
-			e.breakPostReplyGraceLocked(botID)
+			e.breakPostReplyGraceLocked(threadID)
 		}
 		if nextAct != nil {
-			if existing, ok := e.botActivities[botID]; !ok || !reflect.DeepEqual(existing, *nextAct) {
-				e.botActivities[botID] = *nextAct
-				e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
+			if existing, ok := e.threadActivities[threadID]; !ok || !reflect.DeepEqual(existing, *nextAct) {
+				e.threadActivities[threadID] = *nextAct
+				e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
 			}
-			e.recordProcessStepLocked(botID)
+			e.recordProcessStepLocked(threadID)
 		}
 	})
 	if refreshAgentID != "" {
@@ -101,11 +97,11 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 	}
 }
 
-func (e *Engine) recordProcessStepLocked(botID string) {
+func (e *Engine) recordProcessStepLocked(threadID string) {
 	var target *protocol.DispatchTask
 	for i := range e.tasks {
 		tk := e.tasks[i]
-		if tk.BotID == botID && tk.Status == protocol.TaskStatusRunning && (tk.Reply == nil || len(tk.FollowUps) > 0) {
+		if tk.ThreadID == threadID && tk.Status == protocol.TaskStatusRunning && (tk.Reply == nil || len(tk.FollowUps) > 0) {
 			cp := tk
 			target = &cp
 			break
@@ -115,12 +111,12 @@ func (e *Engine) recordProcessStepLocked(botID string) {
 		return
 	}
 	var texts []string
-	if act, ok := e.botActivities[botID]; ok && !act.UpdatedAt.Before(target.CreatedAt.Time) {
+	if act, ok := e.threadActivities[threadID]; ok && !act.UpdatedAt.Before(target.CreatedAt.Time) {
 		if act.Kind != "thinking" && act.Kind != "preparingReply" {
 			texts = append(texts, formatActivityMessage(act))
 		}
 	}
-	if st, ok := e.botStatuses[botID]; ok && st.State == protocol.BotStateWorking && st.ForegroundCommand != nil && *st.ForegroundCommand != "" {
+	if st, ok := e.threadStatuses[threadID]; ok && st.State == protocol.BotStateWorking && st.ForegroundCommand != nil && *st.ForegroundCommand != "" {
 		texts = append(texts, "运行 "+*st.ForegroundCommand)
 	}
 	if len(texts) == 0 {

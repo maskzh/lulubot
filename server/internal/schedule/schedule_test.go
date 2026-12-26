@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -49,13 +48,12 @@ func newScheduleFixture(t *testing.T) (*store.FileStore, protocol.Bot) {
 		t.Fatalf("创建工作目录失败: %v", err)
 	}
 	bot := protocol.Bot{
-		ID:               "bot-a",
-		Name:             "Lulu",
-		AgentID:          "codex",
-		WorkspacePath:    ws,
-		HerdrSessionName: "bot-lulu",
-		MemoryNamespace:  "bot-lulu",
-		CreatedAt:        protocol.NowTimestamp(),
+		ID:              "bot-a",
+		Name:            "Lulu",
+		AgentID:         "codex",
+		WorkspacePath:   ws,
+		MemoryNamespace: "bot-lulu",
+		CreatedAt:       protocol.NowTimestamp(),
 	}
 	if err := st.UpsertBot(bot); err != nil {
 		t.Fatalf("写入 Bot 失败: %v", err)
@@ -327,38 +325,37 @@ func TestDueEvaluationMaxRunsRotationAndPromptPolicy(t *testing.T) {
 	}
 }
 
-func TestScheduleSessionNamingAndDerivation(t *testing.T) {
-	pattern := regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,31}$`)
+func TestScheduleThreadTerminalNameShortAndUnique(t *testing.T) {
 	ids := []string{
 		"sched-longxiajiqungaoj-643c",
 		"sched-feishu-sdk-sheng-2f18",
-		makeID("a very very long schedule task name for truncation test", "abcd"),
+		"0192f6a1-2b3c-7d4e-8f90-123456789abc",
+		"thread-" + makeID("a very very long schedule task name for truncation test", "abcd"),
 	}
 	seen := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		name := SessionName("bot-950c7b", id)
-		if len(name) > 32 || !pattern.MatchString(name) {
-			t.Fatalf("终端名不符合 herdr 规范: %q (len=%d)", name, len(name))
+	for i, id := range ids {
+		name := protocol.ThreadTerminalName(id, i+1)
+		if len(name) > 32 || !strings.HasPrefix(name, protocol.ThreadTerminalPrefix()) {
+			t.Fatalf("话题终端名不符合 herdr 规范: %q (len=%d)", name, len(name))
 		}
-		if !strings.HasPrefix(name, "bot-950c7b"+scheduleSessionMarker) {
-			t.Fatalf("定时任务终端名应带 sched 前缀: %q", name)
+		if _, dup := seen[name]; dup {
+			t.Fatalf("不同话题终端名碰撞: %q", name)
 		}
 		seen[name] = struct{}{}
 	}
-	if len(seen) != len(ids) {
-		t.Fatalf("不同定时任务的终端名不应碰撞: %v", seen)
-	}
-
-	_, bot := newScheduleFixture(t)
-	s0 := protocol.BotSchedule{ID: "sched-early-0001", BotID: bot.ID, SessionEpoch: 0}
-	s1 := protocol.BotSchedule{ID: "sched-early-0001", BotID: bot.ID, SessionEpoch: 1}
-	sess0 := ScheduleSession(bot, s0, false)
-	sess1 := ScheduleSession(bot, s1, false)
-	if sess0.SessionID == nil || sess1.SessionID == nil || *sess0.SessionID == *sess1.SessionID {
-		t.Fatalf("会话代数递增后应派生新会话 UUID: %v vs %v", sess0.SessionID, sess1.SessionID)
-	}
-	if sess0.HerdrSessionName != sess1.HerdrSessionName {
-		t.Fatalf("同任务换代应沿用同一终端名: %s vs %s", sess0.HerdrSessionName, sess1.HerdrSessionName)
+	threads := []protocol.Thread{{
+		ID:         "0192f6a1-2b3c-7d4e-8f90-123456789abc",
+		Generation: 7,
+		Run: &protocol.ThreadRun{
+			Generation:   7,
+			TerminalName: protocol.ThreadTerminalName("0192f6a1-2b3c-7d4e-8f90-123456789abc", 7),
+			State:        protocol.ThreadRunRunning,
+		},
+	}}
+	name := protocol.ThreadTerminalName(threads[0].ID, 7)
+	got, gen, ok := protocol.FindThreadByTerminalName(threads, name)
+	if !ok || got.ID != threads[0].ID || gen != 7 {
+		t.Fatalf("终端名应可反查完整 (threadId, generation): got=%+v gen=%d ok=%v", got, gen, ok)
 	}
 }
 
@@ -474,9 +471,16 @@ func TestSchedulerCheckDueOverlapRotationFiringAndGenerationCancel(t *testing.T)
 	if err := st.UpsertSchedule(rotSched); err != nil {
 		t.Fatalf("写入 rotSched 失败: %v", err)
 	}
-	rotTerm := SessionName(bot.HerdrSessionName, rotSched.ID)
-	if err := st.RecordAgentSession(rotTerm, "old-conv-1"); err != nil {
-		t.Fatalf("写入旧会话记录失败: %v", err)
+	rotSched.ThreadID = "thread-rot-0002"
+	if err := st.UpsertSchedule(rotSched); err != nil {
+		t.Fatalf("写入 rotSched 失败: %v", err)
+	}
+	if err := st.UpsertThread(protocol.Thread{
+		ID: rotSched.ThreadID, BotID: bot.ID, Title: rotSched.Name, Kind: protocol.ThreadKindSchedule,
+		Status: protocol.ThreadStatusOpen, RunDir: filepath.Join(st.ThreadsDir(), rotSched.ThreadID),
+		LaunchMode: protocol.ThreadLaunchModeHosted,
+	}); err != nil {
+		t.Fatalf("写入旧话题失败: %v", err)
 	}
 
 	var deliveredReqs []DeliveryRequest
@@ -522,17 +526,14 @@ func TestSchedulerCheckDueOverlapRotationFiringAndGenerationCancel(t *testing.T)
 	if reqCount != 1 {
 		t.Fatalf("应仅投递 1 次（防重入），实际: %d", reqCount)
 	}
-	if !firstReq.Rotated || firstReq.PreviousSession == nil || firstReq.Schedule.SessionEpoch != 1 || firstReq.Schedule.SessionRuns != 1 {
+	if !firstReq.Rotated || firstReq.PreviousThreadID != rotSched.ThreadID || firstReq.ThreadID != "" || firstReq.Schedule.SessionRuns != 1 {
 		t.Fatalf("换代投递参数异常: %+v", firstReq)
 	}
 	if !strings.Contains(firstReq.Message, "巡检 B") {
 		t.Fatalf("换代首轮应包含完整指令: %s", firstReq.Message)
 	}
-	if _, exists := st.LoadAgentSessions()[rotTerm]; !exists {
-		t.Fatalf("换代时不应在确认旧终端停止前清除 agent-sessions 记录")
-	}
-	if firstReq.PreviousEpoch != 0 {
-		t.Fatalf("换代请求应携带旧代次，实际: %d", firstReq.PreviousEpoch)
+	if len(st.LoadThreads()) != 1 || st.LoadThreads()[0].ID != rotSched.ThreadID {
+		t.Fatalf("调度器只负责下发换代请求，旧话题由 engine 在停止旧终端后关闭")
 	}
 	// 验证 busySched 未累加 fireCount 且已顺延到 09:01
 	var gotBusy protocol.BotSchedule

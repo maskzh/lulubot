@@ -32,7 +32,7 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 ## 连接与输出
 - 默认连接本机运行中的 lulubot server：~/.lulubot/run/server.sock（数据目录可用环境变量 LULUBOT_HOME 覆盖）。
 - 成功退出码 0，失败退出码 1；正常结果写 stdout，错误写 stderr。
-- 名称解析：Bot、Agent、群聊、任务、定时任务、交互卡片均可用 ID、名称或唯一 ID 前缀；有歧义时改用完整 ID。
+- 名称解析：Bot、话题、Agent、任务、定时任务、交互卡片均可用 ID、名称或唯一 ID 前缀；有歧义时改用完整 ID。
 
 ## 重要：写操作全部是「整份对象提交」，不支持增量更新
 - 服务端协议层的写接口都是整份替换：updateServerSettings、updateBot、updateAgent、updateIMChannel、updateBot 等
@@ -50,7 +50,6 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
   （均提交完整 Bot/Agent 对象，CLI 从快照读取后修改）
 - Agent：agent update / remove（整份 ExternalAgent 覆盖）
 - 卡片：surface submit / dismiss（提交完整 BotSurface 对象）
-- 群聊：group rename / delete / remove-member（提交完整 BotGroup/Bot 对象）
 - 任务：task retry / cancel（提交完整 DispatchTask 对象）
 - 定时任务：schedule run / enable / disable / delete（提交完整 BotSchedule 对象）
 - 密钥：settings secret set / clear（只写指定名称，不涉及整份配置）
@@ -66,7 +65,6 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 - lulubot chat search <关键词> [--conversation <Bot|会话ID>] [-n 条数]
 - lulubot surface list [--bot <Bot>]
 - lulubot subagent list [--bot <Bot>]
-- lulubot group list
 - lulubot schedule list [Bot]
 - lulubot tailnet status | tailnet peers
 - lulubot content list [--bot <Bot>] [--kind web|image|video]
@@ -106,13 +104,6 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 - lulubot surface submit <卡片ID> <动作名> [--data JSON] [--context JSON]
 - lulubot surface dismiss <卡片ID>
 - lulubot subagent stop <子代理名称>
-
-### 群聊
-- lulubot group create <群名> <Bot> [Bot...]
-- lulubot group rename <群> <新名称>
-- lulubot group delete <群>
-- lulubot group remove-member <群> <Bot>
-- lulubot group send <群> <消息>
 
 ### 定时任务
 - lulubot schedule create <Bot> --name <名> --prompt <内容> (--cron <expr> | --in <秒> | --at <时间>)
@@ -176,14 +167,6 @@ func printCommandHelp(cmd string, args []string, stdout io.Writer) bool {
 			}
 			return false
 		}
-	case "group":
-		if args[0] == "send" {
-			if len(args) == 2 && isHelpArg(args[1]) {
-				_, _ = io.WriteString(stdout, groupCmdUsage)
-				return true
-			}
-			return false
-		}
 	}
 	if args[0] == "help" || isHelpArg(args[0]) || hasHelpFlag(args) {
 		_, _ = io.WriteString(stdout, cliUsageFor(cmd))
@@ -208,8 +191,6 @@ func cliUsageFor(cmd string) string {
 		return agentAdminUsage
 	case "task", "chat", "surface", "subagent":
 		return sessionCmdUsage
-	case "group":
-		return groupCmdUsage
 	case "schedule":
 		return scheduleCmdUsage
 	case "tailnet":

@@ -78,14 +78,13 @@ func TestCLI(t *testing.T) {
 	}
 	now := time.Date(2026, 12, 15, 11, 30, 0, 0, time.UTC)
 	bot := protocol.Bot{
-		ID:               "bot-1",
-		Name:             "Lulu",
-		AgentID:          "claude-code",
-		WorkspacePath:    filepath.Join(root, "bots", "lulu"),
-		HerdrSessionName: "bot-lulu",
-		MemoryNamespace:  "bot-lulu",
-		CreatedAt:        protocol.NewTimestamp(now),
-		IsLead:           true,
+		ID:              "bot-1",
+		Name:            "Lulu",
+		AgentID:         "claude-code",
+		WorkspacePath:   filepath.Join(root, "bots", "lulu"),
+		MemoryNamespace: "bot-lulu",
+		CreatedAt:       protocol.NewTimestamp(now),
+		IsLead:          true,
 	}
 	if err := st.UpsertBot(bot); err != nil {
 		t.Fatalf("UpsertBot 失败: %v", err)
@@ -181,8 +180,8 @@ func TestCLI(t *testing.T) {
 	if snap.BotModels["bot-1"] != "claude-sonnet-4-6" {
 		t.Fatalf("hook 未更新 botModels: %+v", snap.BotModels)
 	}
-	if act, ok := snap.BotActivities["bot-1"]; !ok || act.Kind != "readingFile" {
-		t.Fatalf("hook 未更新 botActivities: %+v", snap.BotActivities)
+	if act, ok := snap.ThreadActivities["bot-1"]; !ok || act.Kind != "readingFile" {
+		t.Fatalf("hook 未更新 threadActivities: %+v", snap.ThreadActivities)
 	}
 	if u, ok := snap.BotUsages["bot-1"]; !ok || u.ContextUsedPercent == nil || *u.ContextUsedPercent != 42 {
 		t.Fatalf("statusline 未更新 botUsages: %+v", snap.BotUsages)

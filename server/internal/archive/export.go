@@ -238,7 +238,6 @@ func findBotByID(bots []protocol.Bot, botID string) (protocol.Bot, bool) {
 func sanitizeBotForExport(bot protocol.Bot, includeSecrets bool) protocol.Bot {
 	out := bot
 	out.WorkspacePath = WorkspacePathPlaceholder
-	out.SessionID = nil
 	if len(bot.IMChannels) > 0 {
 		channels := make([]protocol.IMChannelConfig, len(bot.IMChannels))
 		for i, ch := range bot.IMChannels {
@@ -263,7 +262,7 @@ func sanitizeBotForExport(bot protocol.Bot, includeSecrets bool) protocol.Bot {
 func filterBotSingleChatTasks(tasks []protocol.DispatchTask, botID string) []protocol.DispatchTask {
 	out := make([]protocol.DispatchTask, 0)
 	for _, tk := range tasks {
-		if tk.BotID == botID && tk.GroupID == nil {
+		if tk.BotID == botID && (tk.ThreadID == "" || tk.ThreadID == botID) {
 			out = append(out, tk)
 		}
 	}

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
@@ -50,20 +49,34 @@ func (e *Engine) refreshSubagents(ctx context.Context) {
 }
 
 func (e *Engine) loadSubagentsOnce(ctx context.Context) {
+	type subagentTarget struct {
+		threadID string
+		terminal string
+		bot      protocol.Bot
+	}
 	var (
-		botsSnapshot           []protocol.Bot
+		targets                []subagentTarget
 		prevByName             map[string]protocol.SubagentTerminalInfo
 		shouldNotifyTransition bool
 	)
 	if !e.doSync(func() {
-		botsSnapshot = append([]protocol.Bot(nil), e.bots...)
 		prevByName = make(map[string]protocol.SubagentTerminalInfo)
-		for _, list := range e.subagentsByBot {
+		for _, list := range e.subagentsByThread {
 			for _, item := range list {
 				prevByName[item.Name] = item
 			}
 		}
 		shouldNotifyTransition = e.hasLoadedInitialSubagents
+		for _, th := range e.threads {
+			if !th.IsOpen() || th.Run == nil || th.Run.TerminalName == "" {
+				continue
+			}
+			bot, ok := e.findBotLocked(th.BotID)
+			if !ok {
+				continue
+			}
+			targets = append(targets, subagentTarget{threadID: th.ID, terminal: th.Run.TerminalName, bot: bot})
+		}
 	}) {
 		return
 	}
@@ -73,11 +86,11 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 	var wg sync.WaitGroup
 	now := e.clock().UTC()
 
-	for _, b := range botsSnapshot {
+	for _, t := range targets {
 		wg.Add(1)
-		go func(bot protocol.Bot) {
+		go func(tgt subagentTarget) {
 			defer wg.Done()
-			listed := e.runtime.ListSubagents(ctx, bot.HerdrSessionName, false)
+			listed := e.runtime.ListSubagents(ctx, tgt.terminal, false)
 			if len(listed) == 0 {
 				return
 			}
@@ -102,17 +115,17 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 			if len(detailed) > 0 {
 				sort.Slice(detailed, func(i, j int) bool { return detailed[i].Name < detailed[j].Name })
 				mu.Lock()
-				nextMap[bot.ID] = detailed
+				nextMap[tgt.threadID] = detailed
 				mu.Unlock()
 			}
-		}(b)
+		}(t)
 	}
 	wg.Wait()
 
 	e.doSync(func() {
-		if !reflect.DeepEqual(e.subagentsByBot, nextMap) {
-			e.subagentsByBot = nextMap
-			e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByBot: copySubagentsMap(e.subagentsByBot)})
+		if !reflect.DeepEqual(e.subagentsByThread, nextMap) {
+			e.subagentsByThread = nextMap
+			e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByThread: copySubagentsMap(e.subagentsByThread)})
 		}
 		liveNames := make(map[string]struct{})
 		for _, list := range nextMap {
@@ -127,8 +140,12 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 				e.blockedAlerts.shouldAlert(oldName, protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, false, nowCheck)
 			}
 		}
-		for botID, items := range nextMap {
-			bot, ok := e.findBotLocked(botID)
+		for threadID, items := range nextMap {
+			th, _, ok := e.findThreadLocked(threadID)
+			if !ok {
+				continue
+			}
+			bot, ok := e.findBotLocked(th.BotID)
 			if !ok {
 				continue
 			}
@@ -142,11 +159,16 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 					} else if item.Status.Message != nil {
 						msg = item.Status.Message
 					}
+					var convID *string
+					if threadID != bot.ID {
+						cid := threadID
+						convID = &cid
+					}
 					e.notifyLocked(bot, protocol.BotNotificationKind{
 						Kind:         protocol.NotifyKindSubagentBlocked,
 						SubagentName: &name,
 						Message:      msg,
-					}, nil)
+					}, convID)
 				}
 			}
 		}
@@ -247,83 +269,113 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 	if !e.hasLoadedInitialRuntimeStates || e.runtime == nil || !e.runtime.IsAvailable() {
 		return
 	}
-	// 0. 重试此前停止失败的终端清理（含 kill 成功但 rm 失败留下的 finished 记录）
-	e.retryPendingTerminalCleanupsLocked()
-	// 1. 回收空闲的独立定时任务后台会话
-	for _, item := range e.isolatedScheduleSessionsLocked() {
-		st, ok := e.scheduleSessionStatuses[item.sched.ID]
-		if !ok {
+	// 0. 重试此前停止失败的 stopping 话题，以及已关闭话题的立即回收
+	for _, th := range e.threads {
+		if th.Run == nil || th.Run.TerminalName == "" {
 			continue
 		}
-		if e.shouldReclaimSession(st, now, false, false, e.runtime.IsAutoConfirming(item.session.HerdrSessionName), item.sched.NextFireAt) {
-			e.stopScheduleSessionLocked(item.sched, item.bot, false)
+		if th.Run.State == protocol.ThreadRunStopping || !th.IsOpen() {
+			if _, busy := e.reclaimingThreadIDs[th.ID]; busy {
+				continue
+			}
+			e.stopThreadTerminalAsync(th.ID)
 		}
 	}
 
-	// 2. 回收空闲的 Bot 单聊主会话
-	for _, bot := range e.bots {
-		st, ok := e.botStatuses[bot.ID]
+	// 1. 逐话题回收：空闲满时限且无进行中任务、无待触发定时任务时结束终端并保留 Session
+	for _, th := range e.threads {
+		if !th.IsOpen() || th.Run == nil || th.Run.TerminalName == "" {
+			continue
+		}
+		st, ok := e.threadStatuses[th.ID]
 		if !ok {
 			continue
 		}
-		if _, reclaiming := e.reclaimingBotIDs[bot.ID]; reclaiming {
+		if _, reclaiming := e.reclaimingThreadIDs[th.ID]; reclaiming {
 			continue
 		}
-		if !e.canReclaimMainSessionLocked(bot, st, now) {
+		if !e.canReclaimThreadLocked(th, st, now) {
 			continue
 		}
-		e.reclaimingBotIDs[bot.ID] = struct{}{}
+		e.reclaimingThreadIDs[th.ID] = struct{}{}
 		since := st.StatusSince
-		target := bot
+		threadID := th.ID
+		termName := th.Run.TerminalName
+		gen := th.Run.Generation
 		e.spawn(func(ctx context.Context) {
-			lock := e.terminalOpMutex(target.HerdrSessionName)
+			lock := e.terminalOpMutex("thread:" + threadID)
 			lock.Lock()
-			latest := e.runtime.QueryTerminalStatus(ctx, target.HerdrSessionName)
+			latest := e.runtime.QueryTerminalStatus(ctx, termName)
 			stillIdle := latest.State == protocol.BotStateIdle && sameTimestampPtr(latest.StatusSince, since)
 			if stillIdle {
-				var hasPending bool
+				var canStop bool
 				if e.doSync(func() {
-					hasPending = e.hasPendingMainTaskLocked(target.ID)
-				}) && !hasPending {
-					if err := e.runtime.StopTerminal(ctx, target.HerdrSessionName); err != nil {
-						// 停止失败时保留状态并登记待清理，下一次回收检查会再次尝试（含 finished 残留记录）
-						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", target.HerdrSessionName, err)
-						e.recordFailedTerminalCleanup(ctx, target.HerdrSessionName, pendingTerminalCleanup{
-							OwnerBotID:        target.ID,
-							ExpectedSessionID: adapter.EffectiveSessionID(target),
-						})
+					cur, _, ok := e.findThreadLocked(threadID)
+					if !ok || cur.Run == nil || cur.Run.Generation != gen || !cur.IsOpen() {
+						return
+					}
+					if e.isThreadBusyLocked(threadID) {
+						return
+					}
+					canStop = true
+					e.markThreadRunStateLocked(threadID, gen, protocol.ThreadRunStopping)
+				}) && canStop {
+					if err := e.runtime.StopTerminal(ctx, termName); err != nil {
+						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", termName, err)
 					} else {
-						e.clearPendingTerminalCleanup(target.HerdrSessionName)
+						e.doSync(func() {
+							e.clearThreadRunLocked(threadID, gen)
+						})
 					}
 				}
 			}
 			lock.Unlock()
 			e.doSync(func() {
-				delete(e.reclaimingBotIDs, target.ID)
+				delete(e.reclaimingThreadIDs, threadID)
 			})
-			e.refreshBotStates(ctx, target.HerdrSessionName)
+			e.refreshBotStates(ctx, termName)
 		})
 	}
 }
 
-func (e *Engine) canReclaimMainSessionLocked(bot protocol.Bot, status protocol.BotRuntimeStatus, now time.Time) bool {
-	var nextMain *protocol.Timestamp
-	for _, sc := range e.schedules {
-		if sc.BotID != bot.ID || !sc.Enabled || sc.SessionMode != protocol.ScheduleSessionMain || sc.NextFireAt == nil {
-			continue
-		}
-		if nextMain == nil || sc.NextFireAt.Before(nextMain.Time) {
-			cp := *sc.NextFireAt
-			nextMain = &cp
-		}
+func (e *Engine) canReclaimThreadLocked(thread protocol.Thread, status protocol.BotRuntimeStatus, now time.Time) bool {
+	nextFire := e.nextScheduleFireForThreadLocked(thread)
+	hasSubagents := len(e.subagentsByThread[thread.ID]) > 0
+	terminal := ""
+	if thread.Run != nil {
+		terminal = thread.Run.TerminalName
 	}
-	hasSubagents := len(e.subagentsByBot[bot.ID]) > 0
-	return e.shouldReclaimSession(status, now, e.hasPendingMainTaskLocked(bot.ID), hasSubagents, e.runtime.IsAutoConfirming(bot.HerdrSessionName), nextMain)
+	return e.shouldReclaimSession(status, now, e.hasPendingThreadTaskLocked(thread.ID), hasSubagents, terminal != "" && e.runtime.IsAutoConfirming(terminal), nextFire)
 }
 
-func (e *Engine) hasPendingMainTaskLocked(botID string) bool {
+// nextScheduleFireForThreadLocked 返回话题待触发定时任务中最近的下次触发时间。
+func (e *Engine) nextScheduleFireForThreadLocked(thread protocol.Thread) *protocol.Timestamp {
+	var next *protocol.Timestamp
+	for _, sc := range e.schedules {
+		if !sc.Enabled || sc.NextFireAt == nil {
+			continue
+		}
+		if sc.BotID != thread.BotID {
+			continue
+		}
+		if sc.SessionMode == protocol.ScheduleSessionIsolated {
+			if thread.ID == "" || thread.ID != sc.ThreadID {
+				continue
+			}
+		} else if thread.ID != sc.BotID {
+			continue
+		}
+		if next == nil || sc.NextFireAt.Before(next.Time) {
+			cp := *sc.NextFireAt
+			next = &cp
+		}
+	}
+	return next
+}
+
+func (e *Engine) hasPendingThreadTaskLocked(threadID string) bool {
 	for _, tk := range e.tasks {
-		if tk.BotID == botID && tk.GroupID == nil && protocol.IsPendingTaskStatus(tk.Status) {
+		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
 			return true
 		}
 	}

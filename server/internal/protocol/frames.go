@@ -87,18 +87,18 @@ type ResumeParams struct {
 	Seq   int    `json:"seq"`
 }
 
-// TaskHistoryParams taskHistory 分页查询请求参数。
+// TaskHistoryParams taskHistory 分页查询请求参数（按话题寻址）。
 type TaskHistoryParams struct {
-	ConversationID string  `json:"conversationId"`
-	BeforeTaskID   *string `json:"beforeTaskId,omitempty"`
-	Limit          int     `json:"limit"`
+	ThreadID     string  `json:"threadId"`
+	BeforeTaskID *string `json:"beforeTaskId,omitempty"`
+	Limit        int     `json:"limit"`
 }
 
-// SearchMessagesParams searchMessages 消息搜索请求参数。
+// SearchMessagesParams searchMessages 消息搜索请求参数（可按话题过滤）。
 type SearchMessagesParams struct {
-	Query          string `json:"query"`
-	ConversationID string `json:"conversationId,omitempty"`
-	Limit          int    `json:"limit,omitempty"`
+	Query    string `json:"query"`
+	ThreadID string `json:"threadId,omitempty"`
+	Limit    int    `json:"limit,omitempty"`
 }
 
 // ReadFileParams readFile 分块读文件请求参数。
@@ -127,21 +127,21 @@ func (p UploadFileParams) MarshalJSON() ([]byte, error) {
 	return json.Marshal(a)
 }
 
-// MarkReadParams markRead 推进已读游标请求参数。
+// MarkReadParams markRead 推进话题已读游标请求参数。
 type MarkReadParams struct {
-	ConversationID string    `json:"conversationId"`
-	At             Timestamp `json:"at"`
+	ThreadID string    `json:"threadId"`
+	At       Timestamp `json:"at"`
 }
 
-// MarkUnreadParams markUnread 标为未读请求参数。
+// MarkUnreadParams markUnread 标话题为未读请求参数。
 type MarkUnreadParams struct {
-	ConversationID string `json:"conversationId"`
+	ThreadID string `json:"threadId"`
 }
 
-// SetConversationPinnedParams setConversationPinned 设置会话置顶状态请求参数。
+// SetConversationPinnedParams setConversationPinned 设置话题置顶状态请求参数。
 type SetConversationPinnedParams struct {
-	ConversationID string `json:"conversationId"`
-	Pinned         bool   `json:"pinned"`
+	ThreadID string `json:"threadId"`
+	Pinned   bool   `json:"pinned"`
 }
 
 // 应答结果载荷结构体定义（各分支特征键集合互不重叠）。
@@ -182,9 +182,9 @@ type BotResult struct {
 	Bot Bot `json:"bot"`
 }
 
-// GroupResult 返回单个群聊的成功应答。
-type GroupResult struct {
-	Group BotGroup `json:"group"`
+// ThreadResult 返回单个话题的成功应答。
+type ThreadResult struct {
+	Thread Thread `json:"thread"`
 }
 
 // IMTestReplyResult IM 连通性测试成功应答。
@@ -241,8 +241,8 @@ const (
 	ReplyKindFileChunk ReplyKind = "fileChunk"
 	// ReplyKindBot Bot 应答。
 	ReplyKindBot ReplyKind = "bot"
-	// ReplyKindGroup 群聊应答。
-	ReplyKindGroup ReplyKind = "group"
+	// ReplyKindThread 话题应答。
+	ReplyKindThread ReplyKind = "thread"
 	// ReplyKindIMTest IM 连通性测试应答。
 	ReplyKindIMTest ReplyKind = "imTest"
 	// ReplyKindMCPSession MCP 会话识别应答（可含显式 null）。
@@ -270,7 +270,7 @@ type EngineReply struct {
 	Snapshot       *SnapshotResult
 	FileChunk      *FileChunkResult
 	Bot            *Bot
-	Group          *BotGroup
+	Thread         *Thread
 	IMTest         *IMTestResult
 	MCPSession     *MCPSession
 	Text           *string
@@ -350,8 +350,8 @@ func (r EngineReply) marshalResultPayload() (json.RawMessage, error) {
 		payload = r.FileChunk
 	case ReplyKindBot:
 		payload = BotResult{Bot: *r.Bot}
-	case ReplyKindGroup:
-		payload = GroupResult{Group: *r.Group}
+	case ReplyKindThread:
+		payload = ThreadResult{Thread: *r.Thread}
 	case ReplyKindIMTest:
 		payload = IMTestReplyResult{IMTest: *r.IMTest}
 	case ReplyKindMCPSession:
@@ -417,12 +417,12 @@ func decodeReplyResult(raw json.RawMessage) (EngineReply, error) {
 			return EngineReply{}, err
 		}
 		return EngineReply{Kind: ReplyKindBot, Bot: &v.Bot}, nil
-	case hasKey(fields, "group"):
-		var v GroupResult
+	case hasKey(fields, "thread"):
+		var v ThreadResult
 		if err := json.Unmarshal(raw, &v); err != nil {
 			return EngineReply{}, err
 		}
-		return EngineReply{Kind: ReplyKindGroup, Group: &v.Group}, nil
+		return EngineReply{Kind: ReplyKindThread, Thread: &v.Thread}, nil
 	case hasKey(fields, "imTest"):
 		var v IMTestReplyResult
 		if err := json.Unmarshal(raw, &v); err != nil {
@@ -540,17 +540,21 @@ func (d InstalledAgentsEventData) MarshalJSON() ([]byte, error) {
 	return json.Marshal(alias(d))
 }
 
-// GroupsEventData groups 事件载荷。
-type GroupsEventData struct {
-	Groups []BotGroup `json:"groups"`
+// ThreadsEventData threads 增量事件载荷：upserted 为新增或更新的话题，removedIds 为关闭后移除的话题 ID。
+type ThreadsEventData struct {
+	Upserted   []Thread `json:"upserted"`
+	RemovedIDs []string `json:"removedIds"`
 }
 
-// MarshalJSON 保证 groups 编码为 []。
-func (d GroupsEventData) MarshalJSON() ([]byte, error) {
-	if d.Groups == nil {
-		d.Groups = []BotGroup{}
+// MarshalJSON 保证 upserted 与 removedIds 均编码为 []。
+func (d ThreadsEventData) MarshalJSON() ([]byte, error) {
+	if d.Upserted == nil {
+		d.Upserted = []Thread{}
 	}
-	type alias GroupsEventData
+	if d.RemovedIDs == nil {
+		d.RemovedIDs = []string{}
+	}
+	type alias ThreadsEventData
 	return json.Marshal(alias(d))
 }
 
@@ -601,17 +605,17 @@ func (d SchedulesEventData) MarshalJSON() ([]byte, error) {
 	return json.Marshal(alias(d))
 }
 
-// BotStatusesEventData botStatuses 事件载荷。
-type BotStatusesEventData struct {
-	BotStatuses map[string]BotRuntimeStatus `json:"botStatuses"`
+// ThreadStatusesEventData threadStatuses 事件载荷（按话题 ID 索引）。
+type ThreadStatusesEventData struct {
+	ThreadStatuses map[string]BotRuntimeStatus `json:"threadStatuses"`
 }
 
-// MarshalJSON 保证 botStatuses 编码为 {}。
-func (d BotStatusesEventData) MarshalJSON() ([]byte, error) {
-	if d.BotStatuses == nil {
-		d.BotStatuses = map[string]BotRuntimeStatus{}
+// MarshalJSON 保证 threadStatuses 编码为 {}。
+func (d ThreadStatusesEventData) MarshalJSON() ([]byte, error) {
+	if d.ThreadStatuses == nil {
+		d.ThreadStatuses = map[string]BotRuntimeStatus{}
 	}
-	type alias BotStatusesEventData
+	type alias ThreadStatusesEventData
 	return json.Marshal(alias(d))
 }
 
@@ -629,51 +633,37 @@ func (d SessionTitlesEventData) MarshalJSON() ([]byte, error) {
 	return json.Marshal(alias(d))
 }
 
-// BotActivitiesEventData botActivities 事件载荷。
-type BotActivitiesEventData struct {
-	BotActivities map[string]BotActivity `json:"botActivities"`
+// ThreadActivitiesEventData threadActivities 事件载荷（按话题 ID 索引）。
+type ThreadActivitiesEventData struct {
+	ThreadActivities map[string]BotActivity `json:"threadActivities"`
 }
 
-// MarshalJSON 保证 botActivities 编码为 {}。
-func (d BotActivitiesEventData) MarshalJSON() ([]byte, error) {
-	if d.BotActivities == nil {
-		d.BotActivities = map[string]BotActivity{}
+// MarshalJSON 保证 threadActivities 编码为 {}。
+func (d ThreadActivitiesEventData) MarshalJSON() ([]byte, error) {
+	if d.ThreadActivities == nil {
+		d.ThreadActivities = map[string]BotActivity{}
 	}
-	type alias BotActivitiesEventData
+	type alias ThreadActivitiesEventData
 	return json.Marshal(alias(d))
 }
 
-// SubagentsEventData subagents 事件载荷。
+// SubagentsEventData subagents 事件载荷（按父话题 ID 索引）。
 type SubagentsEventData struct {
-	SubagentsByBot map[string][]SubagentTerminalInfo `json:"subagentsByBot"`
+	SubagentsByThread map[string][]SubagentTerminalInfo `json:"subagentsByThread"`
 }
 
-// MarshalJSON 保证 subagentsByBot 编码为 {} 且内部切片为 []。
+// MarshalJSON 保证 subagentsByThread 编码为 {} 且内部切片为 []。
 func (d SubagentsEventData) MarshalJSON() ([]byte, error) {
-	sanitized := make(map[string][]SubagentTerminalInfo, len(d.SubagentsByBot))
-	for k, v := range d.SubagentsByBot {
+	sanitized := make(map[string][]SubagentTerminalInfo, len(d.SubagentsByThread))
+	for k, v := range d.SubagentsByThread {
 		if v == nil {
 			sanitized[k] = []SubagentTerminalInfo{}
 		} else {
 			sanitized[k] = v
 		}
 	}
-	d.SubagentsByBot = sanitized
+	d.SubagentsByThread = sanitized
 	type alias SubagentsEventData
-	return json.Marshal(alias(d))
-}
-
-// ScheduleSessionStatusesEventData scheduleSessionStatuses 事件载荷。
-type ScheduleSessionStatusesEventData struct {
-	ScheduleSessionStatuses map[string]BotRuntimeStatus `json:"scheduleSessionStatuses"`
-}
-
-// MarshalJSON 保证 scheduleSessionStatuses 编码为 {}。
-func (d ScheduleSessionStatusesEventData) MarshalJSON() ([]byte, error) {
-	if d.ScheduleSessionStatuses == nil {
-		d.ScheduleSessionStatuses = map[string]BotRuntimeStatus{}
-	}
-	type alias ScheduleSessionStatusesEventData
 	return json.Marshal(alias(d))
 }
 
@@ -816,10 +806,10 @@ type ToastEventData struct {
 // IsKnownEventName 判断事件名是否属于 Protocol v10 已知事件全集。
 func IsKnownEventName(name string) bool {
 	switch name {
-	case EventBots, EventAgents, EventInstalledAgents, EventGroups,
+	case EventBots, EventAgents, EventInstalledAgents, EventThreads,
 		EventTasks, EventTasksChanged, EventTaskSteps, EventSurfaces, EventSchedules,
-		EventBotStatuses, EventSessionTitles, EventBotActivities, EventSubagents,
-		EventScheduleSessionStatuses, EventIMStatuses, EventServerSettings, EventSharedSkills,
+		EventThreadStatuses, EventSessionTitles, EventThreadActivities, EventSubagents,
+		EventIMStatuses, EventServerSettings, EventSharedSkills,
 		EventReadCursors, EventRexInstalled, EventSpeechRecognitionAvailable, EventBotModels,
 		EventAgentModels, EventBotUsages, EventNotify, EventClearNotifications, EventToast,
 		EventGeneratedContents:

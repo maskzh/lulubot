@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -14,7 +15,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-// MCP 头像相关常量。
+// MCP 头像与派单话题标题常量。
 const (
 	// maxAvatarBytes Bot 自定义图片头像允许的最大字节数（2 MiB）。
 	maxAvatarBytes int64 = 2 * 1024 * 1024
@@ -24,6 +25,8 @@ const (
 	avatarDirPerm os.FileMode = 0o755
 	// avatarFilePerm 复制头像文件使用的默认权限。
 	avatarFilePerm os.FileMode = 0o644
+	// dispatchThreadTitleMaxRunes 派单新话题自动标题的最大字符数。
+	dispatchThreadTitleMaxRunes = 24
 )
 
 var allowedAvatarExts = map[string]struct{}{
@@ -31,19 +34,19 @@ var allowedAvatarExts = map[string]struct{}{
 }
 
 // UpdateProfile 更新调用方 Bot 自身的名称、简介、头像或角色设定。
-func (b *engineMCPBackend) UpdateProfile(_ context.Context, caller protocol.Bot, params mcp.ProfileUpdateParams) (string, error) {
+func (b *engineMCPBackend) UpdateProfile(_ context.Context, caller mcp.Caller, params mcp.ProfileUpdateParams) (string, error) {
 	bots := b.eng.store.LoadBots()
 	var target protocol.Bot
 	found := false
 	for _, bot := range bots {
-		if bot.ID == caller.ID {
+		if bot.ID == caller.Bot.ID {
 			target = bot
 			found = true
 			break
 		}
 	}
 	if !found {
-		return "", mcp.ToolError{Message: fmt.Sprintf("没有名为「%s」的 Bot", caller.Name)}
+		return "", mcp.ToolError{Message: fmt.Sprintf("没有名为「%s」的 Bot", caller.Bot.Name)}
 	}
 	if params.Name != nil {
 		trimmed := strings.TrimSpace(*params.Name)
@@ -93,8 +96,9 @@ func (b *engineMCPBackend) UpdateProfile(_ context.Context, caller protocol.Bot,
 }
 
 // ListBots 列出已开启协作能力的 Bot 列表。
-func (b *engineMCPBackend) ListBots(ctx context.Context, caller protocol.Bot) (string, error) {
+func (b *engineMCPBackend) ListBots(ctx context.Context, caller mcp.Caller) (string, error) {
 	bots := b.eng.store.LoadBots()
+	threads := b.eng.store.LoadThreads()
 	var lines []string
 	for _, bot := range bots {
 		if !mcp.IsToolGroupEnabled(bot, protocol.ToolGroupCollaboration) {
@@ -105,14 +109,17 @@ func (b *engineMCPBackend) ListBots(ctx context.Context, caller protocol.Bot) (s
 			agentName = ag.Name
 		}
 		stateTitle := "未启动"
-		if b.eng.runtime != nil && b.eng.runtime.IsAvailable() {
-			stateTitle = botStateTitle(b.eng.runtime.QueryTerminalStatus(ctx, bot.HerdrSessionName).State)
+		for _, th := range threads {
+			if th.BotID == bot.ID && th.Kind == protocol.ThreadKindDefault && th.Run != nil && th.Run.TerminalName != "" && b.eng.runtime != nil && b.eng.runtime.IsAvailable() {
+				stateTitle = botStateTitle(b.eng.runtime.QueryTerminalStatus(ctx, th.Run.TerminalName).State)
+				break
+			}
 		}
 		tags := []string{agentName, stateTitle}
 		if bot.IsLead {
 			tags = append(tags, "lead")
 		}
-		if bot.ID == caller.ID {
+		if bot.ID == caller.Bot.ID {
 			tags = append(tags, "你自己")
 		}
 		summary := "暂无简介"
@@ -127,17 +134,31 @@ func (b *engineMCPBackend) ListBots(ctx context.Context, caller protocol.Bot) (s
 	return strings.Join(lines, "\n"), nil
 }
 
-// SendBotMessage 异步向另一个 Bot 派发协作任务，并按需懒建共享协作板与继承任务链。
-func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.Bot, targetBot, message, parentTaskID string) (string, error) {
-	if !mcp.IsToolGroupEnabled(caller, protocol.ToolGroupCollaboration) {
+// dispatchThreadTitle 从首条派单正文提取新话题标题。
+func dispatchThreadTitle(body string) string {
+	line := strings.TrimSpace(body)
+	if idx := strings.IndexAny(line, "\r\n"); idx >= 0 {
+		line = strings.TrimSpace(line[:idx])
+	}
+	if line == "" {
+		return defaultUserThreadTitle
+	}
+	runes := []rune(line)
+	if len(runes) > dispatchThreadTitleMaxRunes {
+		return string(runes[:dispatchThreadTitleMaxRunes]) + boardTruncateSuffix
+	}
+	return line
+}
+
+// SendBotMessage 异步向另一个 Bot（也可以是自己）派发协作任务；支持新建或指定已有话题，
+// 同一发起方同话题的纠偏并入排队任务或作为追问投递。返回 JSON {taskId, threadId}。
+func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, targetBot, message, parentTaskID, thread string) (string, error) {
+	if !mcp.IsToolGroupEnabled(caller.Bot, protocol.ToolGroupCollaboration) {
 		return "", mcp.ToolError{Message: "当前 Bot 未开启协作能力"}
 	}
 	target, err := b.findBotByNameOrID(targetBot)
 	if err != nil {
 		return "", err
-	}
-	if target.ID == caller.ID {
-		return "", mcp.ToolError{Message: "不能给自己发消息"}
 	}
 	if !mcp.IsToolGroupEnabled(target, protocol.ToolGroupCollaboration) {
 		return "", mcp.ToolError{Message: fmt.Sprintf("Bot「%s」未开启协作能力", target.Name)}
@@ -146,129 +167,272 @@ func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.B
 	if body == "" {
 		return "", mcp.ToolError{Message: "消息不能为空"}
 	}
-
+	callerThreadID := caller.ThreadID
+	if callerThreadID == "" {
+		callerThreadID = caller.Bot.ID
+	}
+	threadSpec := strings.TrimSpace(thread)
 	now := b.eng.clock().UTC()
-	taskID := makeTaskID(now)
-	parent := b.eng.resolveParentTaskForBotSend(caller.ID, parentTaskID)
-	rootID := taskID
-	var parentPtr *string
-	parentIDStr := ""
-	relayDepth := 0
-	if parent != nil {
-		parentIDStr = parent.ID
-		p := parent.ID
-		parentPtr = &p
-		relayDepth = parent.RelayDepth + 1
-		if parent.RootTaskID != nil && strings.TrimSpace(*parent.RootTaskID) != "" {
-			rootID = *parent.RootTaskID
-		} else {
-			rootID = parent.ID
-			b.eng.mutateTask(parent.ID, func(tk *protocol.DispatchTask) {
-				if tk.RootTaskID == nil || strings.TrimSpace(*tk.RootTaskID) == "" {
-					r := rootID
-					tk.RootTaskID = &r
-				}
-			})
-		}
-	}
+	nowTS := protocol.NewTimestamp(now)
 
-	fromID := caller.ID
-	senderID := caller.ID
-	dp := body
-	rootCopy := rootID
-	task := protocol.DispatchTask{
-		ID:            taskID,
-		BotID:         target.ID,
-		BotName:       target.Name,
-		Prompt:        body,
-		DisplayPrompt: &dp,
-		FromBotID:     &fromID,
-		SenderBotID:   &senderID,
-		RootTaskID:    &rootCopy,
-		ParentTaskID:  parentPtr,
-		RelayDepth:    relayDepth,
-		CreatedAt:     protocol.NewTimestamp(now),
-		Status:        protocol.TaskStatusRunning,
-		FollowUps:     []protocol.TaskFollowUp{},
-		PostReplies:   []protocol.TaskReply{},
-		Steps:         []protocol.TaskStep{},
-	}
-	if parent != nil {
-		if err := b.eng.ensureRootBoardSeeded(*parent, rootID); err != nil {
-			return "", mcp.ToolError{Message: fmt.Sprintf("初始化共享协作板失败：%v", err)}
-		}
-	}
-	if _, _, err := b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
-		Timestamp:    protocol.NewTimestamp(now),
-		Kind:         store.BoardEntryKindDispatch,
-		TaskID:       task.ID,
-		ParentTaskID: parentIDStr,
-		FromBotID:    caller.ID,
-		FromName:     caller.Name,
-		TargetBotID:  target.ID,
-		TargetName:   target.Name,
-		Mentions:     []string{target.Name},
-		Text:         body,
-		Depth:        relayDepth,
-		DedupKey:     "dispatch:" + task.ID,
-	}); err != nil {
-		return "", mcp.ToolError{Message: fmt.Sprintf("写入共享协作板失败：%v", err)}
-	}
-	b.eng.ensureBoardCoordinator(rootID, caller.ID)
-
-	// 在单写者循环内原子检查目标 Bot 是否忙碌：忙时只登记 pendingWake，待空闲后合并拉取，不并发打断
-	var queuedForBusy bool
-	var upsertErr error
+	var (
+		resultTaskID   string
+		resultThreadID string
+		actionErr      error
+	)
 	b.eng.doSync(func() {
 		b.eng.reloadTasksLocked(false)
-		if b.eng.isBotBusySingleChatLocked(target.ID) {
-			b.eng.markBoardPendingWakeLocked(rootID, target.ID, caller.ID)
-			queuedForBusy = true
-			return
+		var targetThread protocol.Thread
+		if threadSpec == "" || strings.EqualFold(threadSpec, "new") {
+			var inheritedTarget *string
+			if callerThread, _, ok := b.eng.findThreadLocked(callerThreadID); ok && callerThread.TargetDir != nil && strings.TrimSpace(*callerThread.TargetDir) != "" {
+				td := *callerThread.TargetDir
+				inheritedTarget = &td
+			}
+			created, createErr := b.eng.createThreadRecordLocked(target, dispatchThreadTitle(body), protocol.ThreadKindDispatch, inheritedTarget, nil)
+			if createErr != nil {
+				actionErr = createErr
+				return
+			}
+			b.eng.initializeReadCursorLocked(created.ID, now)
+			targetThread = created
+		} else {
+			th, _, ok := b.eng.findThreadLocked(threadSpec)
+			if !ok || !th.IsOpen() || th.BotID != target.ID {
+				actionErr = mcp.ToolError{Message: fmt.Sprintf("话题 %s 不存在或不属于「%s」", threadSpec, target.Name)}
+				return
+			}
+			targetThread = th
 		}
-		if err := b.eng.store.UpsertTask(task); err != nil {
-			upsertErr = err
-			return
-		}
-		b.eng.reloadTasksLocked(true)
-	})
-	if upsertErr != nil {
-		return "", upsertErr
-	}
-	if queuedForBusy {
-		return fmt.Sprintf("「%s」正在处理其他任务，已加入协作队列，待它当前任务结束后会自动处理并同步结果。", target.Name), nil
-	}
+		resultThreadID = targetThread.ID
 
-	if err := b.eng.deliverTaskToRuntime(ctx, task, target); err != nil {
-		nowTS := protocol.NewTimestamp(b.eng.clock().UTC())
-		errMsg := err.Error()
-		b.eng.mutateTask(task.ID, func(tk *protocol.DispatchTask) {
-			tk.Status = protocol.TaskStatusFailed
-			tk.CompletedAt = &nowTS
-			tk.ErrorMessage = &errMsg
-		})
-		_, _, _ = b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
+		// 同发起方同话题：排队中并入原任务，运行中作为追问投递
+		var existing *protocol.DispatchTask
+		for _, tk := range b.eng.tasks {
+			if tk.ThreadID != targetThread.ID || tk.FromBotID == nil || *tk.FromBotID != caller.Bot.ID || tk.Reply != nil {
+				continue
+			}
+			if !protocol.IsPendingTaskStatus(tk.Status) {
+				continue
+			}
+			if ptrValue(tk.FromThreadID) != callerThreadID {
+				continue
+			}
+			cp := tk
+			existing = &cp
+			break
+		}
+		if existing != nil {
+			resultTaskID = existing.ID
+			if existing.Status == protocol.TaskStatusQueued {
+				_, _ = b.eng.mutateTask(existing.ID, func(tk *protocol.DispatchTask) {
+					tk.Prompt = strings.TrimSpace(tk.Prompt) + "\n\n" + body
+					if tk.DisplayPrompt != nil {
+						combined := strings.TrimSpace(*tk.DisplayPrompt) + "\n\n" + body
+						tk.DisplayPrompt = &combined
+					}
+				})
+				if existing.RootTaskID != nil && strings.TrimSpace(*existing.RootTaskID) != "" {
+					rootID := *existing.RootTaskID
+					parentID := ptrValue(existing.ParentTaskID)
+					_, _, _ = b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
+						Timestamp:    nowTS,
+						Kind:         store.BoardEntryKindDispatch,
+						TaskID:       existing.ID,
+						ParentTaskID: parentID,
+						FromBotID:    caller.Bot.ID,
+						FromName:     caller.Bot.Name,
+						TargetBotID:  target.ID,
+						TargetName:   target.Name,
+						Mentions:     []string{target.Name},
+						Text:         body,
+						Depth:        existing.RelayDepth,
+						DedupKey:     fmt.Sprintf("dispatch-merge:%s:%d", existing.ID, now.UnixNano()),
+					})
+				}
+				b.eng.reloadTasksLocked(true)
+				return
+			}
+			fuID := makeTaskID(now)
+			fu := protocol.TaskFollowUp{
+				ID:            fuID,
+				Prompt:        body,
+				DisplayPrompt: &body,
+				CreatedAt:     nowTS,
+				SendNow:       false,
+			}
+			updated, merged, _ := b.eng.mutateTaskCond(existing.ID, func(tk *protocol.DispatchTask) bool {
+				if tk.Status != protocol.TaskStatusRunning || tk.Reply != nil {
+					return false
+				}
+				tk.FollowUps = append(append([]protocol.TaskFollowUp(nil), tk.FollowUps...), fu)
+				tk.AwaitTurnAfter = nil
+				return true
+			})
+			if merged {
+				if existing.RootTaskID != nil && strings.TrimSpace(*existing.RootTaskID) != "" {
+					rootID := *existing.RootTaskID
+					parentID := ptrValue(existing.ParentTaskID)
+					_, _, _ = b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
+						Timestamp:    nowTS,
+						Kind:         store.BoardEntryKindDispatch,
+						TaskID:       existing.ID,
+						ParentTaskID: parentID,
+						FromBotID:    caller.Bot.ID,
+						FromName:     caller.Bot.Name,
+						TargetBotID:  target.ID,
+						TargetName:   target.Name,
+						Mentions:     []string{target.Name},
+						Text:         body,
+						Depth:        existing.RelayDepth,
+						DedupKey:     "dispatch-followup:" + fuID,
+					})
+				}
+				b.eng.turnState.cancelSettle(existing.ID)
+				b.eng.reloadTasksLocked(true)
+				b.eng.deliverFollowUpLocked(fu, updated, target)
+				return
+			}
+		}
+
+		taskID := makeTaskID(now)
+		parent := b.eng.resolveParentTaskForBotSend(caller.Bot.ID, callerThreadID, parentTaskID)
+		rootID := taskID
+		var parentPtr *string
+		parentIDStr := ""
+		relayDepth := 0
+		if parent != nil {
+			parentIDStr = parent.ID
+			p := parent.ID
+			parentPtr = &p
+			relayDepth = parent.RelayDepth + 1
+			if parent.RootTaskID != nil && strings.TrimSpace(*parent.RootTaskID) != "" {
+				rootID = *parent.RootTaskID
+			} else {
+				rootID = parent.ID
+				_, _ = b.eng.mutateTask(parent.ID, func(tk *protocol.DispatchTask) {
+					if tk.RootTaskID == nil || strings.TrimSpace(*tk.RootTaskID) == "" {
+						r := rootID
+						tk.RootTaskID = &r
+					}
+				})
+			}
+		}
+		fromID := caller.Bot.ID
+		senderID := caller.Bot.ID
+		dp := body
+		rootCopy := rootID
+		fromThread := callerThreadID
+		task := protocol.DispatchTask{
+			ID:            taskID,
+			BotID:         target.ID,
+			BotName:       target.Name,
+			Prompt:        body,
+			DisplayPrompt: &dp,
+			FromBotID:     &fromID,
+			FromThreadID:  &fromThread,
+			SenderBotID:   &senderID,
+			RootTaskID:    &rootCopy,
+			ParentTaskID:  parentPtr,
+			ThreadID:      targetThread.ID,
+			RelayDepth:    relayDepth,
+			CreatedAt:     nowTS,
+			Status:        protocol.TaskStatusQueued,
+			FollowUps:     []protocol.TaskFollowUp{},
+			PostReplies:   []protocol.TaskReply{},
+			Steps:         []protocol.TaskStep{},
+		}
+		if parent != nil {
+			if err := b.eng.ensureRootBoardSeeded(*parent, rootID); err != nil {
+				actionErr = mcp.ToolError{Message: fmt.Sprintf("初始化共享协作板失败：%v", err)}
+				return
+			}
+		}
+		if _, _, err := b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
 			Timestamp:    nowTS,
-			Kind:         store.BoardEntryKindSystem,
+			Kind:         store.BoardEntryKindDispatch,
 			TaskID:       task.ID,
 			ParentTaskID: parentIDStr,
-			FromName:     boardSystemSenderName,
-			TargetBotID:  caller.ID,
-			TargetName:   caller.Name,
-			Text:         formatBoardFailureNotice(target.Name, false, errMsg),
+			FromBotID:    caller.Bot.ID,
+			FromName:     caller.Bot.Name,
+			TargetBotID:  target.ID,
+			TargetName:   target.Name,
+			Mentions:     []string{target.Name},
+			Text:         body,
 			Depth:        relayDepth,
-			DedupKey:     "task-failed:" + task.ID,
-		})
-		b.notifyStoreChanged()
-		return "", err
+			DedupKey:     "dispatch:" + task.ID,
+		}); err != nil {
+			actionErr = mcp.ToolError{Message: fmt.Sprintf("写入共享协作板失败：%v", err)}
+			return
+		}
+		b.eng.ensureBoardCoordinator(rootID, caller.Bot.ID)
+		if err := b.eng.store.UpsertTask(task); err != nil {
+			actionErr = err
+			return
+		}
+		resultTaskID = task.ID
+		b.eng.reloadTasksLocked(true)
+		b.eng.enqueueOrDeliverTaskLocked(task, target)
+	})
+	if actionErr != nil {
+		return "", actionErr
 	}
-	b.notifyStoreChanged()
-	return fmt.Sprintf("已发给「%s」。它完成后，结论会作为新消息转交给你。", target.Name), nil
+	payload, _ := json.Marshal(map[string]string{"taskId": resultTaskID, "threadId": resultThreadID})
+	return string(payload), nil
+}
+
+// CancelBotMessage 取消自己发起的一条派单：排队中直接移除，运行中中断目标话题当前执行并标记取消。
+func (b *engineMCPBackend) CancelBotMessage(_ context.Context, caller mcp.Caller, taskID, reason string) (string, error) {
+	var task *protocol.DispatchTask
+	for _, tk := range b.eng.store.LoadTasks() {
+		if tk.ID == taskID {
+			cp := tk
+			task = &cp
+			break
+		}
+	}
+	if task == nil {
+		return "", mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", taskID)}
+	}
+	if task.FromBotID == nil || *task.FromBotID != caller.Bot.ID {
+		return "", mcp.ToolError{Message: "只有派单发起方可以取消该任务"}
+	}
+	if !protocol.IsPendingTaskStatus(task.Status) {
+		return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 已结束，无法取消", taskID)}
+	}
+	reasonTrim := strings.TrimSpace(reason)
+	if task.Status == protocol.TaskStatusQueued {
+		notice := fmt.Sprintf("Bot 派单已取消：「%s」的任务被取消。", task.BotName)
+		if reasonTrim != "" {
+			notice = fmt.Sprintf("Bot 派单已取消：「%s」的任务被取消（原因：%s）。", task.BotName, reasonTrim)
+		}
+		if task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
+			_, _, _ = b.eng.store.AppendBoardEntry(*task.RootTaskID, store.BoardEntry{
+				Timestamp:    protocol.NewTimestamp(b.eng.clock().UTC()),
+				Kind:         store.BoardEntryKindSystem,
+				TaskID:       task.ID,
+				ParentTaskID: ptrValue(task.ParentTaskID),
+				FromName:     boardSystemSenderName,
+				Text:         notice,
+				Depth:        task.RelayDepth,
+				DedupKey:     "task-cancelled:" + task.ID,
+			})
+		}
+		_ = b.eng.store.DeleteTask(task.ID)
+		b.notifyStoreChanged()
+		return "已取消排队中的派单。", nil
+	}
+	b.eng.cancelTask(*task)
+	if reasonTrim != "" {
+		// 原因附记：运行中取消的系统条目由统一异常回流写入
+		return fmt.Sprintf("已中断目标话题并取消派单（原因：%s）。", reasonTrim), nil
+	}
+	return "已中断目标话题并取消派单。", nil
 }
 
 // CreateBot Lead 专属创建新 Bot。
-func (b *engineMCPBackend) CreateBot(_ context.Context, caller protocol.Bot, params mcp.CreateBotParams) (string, error) {
-	if err := b.requireLead(caller); err != nil {
+func (b *engineMCPBackend) CreateBot(_ context.Context, caller mcp.Caller, params mcp.CreateBotParams) (string, error) {
+	if err := b.requireLead(caller.Bot); err != nil {
 		return "", err
 	}
 	name := strings.TrimSpace(params.Name)
@@ -292,8 +456,8 @@ func (b *engineMCPBackend) CreateBot(_ context.Context, caller protocol.Bot, par
 }
 
 // UpdateBot Lead 专属更新指定 Bot。
-func (b *engineMCPBackend) UpdateBot(_ context.Context, caller protocol.Bot, params mcp.UpdateBotParams) (string, error) {
-	if err := b.requireLead(caller); err != nil {
+func (b *engineMCPBackend) UpdateBot(_ context.Context, caller mcp.Caller, params mcp.UpdateBotParams) (string, error) {
+	if err := b.requireLead(caller.Bot); err != nil {
 		return "", err
 	}
 	bot, err := b.findBotByNameOrID(params.BotName)
@@ -327,15 +491,15 @@ func (b *engineMCPBackend) UpdateBot(_ context.Context, caller protocol.Bot, par
 }
 
 // DeleteBot Lead 专属删除指定 Bot（不可删除自己）。
-func (b *engineMCPBackend) DeleteBot(_ context.Context, caller protocol.Bot, botName string, purgeData bool) (string, error) {
-	if err := b.requireLead(caller); err != nil {
+func (b *engineMCPBackend) DeleteBot(_ context.Context, caller mcp.Caller, botName string, purgeData bool) (string, error) {
+	if err := b.requireLead(caller.Bot); err != nil {
 		return "", err
 	}
 	bot, err := b.findBotByNameOrID(botName)
 	if err != nil {
 		return "", err
 	}
-	if bot.ID == caller.ID {
+	if bot.ID == caller.Bot.ID {
 		return "", mcp.ToolError{Message: "lead 不能删除自己"}
 	}
 	if err := b.eng.deleteBot(bot, purgeData); err != nil {
@@ -357,6 +521,13 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 		rootTaskID = &r
 	}
 	parentID := origTask.ID
+	targetThreadID := ""
+	if origTask.FromThreadID != nil {
+		targetThreadID = strings.TrimSpace(*origTask.FromThreadID)
+	}
+	if targetThreadID == "" {
+		targetThreadID = requester.ID
+	}
 	task := protocol.DispatchTask{
 		ID:            makeTaskID(now),
 		BotID:         requester.ID,
@@ -366,9 +537,10 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 		SenderBotID:   &senderID,
 		RootTaskID:    rootTaskID,
 		ParentTaskID:  &parentID,
+		ThreadID:      targetThreadID,
 		RelayDepth:    origTask.RelayDepth + 1,
 		CreatedAt:     protocol.NewTimestamp(now),
-		Status:        protocol.TaskStatusRunning,
+		Status:        protocol.TaskStatusQueued,
 		FollowUps:     []protocol.TaskFollowUp{},
 		PostReplies:   []protocol.TaskReply{},
 		Steps:         []protocol.TaskStep{},
@@ -387,42 +559,14 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 			Depth:        origTask.RelayDepth,
 			DedupKey:     "supplement:" + task.ID,
 		})
-		var queuedForBusy bool
-		var upsertErr error
-		b.eng.doSync(func() {
-			b.eng.reloadTasksLocked(false)
-			if b.eng.isBotBusySingleChatLocked(requester.ID) {
-				state, _ := b.eng.store.LoadBoardState(*rootTaskID)
-				reqID := ""
-				if ptr := b.eng.resolveUpstreamRequesterLocked(origTask, requester.ID, state.CoordinatorBotID); ptr != nil {
-					reqID = *ptr
-				}
-				b.eng.markBoardPendingWakeLocked(*rootTaskID, requester.ID, reqID)
-				queuedForBusy = true
-				return
-			}
-			if err := b.eng.store.UpsertTask(task); err != nil {
-				upsertErr = err
-				return
-			}
-			b.eng.reloadTasksLocked(true)
-		})
-		if upsertErr != nil {
-			return upsertErr
-		}
-		if queuedForBusy {
-			return nil
-		}
-	} else {
-		if err := b.eng.store.UpsertTask(task); err != nil {
-			return err
-		}
-		b.notifyStoreChanged()
 	}
-	if err := b.eng.deliverTaskToRuntime(b.eng.ctx, task, requester); err != nil {
+	if err := b.eng.store.UpsertTask(task); err != nil {
 		return err
 	}
-	b.notifyStoreChanged()
+	b.eng.doSync(func() {
+		b.eng.reloadTasksLocked(true)
+		b.eng.enqueueOrDeliverTaskLocked(task, requester)
+	})
 	return nil
 }
 
@@ -490,7 +634,7 @@ func isValidEmojiAvatar(raw string) bool {
 	for _, r := range runes {
 		if isEmojiScalar(r) {
 			hasEmoji = true
-		} else if r != '\u200d' && r != '\ufe0f' && r != '\ufe0e' && r != '\u20e3' && !(r >= 0x1F3FB && r <= 0x1F3FF) {
+		} else if r != '‍' && r != '️' && r != '︎' && r != '⃣' && !(r >= 0x1F3FB && r <= 0x1F3FF) {
 			return false
 		}
 	}

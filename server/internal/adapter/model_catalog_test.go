@@ -74,14 +74,26 @@ func TestLaunchCommandIncludesModelAndEffortOnFreshAndResume(t *testing.T) {
 	effort := "xhigh"
 	for _, hasConv := range []bool{false, true} {
 		bot := protocol.Bot{
-			ID:               "bot-1",
-			Name:             "Lumi",
-			AgentID:          "codex",
-			WorkspacePath:    "/tmp/ws",
-			HerdrSessionName: "bot-lumi",
-			HasConversation:  hasConv,
-			Model:            &model,
-			Effort:           &effort,
+			ID:            "bot-1",
+			Name:          "Lumi",
+			AgentID:       "codex",
+			WorkspacePath: "/tmp/ws",
+			Model:         &model,
+			Effort:        &effort,
+		}
+		sessionState, sessionID := protocol.ThreadSessionNone, ""
+		if hasConv {
+			sessionState, sessionID = protocol.ThreadSessionBound, "cx-1"
+		}
+		thread := protocol.Thread{
+			ID:         "th-1",
+			BotID:      bot.ID,
+			Title:      "话题",
+			Kind:       protocol.ThreadKindUser,
+			Status:     protocol.ThreadStatusOpen,
+			RunDir:     "/tmp/ws/threads/th-1",
+			LaunchMode: protocol.ThreadLaunchModeHosted,
+			Session:    protocol.ThreadSession{Integration: string(protocol.IntegrationCodex), ExternalID: sessionID, State: sessionState},
 		}
 		agent := protocol.ExternalAgent{
 			ID:            "codex",
@@ -90,7 +102,7 @@ func TestLaunchCommandIncludesModelAndEffortOnFreshAndResume(t *testing.T) {
 			ResumeCommand: []string{"codex", "resume", "{session_id}", "--dangerously-bypass-hook-trust"},
 			Integration:   protocol.IntegrationCodex,
 		}
-		cmd := LaunchCommand(bot, agent, Helpers{}, LaunchOptions{})
+		cmd := LaunchCommand(thread, bot, agent, Helpers{}, LaunchOptions{})
 		if !containsPair(cmd, "--model", model) {
 			t.Fatalf("hasConv=%v 缺少 --model: %v", hasConv, cmd)
 		}

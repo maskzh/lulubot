@@ -11,8 +11,6 @@ import (
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
-	"github.com/maskzh/lulubot/server/internal/group"
-	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -64,44 +62,27 @@ func (e *Engine) findAgent(agentID string) (protocol.ExternalAgent, bool) {
 	return protocol.ExternalAgent{}, false
 }
 
-// prepareWorkspace 幂等准备指定 Bot 的工作区配置（MCP、钩子、共享技能与 AGENTS.md）。
+// prepareWorkspace 幂等准备指定 Bot 默认话题的工作区配置（MCP、钩子、共享技能与 AGENTS.md）。
 func (e *Engine) prepareWorkspace(bot protocol.Bot) error {
 	agent, ok := e.findAgent(bot.AgentID)
 	if !ok {
 		return fmt.Errorf("未找到外部 Agent「%s」", bot.AgentID)
 	}
-	var memLoc *memory.Location
-	if e.memoryClient != nil {
-		loc := e.memoryClient.Location()
-		if loc.Database == "" {
-			loc = memory.DefaultLocation(e.store.RootDir())
-		}
-		memLoc = &loc
-	}
-	sharedDir := filepath.Join(e.store.RootDir(), "shared")
-	return adapter.PrepareWorkspace(adapter.PrepareOptions{
-		Bot:                  bot,
-		Agent:                agent,
-		Helpers:              e.currentHelpers(),
-		SharedMCPs:           e.store.LoadSharedMCPs(),
-		SharedSkillsDir:      filepath.Join(sharedDir, "skills"),
-		MemoryLocation:       memLoc,
-		SharedWorkspacePath:  filepath.Join(e.store.RootDir(), "bots", store.BotsSharedDirName),
-		HomeDir:              e.store.RootDir(),
-		InstructionsTemplate: adapter.LoadInstructionsTemplate(sharedDir),
-	})
+	thread := newDefaultThreadRecord(bot, agent, protocol.NowTimestamp())
+	return e.prepareThreadWorkspace(thread, bot)
 }
 
-// createBotRecord 创建新 Bot、持久化并准备工作区与自定义角色设定。
+// createBotRecord 创建新 Bot、持久化并准备工作区、默认话题与自定义角色设定。
 func (e *Engine) createBotRecord(name string, summary *string, agentID string, instructions *string, directoryName string) (protocol.Bot, error) {
-	if _, ok := e.findAgent(agentID); !ok {
+	agent, ok := e.findAgent(agentID)
+	if !ok {
 		return protocol.Bot{}, fmt.Errorf("未找到外部 Agent「%s」", agentID)
 	}
 	existing := e.store.LoadBots()
 	botsDir := filepath.Join(e.store.RootDir(), "bots")
-	isTaken := func(dir, session string) bool {
+	isTaken := func(dir string) bool {
 		for _, b := range existing {
-			if b.HerdrSessionName == session {
+			if filepath.Base(b.WorkspacePath) == dir {
 				return true
 			}
 		}
@@ -110,46 +91,47 @@ func (e *Engine) createBotRecord(name string, summary *string, agentID string, i
 	}
 
 	id := util.NewUUID()
-	var dir, session string
+	var dir string
 	if directoryName != "" {
 		candidate := directoryName
 		suffix := 2
-		for isTaken(candidate, "bot-"+candidate) {
+		for isTaken(candidate) {
 			candidate = fmt.Sprintf("%s-%d", directoryName, suffix)
 			suffix++
 		}
 		dir = candidate
-		session = "bot-" + candidate
 	} else {
 		hexID := strings.ReplaceAll(id, "-", "")
 		length := botShortIDLength
 		for length < len(hexID) {
 			cand := "bot-" + hexID[:length]
-			if !isTaken(cand, cand) {
+			if !isTaken(cand) {
 				break
 			}
 			length++
 		}
 		dir = "bot-" + hexID[:length]
-		session = dir
 	}
 
 	bot := protocol.Bot{
-		ID:               id,
-		Name:             name,
-		AgentID:          agentID,
-		WorkspacePath:    filepath.Join(botsDir, dir),
-		HerdrSessionName: session,
-		MemoryNamespace:  session,
-		EnabledMCPs:      []string{},
-		EnabledSkills:    []string{},
-		CreatedAt:        protocol.NewTimestamp(e.clock().UTC()),
-		Summary:          summary,
-		IMChannels:       []protocol.IMChannelConfig{},
+		ID:              id,
+		Name:            name,
+		AgentID:         agentID,
+		WorkspacePath:   filepath.Join(botsDir, dir),
+		MemoryNamespace: dir,
+		EnabledMCPs:     []string{},
+		EnabledSkills:   []string{},
+		CreatedAt:       protocol.NewTimestamp(e.clock().UTC()),
+		Summary:         summary,
+		IMChannels:      []protocol.IMChannelConfig{},
 		// 新建 Bot 默认只开启记忆、Bot 协作与交互卡片（启用白名单），其余能力由用户在 Bot 详情中手动开启
 		DisabledToolGroups: protocol.DefaultDisabledToolGroups(),
 	}
 	if err := e.store.UpsertBot(bot); err != nil {
+		return protocol.Bot{}, err
+	}
+	thread := newDefaultThreadRecord(bot, agent, bot.CreatedAt)
+	if err := e.store.UpsertThread(thread); err != nil {
 		return protocol.Bot{}, err
 	}
 	if err := e.prepareWorkspace(bot); err != nil {
@@ -269,25 +251,24 @@ func (e *Engine) updateBot(bot protocol.Bot) {
 	})
 	if needsRestartIdleTerminal {
 		target := bot
-		e.spawn(func(ctx context.Context) {
-			if e.runtime != nil && e.runtime.IsAvailable() {
-				lock := e.terminalOpMutex(target.HerdrSessionName)
-				lock.Lock()
-				err := e.runtime.StopTerminal(ctx, target.HerdrSessionName)
-				if err != nil {
-					log.Printf("[bot] 停止终端 %s 失败，登记待清理重试：%v", target.HerdrSessionName, err)
-					e.recordFailedTerminalCleanup(ctx, target.HerdrSessionName, pendingTerminalCleanup{
-						ForgetConversation: true,
-						OwnerBotID:         target.ID,
-						ExpectedSessionID:  adapter.EffectiveSessionID(target),
-					})
-				} else {
-					e.clearPendingTerminalCleanup(target.HerdrSessionName)
+		var threadIDs []string
+		e.doSync(func() {
+			for _, th := range e.threads {
+				if th.BotID == target.ID && th.IsOpen() {
+					threadIDs = append(threadIDs, th.ID)
 				}
-				lock.Unlock()
 			}
-			e.refreshBotStates(ctx, target.HerdrSessionName)
 		})
+		for _, threadID := range threadIDs {
+			th, _, ok := e.findThreadLocked(threadID)
+			if !ok || th.Run == nil || th.Run.TerminalName == "" {
+				continue
+			}
+			if e.hasRunningTaskOnThreadLocked(threadID) {
+				continue
+			}
+			e.stopThreadTerminalAsync(threadID)
+		}
 	}
 	e.syncCurrentIMChannels()
 }
@@ -309,6 +290,7 @@ func effectiveScheduleAgentID(bot protocol.Bot) string {
 func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 	var target protocol.Bot
 	var proceed bool
+	var threadIDs []string
 	e.doSync(func() {
 		existing, ok := e.findBotLocked(bot.ID)
 		if !ok {
@@ -317,10 +299,15 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		if existing.IsLead {
 			return
 		}
-		if _, busy := e.stoppingBotIDs[existing.ID]; busy {
+		if _, busy := e.stoppingThreadIDs[existing.ID]; busy {
 			return
 		}
-		e.stoppingBotIDs[existing.ID] = struct{}{}
+		for _, th := range e.threads {
+			if th.BotID == existing.ID {
+				threadIDs = append(threadIDs, th.ID)
+				e.stoppingThreadIDs[th.ID] = struct{}{}
+			}
+		}
 		target = existing
 		proceed = true
 	})
@@ -329,76 +316,47 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 	}
 	clearGuard := func() {
 		e.doSync(func() {
-			delete(e.stoppingBotIDs, target.ID)
+			for _, thID := range threadIDs {
+				delete(e.stoppingThreadIDs, thID)
+			}
+			delete(e.stoppingThreadIDs, target.ID)
 		})
 	}
 
 	type stopTarget struct {
-		name    string
-		cleanup pendingTerminalCleanup
+		threadID string
+		termName string
 	}
-	targets := []stopTarget{{
-		name: target.HerdrSessionName,
-		cleanup: pendingTerminalCleanup{
-			ForgetConversation: true,
-			OwnerBotID:         target.ID,
-			ExpectedSessionID:  adapter.EffectiveSessionID(target),
-		},
-	}}
-	var groupsSnapshot []protocol.BotGroup
-	var schedulesSnapshot []protocol.BotSchedule
+	var targets []stopTarget
 	e.doSync(func() {
-		groupsSnapshot = append([]protocol.BotGroup(nil), e.groups...)
-		schedulesSnapshot = append([]protocol.BotSchedule(nil), e.schedules...)
-	})
-	for _, grp := range groupsSnapshot {
-		sess := group.GroupSession(target, grp.ID, false)
-		targets = append(targets, stopTarget{
-			name: sess.HerdrSessionName,
-			cleanup: pendingTerminalCleanup{
-				ForgetConversation: true,
-				OwnerBotID:         target.ID,
-				ExpectedSessionID:  adapter.EffectiveSessionID(sess),
-				GroupID:            grp.ID,
-			},
-		})
-	}
-	for _, sc := range schedulesSnapshot {
-		if sc.BotID != target.ID || sc.SessionMode != protocol.ScheduleSessionIsolated {
-			continue
+		for _, thID := range threadIDs {
+			if th, _, ok := e.findThreadLocked(thID); ok && th.Run != nil && th.Run.TerminalName != "" {
+				targets = append(targets, stopTarget{threadID: th.ID, termName: th.Run.TerminalName})
+			}
 		}
-		sess := adapter.ScheduleSession(target, sc, false)
-		targets = append(targets, stopTarget{
-			name: sess.HerdrSessionName,
-			cleanup: pendingTerminalCleanup{
-				ForgetConversation: true,
-				OwnerBotID:         target.ID,
-				ExpectedSessionID:  adapter.EffectiveSessionID(sess),
-				ScheduleID:         sc.ID,
-				ScheduleEpoch:      sc.SessionEpoch,
-			},
-		})
-	}
+	})
 	if !e.runtimeAvailable() {
 		clearGuard()
 		return fmt.Errorf("herdr 运行时不可用，无法确认终端已停止，请稍后重试")
 	}
-	{
-		for _, st := range targets {
-			lock := e.terminalOpMutex(st.name)
-			lock.Lock()
-			stopErr := e.runtime.StopTerminal(e.ctx, st.name)
-			if stopErr != nil {
-				e.recordFailedTerminalCleanup(e.ctx, st.name, st.cleanup)
-				lock.Unlock()
-				clearGuard()
-				return fmt.Errorf("删除 Bot 前停止终端 %s 失败：%w", st.name, stopErr)
-			}
-			e.clearPendingTerminalCleanup(st.name)
-			stoppedName := st.name
-			_ = e.store.RemoveAgentSessions(func(name string) bool { return name == stoppedName })
+	for _, st := range targets {
+		lock := e.terminalOpMutex("thread:" + st.threadID)
+		lock.Lock()
+		stopErr := e.runtime.StopTerminal(e.ctx, st.termName)
+		if stopErr != nil {
 			lock.Unlock()
+			clearGuard()
+			return fmt.Errorf("删除 Bot 前停止终端 %s 失败：%w", st.termName, stopErr)
 		}
+		e.doSync(func() {
+			if th, idx, ok := e.findThreadLocked(st.threadID); ok {
+				th.Run = nil
+				th.UpdatedAt = protocol.NowTimestamp()
+				e.threads[idx] = th
+				_ = e.store.UpsertThread(th)
+			}
+		})
+		lock.Unlock()
 	}
 
 	var sharedWorkspaceWithOther bool
@@ -408,43 +366,34 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		if !ok {
 			existing = target
 		}
-		e.stopGroupSessionsLocked(existing, func(string) bool { return true })
-		e.stopScheduleSessionsLocked(existing)
+		for _, sc := range e.schedules {
+			if sc.BotID == existing.ID {
+				_ = e.stopScheduleSessionsForDeleteLocked(sc, existing)
+			}
+		}
 		e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool { return sf.BotID == existing.ID })
-		delete(e.activeMainScheduleIDs, existing.ID)
-		e.turnState.cancelPostReplyGrace(existing.ID)
-		delete(e.topicArchives, existing.ID)
-		if _, ok := e.botStatuses[existing.ID]; ok {
-			delete(e.botStatuses, existing.ID)
-			e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+		for _, thID := range threadIDs {
+			delete(e.threadStatuses, thID)
+			delete(e.threadActivities, thID)
+			delete(e.subagentsByThread, thID)
+			delete(e.sessionTitles, thID)
+			delete(e.readCursors, thID)
+			delete(e.topicArchives, thID)
+			delete(e.activeMainScheduleIDs, thID)
+			delete(e.stoppingScheduleIDs, thID)
+			e.turnState.cancelPostReplyGrace(thID)
 		}
-		if _, ok := e.sessionTitles[existing.ID]; ok {
-			delete(e.sessionTitles, existing.ID)
-			e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
-		}
-		if _, ok := e.botModels[existing.ID]; ok {
-			delete(e.botModels, existing.ID)
-			e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
-		}
-		if _, ok := e.botUsages[existing.ID]; ok {
-			delete(e.botUsages, existing.ID)
-			e.broadcastLocked(protocol.EventBotUsages, protocol.BotUsagesEventData{BotUsages: copyMap(e.botUsages)})
-		}
-		if _, ok := e.botActivities[existing.ID]; ok {
-			delete(e.botActivities, existing.ID)
-			e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
-		}
-		if _, ok := e.subagentsByBot[existing.ID]; ok {
-			delete(e.subagentsByBot, existing.ID)
-			e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByBot: copySubagentsMap(e.subagentsByBot)})
-		}
-		if _, ok := e.readCursors[existing.ID]; ok {
-			delete(e.readCursors, existing.ID)
-			e.broadcastReadCursorsLocked()
-		}
-		_ = e.groupSvc.RemoveBotFromAllGroups(existing.ID)
+		delete(e.botModels, existing.ID)
+		delete(e.botUsages, existing.ID)
 		_ = e.store.DeleteBot(existing.ID)
 		e.reloadLocked(true)
+		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
+		e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
+		e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByThread: copySubagentsMap(e.subagentsByThread)})
+		e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
+		e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
+		e.broadcastLocked(protocol.EventBotUsages, protocol.BotUsagesEventData{BotUsages: copyMap(e.botUsages)})
+		e.broadcastReadCursorsLocked()
 
 		targetWorkspace := filepath.Clean(existing.WorkspacePath)
 		targetNamespace := strings.TrimSpace(existing.MemoryNamespace)
@@ -459,7 +408,10 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 				sharedMemoryWithOther = true
 			}
 		}
-		delete(e.stoppingBotIDs, existing.ID)
+		for _, thID := range threadIDs {
+			delete(e.stoppingThreadIDs, thID)
+		}
+		delete(e.stoppingThreadIDs, existing.ID)
 	})
 	e.syncCurrentIMChannels()
 	if purgeData {
@@ -481,6 +433,33 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		})
 	}
 	return nil
+}
+
+// stopThreadTerminalAsync 异步优雅停止指定话题终端：先写 stopping 意图，确认消失后仅清空 Run。
+func (e *Engine) stopThreadTerminalAsync(threadID string) {
+	th, _, ok := e.findThreadLocked(threadID)
+	if !ok || th.Run == nil || th.Run.TerminalName == "" {
+		return
+	}
+	gen := th.Run.Generation
+	termName := th.Run.TerminalName
+	e.markThreadRunStateLocked(threadID, gen, protocol.ThreadRunStopping)
+	e.spawn(func(ctx context.Context) {
+		lock := e.terminalOpMutex("thread:" + threadID)
+		lock.Lock()
+		defer lock.Unlock()
+		if e.runtime == nil || !e.runtime.IsAvailable() {
+			return
+		}
+		if err := e.runtime.StopTerminal(ctx, termName); err != nil {
+			log.Printf("[thread] 停止终端 %s 失败，保留 stopping 等待重试：%v", termName, err)
+			return
+		}
+		e.doSync(func() {
+			e.clearThreadRunLocked(threadID, gen)
+		})
+		e.refreshBotStates(ctx, termName)
+	})
 }
 
 // removeManagedBotWorkspace 仅删除位于 <root>/bots/ 下的直接托管子目录，严禁触碰共享目录、符号链接目标或外部路径。

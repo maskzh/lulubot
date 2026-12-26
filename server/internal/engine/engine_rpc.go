@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/transport"
@@ -63,8 +64,8 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 
 	case protocol.MethodTaskHistory:
 		var params protocol.TaskHistoryParams
-		if err := frame.DecodeParams(&params); err != nil || params.ConversationID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "taskHistory 缺少有效 conversationId")), transport.StopReasonNone
+		if err := frame.DecodeParams(&params); err != nil || params.ThreadID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "taskHistory 缺少有效 threadId")), transport.StopReasonNone
 		}
 		limit := params.Limit
 		if limit < 1 {
@@ -74,7 +75,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if limit > maxLimit {
 			limit = maxLimit
 		}
-		page := e.store.LoadTaskHistory(params.ConversationID, params.BeforeTaskID, limit)
+		page := e.store.LoadTaskHistory(params.ThreadID, params.BeforeTaskID, limit)
 		return replyPtr(protocol.TaskHistoryReply(page)), transport.StopReasonNone
 
 	case protocol.MethodSearchMessages:
@@ -102,19 +103,19 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		e.doSync(func() {
 			e.reloadLocked(true)
 			e.completeRepliedTasksLocked()
-			liveBots := make(map[string]struct{}, len(e.bots))
-			for _, b := range e.bots {
-				liveBots[b.ID] = struct{}{}
+			liveThreads := make(map[string]struct{}, len(e.threads))
+			for _, th := range e.threads {
+				liveThreads[th.ID] = struct{}{}
 			}
 			pruned := false
-			for botID := range e.botActivities {
-				if _, ok := liveBots[botID]; !ok {
-					delete(e.botActivities, botID)
+			for threadID := range e.threadActivities {
+				if _, ok := liveThreads[threadID]; !ok {
+					delete(e.threadActivities, threadID)
 					pruned = true
 				}
 			}
 			if pruned {
-				e.broadcastLocked(protocol.EventBotActivities, protocol.BotActivitiesEventData{BotActivities: copyMap(e.botActivities)})
+				e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
 			}
 			if storedCursors, exists := e.store.LoadReadCursors(); exists && !equalTimeMaps(e.readCursors, storedCursors) {
 				e.readCursors = storedCursors
@@ -130,32 +131,32 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 
 	case protocol.MethodMarkRead:
 		var params protocol.MarkReadParams
-		if err := frame.DecodeParams(&params); err != nil || params.ConversationID == "" || params.At.IsZero() {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "markRead 缺少 conversationId 或有效 at 时间")), transport.StopReasonNone
+		if err := frame.DecodeParams(&params); err != nil || params.ThreadID == "" || params.At.IsZero() {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "markRead 缺少 threadId 或有效 at 时间")), transport.StopReasonNone
 		}
 		e.doSync(func() {
-			e.markReadLocked(params.ConversationID, params.At.Time.UTC())
+			e.markReadLocked(params.ThreadID, params.At.Time.UTC())
 		})
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodMarkUnread:
 		var params protocol.MarkUnreadParams
-		if err := frame.DecodeParams(&params); err != nil || params.ConversationID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "markUnread 缺少有效 conversationId")), transport.StopReasonNone
+		if err := frame.DecodeParams(&params); err != nil || params.ThreadID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "markUnread 缺少有效 threadId")), transport.StopReasonNone
 		}
 		e.doSync(func() {
-			e.markUnreadLocked(params.ConversationID)
+			e.markUnreadLocked(params.ThreadID)
 		})
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodSetConversationPinned:
 		var params protocol.SetConversationPinnedParams
-		if err := frame.DecodeParams(&params); err != nil || params.ConversationID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "setConversationPinned 缺少有效 conversationId")), transport.StopReasonNone
+		if err := frame.DecodeParams(&params); err != nil || params.ThreadID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "setConversationPinned 缺少有效 threadId")), transport.StopReasonNone
 		}
 		found := false
 		e.doSync(func() {
-			found = e.setConversationPinnedLocked(params.ConversationID, params.Pinned)
+			found = e.setConversationPinnedLocked(params.ThreadID, params.Pinned)
 		})
 		if !found {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeNotFound, "会话不存在")), transport.StopReasonNone
@@ -309,11 +310,21 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 
 	case protocol.MethodDispatchUserMessage:
 		var params dispatchUserMessageParams
-		if err := frame.DecodeParams(&params); err != nil || params.Bot.ID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "dispatchUserMessage 缺少有效 bot")), transport.StopReasonNone
+		if err := frame.DecodeParams(&params); err != nil || params.ThreadID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "dispatchUserMessage 缺少有效 threadId")), transport.StopReasonNone
 		}
 		sendNow := params.SendNow != nil && *params.SendNow
-		if err := e.dispatchUserMessage(params.Bot, params.Prompt, params.DisplayPrompt, params.Segments, params.Attachments, sendNow); err != nil {
+		var targetBot protocol.Bot
+		var found bool
+		e.doSync(func() {
+			if th, _, ok := e.findThreadLocked(params.ThreadID); ok {
+				targetBot, found = e.findBotLocked(th.BotID)
+			}
+		})
+		if !found {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeNotFound, "话题不存在")), transport.StopReasonNone
+		}
+		if err := e.dispatchUserMessage(params.ThreadID, targetBot, params.Prompt, params.DisplayPrompt, params.Segments, params.Attachments, sendNow); err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
@@ -335,27 +346,27 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodStopConversation:
-		var params conversationIDOnlyParams
-		if err := frame.DecodeParams(&params); err != nil || params.ConversationID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "stopConversation 缺少有效 conversationId")), transport.StopReasonNone
+		var params threadIDOnlyParams
+		if err := frame.DecodeParams(&params); err != nil || params.ThreadID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "stopConversation 缺少有效 threadId")), transport.StopReasonNone
 		}
-		e.stopConversation(params.ConversationID)
+		e.stopConversation(params.ThreadID)
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodAnswerBlocked:
 		var params answerBlockedParams
-		if err := frame.DecodeParams(&params); err != nil || params.Bot.ID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "answerBlocked 缺少有效 bot")), transport.StopReasonNone
+		if err := frame.DecodeParams(&params); err != nil || params.ThreadID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "answerBlocked 缺少有效 threadId")), transport.StopReasonNone
 		}
-		e.answerBlocked(params.Bot, params.Text)
+		e.answerBlocked(params.ThreadID, params.Text)
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodRespondToPermission:
 		var params respondToPermissionParams
-		if err := frame.DecodeParams(&params); err != nil || params.Bot.ID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "respondToPermission 缺少有效 bot")), transport.StopReasonNone
+		if err := frame.DecodeParams(&params); err != nil || params.ThreadID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "respondToPermission 缺少有效 threadId")), transport.StopReasonNone
 		}
-		e.respondToPermission(params.Bot, params.Allow)
+		e.respondToPermission(params.ThreadID, params.Allow)
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodSubmitSurfaceAction:
@@ -442,52 +453,40 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		}
 		return replyPtr(protocol.TextReply(text)), transport.StopReasonNone
 
-	// --- M2：群聊管理 ---
+	// --- M2：话题管理 ---
 
-	case protocol.MethodCreateGroup:
-		var params createGroupParams
-		if err := frame.DecodeParams(&params); err != nil {
-			return invalidParamsReply(frame.Method, err), transport.StopReasonNone
+	case protocol.MethodCreateThread:
+		var params createThreadParams
+		if err := frame.DecodeParams(&params); err != nil || params.BotID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "createThread 缺少有效 botId")), transport.StopReasonNone
 		}
-		grp, err := e.createGroup(params.Name, params.MemberIDs)
+		thread, err := e.createThread(params.BotID, params.Title, params.TargetDir)
 		if err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
-		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindGroup, Group: &grp}), transport.StopReasonNone
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindThread, Thread: &thread}), transport.StopReasonNone
 
-	case protocol.MethodDeleteGroup:
-		var params groupOnlyParams
-		if err := frame.DecodeParams(&params); err != nil || params.Group.ID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "deleteGroup 缺少有效 group")), transport.StopReasonNone
+	case protocol.MethodCloseThread:
+		var params threadIDOnlyParams
+		if err := frame.DecodeParams(&params); err != nil || params.ThreadID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "closeThread 缺少有效 threadId")), transport.StopReasonNone
 		}
-		e.deleteGroup(params.Group)
-		return replyPtr(protocol.OKReply()), transport.StopReasonNone
-
-	case protocol.MethodRenameGroup:
-		var params renameGroupParams
-		if err := frame.DecodeParams(&params); err != nil || params.Group.ID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "renameGroup 缺少有效 group")), transport.StopReasonNone
-		}
-		e.renameGroup(params.Group, params.Name)
-		return replyPtr(protocol.OKReply()), transport.StopReasonNone
-
-	case protocol.MethodRemoveMember:
-		var params removeMemberParams
-		if err := frame.DecodeParams(&params); err != nil || params.Bot.ID == "" || params.Group.ID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "removeMember 缺少有效 bot 或 group")), transport.StopReasonNone
-		}
-		e.removeMember(params.Bot, params.Group)
-		return replyPtr(protocol.OKReply()), transport.StopReasonNone
-
-	case protocol.MethodPostGroupMessage:
-		var params postGroupMessageParams
-		if err := frame.DecodeParams(&params); err != nil || params.GroupID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "postGroupMessage 缺少有效 groupId")), transport.StopReasonNone
-		}
-		if err := e.postGroupMessage(params.GroupID, params.Prompt, params.Segments, params.Attachments); err != nil {
+		thread, err := e.closeThread(params.ThreadID)
+		if err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
-		return replyPtr(protocol.OKReply()), transport.StopReasonNone
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindThread, Thread: &thread}), transport.StopReasonNone
+
+	case protocol.MethodRenameThread:
+		var params renameThreadParams
+		if err := frame.DecodeParams(&params); err != nil || params.ThreadID == "" || strings.TrimSpace(params.Title) == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "renameThread 缺少有效 threadId 或 title")), transport.StopReasonNone
+		}
+		thread, err := e.renameThread(params.ThreadID, params.Title)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindThread, Thread: &thread}), transport.StopReasonNone
 
 	// --- M2：定时任务管理 ---
 

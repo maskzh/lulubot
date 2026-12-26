@@ -22,7 +22,6 @@ func TestCLIHelpAndSkill(t *testing.T) {
 		{"chat", "history", "--help"},
 		{"surface", "submit", "--help"},
 		{"subagent", "list", "--help"},
-		{"group", "send", "--help"},
 		{"schedule", "create", "--help"},
 		{"tailnet", "status", "--help"},
 		{"content", "list", "--help"},

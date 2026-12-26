@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -72,7 +73,6 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 
 	// 3. 解析目标 Bot 身份、工作区路径与记忆命名空间
 	newBot := srcBot
-	newBot.SessionID = nil
 	if strings.TrimSpace(opts.NewName) != "" {
 		newBot.Name = strings.TrimSpace(opts.NewName)
 	}
@@ -82,9 +82,8 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 	case ImportModeClone:
 		newBot.ID = util.NewUUID()
 		short := shortID(newBot.ID)
-		dirName, sessionName := allocateBotDirAndSession(existingBots, botsRoot, "bot-"+short)
+		dirName, _ := allocateBotDirAndSession(existingBots, botsRoot, "bot-"+short)
 		newBot.WorkspacePath = filepath.Join(botsRoot, dirName)
-		newBot.HerdrSessionName = sessionName
 		newBot.MemoryNamespace = "bot-" + short
 		newBot.IsLead = false
 		if strings.TrimSpace(opts.NewName) == "" && botNameExists(existingBots, newBot.Name) {
@@ -93,24 +92,21 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 	case ImportModeOverwrite:
 		if existsOnTarget {
 			newBot.WorkspacePath = existingBot.WorkspacePath
-			newBot.HerdrSessionName = existingBot.HerdrSessionName
 			if existingBot.MemoryNamespace != "" {
 				newBot.MemoryNamespace = existingBot.MemoryNamespace
 			}
 		} else {
 			dirBase := preferredDirName(srcBot)
-			dirName, sessionName := allocateBotDirAndSession(existingBots, botsRoot, dirBase)
+			dirName, _ := allocateBotDirAndSession(existingBots, botsRoot, dirBase)
 			newBot.WorkspacePath = filepath.Join(botsRoot, dirName)
-			newBot.HerdrSessionName = sessionName
 		}
 		if strings.TrimSpace(newBot.MemoryNamespace) == "" {
 			newBot.MemoryNamespace = "bot-" + shortID(newBot.ID)
 		}
 	case ImportModeRestore:
 		dirBase := preferredDirName(srcBot)
-		dirName, sessionName := allocateBotDirAndSession(existingBots, botsRoot, dirBase)
+		dirName, _ := allocateBotDirAndSession(existingBots, botsRoot, dirBase)
 		newBot.WorkspacePath = filepath.Join(botsRoot, dirName)
-		newBot.HerdrSessionName = sessionName
 		if strings.TrimSpace(newBot.MemoryNamespace) == "" {
 			newBot.MemoryNamespace = "bot-" + shortID(newBot.ID)
 		}
@@ -213,9 +209,12 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		return ImportResult{}, err
 	}
 
-	// 12. 落盘 Bot 配置
+	// 12. 落盘 Bot 配置与默认话题
 	if err := deps.Store.UpsertBot(newBot); err != nil {
 		return ImportResult{}, fmt.Errorf("保存导入的 Bot 失败：%w", err)
+	}
+	if err := upsertImportedDefaultThread(deps.Store, newBot, time.Now().UTC()); err != nil {
+		return ImportResult{}, fmt.Errorf("保存导入 Bot 的默认话题失败：%w", err)
 	}
 
 	return ImportResult{
@@ -362,10 +361,36 @@ func shortID(id string) string {
 }
 
 func preferredDirName(bot protocol.Bot) string {
-	if s := strings.TrimSpace(bot.HerdrSessionName); s != "" {
-		return s
+	if base := strings.TrimSpace(filepath.Base(bot.WorkspacePath)); base != "" && base != "." && base != string(filepath.Separator) {
+		return base
 	}
 	return "bot-" + shortID(bot.ID)
+}
+
+// upsertImportedDefaultThread 为导入的 Bot 生成默认话题（ID 沿用 botId）。
+func upsertImportedDefaultThread(st store.Store, bot protocol.Bot, now time.Time) error {
+	integration := bot.AgentID
+	for _, builtin := range protocol.BuiltinAgents() {
+		if builtin.ID == bot.AgentID {
+			integration = string(builtin.Integration)
+			break
+		}
+	}
+	ts := protocol.NewTimestamp(now)
+	return st.UpsertThread(protocol.Thread{
+		ID:           bot.ID,
+		BotID:        bot.ID,
+		Title:        bot.Name,
+		Kind:         protocol.ThreadKindDefault,
+		Status:       protocol.ThreadStatusOpen,
+		RunDir:       bot.WorkspacePath,
+		LaunchMode:   protocol.ThreadLaunchModeHosted,
+		AgentID:      bot.AgentID,
+		Session:      protocol.ThreadSession{Integration: integration, State: protocol.ThreadSessionNone},
+		CreatedAt:    ts,
+		UpdatedAt:    ts,
+		LastActiveAt: ts,
+	})
 }
 
 func allocateBotDirAndSession(existing []protocol.Bot, botsRoot, base string) (string, string) {
@@ -373,9 +398,9 @@ func allocateBotDirAndSession(existing []protocol.Bot, botsRoot, base string) (s
 	if cleanBase == "" {
 		cleanBase = "bot-" + shortID(util.NewUUID())
 	}
-	isTaken := func(dir, session string) bool {
+	isTaken := func(dir, _ string) bool {
 		for _, b := range existing {
-			if b.HerdrSessionName == session || filepath.Base(b.WorkspacePath) == dir {
+			if filepath.Base(b.WorkspacePath) == dir {
 				return true
 			}
 		}
@@ -553,7 +578,7 @@ func restoreWorkspace(stageDir, dstWorkspace string, cleanExisting bool) (int, e
 
 func purgeBotStateForOverwrite(st store.Store, botID string) error {
 	for _, tk := range st.LoadTasks() {
-		if tk.BotID == botID && tk.GroupID == nil {
+		if tk.BotID == botID {
 			if err := st.DeleteTask(tk.ID); err != nil {
 				return err
 			}
@@ -603,7 +628,7 @@ func restoreTasks(stageDir string, st store.Store, bot protocol.Bot, isClone boo
 		origID := tk.ID
 		tk.BotID = bot.ID
 		tk.BotName = bot.Name
-		tk.GroupID = nil
+		tk.ThreadID = bot.ID
 		if isClone {
 			tk.ID = util.NewUUID()
 		}
@@ -659,6 +684,8 @@ func restoreSchedules(stageDir string, st store.Store, bot protocol.Bot, isClone
 	disabledCount := 0
 	for _, sc := range schedules {
 		sc.BotID = bot.ID
+		// 话题由引擎按新 Bot/定时任务重建
+		sc.ThreadID = ""
 		if isClone {
 			sc.ID = util.NewUUID()
 		}

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/maskzh/lulubot/server/internal/group"
+	"github.com/maskzh/lulubot/server/internal/envelope"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/util"
 )
@@ -44,13 +44,17 @@ func makeTaskID(now time.Time) string {
 	return fmt.Sprintf("%s-%s", now.Local().Format(taskIDTimeLayout), hexID[:taskIDSuffixLength])
 }
 
-func newProactiveTask(bot protocol.Bot, text, label string, now time.Time) protocol.DispatchTask {
+func newProactiveTask(bot protocol.Bot, threadID, text, label string, now time.Time) protocol.DispatchTask {
 	ts := protocol.NewTimestamp(now)
 	trimmedLabel := strings.TrimSpace(label)
+	if threadID == "" {
+		threadID = bot.ID
+	}
 	return protocol.DispatchTask{
 		ID:          "post-" + makeTaskID(now),
 		BotID:       bot.ID,
 		BotName:     bot.Name,
+		ThreadID:    threadID,
 		Prompt:      "",
 		CreatedAt:   ts,
 		Status:      protocol.TaskStatusRunning,
@@ -86,26 +90,20 @@ func evaluateTurnProgress(task protocol.DispatchTask, status protocol.BotRuntime
 }
 
 func isForwardedBotReply(task protocol.DispatchTask) bool {
-	return task.GroupID == nil && task.FromBotID == nil && task.SenderBotID != nil && *task.SenderBotID != ""
+	return task.FromBotID == nil && task.SenderBotID != nil && *task.SenderBotID != ""
 }
 
-func taskOriginAttrs(task protocol.DispatchTask, botName func(string) string, groupName func(string) string) []group.Attr {
+// taskOriginAttrs 拼装消息来源属性（用户 / IM / 其他 Bot 派单 / 卡片系统回调）。
+func taskOriginAttrs(task protocol.DispatchTask, botName func(string) string) []envelope.Attr {
 	if task.IsSystemMessage() {
-		return []group.Attr{group.AttrString("from", "card")}
-	}
-	if task.GroupID != nil && *task.GroupID != "" {
-		name := groupName(*task.GroupID)
-		if name == "" {
-			name = *task.GroupID
-		}
-		return []group.Attr{group.AttrString("from", "group"), group.AttrString("group", name)}
+		return []envelope.Attr{envelope.AttrString("from", "card")}
 	}
 	if task.IMSource != nil {
 		chat := "dm"
 		if task.IMSource.ChatType == "group" {
 			chat = "group"
 		}
-		return []group.Attr{group.AttrString("from", task.IMSource.ChannelKind), group.AttrString("chat", chat)}
+		return []envelope.Attr{envelope.AttrString("from", task.IMSource.ChannelKind), envelope.AttrString("chat", chat)}
 	}
 	botID := ""
 	if task.FromBotID != nil && *task.FromBotID != "" {
@@ -118,47 +116,47 @@ func taskOriginAttrs(task protocol.DispatchTask, botName func(string) string, gr
 		if name == "" {
 			name = botID
 		}
-		return []group.Attr{group.AttrString("from", "bot"), group.AttrString("bot", name)}
+		return []envelope.Attr{envelope.AttrString("from", "bot"), envelope.AttrString("bot", name)}
 	}
-	return []group.Attr{group.AttrString("from", "user")}
+	return []envelope.Attr{envelope.AttrString("from", "user")}
 }
 
-func formatDispatchEnvelope(task protocol.DispatchTask, origin []group.Attr) string {
+func formatDispatchEnvelope(task protocol.DispatchTask, origin []envelope.Attr) string {
 	return formatDispatchEnvelopeWithBoard(task, origin, "")
 }
 
-func formatDispatchEnvelopeWithBoard(task protocol.DispatchTask, origin []group.Attr, boardSection string) string {
-	attrs := make([]group.Attr, 0, len(origin)+2)
-	attrs = append(attrs, group.AttrString("task", task.ID))
+func formatDispatchEnvelopeWithBoard(task protocol.DispatchTask, origin []envelope.Attr, boardSection string) string {
+	attrs := make([]envelope.Attr, 0, len(origin)+2)
+	attrs = append(attrs, envelope.AttrString("task", task.ID))
 	attrs = append(attrs, origin...)
 	if isForwardedBotReply(task) {
-		attrs = append(attrs, group.AttrString("kind", "reply"))
+		attrs = append(attrs, envelope.AttrString("kind", "reply"))
 	}
 	body := combineAttachmentBody(task.Prompt, task.Attachments)
 	if strings.TrimSpace(boardSection) != "" {
 		body = boardSection + "\n" + body
 	}
-	return group.WrapEnvelope(attrs, body)
+	return envelope.WrapEnvelope(attrs, body)
 }
 
-func formatFollowUpEnvelope(fu protocol.TaskFollowUp, task protocol.DispatchTask, origin []group.Attr) string {
-	attrs := make([]group.Attr, 0, len(origin)+2)
-	attrs = append(attrs, group.AttrString("task", task.ID))
+func formatFollowUpEnvelope(fu protocol.TaskFollowUp, task protocol.DispatchTask, origin []envelope.Attr) string {
+	attrs := make([]envelope.Attr, 0, len(origin)+2)
+	attrs = append(attrs, envelope.AttrString("task", task.ID))
 	attrs = append(attrs, origin...)
-	attrs = append(attrs, group.AttrString("kind", group.KindFollowUp))
-	return group.WrapEnvelope(attrs, combineAttachmentBody(fu.Prompt, fu.Attachments))
+	attrs = append(attrs, envelope.AttrString("kind", "followup"))
+	return envelope.WrapEnvelope(attrs, combineAttachmentBody(fu.Prompt, fu.Attachments))
 }
 
-func formatReplyReminderEnvelope(task protocol.DispatchTask, origin []group.Attr) string {
-	attrs := make([]group.Attr, 0, len(origin)+2)
-	attrs = append(attrs, group.AttrString("task", task.ID))
+func formatReplyReminderEnvelope(task protocol.DispatchTask, origin []envelope.Attr) string {
+	attrs := make([]envelope.Attr, 0, len(origin)+2)
+	attrs = append(attrs, envelope.AttrString("task", task.ID))
 	attrs = append(attrs, origin...)
-	attrs = append(attrs, group.AttrString("kind", group.KindReminder))
-	return group.WrapEnvelope(attrs, replyReminderText)
+	attrs = append(attrs, envelope.AttrString("kind", "reminder"))
+	return envelope.WrapEnvelope(attrs, replyReminderText)
 }
 
 func combineAttachmentBody(prompt string, att *protocol.MessageAttachments) string {
-	elements := group.FormatAttachmentElements(att)
+	elements := envelope.FormatAttachmentElements(att)
 	if elements == "" {
 		return prompt
 	}

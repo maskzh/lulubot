@@ -50,12 +50,12 @@ var subagentTailNoiseMarkers = []string{
 }
 
 // resolveAsyncSubagentBoardRoot 解析异步子代理所属共享板根任务 ID，并补齐根任务 RootTaskID 与初始看板条目。
-func (e *Engine) resolveAsyncSubagentBoardRoot(caller protocol.Bot, termName string, explicitTaskID *string) (rootID string, parentIDStr string, err error) {
+func (e *Engine) resolveAsyncSubagentBoardRoot(caller protocol.Bot, callerThreadID, termName string, explicitTaskID *string) (rootID string, parentIDStr string, err error) {
 	parentTaskID := ""
 	if explicitTaskID != nil {
 		parentTaskID = strings.TrimSpace(*explicitTaskID)
 	}
-	parent := e.resolveParentTaskForBotSend(caller.ID, parentTaskID)
+	parent := e.resolveParentTaskForBotSend(caller.ID, callerThreadID, parentTaskID)
 	if parentTaskID != "" && parent == nil {
 		return "", "", fmt.Errorf("无效的 task_id「%s」：未找到属于当前 Bot 的有效任务", parentTaskID)
 	}
@@ -87,6 +87,8 @@ func (e *Engine) resolveAsyncSubagentBoardRoot(caller protocol.Bot, termName str
 // registerAsyncSubagentWatch 在启动终端前于同一把 store 锁内建板/加载、设协调者并持久化 Starting 执行意图。
 func (e *Engine) registerAsyncSubagentWatch(
 	caller protocol.Bot,
+	callerThreadID string,
+	callerTerminal string,
 	termName string,
 	agentID string,
 	cwd string,
@@ -113,9 +115,14 @@ func (e *Engine) registerAsyncSubagentWatch(
 			// 拒绝覆盖仍在跟踪或已登记停止意图的同名活登记，避免误接管其他任务
 			return false
 		}
+		parentThreadID := callerThreadID
+		if parentThreadID == "" {
+			parentThreadID = caller.ID
+		}
 		state.Subagents[termName] = store.SubagentWatch{
 			SubagentID:      termName,
 			OwnerBotID:      caller.ID,
+			ParentThreadID:  parentThreadID,
 			AgentID:         agentID,
 			CWD:             cwd,
 			ParentTaskID:    parentIDStr,
@@ -139,6 +146,8 @@ func (e *Engine) registerAsyncSubagentWatch(
 // recordAsyncSubagentDispatch 在异步子代理首条任务投递成功后写入共享板的派发条目。
 func (e *Engine) recordAsyncSubagentDispatch(
 	caller protocol.Bot,
+	callerThreadID string,
+	callerTerminal string,
 	termName string,
 	agentID string,
 	cwd string,
@@ -457,6 +466,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 	type wakeAction struct {
 		rootID     string
 		ownerBotID string
+		threadID   string
 		subagentID string
 		text       string
 	}
@@ -571,7 +581,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 						continue
 					}
 					if updated {
-						actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, subagentID: subagentID, text: text})
+						actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
 					}
 					lock := e.terminalOpMutex(subagentID)
 					lock.Lock()
@@ -624,7 +634,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 				if updateErr != nil || !updated {
 					continue
 				}
-				actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, subagentID: subagentID, text: text})
+				actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
 				continue
 			}
 
@@ -685,7 +695,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					continue
 				}
 				if updated {
-					actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, subagentID: subagentID, text: text})
+					actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
 				}
 			}
 			continue
@@ -768,7 +778,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			continue
 		}
 		if updated {
-			actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, subagentID: subagentID, text: text})
+			actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
 		}
 	}
 
@@ -783,9 +793,14 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			}
 			// 异步子代理汇报直接唤醒父 Bot（SenderBotID 置为 owner.ID 以在 UI 中呈现为居中胶囊而非用户气泡；走忙时 pendingWake 合并拉取）
 			// 异步汇报同样计入自动唤醒预算并受熔断保护
+			targetThreadID := act.threadID
+			if targetThreadID == "" {
+				targetThreadID = owner.ID
+			}
 			_, _ = e.enqueueOrDeliverBoardWakeLocked(
 				act.rootID,
 				owner,
+				targetThreadID,
 				owner.ID,
 				nil,
 				act.subagentID,

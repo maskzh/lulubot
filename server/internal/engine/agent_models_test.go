@@ -104,15 +104,22 @@ func TestRefreshAgentModels_SkipsCachedAndRefreshesOnNewSession(t *testing.T) {
 	eng, st := newAuditEngine(t)
 
 	bot := protocol.Bot{
-		ID:               "bot-codex",
-		Name:             "Codex Bot",
-		AgentID:          "codex",
-		WorkspacePath:    t.TempDir(),
-		HerdrSessionName: "bot-codex",
-		HasConversation:  true,
+		ID:            "bot-codex",
+		Name:          "Codex Bot",
+		AgentID:       "codex",
+		WorkspacePath: t.TempDir(),
 	}
 	if err := st.UpsertBot(bot); err != nil {
 		t.Fatalf("UpsertBot 失败: %v", err)
+	}
+	if err := st.UpsertThread(protocol.Thread{
+		ID: bot.ID, BotID: bot.ID, Title: bot.Name, Kind: protocol.ThreadKindDefault,
+		Status: protocol.ThreadStatusOpen, RunDir: bot.WorkspacePath,
+		LaunchMode: protocol.ThreadLaunchModeHosted, AgentID: "codex",
+		Session:    protocol.ThreadSession{Integration: "codex", ExternalID: "conv-1", State: protocol.ThreadSessionBound},
+		Generation: 1,
+	}); err != nil {
+		t.Fatalf("UpsertThread 失败: %v", err)
 	}
 	eng.doSync(func() {
 		eng.reloadLocked(false)
@@ -224,8 +231,20 @@ func waitForCondition(t *testing.T, timeout time.Duration, check func() bool, ms
 
 func TestCodexHookRefreshesStaleModelCatalog(t *testing.T) {
 	eng, st := newAuditEngine(t)
-	bot := protocol.Bot{ID: "luke", Name: "Luke", AgentID: "codex", HerdrSessionName: "luke", WorkspacePath: t.TempDir()}
+	bot := protocol.Bot{ID: "luke", Name: "Luke", AgentID: "codex", WorkspacePath: t.TempDir()}
 	if err := st.UpsertBot(bot); err != nil {
+		t.Fatal(err)
+	}
+	term := protocol.ThreadTerminalName(bot.ID, 1)
+	if err := st.UpsertThread(protocol.Thread{
+		ID: bot.ID, BotID: bot.ID, Title: bot.Name, Kind: protocol.ThreadKindDefault,
+		Status: protocol.ThreadStatusOpen, RunDir: bot.WorkspacePath,
+		LaunchMode: protocol.ThreadLaunchModeHosted,
+		AgentID:    "codex",
+		Session:    protocol.ThreadSession{Integration: "codex", ExternalID: "cx-1", State: protocol.ThreadSessionBound},
+		Generation: 1,
+		Run:        &protocol.ThreadRun{Generation: 1, TerminalName: term, State: protocol.ThreadRunRunning},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	eng.doSync(func() {
@@ -238,7 +257,7 @@ func TestCodexHookRefreshesStaleModelCatalog(t *testing.T) {
 		return serveStubCodexModels(interact, `[{"id":"gpt-6.3-astra","model":"gpt-6.3-astra"}]`)
 	}
 	for range 2 {
-		eng.handleHook(bot.ID, bot.HerdrSessionName, []byte(`{"model":"gpt-6.3-astra"}`))
+		eng.handleHook(bot.ID, term, []byte(`{"model":"gpt-6.3-astra"}`))
 	}
 	waitForCondition(t, 2*time.Second, func() bool {
 		var ok bool

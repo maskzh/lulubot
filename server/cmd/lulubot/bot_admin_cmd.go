@@ -41,8 +41,8 @@ func runBotList(stdout, stderr io.Writer) int {
 			leadMark = "★"
 		}
 		state := protocol.BotStateOffline
-		if st, ok := snap.BotStatuses[b.ID]; ok && st.State != "" {
-			state = st.State
+		if st := botAggregateState(snap, b.ID); st != "" {
+			state = st
 		}
 		_, _ = fmt.Fprintf(stdout, "%s %s  %s  [%s]  %s  %s\n", leadMark, b.ID, b.Name, b.AgentID, state, formatOptionalText(b.Summary))
 	}
@@ -65,12 +65,12 @@ func runBotShow(args []string, stdout, stderr io.Writer) int {
 		return exitCodeErr
 	}
 	state := protocol.BotStateOffline
-	if st, ok := snap.BotStatuses[b.ID]; ok && st.State != "" {
+	if st := botThreadState(snap, b.ID); st.State != "" {
 		state = st.State
 	}
 	_, _ = fmt.Fprintf(stdout, "ID：%s\n名称：%s\nAgent：%s\n主助手：%s\n状态：%s\n",
 		b.ID, b.Name, b.AgentID, formatBoolLabel(b.IsLead, "是", "否"), state)
-	_, _ = fmt.Fprintf(stdout, "工作区：%s\n会话名：%s\n记忆命名空间：%s\n", b.WorkspacePath, b.HerdrSessionName, b.MemoryNamespace)
+	_, _ = fmt.Fprintf(stdout, "工作区：%s\n记忆命名空间：%s\n", b.WorkspacePath, b.MemoryNamespace)
 	_, _ = fmt.Fprintf(stdout, "模型：%s\n推理等级：%s\n摘要：%s\n",
 		defaultDash(formatOptionalText(b.Model)), defaultDash(formatOptionalText(b.Effort)), defaultDash(formatOptionalText(b.Summary)))
 	if len(b.EnabledMCPs) > 0 {
@@ -324,7 +324,7 @@ func runBotAnswer(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "%v\n", err)
 		return exitCodeErr
 	}
-	if _, err := callRPC(protocol.MethodAnswerBlocked, map[string]any{"bot": bot, "text": text}); err != nil {
+	if _, err := callRPC(protocol.MethodAnswerBlocked, map[string]any{"threadId": resolveConversationID(snap, args[0]), "text": text}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "回答失败：%v\n", err)
 		return exitCodeErr
 	}
@@ -357,7 +357,7 @@ func runBotPermission(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "%v\n", err)
 		return exitCodeErr
 	}
-	if _, err := callRPC(protocol.MethodRespondToPermission, map[string]any{"bot": bot, "allow": allow}); err != nil {
+	if _, err := callRPC(protocol.MethodRespondToPermission, map[string]any{"threadId": resolveConversationID(snap, args[0]), "allow": allow}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "响应权限失败：%v\n", err)
 		return exitCodeErr
 	}

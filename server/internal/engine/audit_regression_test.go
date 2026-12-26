@@ -321,11 +321,11 @@ func TestAuditRegression_LateFollowUpPostAndSecondReplyLinksSurfaces(t *testing.
 
 	backend := &engineMCPBackend{eng: eng}
 	// 1. 已有首次回复且存在 followUp 时，仍允许 post 追加过程消息
-	if _, err := backend.Post(context.Background(), bot, taskID, "正在处理你的补充", ""); err != nil {
+	if _, err := backend.Post(context.Background(), mcp.Caller{Bot: bot, ThreadID: bot.ID}, taskID, "正在处理你的补充", ""); err != nil {
 		t.Fatalf("追问阶段调用 post 应成功，实际报错: %v", err)
 	}
 	// 2. 再次 reply 应归档首次回复、按时间排序 PostReplies，并把新创建的 sf2 挂到新 Reply 上
-	if _, err := backend.Reply(context.Background(), bot, taskID, "补充后的最终回复"); err != nil {
+	if _, err := backend.Reply(context.Background(), mcp.Caller{Bot: bot, ThreadID: bot.ID}, taskID, "补充后的最终回复"); err != nil {
 		t.Fatalf("追问阶段二次 reply 应成功，实际报错: %v", err)
 	}
 
@@ -362,7 +362,7 @@ func TestAuditRegression_AttachmentOnlyDisplayPromptAndUploadSlashAndEmoji(t *te
 	att := &protocol.MessageAttachments{
 		ScreenshotPath: &imgPath,
 	}
-	if err := eng.dispatchUserMessage(bot, "请分析附带的图片或内容并给出简明结论。", "", nil, att, false); err != nil {
+	if err := eng.dispatchUserMessage(bot.ID, bot, "请分析附带的图片或内容并给出简明结论。", "", nil, att, false); err != nil {
 		t.Fatalf("dispatchUserMessage 失败: %v", err)
 	}
 	tasks := st.LoadTasks()
@@ -385,11 +385,11 @@ func TestAuditRegression_AttachmentOnlyDisplayPromptAndUploadSlashAndEmoji(t *te
 	// 3. Emoji 头像校验与 bot_list 阻塞态文案
 	backend := &engineMCPBackend{eng: eng}
 	badAvatar := "abc"
-	if _, err := backend.UpdateProfile(context.Background(), bot, mcp.ProfileUpdateParams{Avatar: &badAvatar}); err == nil {
+	if _, err := backend.UpdateProfile(context.Background(), mcp.Caller{Bot: bot, ThreadID: bot.ID}, mcp.ProfileUpdateParams{Avatar: &badAvatar}); err == nil {
 		t.Fatalf("非 emoji 普通 ASCII 文本不应通过头像校验")
 	}
 	goodAvatar := "🦊"
-	if _, err := backend.UpdateProfile(context.Background(), bot, mcp.ProfileUpdateParams{Avatar: &goodAvatar}); err != nil {
+	if _, err := backend.UpdateProfile(context.Background(), mcp.Caller{Bot: bot, ThreadID: bot.ID}, mcp.ProfileUpdateParams{Avatar: &goodAvatar}); err != nil {
 		t.Fatalf("合法 emoji 头像应通过校验，实际报错: %v", err)
 	}
 	if got := botStateTitle(protocol.BotStateBlocked); got != "等待确认" {

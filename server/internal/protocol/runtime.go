@@ -379,7 +379,6 @@ type SearchMessageHit struct {
 type SearchConversationGroup struct {
 	ConversationID string             `json:"conversationId"`
 	Name           string             `json:"name"`
-	IsGroup        bool               `json:"isGroup"`
 	TotalHits      int                `json:"totalHits"`
 	Hits           []SearchMessageHit `json:"hits"`
 }
@@ -434,15 +433,14 @@ func (p *SearchMessagesPage) UnmarshalJSON(data []byte) error {
 type EngineSnapshot struct {
 	Bots                       []Bot                             `json:"bots"`
 	Agents                     []ExternalAgent                   `json:"agents"`
-	Groups                     []BotGroup                        `json:"groups"`
+	Threads                    []Thread                          `json:"threads"`
 	Tasks                      []DispatchTask                    `json:"tasks"`
 	Surfaces                   []BotSurface                      `json:"surfaces"`
 	Schedules                  []BotSchedule                     `json:"schedules"`
-	BotStatuses                map[string]BotRuntimeStatus       `json:"botStatuses"`
+	ThreadStatuses             map[string]BotRuntimeStatus       `json:"threadStatuses"`
 	SessionTitles              map[string]string                 `json:"sessionTitles"`
-	BotActivities              map[string]BotActivity            `json:"botActivities"`
-	SubagentsByBot             map[string][]SubagentTerminalInfo `json:"subagentsByBot"`
-	ScheduleSessionStatuses    map[string]BotRuntimeStatus       `json:"scheduleSessionStatuses"`
+	ThreadActivities           map[string]BotActivity            `json:"threadActivities"`
+	SubagentsByThread          map[string][]SubagentTerminalInfo `json:"subagentsByThread"`
 	IMStatuses                 []IMChannelStatusEntry            `json:"imStatuses"`
 	ServerSettings             ServerSettings                    `json:"serverSettings"`
 	SharedSkills               []string                          `json:"sharedSkills"`
@@ -467,8 +465,8 @@ func (s EngineSnapshot) MarshalJSON() ([]byte, error) {
 	if a.Agents == nil {
 		a.Agents = []ExternalAgent{}
 	}
-	if a.Groups == nil {
-		a.Groups = []BotGroup{}
+	if a.Threads == nil {
+		a.Threads = []Thread{}
 	}
 	if a.Tasks == nil {
 		a.Tasks = []DispatchTask{}
@@ -479,30 +477,27 @@ func (s EngineSnapshot) MarshalJSON() ([]byte, error) {
 	if a.Schedules == nil {
 		a.Schedules = []BotSchedule{}
 	}
-	if a.BotStatuses == nil {
-		a.BotStatuses = map[string]BotRuntimeStatus{}
+	if a.ThreadStatuses == nil {
+		a.ThreadStatuses = map[string]BotRuntimeStatus{}
 	}
 	if a.SessionTitles == nil {
 		a.SessionTitles = map[string]string{}
 	}
-	if a.BotActivities == nil {
-		a.BotActivities = map[string]BotActivity{}
+	if a.ThreadActivities == nil {
+		a.ThreadActivities = map[string]BotActivity{}
 	}
-	if a.SubagentsByBot == nil {
-		a.SubagentsByBot = map[string][]SubagentTerminalInfo{}
+	if a.SubagentsByThread == nil {
+		a.SubagentsByThread = map[string][]SubagentTerminalInfo{}
 	} else {
-		clean := make(map[string][]SubagentTerminalInfo, len(a.SubagentsByBot))
-		for k, v := range a.SubagentsByBot {
+		clean := make(map[string][]SubagentTerminalInfo, len(a.SubagentsByThread))
+		for k, v := range a.SubagentsByThread {
 			if v == nil {
 				clean[k] = []SubagentTerminalInfo{}
 			} else {
 				clean[k] = v
 			}
 		}
-		a.SubagentsByBot = clean
-	}
-	if a.ScheduleSessionStatuses == nil {
-		a.ScheduleSessionStatuses = map[string]BotRuntimeStatus{}
+		a.SubagentsByThread = clean
 	}
 	if a.IMStatuses == nil {
 		a.IMStatuses = []IMChannelStatusEntry{}
@@ -541,8 +536,8 @@ func (s *EngineSnapshot) UnmarshalJSON(data []byte) error {
 	if a.Agents == nil {
 		a.Agents = []ExternalAgent{}
 	}
-	if a.Groups == nil {
-		a.Groups = []BotGroup{}
+	if a.Threads == nil {
+		a.Threads = []Thread{}
 	}
 	if a.Tasks == nil {
 		a.Tasks = []DispatchTask{}
@@ -553,20 +548,17 @@ func (s *EngineSnapshot) UnmarshalJSON(data []byte) error {
 	if a.Schedules == nil {
 		a.Schedules = []BotSchedule{}
 	}
-	if a.BotStatuses == nil {
-		a.BotStatuses = map[string]BotRuntimeStatus{}
+	if a.ThreadStatuses == nil {
+		a.ThreadStatuses = map[string]BotRuntimeStatus{}
 	}
 	if a.SessionTitles == nil {
 		a.SessionTitles = map[string]string{}
 	}
-	if a.BotActivities == nil {
-		a.BotActivities = map[string]BotActivity{}
+	if a.ThreadActivities == nil {
+		a.ThreadActivities = map[string]BotActivity{}
 	}
-	if a.SubagentsByBot == nil {
-		a.SubagentsByBot = map[string][]SubagentTerminalInfo{}
-	}
-	if a.ScheduleSessionStatuses == nil {
-		a.ScheduleSessionStatuses = map[string]BotRuntimeStatus{}
+	if a.SubagentsByThread == nil {
+		a.SubagentsByThread = map[string][]SubagentTerminalInfo{}
 	}
 	if a.IMStatuses == nil {
 		a.IMStatuses = []IMChannelStatusEntry{}

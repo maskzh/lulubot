@@ -60,16 +60,23 @@ func (t Tool) Listing() map[string]any {
 // Toolbox 以特定调用方 Bot 身份构建并执行 LuluBot 全部内置 MCP 工具。
 type Toolbox struct {
 	caller       protocol.Bot
+	scope        Caller
 	instructions string
 	tools        []Tool
 	allTools     []Tool
 	byName       map[string]Tool
 }
 
-// NewToolbox 根据调用方 Bot、会话键与后端配置构造工具箱（自动应用工具组开关与定时会话白名单）。
+// NewToolbox 根据调用方 Bot、话题绑定与后端配置构造工具箱（自动应用工具组开关与定时话题白名单）。
 func NewToolbox(cfg ToolboxConfig) *Toolbox {
-	caller := EffectiveCaller(cfg.Caller, cfg.SessionKey)
+	caller := EffectiveCaller(cfg.Caller, cfg.ThreadKind)
 	backend := cfg.Backend
+	scope := Caller{
+		Bot:          caller,
+		ThreadID:     cfg.ThreadID,
+		TerminalName: cfg.TerminalName,
+		Generation:   cfg.Generation,
+	}
 
 	agentIDs := make([]string, 0, len(cfg.Agents))
 	installedIDs := make([]string, 0, len(cfg.Agents))
@@ -133,13 +140,13 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
-				return backend.Reply(ctx, caller, taskID, text)
+				return backend.Reply(ctx, scope, taskID, text)
 			},
 		},
 		{
 			Name:        "post",
 			Group:       protocol.ToolGroupCore,
-			Description: "不结束任务的消息。带 task_id：用户单聊开工前先简短说明打算怎么做，有阶段进展或收到「补充」时同步（一两句话，不写结论）。不带 task_id：主动推送（如定时任务，可带 label）。交付结论用 reply；群聊和其他 Bot 请求不要调。",
+			Description: "不结束任务的消息。带 task_id：用户单聊开工前先简短说明打算怎么做，有阶段进展或收到「补充」时同步（一两句话，不写结论）。不带 task_id：主动推送（如定时任务，可带 label）。交付结论用 reply；其他 Bot 请求不要调。",
 			Properties: map[string]map[string]any{
 				"task_id": {"type": "string"},
 				"text":    {"type": "string"},
@@ -162,7 +169,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if p := optionalTextArg(args, "label"); p != nil {
 					label = *p
 				}
-				return backend.Post(ctx, caller, taskID, text, label)
+				return backend.Post(ctx, scope, taskID, text, label)
 			},
 		},
 		{
@@ -180,7 +187,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err := requireBackend(); err != nil {
 					return "", err
 				}
-				return backend.UpdateProfile(ctx, caller, ProfileUpdateParams{
+				return backend.UpdateProfile(ctx, scope, ProfileUpdateParams{
 					Name:         optionalTextArg(args, "name"),
 					Summary:      optionalRawTextArg(args, "summary"),
 					Avatar:       optionalTextArg(args, "avatar"),
@@ -240,7 +247,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					return "", ToolError{Message: err.Error()}
 				}
 
-				return backend.RenderCard(ctx, caller, RenderCardParams{
+				return backend.RenderCard(ctx, scope, RenderCardParams{
 					SurfaceID:  optionalTextArg(args, "surface_id"),
 					TaskID:     optionalTextArg(args, "task_id"),
 					Title:      optionalTextArg(args, "title"),
@@ -260,17 +267,18 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err := requireBackend(); err != nil {
 					return "", err
 				}
-				return backend.ListBots(ctx, caller)
+				return backend.ListBots(ctx, scope)
 			},
 		},
 		{
 			Name:        "bot_message_send",
 			Group:       protocol.ToolGroupCollaboration,
-			Description: "请另一个 Bot 处理一件事（异步）。对方完成后，它的结论会作为新消息自动转交给你，无需等待或轮询。长内容写共享目录传路径。",
+			Description: "请另一个 Bot（也可以是自己）处理一件事（异步）。对方完成后，结论会作为新消息自动转交给你，无需等待或轮询。可传 thread 指定已有话题（同一话题内纠偏会并入排队任务或作为追问），默认新建话题。返回 {taskId, threadId}。长内容写共享目录传路径。",
 			Properties: map[string]map[string]any{
 				"bot":     strProp("对方 Bot 的名字"),
 				"message": {"type": "string"},
 				"task_id": strProp("可选，当前正在处理的任务 ID，用于关联协作任务链与共享板"),
+				"thread":  strProp("可选，目标话题：\"new\" 或不传表示新建话题；传已有 threadId 表示投递到该话题"),
 			},
 			Required: []string{"bot", "message"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -289,7 +297,35 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if tid := optionalTextArg(args, "task_id"); tid != nil {
 					parentTaskID = *tid
 				}
-				return backend.SendBotMessage(ctx, caller, target, msg, parentTaskID)
+				thread := ""
+				if th := optionalTextArg(args, "thread"); th != nil {
+					thread = *th
+				}
+				return backend.SendBotMessage(ctx, scope, target, msg, parentTaskID, thread)
+			},
+		},
+		{
+			Name:        "bot_message_cancel",
+			Group:       protocol.ToolGroupCollaboration,
+			Description: "取消自己发起的一条 Bot 派单（排队中直接移除；运行中中断目标话题当前执行并标记取消）。只有发起方或用户可以取消。",
+			Properties: map[string]map[string]any{
+				"task_id": {"type": "string"},
+				"reason":  strProp("可选，取消原因"),
+			},
+			Required: []string{"task_id"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				if err := requireBackend(); err != nil {
+					return "", err
+				}
+				taskID, err := requiredTextArg(args, "task_id")
+				if err != nil {
+					return "", err
+				}
+				reason := ""
+				if r := optionalTextArg(args, "reason"); r != nil {
+					reason = *r
+				}
+				return backend.CancelBotMessage(ctx, scope, taskID, reason)
 			},
 		},
 		// 原生托管定时任务
@@ -324,7 +360,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
-				return backend.ScheduleCreate(ctx, caller, ScheduleCreateParams{
+				return backend.ScheduleCreate(ctx, scope, ScheduleCreateParams{
 					Name:              name,
 					Prompt:            prompt,
 					Cron:              optionalTextArg(args, "cron"),
@@ -358,7 +394,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if b, ok := boolArg(args, "include_prompt"); ok {
 					includePrompt = b
 				}
-				return backend.ScheduleList(ctx, caller, ScheduleListParams{
+				return backend.ScheduleList(ctx, scope, ScheduleListParams{
 					ID:              optionalTextArg(args, "id"),
 					IncludeDisabled: includeDisabled,
 					IncludePrompt:   includePrompt,
@@ -388,7 +424,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
-				return backend.ScheduleUpdate(ctx, caller, ScheduleUpdateParams{
+				return backend.ScheduleUpdate(ctx, scope, ScheduleUpdateParams{
 					ID:                id,
 					Name:              optionalTextArg(args, "name"),
 					Prompt:            optionalTextArg(args, "prompt"),
@@ -416,7 +452,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
-				return backend.ScheduleDelete(ctx, caller, id)
+				return backend.ScheduleDelete(ctx, scope, id)
 			},
 		},
 		// 编码子代理编排（herdr-core）
@@ -451,7 +487,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if b, ok := boolArg(args, "async"); ok {
 					asyncMode = b
 				}
-				return backend.SubagentStart(ctx, caller, SubagentStartParams{
+				return backend.SubagentStart(ctx, scope, SubagentStartParams{
 					CWD:     cwd,
 					Task:    task,
 					AgentID: optionalTextArg(args, "agent"),
@@ -479,7 +515,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
-				return backend.SubagentModels(ctx, caller, agentID)
+				return backend.SubagentModels(ctx, scope, agentID)
 			},
 		},
 		{
@@ -498,7 +534,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if b, ok := boolArg(args, "include_finished"); ok {
 					includeFinished = b
 				}
-				return backend.SubagentList(ctx, caller, includeFinished)
+				return backend.SubagentList(ctx, scope, includeFinished)
 			},
 		},
 		{
@@ -532,7 +568,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if v, ok := intArg(args, "tail_lines"); ok {
 					tailLines = v
 				}
-				return backend.SubagentWait(ctx, caller, SubagentWaitParams{
+				return backend.SubagentWait(ctx, scope, SubagentWaitParams{
 					ID:             optionalTextArg(args, "id"),
 					Mode:           mode,
 					TimeoutSeconds: timeoutSec,
@@ -561,7 +597,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if v, ok := intArg(args, "lines"); ok {
 					lines = v
 				}
-				return backend.SubagentRead(ctx, caller, id, lines)
+				return backend.SubagentRead(ctx, scope, id, lines)
 			},
 		},
 		{
@@ -590,7 +626,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if b, ok := boolArg(args, "force"); ok {
 					force = b
 				}
-				return backend.SubagentSend(ctx, caller, id, msg, force)
+				return backend.SubagentSend(ctx, scope, id, msg, force)
 			},
 		},
 		{
@@ -609,7 +645,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
-				return backend.SubagentInterrupt(ctx, caller, id)
+				return backend.SubagentInterrupt(ctx, scope, id)
 			},
 		},
 		{
@@ -628,7 +664,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
-				return backend.SubagentStop(ctx, caller, id)
+				return backend.SubagentStop(ctx, scope, id)
 			},
 		},
 	}
@@ -675,7 +711,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					if err != nil {
 						return "", err
 					}
-					return backend.CreateBot(ctx, caller, CreateBotParams{
+					return backend.CreateBot(ctx, scope, CreateBotParams{
 						Name:         name,
 						Summary:      optionalTextArg(args, "summary"),
 						AgentID:      agentID,
@@ -702,7 +738,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					if err != nil {
 						return "", err
 					}
-					return backend.UpdateBot(ctx, caller, UpdateBotParams{
+					return backend.UpdateBot(ctx, scope, UpdateBotParams{
 						BotName:      botName,
 						NewName:      optionalTextArg(args, "new_name"),
 						Summary:      optionalRawTextArg(args, "summary"),
@@ -728,7 +764,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 						return "", err
 					}
 					purgeData, _ := boolArg(args, "purge_data")
-					return backend.DeleteBot(ctx, caller, botName, purgeData)
+					return backend.DeleteBot(ctx, scope, botName, purgeData)
 				},
 			},
 		)
@@ -780,6 +816,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 
 	return &Toolbox{
 		caller:       caller,
+		scope:        scope,
 		instructions: strings.Join(parts, "；") + "。",
 		tools:        enabled,
 		allTools:     allTools,

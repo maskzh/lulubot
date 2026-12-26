@@ -4,18 +4,96 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"time"
 
-	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/schedule"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-type isolatedScheduleSession struct {
-	sched   protocol.BotSchedule
-	bot     protocol.Bot
-	session protocol.Bot
+// scheduleTargetThreadIDLocked 解析定时任务当前目标话题 ID：独立任务取当前 schedule.ThreadID，主任务取默认话题。
+func (e *Engine) scheduleTargetThreadIDLocked(sched protocol.BotSchedule, botID string) string {
+	threadID := sched.ThreadID
+	for _, sc := range e.schedules {
+		if sc.ID == sched.ID {
+			if sc.ThreadID != "" {
+				threadID = sc.ThreadID
+			}
+			if sc.SessionMode != protocol.ScheduleSessionIsolated {
+				return botID
+			}
+			break
+		}
+	}
+	if sched.SessionMode != protocol.ScheduleSessionIsolated {
+		return botID
+	}
+	if threadID == "" {
+		return scheduleThreadIDPrefix + sched.ID
+	}
+	return threadID
+}
+
+// createScheduleThreadRecordLocked 为独立定时任务创建新的 Kind=schedule 话题。
+func (e *Engine) createScheduleThreadRecordLocked(sched protocol.BotSchedule, bot protocol.Bot, threadID string) (protocol.Thread, error) {
+	now := protocol.NowTimestamp()
+	agentID := effectiveScheduleAgentID(bot)
+	agent, _ := e.findAgentLocked(agentID)
+	integration := agent.Integration
+	if integration == "" {
+		integration = protocol.IntegrationCodex
+	}
+	if threadID == "" {
+		threadID = util.NewUUID()
+	}
+	schedID := sched.ID
+	thread := protocol.Thread{
+		ID:           threadID,
+		BotID:        bot.ID,
+		Title:        sched.Name,
+		Kind:         protocol.ThreadKindSchedule,
+		Status:       protocol.ThreadStatusOpen,
+		RunDir:       filepath.Join(e.store.ThreadsDir(), threadID),
+		LaunchMode:   protocol.ThreadLaunchModeHosted,
+		AgentID:      agentID,
+		Session:      preallocatedSession(integration),
+		ScheduleID:   &schedID,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+		LastActiveAt: now,
+	}
+	if err := e.store.UpsertThread(thread); err != nil {
+		return protocol.Thread{}, err
+	}
+	e.threads = append(e.threads, thread)
+	e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{thread}, RemovedIDs: []string{}})
+	if _, exists := e.readCursors[threadID]; !exists {
+		e.readCursors[threadID] = EmptyConversationInitialCursor(e.clock().UTC())
+		_ = e.store.SaveReadCursors(e.readCursors)
+		e.broadcastReadCursorsLocked()
+	}
+	return thread, nil
+}
+
+// updateScheduleThreadID 将调度任务引用的当前话题 ID 持久化并广播。
+func (e *Engine) updateScheduleThreadID(scheduleID, threadID string) {
+	changed := false
+	for i := range e.schedules {
+		if e.schedules[i].ID == scheduleID {
+			if e.schedules[i].ThreadID != threadID {
+				e.schedules[i].ThreadID = threadID
+				_ = e.store.UpsertSchedule(e.schedules[i])
+				changed = true
+			}
+			break
+		}
+	}
+	if changed {
+		e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
+	}
 }
 
 func (e *Engine) newScheduler() *schedule.Scheduler {
@@ -36,9 +114,14 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 			return running
 		},
 		HasConversation: func(sched protocol.BotSchedule, bot protocol.Bot) bool {
-			name := schedule.SessionName(bot.HerdrSessionName, sched.ID)
-			_, ok := e.store.LoadAgentSessions()[name]
-			return ok
+			var has bool
+			e.doSync(func() {
+				threadID := e.scheduleTargetThreadIDLocked(sched, bot.ID)
+				if th, _, ok := e.findThreadLocked(threadID); ok {
+					has = th.Session.State == protocol.ThreadSessionBound && strings.TrimSpace(th.Session.ExternalID) != ""
+				}
+			})
+			return has
 		},
 		MarkActive: func(sched protocol.BotSchedule, bot protocol.Bot) {
 			e.doSync(func() {
@@ -52,17 +135,12 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 		},
 		StopSession: func(sched protocol.BotSchedule, bot protocol.Bot, forgetConversation bool) {
 			e.doSync(func() {
-				e.stopScheduleSessionLocked(sched, bot, forgetConversation)
+				e.stopScheduleThreadLocked(sched, bot, forgetConversation)
 			})
 		},
 		ClearSessionStatus: func(scheduleID string) {
 			e.doSync(func() {
-				if _, ok := e.scheduleSessionStatuses[scheduleID]; ok {
-					delete(e.scheduleSessionStatuses, scheduleID)
-					e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
-						ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
-					})
-				}
+				e.clearScheduleStatusByIDLocked(scheduleID)
 			})
 		},
 		InterruptMainSession: func(sched protocol.BotSchedule, bot protocol.Bot) {
@@ -71,38 +149,7 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 			})
 		},
 		Deliver: func(ctx context.Context, req schedule.DeliveryRequest) error {
-			if req.Rotated && req.PreviousSession != nil {
-				termName := req.PreviousSession.HerdrSessionName
-				cleanup := pendingTerminalCleanup{
-					ForgetConversation: true,
-					OwnerBotID:         req.Bot.ID,
-					ExpectedSessionID:  adapter.EffectiveSessionID(*req.PreviousSession),
-					ScheduleID:         req.Schedule.ID,
-					ScheduleEpoch:      req.PreviousEpoch,
-				}
-				if !e.runtimeAvailable() {
-					if e.sessionMappingExists(termName) {
-						return fmt.Errorf("herdr 运行时不可用，无法确认轮换前定时会话终端 %s 已停止，请稍后重试", termName)
-					}
-				} else {
-					lock := e.terminalOpMutex(termName)
-					lock.Lock()
-					stopErr := e.runtime.StopTerminal(ctx, termName)
-					if stopErr != nil {
-						e.recordFailedTerminalCleanup(ctx, termName, cleanup)
-						lock.Unlock()
-						return fmt.Errorf("停止轮换前定时会话终端 %s 失败：%w", termName, stopErr)
-					}
-					e.clearPendingTerminalCleanup(termName)
-					// 确认旧终端已停止后再清除会话映射，避免新任务复用旧活终端
-					_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
-					lock.Unlock()
-				}
-				if !e.runtimeAvailable() {
-					_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
-				}
-			}
-			return e.deliverDirectMessage(ctx, req.Message, req.TargetSession)
+			return e.deliverScheduleRequest(ctx, req)
 		},
 		OnSchedulesChanged: func() {
 			e.doSync(func() {
@@ -115,12 +162,22 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 			})
 		},
 		OnNotify: func(bot protocol.Bot, kind protocol.BotNotificationKind) {
-			e.doAsync(func() {
-				e.notifyLocked(bot, kind, nil)
+			e.doSync(func() {
+				var convID *string
+				if kind.ScheduleID != nil {
+					for _, sc := range e.schedules {
+						if sc.ID == *kind.ScheduleID && sc.ThreadID != "" && sc.ThreadID != bot.ID {
+							cid := sc.ThreadID
+							convID = &cid
+							break
+						}
+					}
+				}
+				e.notifyLocked(bot, kind, convID)
 			})
 		},
-		OnRefreshState: func(terminalName string) {
-			e.refreshBotStates(e.ctx, terminalName)
+		OnRefreshState: func(threadID string) {
+			e.refreshThreadStateByID(e.ctx, threadID)
 		},
 	}
 	return schedule.NewScheduler(
@@ -161,8 +218,8 @@ func (e *Engine) reloadSchedulesLocked(broadcast, reconcileExternal bool) {
 	if broadcast {
 		e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
 	}
+	e.normalizeThreadsStateLocked()
 	if reconcileExternal && e.scheduler != nil {
-		// 外部（如 MCP schedule_update/schedule_delete）修改了 schedules.json，异步清理已暂停/删除的会话
 		prevCopy := append([]protocol.BotSchedule(nil), prev...)
 		nextCopy := append([]protocol.BotSchedule(nil), next...)
 		e.spawn(func(_ context.Context) {
@@ -192,39 +249,19 @@ func (e *Engine) deleteSchedule(sched protocol.BotSchedule) {
 	_, _ = e.scheduler.Delete(sched.ID)
 }
 
-func (e *Engine) isolatedScheduleSessionsLocked() []isolatedScheduleSession {
-	botByID := make(map[string]protocol.Bot, len(e.bots))
-	for _, b := range e.bots {
-		botByID[b.ID] = b
-	}
-	out := make([]isolatedScheduleSession, 0)
-	for _, sc := range e.schedules {
-		if sc.SessionMode != protocol.ScheduleSessionIsolated {
-			continue
-		}
-		bot, ok := botByID[sc.BotID]
-		if !ok {
-			continue
-		}
-		out = append(out, isolatedScheduleSession{
-			sched:   sc,
-			bot:     bot,
-			session: schedule.ScheduleSession(bot, sc, false),
-		})
-	}
-	return out
-}
-
 func (e *Engine) isScheduleStillRunningLocked(sched protocol.BotSchedule, bot protocol.Bot) bool {
-	if sched.SessionMode == protocol.ScheduleSessionIsolated {
-		st, ok := e.scheduleSessionStatuses[sched.ID]
-		return ok && (st.State == protocol.BotStateWorking || st.State == protocol.BotStateBlocked)
-	}
-	st, ok := e.botStatuses[bot.ID]
-	if !ok || (st.State != protocol.BotStateWorking && st.State != protocol.BotStateBlocked) {
+	threadID := e.scheduleTargetThreadIDLocked(sched, bot.ID)
+	st, ok := e.threadStatuses[threadID]
+	if !ok {
 		return false
 	}
-	activeID := e.activeMainScheduleIDs[bot.ID]
+	if sched.SessionMode == protocol.ScheduleSessionIsolated {
+		return st.State == protocol.BotStateWorking || st.State == protocol.BotStateBlocked
+	}
+	if st.State != protocol.BotStateWorking && st.State != protocol.BotStateBlocked {
+		return false
+	}
+	activeID := e.activeMainScheduleIDs[threadID]
 	if activeID == "" && st.ActiveScheduleID != nil {
 		activeID = *st.ActiveScheduleID
 	}
@@ -233,201 +270,244 @@ func (e *Engine) isScheduleStillRunningLocked(sched protocol.BotSchedule, bot pr
 
 func (e *Engine) markScheduleActiveLocked(sched protocol.BotSchedule, bot protocol.Bot) {
 	sid := sched.ID
-	if sched.SessionMode == protocol.ScheduleSessionIsolated {
-		st := e.scheduleSessionStatuses[sched.ID]
-		st.State = protocol.BotStateWorking
-		st.ActiveScheduleID = &sid
-		e.scheduleSessionStatuses[sched.ID] = st
-		e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
-			ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
-		})
-		return
+	threadID := e.scheduleTargetThreadIDLocked(sched, bot.ID)
+	if sched.SessionMode != protocol.ScheduleSessionIsolated {
+		e.activeMainScheduleIDs[threadID] = sched.ID
+		e.turnState.cancelPostReplyGrace(threadID)
 	}
-	e.activeMainScheduleIDs[bot.ID] = sched.ID
-	e.turnState.cancelPostReplyGrace(bot.ID)
-	st := e.botStatuses[bot.ID]
+	st := e.threadStatuses[threadID]
 	st.State = protocol.BotStateWorking
 	st.ActiveScheduleID = &sid
-	e.botStatuses[bot.ID] = st
-	e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+	e.threadStatuses[threadID] = st
+	e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 }
 
 func (e *Engine) clearScheduleActiveLocked(sched protocol.BotSchedule, bot protocol.Bot) {
+	threadID := e.scheduleTargetThreadIDLocked(sched, bot.ID)
 	if sched.SessionMode == protocol.ScheduleSessionIsolated {
-		if st, ok := e.scheduleSessionStatuses[sched.ID]; ok {
+		if st, ok := e.threadStatuses[threadID]; ok {
 			st.ActiveScheduleID = nil
-			e.scheduleSessionStatuses[sched.ID] = st
-			e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
-				ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
-			})
+			e.threadStatuses[threadID] = st
+			e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 		}
 		return
 	}
-	if e.activeMainScheduleIDs[bot.ID] == sched.ID {
-		delete(e.activeMainScheduleIDs, bot.ID)
+	if e.activeMainScheduleIDs[threadID] == sched.ID {
+		delete(e.activeMainScheduleIDs, threadID)
 	}
-	if st, ok := e.botStatuses[bot.ID]; ok && st.ActiveScheduleID != nil && *st.ActiveScheduleID == sched.ID {
+	if st, ok := e.threadStatuses[threadID]; ok && st.ActiveScheduleID != nil && *st.ActiveScheduleID == sched.ID {
 		st.ActiveScheduleID = nil
-		e.botStatuses[bot.ID] = st
-		e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+		e.threadStatuses[threadID] = st
+		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 	}
 }
 
-func (e *Engine) stopScheduleSessionLocked(sched protocol.BotSchedule, bot protocol.Bot, forgetConversation bool) {
-	sess := schedule.ScheduleSession(bot, sched, false)
-	prevStatus, hadStatus := e.scheduleSessionStatuses[sched.ID]
-	if hadStatus {
-		delete(e.scheduleSessionStatuses, sched.ID)
-		e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
-			ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
-		})
-	}
-	if _, stopping := e.stoppingScheduleIDs[sched.ID]; stopping {
+// stopScheduleThreadLocked 停止定时任务话题终端；forgetConversation 时关闭话题并作废会话绑定。
+func (e *Engine) stopScheduleThreadLocked(sched protocol.BotSchedule, bot protocol.Bot, forgetConversation bool) {
+	threadID := e.scheduleTargetThreadIDLocked(sched, bot.ID)
+	th, idx, ok := e.findThreadLocked(threadID)
+	if !ok {
 		return
 	}
-	e.stoppingScheduleIDs[sched.ID] = struct{}{}
-	schedID := sched.ID
-	termName := sess.HerdrSessionName
-	schedEpoch := sched.SessionEpoch
-	botID := bot.ID
-	sessionID := adapter.EffectiveSessionID(sess)
-	e.spawn(func(ctx context.Context) {
-		var stopErr error
-		cleanup := pendingTerminalCleanup{
-			ForgetConversation: forgetConversation,
-			OwnerBotID:         botID,
-			ExpectedSessionID:  sessionID,
-			ScheduleID:         schedID,
-			ScheduleEpoch:      schedEpoch,
-		}
-		if e.runtimeAvailable() {
-			lock := e.terminalOpMutex(termName)
-			lock.Lock()
-			stopErr = e.runtime.StopTerminal(ctx, termName)
-			if stopErr != nil {
-				log.Printf("[schedule] 停止独立定时会话终端 %s 失败，将在下次回收检查重试：%v", termName, stopErr)
-				e.recordFailedTerminalCleanup(ctx, termName, cleanup)
-			} else {
-				e.clearPendingTerminalCleanup(termName)
-				if forgetConversation {
-					_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
-				}
-			}
-			lock.Unlock()
-		} else if e.sessionMappingExists(termName) {
-			stopErr = fmt.Errorf("herdr 运行时不可用，无法确认独立定时会话终端 %s 已停止", termName)
-			e.recordUnavailableTerminalCleanup(termName, cleanup)
-		}
-		e.doAsync(func() {
-			if stopErr != nil && hadStatus && !forgetConversation && e.isScheduleStopTargetCurrentLocked(schedID, botID, schedEpoch) {
-				if _, exists := e.scheduleSessionStatuses[schedID]; !exists {
-					e.scheduleSessionStatuses[schedID] = prevStatus
-					e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
-						ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
-					})
-				}
-			}
-			delete(e.stoppingScheduleIDs, schedID)
-		})
-	})
+	if st, exists := e.threadStatuses[threadID]; exists {
+		st.ActiveScheduleID = nil
+		e.threadStatuses[threadID] = st
+		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
+	}
+	if forgetConversation && th.Kind == protocol.ThreadKindSchedule {
+		th.Status = protocol.ThreadStatusClosed
+		th.Session = preallocatedSession(agentIntegrationForID(e, th.AgentID, bot.AgentID))
+		th.UpdatedAt = protocol.NowTimestamp()
+		e.threads[idx] = th
+		_ = e.store.UpsertThread(th)
+		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: []string{th.ID}})
+	}
+	if th.Run != nil && th.Run.TerminalName != "" {
+		e.stopThreadTerminalAsync(threadID)
+	}
 }
 
-// isScheduleStopTargetCurrentLocked 核对失败回填前的计划与 Bot 归属、模式、代次是否与停止时一致。
-func (e *Engine) isScheduleStopTargetCurrentLocked(schedID, botID string, epoch int) bool {
-	if _, ok := e.findBotLocked(botID); !ok {
-		return false
+// stopScheduleSessionsForDeleteLocked 删除 Bot 时关闭其独立定时任务话题并停止终端。
+func (e *Engine) stopScheduleSessionsForDeleteLocked(sc protocol.BotSchedule, bot protocol.Bot) error {
+	if sc.SessionMode != protocol.ScheduleSessionIsolated {
+		return nil
 	}
+	e.stopScheduleThreadLocked(sc, bot, true)
+	return nil
+}
+
+func (e *Engine) clearScheduleStatusByIDLocked(scheduleID string) {
+	threadID := scheduleThreadIDPrefix + scheduleID
 	for _, sc := range e.schedules {
-		if sc.ID != schedID {
-			continue
+		if sc.ID == scheduleID && sc.ThreadID != "" {
+			threadID = sc.ThreadID
+			break
 		}
-		return sc.BotID == botID && sc.SessionMode == protocol.ScheduleSessionIsolated && sc.SessionEpoch == epoch
 	}
-	return false
+	if _, ok := e.threadStatuses[threadID]; ok {
+		delete(e.threadStatuses, threadID)
+		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
+	}
 }
 
 func (e *Engine) stopScheduleSessionsLocked(bot protocol.Bot) {
 	for _, sc := range e.schedules {
-		if sc.BotID == bot.ID && sc.SessionMode == protocol.ScheduleSessionIsolated {
-			e.stopScheduleSessionLocked(sc, bot, true)
+		if sc.BotID != bot.ID || sc.SessionMode != protocol.ScheduleSessionIsolated {
+			continue
+		}
+		e.stopScheduleThreadLocked(sc, bot, true)
+		changed := false
+		for i := range e.schedules {
+			if e.schedules[i].ID == sc.ID && e.schedules[i].ThreadID != "" {
+				e.schedules[i].ThreadID = ""
+				_ = e.store.UpsertSchedule(e.schedules[i])
+				changed = true
+			}
+		}
+		if changed {
+			e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
 		}
 	}
 }
 
 func (e *Engine) interruptMainScheduleSessionLocked(sched protocol.BotSchedule, bot protocol.Bot) {
-	st, ok := e.botStatuses[bot.ID]
-	explicit := e.activeMainScheduleIDs[bot.ID] == sched.ID || (ok && st.ActiveScheduleID != nil && *st.ActiveScheduleID == sched.ID)
+	threadID := bot.ID
+	st, ok := e.threadStatuses[threadID]
+	explicit := e.activeMainScheduleIDs[threadID] == sched.ID || (ok && st.ActiveScheduleID != nil && *st.ActiveScheduleID == sched.ID)
 	if !explicit {
 		return
 	}
-	delete(e.activeMainScheduleIDs, bot.ID)
+	delete(e.activeMainScheduleIDs, threadID)
 	if ok {
 		st.ActiveScheduleID = nil
-		e.botStatuses[bot.ID] = st
-		e.broadcastLocked(protocol.EventBotStatuses, protocol.BotStatusesEventData{BotStatuses: copyMap(e.botStatuses)})
+		e.threadStatuses[threadID] = st
+		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 	}
-	if !e.hasPendingMainTaskLocked(bot.ID) && e.runtime != nil && e.runtime.IsAvailable() {
-		termName := bot.HerdrSessionName
-		e.spawn(func(ctx context.Context) {
-			_ = e.runtime.InterruptTerminal(ctx, termName, 3)
-			e.refreshBotStates(ctx, termName)
-		})
+	th, _, found := e.findThreadLocked(threadID)
+	if !found || th.Run == nil || th.Run.TerminalName == "" || e.runtime == nil || !e.runtime.IsAvailable() {
+		return
 	}
+	if e.hasPendingThreadTaskLocked(threadID) {
+		return
+	}
+	termName := th.Run.TerminalName
+	e.spawn(func(ctx context.Context) {
+		_ = e.runtime.InterruptTerminal(ctx, termName, 3)
+		e.refreshBotStates(ctx, termName)
+	})
 }
 
-func (e *Engine) applyScheduleSessionStatusLocked(snapshot protocol.BotRuntimeStatus, sched protocol.BotSchedule, bot protocol.Bot, notifyTransition bool) {
-	st := snapshot
-	st.Title = nil
-	isActiveOrAlert := schedule.HasActiveScheduleStatus(st)
-	if !sched.Enabled && st.State == protocol.BotStateIdle && !isActiveOrAlert {
-		e.stopScheduleSessionLocked(sched, bot, false)
-		return
+// agentIntegrationForID 返回 Agent ID 对应的接入类型（未知时回退给定 ID）。
+func agentIntegrationForID(e *Engine, agentID, fallbackID string) protocol.AgentIntegration {
+	if ag, ok := e.findAgentLocked(agentID); ok {
+		return ag.Integration
 	}
-	if st.State == protocol.BotStateOffline {
-		if _, ok := e.scheduleSessionStatuses[sched.ID]; ok {
-			delete(e.scheduleSessionStatuses, sched.ID)
-			e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
-				ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
+	if ag, ok := e.findAgentLocked(fallbackID); ok {
+		return ag.Integration
+	}
+	return protocol.IntegrationCodex
+}
+
+// deliverScheduleRequest 执行调度器投递：轮换时关闭旧话题开新话题，按话题投递触发消息。
+func (e *Engine) deliverScheduleRequest(ctx context.Context, req schedule.DeliveryRequest) error {
+	if req.Rotated && req.PreviousThreadID != "" {
+		if err := e.closeScheduleThreadForRotation(ctx, req.PreviousThreadID); err != nil {
+			return err
+		}
+	}
+	threadID := req.ThreadID
+	if req.Schedule.SessionMode == protocol.ScheduleSessionIsolated {
+		var needCreate bool
+		var createBot protocol.Bot
+		var createSched protocol.BotSchedule
+		e.doSync(func() {
+			bot, ok := e.findBotLocked(req.Bot.ID)
+			if !ok {
+				return
+			}
+			createBot = bot
+			createSched = req.Schedule
+			if threadID == "" {
+				needCreate = true
+				return
+			}
+			th, _, exists := e.findThreadLocked(threadID)
+			if !exists || !th.IsOpen() || th.Kind != protocol.ThreadKindSchedule {
+				needCreate = true
+			}
+		})
+		if needCreate {
+			var createErr error
+			e.doSync(func() {
+				if createBot.ID == "" {
+					createErr = fmt.Errorf("目标 Bot 不存在")
+					return
+				}
+				th, err := e.createScheduleThreadRecordLocked(createSched, createBot, "")
+				if err != nil {
+					createErr = err
+					return
+				}
+				threadID = th.ID
+				e.updateScheduleThreadID(createSched.ID, threadID)
+			})
+			if createErr != nil {
+				return createErr
+			}
+		} else if req.Rotated || threadID != req.Schedule.ThreadID {
+			e.doSync(func() {
+				e.updateScheduleThreadID(createSched.ID, threadID)
 			})
 		}
-		return
+	} else if threadID == "" {
+		threadID = req.Bot.ID
 	}
-	if isActiveOrAlert {
-		sid := sched.ID
-		st.ActiveScheduleID = &sid
-	} else {
-		st.ActiveScheduleID = nil
+	return e.deliverDirectMessage(ctx, req.Message, threadID, req.Bot)
+}
+
+// closeScheduleThreadForRotation 轮换时先写 stopping 意图并确认旧定时话题终端停止，再关闭旧话题。
+func (e *Engine) closeScheduleThreadForRotation(ctx context.Context, threadID string) error {
+	var (
+		termName string
+		gen      int
+		hasRun   bool
+	)
+	e.doSync(func() {
+		th, _, ok := e.findThreadLocked(threadID)
+		if !ok || !th.IsOpen() {
+			return
+		}
+		if th.Run != nil && th.Run.TerminalName != "" {
+			termName = th.Run.TerminalName
+			gen = th.Run.Generation
+			hasRun = true
+			e.markThreadRunStateLocked(threadID, gen, protocol.ThreadRunStopping)
+		}
+	})
+	if hasRun {
+		if e.runtime == nil || !e.runtime.IsAvailable() {
+			return fmt.Errorf("herdr 运行时不可用，无法确认轮换前定时话题终端 %s 已停止", termName)
+		}
+		lock := e.terminalOpMutex("thread:" + threadID)
+		lock.Lock()
+		err := e.runtime.StopTerminal(ctx, termName)
+		lock.Unlock()
+		if err != nil {
+			log.Printf("[schedule] 停止轮换前定时话题终端 %s 失败，将在下次回收重试：%v", termName, err)
+			return fmt.Errorf("停止轮换前定时话题终端 %s 失败：%w", termName, err)
+		}
 	}
-	prev, hasPrev := e.scheduleSessionStatuses[sched.ID]
-	var prevPtr *protocol.BotRuntimeStatus
-	if hasPrev {
-		cp := prev
-		prevPtr = &cp
-	}
-	if !hasPrev || !reflect.DeepEqual(prev, st) {
-		e.scheduleSessionStatuses[sched.ID] = st
-		e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
-			ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
-		})
-	}
-	if !notifyTransition {
-		return
-	}
-	alert := schedule.SessionAlertTransition(prevPtr, st)
-	if alert == nil {
-		return
-	}
-	switch alert.Kind {
-	case schedule.SessionAlertBlocked:
-		e.notifyLocked(bot, protocol.BotNotificationKind{
-			Kind:   protocol.NotifyKindScheduleSessionBlocked,
-			Prompt: alert.Blocked,
-		}, nil)
-	case schedule.SessionAlertError:
-		msg := alert.ErrorMessage
-		e.notifyLocked(bot, protocol.BotNotificationKind{
-			Kind:    protocol.NotifyKindScheduleSessionError,
-			Message: &msg,
-		}, nil)
-	}
+	e.doSync(func() {
+		th, idx, ok := e.findThreadLocked(threadID)
+		if !ok {
+			return
+		}
+		th.Run = nil
+		th.Status = protocol.ThreadStatusClosed
+		th.UpdatedAt = protocol.NowTimestamp()
+		e.threads[idx] = th
+		_ = e.store.UpsertThread(th)
+		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: []string{th.ID}})
+	})
+	return nil
 }

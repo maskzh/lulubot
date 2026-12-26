@@ -70,23 +70,21 @@ func TestFileStoreDiskCompatibilityAndRoundTrip(t *testing.T) {
 	ws2 := filepath.Join(root, "bots", "coder")
 	t1 := protocol.NewTimestamp(time.Date(2026, 12, 15, 9, 40, 1, 500*1e6, time.UTC))
 	b1 := protocol.Bot{
-		ID:               "bot-1",
-		Name:             "Lulu",
-		AgentID:          "codex",
-		WorkspacePath:    ws1,
-		HerdrSessionName: "bot-lulu",
-		MemoryNamespace:  "bot-lulu",
-		CreatedAt:        t1,
-		IsLead:           true,
+		ID:              "bot-1",
+		Name:            "Lulu",
+		AgentID:         "codex",
+		WorkspacePath:   ws1,
+		MemoryNamespace: "bot-lulu",
+		CreatedAt:       t1,
+		IsLead:          true,
 	}
 	b2 := protocol.Bot{
-		ID:               "bot-2",
-		Name:             "Coder",
-		AgentID:          "claude-code",
-		WorkspacePath:    ws2,
-		HerdrSessionName: "bot-coder",
-		MemoryNamespace:  "bot-coder",
-		CreatedAt:        t1,
+		ID:              "bot-2",
+		Name:            "Coder",
+		AgentID:         "claude-code",
+		WorkspacePath:   ws2,
+		MemoryNamespace: "bot-coder",
+		CreatedAt:       t1,
 	}
 	if err := st.UpsertBot(b1); err != nil {
 		t.Fatalf("UpsertBot b1 失败: %v", err)
@@ -140,11 +138,25 @@ func TestFileStoreDiskCompatibilityAndRoundTrip(t *testing.T) {
 	if fileExists(filepath.Join(root, "state", "features.json")) {
 		t.Fatalf("不应再写入 state/features.json")
 	}
-	if err := st.RecordAgentSession("bot-lulu", "sess-123"); err != nil {
-		t.Fatalf("RecordAgentSession 失败: %v", err)
+	thread := protocol.Thread{
+		ID:           "bot-1",
+		BotID:        "bot-1",
+		Title:        "Lulu",
+		Kind:         protocol.ThreadKindDefault,
+		Status:       protocol.ThreadStatusOpen,
+		RunDir:       ws1,
+		LaunchMode:   protocol.ThreadLaunchModeHosted,
+		Session:      protocol.ThreadSession{Integration: "codex", State: protocol.ThreadSessionPending},
+		Generation:   2,
+		CreatedAt:    t1,
+		UpdatedAt:    t1,
+		LastActiveAt: t1,
 	}
-	if st.LoadAgentSessions()["bot-lulu"] != "sess-123" {
-		t.Fatalf("agent-sessions.json 往返失败")
+	if err := st.UpsertThread(thread); err != nil {
+		t.Fatalf("UpsertThread 失败: %v", err)
+	}
+	if loaded := st.LoadThreads(); len(loaded) != 1 || loaded[0].ID != "bot-1" || loaded[0].Generation != 2 {
+		t.Fatalf("threads.json 往返失败: %+v", loaded)
 	}
 	uploadFile := filepath.Join(st.UploadsDir(), "u1", "a.txt")
 	if err := util.WriteFileAtomic(uploadFile, []byte("hi"), 0o644); err != nil {
@@ -180,17 +192,23 @@ func TestHistoryPaginationAndLossyDecode(t *testing.T) {
 	}
 	baseTime := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	bot := protocol.Bot{
-		ID:               "bot-1",
-		Name:             "Lulu",
-		AgentID:          "codex",
-		WorkspacePath:    ws,
-		HerdrSessionName: "bot-lulu",
-		MemoryNamespace:  "bot-lulu",
-		CreatedAt:        protocol.NewTimestamp(baseTime),
-		IsLead:           true,
+		ID:              "bot-1",
+		Name:            "Lulu",
+		AgentID:         "codex",
+		WorkspacePath:   ws,
+		MemoryNamespace: "bot-lulu",
+		CreatedAt:       protocol.NewTimestamp(baseTime),
+		IsLead:          true,
 	}
 	if err := st.UpsertBot(bot); err != nil {
 		t.Fatalf("UpsertBot 失败: %v", err)
+	}
+	if err := st.UpsertThread(protocol.Thread{
+		ID: "bot-1", BotID: "bot-1", Title: "Lulu", Kind: protocol.ThreadKindDefault,
+		Status: protocol.ThreadStatusOpen, RunDir: ws,
+		LaunchMode: protocol.ThreadLaunchModeHosted,
+	}); err != nil {
+		t.Fatalf("UpsertThread 失败: %v", err)
 	}
 
 	// 写入混合 3 种格式的 history.jsonl（带卡片包装行、裸 DispatchTask 行、损坏行）
@@ -207,6 +225,7 @@ func TestHistoryPaginationAndLossyDecode(t *testing.T) {
 		Task: protocol.DispatchTask{
 			ID:        "t-1",
 			BotID:     "bot-1",
+			ThreadID:  "bot-1",
 			BotName:   "Lulu",
 			Prompt:    "p1",
 			CreatedAt: protocol.NewTimestamp(baseTime),
@@ -217,6 +236,7 @@ func TestHistoryPaginationAndLossyDecode(t *testing.T) {
 	bare2 := protocol.DispatchTask{
 		ID:        "t-2",
 		BotID:     "bot-1",
+		ThreadID:  "bot-1",
 		BotName:   "Lulu",
 		Prompt:    "p2",
 		CreatedAt: protocol.NewTimestamp(baseTime.Add(time.Minute)),
@@ -233,6 +253,7 @@ func TestHistoryPaginationAndLossyDecode(t *testing.T) {
 	t3 := protocol.DispatchTask{
 		ID:        "t-3",
 		BotID:     "bot-1",
+		ThreadID:  "bot-1",
 		BotName:   "Lulu",
 		Prompt:    "p3",
 		CreatedAt: protocol.NewTimestamp(baseTime.Add(2 * time.Minute)),
@@ -315,43 +336,30 @@ func TestGeneratedContentStorePublishResolveAndSecurity(t *testing.T) {
 	}
 }
 
-func TestDeleteGroupSafetyPruneStrictAndLockFailure(t *testing.T) {
+func TestPruneStrictAndLockFailure(t *testing.T) {
 	root := t.TempDir()
 	st := NewFileStore(root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
 
-	// 1. DeleteGroup 拒绝越界 ID 和不存在的群，不得误删群目录外的文件
-	victimDir := filepath.Join(root, "victim")
-	if err := os.MkdirAll(victimDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	victimFile := filepath.Join(victimDir, "keep.txt")
-	if err := os.WriteFile(victimFile, []byte("keep"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DeleteGroup("../victim"); err != nil {
-		t.Fatalf("越界 ID DeleteGroup 不应报错: %v", err)
-	}
-	if _, err := os.Stat(victimFile); err != nil {
-		t.Fatalf("DeleteGroup 越界删除了外部目录: %v", err)
-	}
-	if err := st.DeleteGroup("non-existent-group"); err != nil {
-		t.Fatalf("删除不存在的群不应报错: %v", err)
-	}
-
 	// 2. bots.json 损坏时 PruneOrphanedState 必须中止，不得清空任务与 history.jsonl
 	bot := protocol.Bot{
-		ID:               "bot-1",
-		Name:             "Lulu",
-		AgentID:          "claude-code",
-		WorkspacePath:    filepath.Join(root, "bots", "bot-1"),
-		HerdrSessionName: "bot-1",
-		MemoryNamespace:  "bot-1",
-		IsLead:           true,
+		ID:              "bot-1",
+		Name:            "Lulu",
+		AgentID:         "claude-code",
+		WorkspacePath:   filepath.Join(root, "bots", "bot-1"),
+		MemoryNamespace: "bot-1",
+		IsLead:          true,
 	}
 	if err := st.SaveBots([]protocol.Bot{bot}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertThread(protocol.Thread{
+		ID: "bot-1", BotID: "bot-1", Title: "Lulu", Kind: protocol.ThreadKindDefault,
+		Status: protocol.ThreadStatusOpen, RunDir: bot.WorkspacePath,
+		LaunchMode: protocol.ThreadLaunchModeHosted,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(bot.WorkspacePath, 0o755); err != nil {

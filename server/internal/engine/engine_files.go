@@ -57,12 +57,11 @@ func normalizePathForMatch(p string) string {
 // --- 已读游标与侧栏排序 ---
 
 func (e *Engine) initializeReadCursorsIfNeededLocked(now time.Time) {
-	allIDs := make([]string, 0, len(e.bots)+len(e.groups))
-	for _, b := range e.bots {
-		allIDs = append(allIDs, b.ID)
-	}
-	for _, g := range e.groups {
-		allIDs = append(allIDs, g.ID)
+	allIDs := make([]string, 0, len(e.threads))
+	for _, th := range e.threads {
+		if th.IsOpen() {
+			allIDs = append(allIDs, th.ID)
+		}
 	}
 	initialFor := func(cid string) time.Time {
 		if latest, ok := LatestUnreadEventDate(cid, e.tasks, e.surfaces); ok {
@@ -138,10 +137,10 @@ func (e *Engine) markConversationReadToLatestLocked(conversationID string) {
 	}
 }
 
-// setConversationPinnedLocked 设置指定 Bot 或群聊的置顶状态并广播变更；找不到会话时返回 false。
-func (e *Engine) setConversationPinnedLocked(conversationID string, pinned bool) bool {
+// setConversationPinnedLocked 设置指定 Bot（默认话题）的置顶状态并广播变更；找不到时返回 false。
+func (e *Engine) setConversationPinnedLocked(threadID string, pinned bool) bool {
 	for i := range e.bots {
-		if e.bots[i].ID != conversationID {
+		if e.bots[i].ID != threadID {
 			continue
 		}
 		if e.bots[i].IsPinned == pinned {
@@ -152,20 +151,6 @@ func (e *Engine) setConversationPinnedLocked(conversationID string, pinned bool)
 		e.bots = updated
 		_ = e.store.SaveBots(e.bots)
 		e.broadcastLocked(protocol.EventBots, protocol.BotsEventData{Bots: e.bots})
-		return true
-	}
-	for i := range e.groups {
-		if e.groups[i].ID != conversationID {
-			continue
-		}
-		if e.groups[i].IsPinned == pinned {
-			return true
-		}
-		updated := append([]protocol.BotGroup{}, e.groups...)
-		updated[i].IsPinned = pinned
-		e.groups = updated
-		_ = e.store.UpsertGroup(updated[i])
-		e.broadcastLocked(protocol.EventGroups, protocol.GroupsEventData{Groups: e.groups})
 		return true
 	}
 	return false

@@ -35,13 +35,12 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := srcStore.UpsertBot(protocol.Bot{
-		ID:               "bot-demo-1",
-		Name:             "DemoBot",
-		AgentID:          "pi",
-		WorkspacePath:    ws,
-		HerdrSessionName: "bot-demo",
-		MemoryNamespace:  "bot-demo",
-		CreatedAt:        protocol.Timestamp{Time: time.Now().UTC()},
+		ID:              "bot-demo-1",
+		Name:            "DemoBot",
+		AgentID:         "pi",
+		WorkspacePath:   ws,
+		MemoryNamespace: "bot-demo",
+		CreatedAt:       protocol.Timestamp{Time: time.Now().UTC()},
 	}); err != nil {
 		t.Fatal(err)
 	}

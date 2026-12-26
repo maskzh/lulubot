@@ -82,8 +82,8 @@ func TestReclaimRetriesFailedStop(t *testing.T) {
 	c := h.dialUnix(protocol.ClientKindTool)
 	bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
 
-	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "触发空闲回收重试", "displayPrompt": "触发空闲回收重试"})
-	waitUntil(t, 2*time.Second, "首条消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 1 })
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": bot.ID, "prompt": "触发空闲回收重试", "displayPrompt": "触发空闲回收重试"})
+	waitUntil(t, 2*time.Second, "首条消息送达", func() bool { return len(botMessages(h, h.runner, bot.ID)) == 1 })
 	var taskID string
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == bot.ID {
@@ -106,8 +106,8 @@ func TestReclaimRetriesFailedStop(t *testing.T) {
 
 	// 构造空闲已久的主会话，并让第 1 次 kill 失败且终端仍存活
 	h.runner.mu.Lock()
-	h.runner.liveTerms[bot.HerdrSessionName] = true
-	h.runner.statusSinceMS[bot.HerdrSessionName] = time.Now().Add(-2 * time.Hour).UnixMilli()
+	h.runner.liveTerms[defaultThreadTerminal(bot.ID)] = true
+	h.runner.statusSinceMS[defaultThreadTerminal(bot.ID)] = time.Now().Add(-2 * time.Hour).UnixMilli()
 	h.runner.killFailRemaining = 1
 	h.runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
@@ -115,7 +115,7 @@ func TestReclaimRetriesFailedStop(t *testing.T) {
 	waitUntil(t, 3*time.Second, "回收循环重试并成功停止终端", func() bool {
 		h.runner.mu.Lock()
 		defer h.runner.mu.Unlock()
-		return h.runner.killAttempts >= 2 && !h.runner.liveTerms[bot.HerdrSessionName]
+		return h.runner.killAttempts >= 2 && !h.runner.liveTerms[defaultThreadTerminal(bot.ID)]
 	})
 	h.runner.mu.Lock()
 	defer h.runner.mu.Unlock()
@@ -135,9 +135,9 @@ func TestColdStartHistory(t *testing.T) {
 			c := h.dialUnix(protocol.ClientKindTool)
 			bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateBot, map[string]any{"agent": agent}).Bot)
 
-			_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "第一轮问题", "displayPrompt": "第一轮问题"})
-			waitUntil(t, 2*time.Second, "第一轮消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 1 })
-			if strings.Contains(h.runner.messagesFor(bot.HerdrSessionName)[0], "第一轮回答") {
+			_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": bot.ID, "prompt": "第一轮问题", "displayPrompt": "第一轮问题"})
+			waitUntil(t, 2*time.Second, "第一轮消息送达", func() bool { return len(botMessages(h, h.runner, bot.ID)) == 1 })
+			if strings.Contains(botMessages(h, h.runner, bot.ID)[0], "第一轮回答") {
 				t.Fatalf("首次冷启动不应补注不存在的历史答复")
 			}
 			var taskID string
@@ -150,24 +150,16 @@ func TestColdStartHistory(t *testing.T) {
 			if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": bot.ID, "tool": "reply", "arguments": string(replyArgs)}); r.Kind != protocol.ReplyKindText {
 				t.Fatalf("reply 失败: %+v", r)
 			}
-			waitUntil(t, 2*time.Second, "Bot 记录已有对话", func() bool {
-				for _, b := range h.store.LoadBots() {
-					if b.ID == bot.ID && b.HasConversation {
-						return true
-					}
-				}
-				return false
-			})
 
 			// 模拟终端退出且未记录外部会话 ID，触发 Codex / AGY 冷启动
 			h.runner.mu.Lock()
-			delete(h.runner.liveTerms, bot.HerdrSessionName)
+			delete(h.runner.liveTerms, defaultThreadTerminal(bot.ID))
 			h.runner.runCalls = nil
 			h.runner.mu.Unlock()
 
-			_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "第二轮问题", "displayPrompt": "第二轮问题"})
-			waitUntil(t, 2*time.Second, "第二轮消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 2 })
-			second := h.runner.messagesFor(bot.HerdrSessionName)[1]
+			_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": bot.ID, "prompt": "第二轮问题", "displayPrompt": "第二轮问题"})
+			waitUntil(t, 2*time.Second, "第二轮消息送达", func() bool { return len(botMessages(h, h.runner, bot.ID)) == 2 })
+			second := botMessages(h, h.runner, bot.ID)[1]
 			for _, want := range []string{"第一轮问题", "第一轮回答", "第二轮问题"} {
 				if !strings.Contains(second, want) {
 					t.Fatalf("冷启动首条消息缺少上下文 %q:\n%s", want, second)
@@ -193,8 +185,8 @@ func TestColdStartHistory(t *testing.T) {
 func prepareColdStartHistory(t *testing.T, h *testHarness, c *unixRPCClient, agent protocol.ExternalAgent, prompt, reply string) protocol.Bot {
 	t.Helper()
 	bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateBot, map[string]any{"agent": agent}).Bot)
-	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": prompt, "displayPrompt": prompt})
-	waitUntil(t, 2*time.Second, "首条消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 1 })
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": bot.ID, "prompt": prompt, "displayPrompt": prompt})
+	waitUntil(t, 2*time.Second, "首条消息送达", func() bool { return len(botMessages(h, h.runner, bot.ID)) == 1 })
 	var taskID string
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == bot.ID {
@@ -205,14 +197,6 @@ func prepareColdStartHistory(t *testing.T, h *testHarness, c *unixRPCClient, age
 	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": bot.ID, "tool": "reply", "arguments": string(replyArgs)}); r.Kind != protocol.ReplyKindText {
 		t.Fatalf("reply 失败: %+v", r)
 	}
-	waitUntil(t, 2*time.Second, "Bot 记录已有对话", func() bool {
-		for _, b := range h.store.LoadBots() {
-			if b.ID == bot.ID && b.HasConversation {
-				return true
-			}
-		}
-		return false
-	})
 	return bot
 }
 
@@ -222,20 +206,25 @@ func TestColdStartHookRace(t *testing.T) {
 	bot := prepareColdStartHistory(t, h, c, protocol.BuiltinAgents()[1], "首轮提问", "首轮答复")
 
 	h.runner.mu.Lock()
-	delete(h.runner.liveTerms, bot.HerdrSessionName)
+	delete(h.runner.liveTerms, defaultThreadTerminal(bot.ID))
 	h.runner.runCalls = nil
 	h.runner.mu.Unlock()
 	// 模拟启动期 SessionStart Hook 在终端就绪前抢先回报新会话 ID
+	hookClient := h.dialUnix(protocol.ClientKindTool)
 	h.runner.onRun = func(term string) {
-		if term == bot.HerdrSessionName {
-			_ = h.store.RecordAgentSession(term, "hook-new-session-id")
+		if term == defaultThreadTerminal(bot.ID) {
+			hookClient.call(protocol.MethodHook, map[string]any{
+				"botId":      bot.ID,
+				"sessionKey": term,
+				"payload":    []byte(`{"session_id":"hook-new-session-id"}`),
+			})
 		}
 	}
 	defer func() { h.runner.onRun = nil }()
 
-	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "第二轮问题", "displayPrompt": "第二轮问题"})
-	waitUntil(t, 2*time.Second, "第二轮消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 2 })
-	second := h.runner.messagesFor(bot.HerdrSessionName)[1]
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": bot.ID, "prompt": "第二轮问题", "displayPrompt": "第二轮问题"})
+	waitUntil(t, 2*time.Second, "第二轮消息送达", func() bool { return len(botMessages(h, h.runner, bot.ID)) == 2 })
+	second := botMessages(h, h.runner, bot.ID)[1]
 	for _, want := range []string{"首轮提问", "首轮答复", "第二轮问题"} {
 		if !strings.Contains(second, want) {
 			t.Fatalf("启动期 Hook 抢先写会话 ID 后仍应补注历史 %q:\n%s", want, second)
@@ -249,18 +238,26 @@ func TestColdStartRecoveryFresh(t *testing.T) {
 			h := newTestHarness(t, false)
 			c := h.dialUnix(protocol.ClientKindTool)
 			bot := prepareColdStartHistory(t, h, c, agent, "恢复前提问", "恢复前答复")
-			if err := h.store.RecordAgentSession(bot.HerdrSessionName, "stale-conversation-id"); err != nil {
-				t.Fatalf("写入旧会话映射失败: %v", err)
+			for _, th := range h.store.LoadThreads() {
+				if th.ID == bot.ID {
+					th.Session = protocol.ThreadSession{Integration: string(agent.Integration), ExternalID: "stale-conversation-id", State: protocol.ThreadSessionBound}
+					if err := h.store.UpsertThread(th); err != nil {
+						t.Fatalf("写入旧会话映射失败: %v", err)
+					}
+					if r := c.call(protocol.MethodReload, nil); r.Kind != protocol.ReplyKindOK {
+						t.Fatalf("reload 失败: %+v", r)
+					}
+				}
 			}
 			h.runner.mu.Lock()
-			delete(h.runner.liveTerms, bot.HerdrSessionName)
+			delete(h.runner.liveTerms, defaultThreadTerminal(bot.ID))
 			h.runner.runCalls = nil
 			h.runner.runLeaveOfflineRemaining = 1 // 旧会话恢复启动后立即退出，触发 fresh 兜底
 			h.runner.mu.Unlock()
 
-			_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "恢复失败后追问", "displayPrompt": "恢复失败后追问"})
-			waitUntil(t, 2*time.Second, "恢复失败转 fresh 后消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 2 })
-			second := h.runner.messagesFor(bot.HerdrSessionName)[1]
+			_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": bot.ID, "prompt": "恢复失败后追问", "displayPrompt": "恢复失败后追问"})
+			waitUntil(t, 2*time.Second, "恢复失败转 fresh 后消息送达", func() bool { return len(botMessages(h, h.runner, bot.ID)) == 2 })
+			second := botMessages(h, h.runner, bot.ID)[1]
 			for _, want := range []string{"恢复前提问", "恢复前答复", "恢复失败后追问"} {
 				if !strings.Contains(second, want) {
 					t.Fatalf("恢复失败转 fresh 应补注历史 %q:\n%s", want, second)

@@ -12,7 +12,7 @@ import (
 
 func TestRefreshCodexUsage(t *testing.T) {
 	eng, st := newAuditEngine(t)
-	bot := protocol.Bot{ID: "luke", Name: "Luke", AgentID: "codex", WorkspacePath: t.TempDir(), HerdrSessionName: "luke"}
+	bot := protocol.Bot{ID: "luke", Name: "Luke", AgentID: "codex", WorkspacePath: t.TempDir()}
 	if err := st.UpsertBot(bot); err != nil {
 		t.Fatal(err)
 	}
