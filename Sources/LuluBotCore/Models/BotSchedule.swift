@@ -103,6 +103,8 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
 
     public let id: String
     public let botId: String
+    /// 关联话题 ID（主会话指向默认话题，独立会话指向 thread-<scheduleId> 话题）
+    public var threadId: String?
     public var name: String
     public var kind: ScheduleKind
     public var prompt: String
@@ -124,6 +126,7 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
     public init(
         id: String,
         botId: String,
+        threadId: String? = nil,
         name: String,
         kind: ScheduleKind,
         prompt: String,
@@ -141,6 +144,7 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
     ) {
         self.id = id
         self.botId = botId
+        self.threadId = threadId
         self.name = name
         self.kind = kind
         self.prompt = prompt
@@ -162,6 +166,7 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         botId = try c.decode(String.self, forKey: .botId)
+        threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
         name = try c.decode(String.self, forKey: .name)
         let decodedKind = try c.decode(ScheduleKind.self, forKey: .kind)
         kind = decodedKind

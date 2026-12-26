@@ -22,7 +22,7 @@ public struct ComposerDraft: Equatable, Sendable {
     }
 }
 
-/// 各会话（Bot 或群）的输入草稿与待发送上下文：Mac 与 iOS 共用同一套编辑、引用与发送前整理逻辑
+/// 各话题的输入草稿与待发送上下文（键为 threadId）：Mac 与 iOS 共用同一套编辑、引用与发送前整理逻辑
 @MainActor
 @Observable
 public final class ComposerDrafts {
@@ -311,7 +311,7 @@ public final class ComposerDrafts {
     }
 
     /// 把已整理的草稿片段组装成发送请求：气泡显示胶囊，发给 Agent 的提示里展开内容
-    /// - sendNow：立即发送（只对单聊有意义；没有进行中任务时 server 按普通发送处理）
+    /// - sendNow：立即发送（没有进行中任务时 server 按普通发送处理）
     public static func request(
         to target: ChatTarget,
         segments trimmed: [MessageSegment],
@@ -322,25 +322,15 @@ public final class ComposerDrafts {
         let text = trimmed.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
         let agentText = agentText(trimmed, attachments: attachments)
         let segments = trimmed.isEmpty ? nil : trimmed
-        switch target {
-        case .bot(let bot):
-            let base = agentText.isEmpty ? L("请分析附带的上下文内容并给出简明结论。", "Please analyze the attached context and give a concise conclusion.") : agentText
-            return .dispatchUserMessage(
-                bot,
-                prompt: prompt(base, segments: trimmed, catalog: catalog),
-                displayPrompt: text,
-                segments: segments,
-                attachments: attachments,
-                sendNow: sendNow ? true : nil
-            )
-        case .group(let group):
-            return .postGroupMessage(
-                groupId: group.id,
-                prompt: agentText.isEmpty ? L("请看附带的内容", "Please check the attached content") : agentText,
-                segments: segments,
-                attachments: attachments
-            )
-        }
+        let base = agentText.isEmpty ? L("请分析附带的上下文内容并给出简明结论。", "Please analyze the attached context and give a concise conclusion.") : agentText
+        return .dispatchUserMessage(
+            threadId: target.id,
+            prompt: prompt(base, segments: trimmed, catalog: catalog),
+            displayPrompt: text,
+            segments: segments,
+            attachments: attachments,
+            sendNow: sendNow ? true : nil
+        )
     }
 
     /// 发给 Agent 的正文：划词选区胶囊展开为选中的原文（超长截断），其余同 `plainText`
@@ -483,14 +473,13 @@ extension EngineClient {
 }
 
 extension EngineSession {
-    /// 发送会话草稿（Mac 与 iOS 同一流程）：远程先上传附件，群聊把手打的「@名字」转成 Bot 标签；成功后清空草稿，失败抛错并保留草稿
-    /// - Parameter mentionCatalog: 单聊可 @ 的能力目录，据此给 Agent 的提示加能力前缀
-    /// - Parameter sendNow: 立即发送（单聊有进行中任务时 server 投递后补键催促）
+    /// 发送话题草稿（Mac 与 iOS 同一流程）：远程先上传附件；成功后清空草稿，失败抛错并保留草稿
+    /// - Parameter mentionCatalog: 可 @ 的能力目录，据此给 Agent 的提示加能力前缀
+    /// - Parameter sendNow: 立即发送（有进行中任务时 server 投递后补键催促）
     public func sendDraft(to target: ChatTarget, mentionCatalog: [MentionItem] = [], sendNow: Bool = false) async throws {
         let id = target.id
         let current = drafts.draft(for: id)
-        var trimmed = ComposerDrafts.trimmedSegments(current.segments)
-        if case .group = target { trimmed = GroupChat.tokenizingMentions(in: trimmed, bots: mirror.bots) }
+        let trimmed = ComposerDrafts.trimmedSegments(current.segments)
         let draftAttachments = drafts.attachments(for: id)
         guard trimmed.hasContent || !draftAttachments.isEmpty else { return }
         let localEntries = isRemote ? Self.localUploadEntries(from: draftAttachments) : []

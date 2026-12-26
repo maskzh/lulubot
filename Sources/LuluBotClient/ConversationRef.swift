@@ -1,6 +1,6 @@
 import Foundation
 
-/// 跨服务器唯一标识一个会话（Bot 或群聊）
+/// 跨服务器唯一标识一个会话（话题）
 public struct ConversationRef: Codable, Hashable, Sendable {
     /// 所属服务器的规范化标识
     public var serverId: String

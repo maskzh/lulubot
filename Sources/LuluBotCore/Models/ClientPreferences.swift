@@ -93,7 +93,7 @@ public enum ChatFontSize: String, Codable, CaseIterable, Identifiable, Sendable 
 public enum NotificationOpenTarget: String, Codable, CaseIterable, Identifiable, Sendable {
     /// 主窗口（该对话的独立窗口已打开时聚焦独立窗口）
     case mainWindow
-    /// 该 Bot / 群聊的独立窗口
+    /// 该话题的独立窗口
     case standaloneWindow
 
     public var id: String { rawValue }
@@ -106,7 +106,7 @@ public enum NotificationOpenTarget: String, Codable, CaseIterable, Identifiable,
     }
 }
 
-/// 划词浮条单个目标（Bot / 群聊）的显示偏好，数组顺序即浮条展示顺序
+/// 划词浮条单个目标（Bot）的显示偏好，数组顺序即浮条展示顺序
 public struct SelectionPopupTargetPreference: Codable, Equatable, Sendable {
     public var serverId: String
     public var conversationId: String

@@ -14,8 +14,8 @@ public struct UnreadEvent: Equatable, Sendable {
 }
 
 /// 纯函数未读计算器（Server、Mac 与 iOS 共用同一套判定口径）：
-/// - 计未读：单聊正式 `reply`、主动/定时推送 `proactiveMessage`、任务失败（非 Bot 间 / 非 IM）、
-///   群聊成员正式回复、待作答的 `blocking` 活跃卡片；
+/// - 计未读：正式 `reply`、主动/定时推送 `proactiveMessage`、任务失败（非 Bot 间 / 非 IM）、
+///   待作答的 `blocking` 活跃卡片；
 /// - 不计未读：过程 `post(task_id:)`、用户消息/插话/取消/新话题/系统回调、
 ///   Bot 间协作（`fromBotId != nil` / `senderBotId != nil`）、外部 IM（`imSource != nil`）；
 /// - `readCursor == nil`（旧版 server 或缺失游标）时返回 0。
@@ -33,12 +33,12 @@ public enum UnreadCalculator {
         result.reserveCapacity(tasks.count + 2)
 
         for task in tasks {
-            guard (task.groupId ?? task.botId) == conversationId else { continue }
+            guard task.conversationId == conversationId else { continue }
             guard task.fromBotId == nil, task.senderBotId == nil, task.imSource == nil else { continue }
             guard task.status != .contextReset, !task.isSystemMessage else { continue }
 
             if let reply = task.reply {
-                // 单聊正式 reply、主动/定时推送 proactiveMessage、群聊成员正式回复均落在 task.reply
+                // 正式 reply、主动/定时推送 proactiveMessage 均落在 task.reply
                 result.append(UnreadEvent(date: reply.createdAt, entryId: "r-\(task.id)"))
             } else if task.status == .failed {
                 let failedDate = task.completedAt ?? task.createdAt
@@ -47,7 +47,7 @@ public enum UnreadCalculator {
         }
 
         for surface in surfaces {
-            guard surface.botId == conversationId,
+            guard surface.conversationId == conversationId,
                   surface.mode == .blocking,
                   surface.status == .active,
                   surface.imSource == nil else {

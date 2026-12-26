@@ -174,7 +174,7 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
         return EngineMirror.sortConversations(
             items,
             isPinned: { $0.connection.session.mirror.isPinned($0.target.id) },
-            lastActivity: { $0.connection.session.mirror.lastActivity(for: $0.target.id) }
+            lastActivity: { $0.connection.session.mirror.lastActivity(forBot: $0.target.bot) }
         )
     }
 

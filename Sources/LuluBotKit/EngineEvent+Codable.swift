@@ -138,15 +138,14 @@ extension EngineSnapshot: Codable {
     private enum CodingKeys: String, CodingKey {
         case bots
         case agents
-        case groups
+        case threads
         case tasks
         case surfaces
         case schedules
-        case botStatuses
+        case threadStatuses
         case sessionTitles
-        case botActivities
-        case subagentsByBot
-        case scheduleSessionStatuses
+        case threadActivities
+        case subagentsByThread
         case imStatuses
         case serverSettings
         case sharedSkills
@@ -167,15 +166,14 @@ extension EngineSnapshot: Codable {
         self.init(
             bots: try c.decodeIfPresent([Bot].self, forKey: .bots) ?? [],
             agents: try c.decodeIfPresent([ExternalAgent].self, forKey: .agents) ?? [],
-            groups: try c.decodeIfPresent([BotGroup].self, forKey: .groups) ?? [],
+            threads: try c.decodeIfPresent([LuluBotCore.Thread].self, forKey: .threads) ?? [],
             tasks: try c.decodeIfPresent([DispatchTask].self, forKey: .tasks) ?? [],
             surfaces: try c.decodeIfPresent([BotSurface].self, forKey: .surfaces) ?? [],
             schedules: try c.decodeIfPresent([BotSchedule].self, forKey: .schedules) ?? [],
-            botStatuses: try c.decodeIfPresent([String: BotRuntimeStatus].self, forKey: .botStatuses) ?? [:],
+            threadStatuses: try c.decodeIfPresent([String: BotRuntimeStatus].self, forKey: .threadStatuses) ?? [:],
             sessionTitles: try c.decodeIfPresent([String: String].self, forKey: .sessionTitles) ?? [:],
-            botActivities: try c.decodeIfPresent([String: BotActivity].self, forKey: .botActivities) ?? [:],
-            subagentsByBot: try c.decodeIfPresent([String: [SubagentTerminalInfo]].self, forKey: .subagentsByBot) ?? [:],
-            scheduleSessionStatuses: try c.decodeIfPresent([String: BotRuntimeStatus].self, forKey: .scheduleSessionStatuses) ?? [:],
+            threadActivities: try c.decodeIfPresent([String: BotActivity].self, forKey: .threadActivities) ?? [:],
+            subagentsByThread: try c.decodeIfPresent([String: [SubagentTerminalInfo]].self, forKey: .subagentsByThread) ?? [:],
             imStatuses: IMChannelStatusEntry.dictionary(from: imEntries),
             serverSettings: try c.decodeIfPresent(ServerSettings.self, forKey: .serverSettings) ?? ServerSettings(),
             sharedSkills: try c.decodeIfPresent([String].self, forKey: .sharedSkills) ?? [],
@@ -195,15 +193,14 @@ extension EngineSnapshot: Codable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(bots, forKey: .bots)
         try c.encode(agents, forKey: .agents)
-        try c.encode(groups, forKey: .groups)
+        try c.encode(threads, forKey: .threads)
         try c.encode(tasks, forKey: .tasks)
         try c.encode(surfaces, forKey: .surfaces)
         try c.encode(schedules, forKey: .schedules)
-        try c.encode(botStatuses, forKey: .botStatuses)
+        try c.encode(threadStatuses, forKey: .threadStatuses)
         try c.encode(sessionTitles, forKey: .sessionTitles)
-        try c.encode(botActivities, forKey: .botActivities)
-        try c.encode(subagentsByBot, forKey: .subagentsByBot)
-        try c.encode(scheduleSessionStatuses, forKey: .scheduleSessionStatuses)
+        try c.encode(threadActivities, forKey: .threadActivities)
+        try c.encode(subagentsByThread, forKey: .subagentsByThread)
         try c.encode(IMChannelStatusEntry.entries(from: imStatuses), forKey: .imStatuses)
         try c.encode(serverSettings, forKey: .serverSettings)
         try c.encode(sharedSkills, forKey: .sharedSkills)
@@ -227,22 +224,21 @@ extension EngineEvent: Codable {
         case data
     }
 
-    /// 全部已知事件名（与 Protocol v11 规范一一对应）
+    /// 全部已知事件名（与 Protocol v12 规范一一对应）
     enum EventName: String {
         case bots
         case agents
         case installedAgents
-        case groups
+        case threads
         case tasks
         case tasksChanged
         case taskSteps
         case surfaces
         case schedules
-        case botStatuses
+        case threadStatuses
         case sessionTitles
-        case botActivities
+        case threadActivities
         case subagents
-        case scheduleSessionStatuses
         case imStatuses
         case serverSettings
         case sharedSkills
@@ -262,18 +258,17 @@ extension EngineEvent: Codable {
         case bots
         case agents
         case agentIds
-        case groups
+        case threads
         case tasks
         case upserted
         case removedIds
         case task
         case surfaces
         case schedules
-        case botStatuses
+        case threadStatuses
         case sessionTitles
-        case botActivities
-        case subagentsByBot
-        case scheduleSessionStatuses
+        case threadActivities
+        case subagentsByThread
         case imStatuses
         case serverSettings
         case sharedSkills
@@ -323,10 +318,11 @@ extension EngineEvent: Codable {
             try container.encode(EventName.installedAgents.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(agentIds, forKey: .agentIds)
-        case .groups(let groups):
-            try container.encode(EventName.groups.rawValue, forKey: eventKey)
+        case .threads(let delta):
+            try container.encode(EventName.threads.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            try d.encode(groups, forKey: .groups)
+            try d.encode(delta.upserted, forKey: .upserted)
+            try d.encode(delta.removedIds, forKey: .removedIds)
         case .tasks(let tasks):
             try container.encode(EventName.tasks.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -348,26 +344,22 @@ extension EngineEvent: Codable {
             try container.encode(EventName.schedules.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(schedules, forKey: .schedules)
-        case .botStatuses(let statuses):
-            try container.encode(EventName.botStatuses.rawValue, forKey: eventKey)
+        case .threadStatuses(let statuses):
+            try container.encode(EventName.threadStatuses.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            try d.encode(statuses, forKey: .botStatuses)
+            try d.encode(statuses, forKey: .threadStatuses)
         case .sessionTitles(let titles):
             try container.encode(EventName.sessionTitles.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(titles, forKey: .sessionTitles)
-        case .botActivities(let activities):
-            try container.encode(EventName.botActivities.rawValue, forKey: eventKey)
+        case .threadActivities(let activities):
+            try container.encode(EventName.threadActivities.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            try d.encode(activities, forKey: .botActivities)
-        case .subagents(let subagentsByBot):
+            try d.encode(activities, forKey: .threadActivities)
+        case .subagents(let subagentsByThread):
             try container.encode(EventName.subagents.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            try d.encode(subagentsByBot, forKey: .subagentsByBot)
-        case .scheduleSessionStatuses(let statuses):
-            try container.encode(EventName.scheduleSessionStatuses.rawValue, forKey: eventKey)
-            var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            try d.encode(statuses, forKey: .scheduleSessionStatuses)
+            try d.encode(subagentsByThread, forKey: .subagentsByThread)
         case .imStatuses(let statuses):
             try container.encode(EventName.imStatuses.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -441,8 +433,11 @@ extension EngineEvent: Codable {
             return .agents(try d.decode([ExternalAgent].self, forKey: .agents))
         case .installedAgents:
             return .installedAgents(try d.decode([String].self, forKey: .agentIds))
-        case .groups:
-            return .groups(try d.decode([BotGroup].self, forKey: .groups))
+        case .threads:
+            return .threads(ThreadDelta(
+                upserted: try d.decodeIfPresent([LuluBotCore.Thread].self, forKey: .upserted) ?? [],
+                removedIds: try d.decodeIfPresent([String].self, forKey: .removedIds) ?? []
+            ))
         case .tasks:
             return .tasks(try d.decode([DispatchTask].self, forKey: .tasks))
         case .tasksChanged:
@@ -456,16 +451,14 @@ extension EngineEvent: Codable {
             return .surfaces(try d.decode([BotSurface].self, forKey: .surfaces))
         case .schedules:
             return .schedules(try d.decode([BotSchedule].self, forKey: .schedules))
-        case .botStatuses:
-            return .botStatuses(try d.decode([String: BotRuntimeStatus].self, forKey: .botStatuses))
+        case .threadStatuses:
+            return .threadStatuses(try d.decode([String: BotRuntimeStatus].self, forKey: .threadStatuses))
         case .sessionTitles:
             return .sessionTitles(try d.decode([String: String].self, forKey: .sessionTitles))
-        case .botActivities:
-            return .botActivities(try d.decode([String: BotActivity].self, forKey: .botActivities))
+        case .threadActivities:
+            return .threadActivities(try d.decode([String: BotActivity].self, forKey: .threadActivities))
         case .subagents:
-            return .subagents(try d.decode([String: [SubagentTerminalInfo]].self, forKey: .subagentsByBot))
-        case .scheduleSessionStatuses:
-            return .scheduleSessionStatuses(try d.decode([String: BotRuntimeStatus].self, forKey: .scheduleSessionStatuses))
+            return .subagents(try d.decode([String: [SubagentTerminalInfo]].self, forKey: .subagentsByThread))
         case .imStatuses:
             let entries = try d.decode([IMChannelStatusEntry].self, forKey: .imStatuses)
             return .imStatuses(IMChannelStatusEntry.dictionary(from: entries))

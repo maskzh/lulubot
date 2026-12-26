@@ -97,18 +97,14 @@ public final class HerdrCoreRuntime: @unchecked Sendable {
         )
     }
 
-    public func readTailOutput(for bot: Bot, lines: Int = 80) async -> String? {
+    public func readTailOutput(forTerminal name: String, lines: Int = 80) async -> String? {
         let count = lines > 0 ? lines : Self.defaultTailLines
-        return await readTerminalOutput(name: bot.herdrSessionName, lines: count)
+        return await readTerminalOutput(name: name, lines: count)
     }
 
     public func attachShellCommand(forTerminal name: String) -> String {
         let hc = resolveHCBinary() ?? "hc"
         return "HC_SESSION=\(Self.coreSessionName) '\(hc)' attach \(name); exit"
-    }
-
-    public func attachShellCommand(for bot: Bot) -> String {
-        attachShellCommand(forTerminal: bot.herdrSessionName)
     }
 
     /// 不经 shell 直接运行的 attach 命令（供 Rex 等直接执行 argv 的终端使用）

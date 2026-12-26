@@ -4,11 +4,9 @@ import Observation
 
 /// 搜索结果分组标题的头像来源
 public enum MessageSearchAvatar {
-    /// 单聊 Bot 头像
+    /// 话题所属 Bot 头像
     case bot(Bot)
-    /// 群聊成员拼图头像
-    case group([Bot])
-    /// 未找到对应会话时不显示头像
+    /// 未找到对应话题时不显示头像
     case none
 }
 
@@ -135,10 +133,10 @@ public final class ConversationSearchModel<Models: ServerConversationModels> {
         let mirror = connection.session.mirror
         return page.conversations.map { group in
             let avatar: MessageSearchAvatar
-            switch mirror.target(for: group.conversationId) {
-            case .bot(let bot): avatar = .bot(bot)
-            case .group(let target): avatar = .group(mirror.members(of: target))
-            case nil: avatar = .none
+            if let target = mirror.target(for: group.conversationId) {
+                avatar = .bot(target.bot)
+            } else {
+                avatar = .none
             }
             return MessageSearchGroup(
                 ref: ConversationRef(serverId: connection.id, conversationId: group.conversationId),

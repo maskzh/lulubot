@@ -41,7 +41,7 @@ public struct MCPSession: Codable, Sendable {
     }
 }
 
-/// Protocol v10 标准错误对象（线格式 `{"code": "...", "message": "..."}`）
+/// Protocol v10+ 标准错误对象（线格式 `{"code": "...", "message": "..."}`）
 public struct RPCError: Codable, Equatable, Sendable {
     /// 默认通用失败错误码
     public static let failedCode = "failed"
@@ -107,28 +107,30 @@ public enum EngineRequest: Sendable {
     /// 在 Mac 上用 Rex 打开 Bot 或它的子 Agent 的会话（server 转给在线的 App 执行）
     case openInRex(Bot, subagentName: String?)
 
-    case answerBlocked(Bot, text: String)
-    case respondToPermission(Bot, allow: Bool)
+    case answerBlocked(threadId: String, text: String)
+    case respondToPermission(threadId: String, allow: Bool)
     case submitSurfaceAction(BotSurface, actionName: String, context: [String: A2UIValue]?, data: [String: A2UIValue]?)
     case dismissSurface(BotSurface)
 
-    /// 用户发消息；有进行中任务时并入为补充。`sendNow` 为真表示补充要立即发送
-    case dispatchUserMessage(Bot, prompt: String, displayPrompt: String, segments: [MessageSegment]?, attachments: MessageAttachments = MessageAttachments(), sendNow: Bool? = nil)
+    /// 用户向指定话题发消息；有进行中任务时并入为补充。`sendNow` 为真表示补充要立即发送
+    case dispatchUserMessage(threadId: String, prompt: String, displayPrompt: String, segments: [MessageSegment]?, attachments: MessageAttachments = MessageAttachments(), sendNow: Bool? = nil)
     case retryTask(DispatchTask)
     case cancelTask(DispatchTask)
-    case stopConversation(String)
+    case stopConversation(threadId: String)
 
-    /// 设置会话（Bot 或群聊）的置顶状态
-    case setConversationPinned(id: String, pinned: Bool)
-    /// 将指定会话的已读游标单调推进到 `at`（并清理对应系统通知）
-    case markRead(conversationId: String, at: Date)
-    /// 将指定会话手动标为未读（回退游标到最新一条可计未读事件之前）
-    case markUnread(conversationId: String)
-    case createGroup(name: String, memberIds: [String])
-    case deleteGroup(BotGroup)
-    case renameGroup(BotGroup, name: String)
-    case removeMember(Bot, group: BotGroup)
-    case postGroupMessage(groupId: String, prompt: String, segments: [MessageSegment]?, attachments: MessageAttachments = MessageAttachments())
+    /// 在指定 Bot 下新建话题，应答 `.thread`（首次应答类型 thread）
+    case createThread(botId: String, title: String? = nil, targetDir: String? = nil)
+    /// 关闭指定话题，应答 `.thread`（默认话题不可关闭）
+    case closeThread(threadId: String)
+    /// 重命名指定话题，应答 `.thread`
+    case renameThread(threadId: String, title: String)
+
+    /// 设置话题的置顶状态（置顶状态仍落盘在 Bot 上，协议按话题寻址）
+    case setConversationPinned(threadId: String, pinned: Bool)
+    /// 将指定话题的已读游标单调推进到 `at`（并清理对应系统通知）
+    case markRead(threadId: String, at: Date)
+    /// 将指定话题手动标为未读（回退游标到最新一条可计未读事件之前）
+    case markUnread(threadId: String)
 
     case runScheduleNow(BotSchedule)
     case toggleScheduleEnabled(BotSchedule)
@@ -155,10 +157,10 @@ public enum EngineRequest: Sendable {
     case readFile(path: String, offset: Int, length: Int)
     /// 分块上传文件，最后一块应答路径
     case uploadFile(uploadId: String, name: String, offset: Int, data: Data, isLast: Bool)
-    /// 读取更早的会话历史：beforeTaskId 为当前最早已加载任务（nil 表示从最新一页开始）
-    case taskHistory(conversationId: String, beforeTaskId: String?, limit: Int)
-    /// 按关键词搜索会话消息（含历史话题归档），按会话聚合返回命中消息
-    case searchMessages(query: String, conversationId: String? = nil, limit: Int? = nil)
+    /// 读取更早的话题历史：beforeTaskId 为当前最早已加载任务（nil 表示从最新一页开始）
+    case taskHistory(threadId: String, beforeTaskId: String?, limit: Int)
+    /// 按关键词搜索话题消息（含历史话题归档），按话题聚合返回命中消息
+    case searchMessages(query: String, threadId: String? = nil, limit: Int? = nil)
     /// 语音转文字：16kHz 单声道 16-bit PCM WAV（`WAVAudio`），应答 `.text`
     case transcribeAudio(Data)
     /// 查询密钥状态（按名字，只返回是否已配置与来源，永不返回明文）
@@ -180,7 +182,7 @@ public enum EngineReply: Sendable {
     case snapshot(EngineSnapshot, cursor: EventCursor)
     case fileChunk(Data, totalSize: Int)
     case bot(Bot)
-    case group(BotGroup)
+    case thread(LuluBotCore.Thread)
     case imTest(IMTestResult)
     /// 未识别出调用方时为 nil（如用户在 Bot 工作区之外自己运行 Agent）
     case mcpSession(MCPSession?)
@@ -222,8 +224,8 @@ public enum InboundServerFrame: Sendable {
 }
 
 public enum EngineProtocol {
-    /// 协议版本：Protocol v11 为跨语言显式 JSON-RPC 风格线协议
-    public static let version = 11
+    /// 协议版本：Protocol v12 为按话题寻址的跨语言显式 JSON-RPC 风格线协议
+    public static let version = 12
 
     /// 每个会话推给客户端的最近消息条数（更早的客户端从不显示，不推）
     public static let historyLimitPerConversation = 50

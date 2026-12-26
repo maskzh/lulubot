@@ -303,7 +303,6 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     /// 使用的外部 Agent id（见 ExternalAgent）
     public var agentId: String
     public var workspacePath: String
-    public var herdrSessionName: String
     public var memoryNamespace: String
     public var enabledMCPs: [String]
     public var enabledSkills: [String]
@@ -315,10 +314,6 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public var isLead: Bool
     /// 是否置顶：置顶会话排在会话列表最前
     public var isPinned: Bool
-    /// Agent 会话里是否已有对话（决定启动时是否恢复上次会话）
-    public var hasConversation: Bool
-    /// 当前外部 Agent 会话 ID（重置上下文后轮换为新 UUID，避免 Claude Code `--session-id` 复用旧上下文）
-    public var sessionId: String?
     /// 该 Bot 专属的全局唤起快捷键（为空时不绑定，按下直接切换该 Bot 独立窗口）
     public var hotKey: HotKeyCombo?
     /// 该 Bot 绑定的 IM 渠道配置（如飞书机器人）
@@ -332,17 +327,11 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     /// 指定的思考/推理等级（effort，nil 或空时跟随外部 Agent 默认等级）
     public var effort: String?
 
-    /// 传给外部 Agent 的有效会话 UUID（旧记录未设置时兼容沿用 Bot.id）
-    public var effectiveSessionId: String {
-        sessionId ?? id
-    }
-
     public init(
         id: String = UUID().uuidString.lowercased(),
         name: String,
         agentId: String,
         workspacePath: String,
-        herdrSessionName: String? = nil,
         memoryNamespace: String? = nil,
         enabledMCPs: [String] = [],
         enabledSkills: [String] = [],
@@ -351,8 +340,6 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         avatar: String? = nil,
         isLead: Bool = false,
         isPinned: Bool = false,
-        hasConversation: Bool = false,
-        sessionId: String? = nil,
         hotKey: HotKeyCombo? = nil,
         imChannels: [IMChannelConfig] = [],
         disabledToolGroups: Set<BotToolGroup> = BotToolGroup.defaultDisabledGroups,
@@ -365,7 +352,6 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.agentId = agentId
         self.workspacePath = workspacePath
         let safeSlug = name.luluBotSlug(fallback: String(id.prefix(8)))
-        self.herdrSessionName = herdrSessionName ?? "bot-\(safeSlug)"
         self.memoryNamespace = memoryNamespace ?? "bot-\(safeSlug)"
         self.enabledMCPs = enabledMCPs
         self.enabledSkills = enabledSkills
@@ -374,8 +360,6 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.avatar = avatar
         self.isLead = isLead
         self.isPinned = isPinned
-        self.hasConversation = hasConversation
-        self.sessionId = sessionId
         self.hotKey = hotKey
         self.imChannels = imChannels
         self.disabledToolGroups = disabledToolGroups.filter { !$0.isRequired }
@@ -403,7 +387,6 @@ extension Bot {
         name = try c.decode(String.self, forKey: .name)
         agentId = try c.decode(String.self, forKey: .agentId)
         workspacePath = try c.decode(String.self, forKey: .workspacePath)
-        herdrSessionName = try c.decode(String.self, forKey: .herdrSessionName)
         memoryNamespace = try c.decode(String.self, forKey: .memoryNamespace)
         enabledMCPs = try c.decode([String].self, forKey: .enabledMCPs)
         enabledSkills = try c.decode([String].self, forKey: .enabledSkills)
@@ -412,8 +395,6 @@ extension Bot {
         avatar = try c.decodeIfPresent(String.self, forKey: .avatar)
         isLead = try c.decode(Bool.self, forKey: .isLead)
         isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
-        hasConversation = try c.decode(Bool.self, forKey: .hasConversation)
-        sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
         hotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .hotKey)
         imChannels = try c.decodeIfPresent([IMChannelConfig].self, forKey: .imChannels) ?? []
         let rawDisabled = try c.decodeIfPresent([String].self, forKey: .disabledToolGroups)
@@ -454,82 +435,3 @@ extension Bot {
         imChannels.first { $0.kind == kind }
     }
 }
-
-// MARK: - 群会话与定时任务后台会话
-
-extension Bot {
-    /// 启动 Agent 时带上的环境变量：值是该会话的 herdr 终端名，钩子据此把 Agent 自己的会话 id 记到对应终端
-    public static let sessionKeyEnvName = "LULUBOT_SESSION_KEY"
-
-    /// 该 Bot 在某个群里的独立会话：Bot id、工作目录、记忆都不变，只换 herdr 终端与 Agent 会话，与单聊、其他群的上下文互不串
-    /// - hasConversation：该群会话是否已记下 Agent 会话 id（之后按 id 恢复）
-    public func groupSession(groupId: String, hasConversation: Bool) -> Bot {
-        var session = self
-        session.herdrSessionName = Self.groupSessionName(base: herdrSessionName, groupId: groupId)
-        session.sessionId = Self.derivedSessionId(botId: id, scope: groupId)
-        session.hasConversation = hasConversation
-        return session
-    }
-
-    /// 群会话的终端名：`<Bot 终端名>-g<群 id 前缀>`
-    public static func groupSessionName(base: String, groupId: String) -> String {
-        "\(base)-g\(groupId.prefix(groupSessionIdLength))"
-    }
-
-    /// 群会话终端名里群 id 前缀的位数
-    static let groupSessionIdLength = 6
-
-    /// 独立定时任务专用的后台会话：一个任务一条会话；Bot id、工作目录、记忆与 MCP 身份不变，换 herdr 终端与 Agent 会话，
-    /// Agent 可单独指定（scheduleAgentId），会话 id 随任务的会话代数轮换（跑满轮次后换新会话）
-    /// - hasConversation：该会话是否已记下 Agent 会话 id（之后按 id 恢复）
-    public func scheduleSession(for schedule: BotSchedule, hasConversation: Bool) -> Bot {
-        var session = self
-        session.agentId = scheduleAgentId ?? agentId
-        session.herdrSessionName = Self.scheduleSessionName(base: herdrSessionName, scheduleId: schedule.id)
-        session.sessionId = Self.derivedSessionId(botId: id, scope: "\(Self.scheduleSessionScope)/\(schedule.id)/\(schedule.sessionEpoch)")
-        session.hasConversation = hasConversation
-        return session
-    }
-
-    /// 独立定时任务后台会话的终端名：`<Bot 终端名>-sched-<任务 id 的短哈希>`；herdr 终端名最多 32 个字符，任务 id 太长不能直接拼
-    public static func scheduleSessionName(base: String, scheduleId: String) -> String {
-        let digest = MD5.hash(Data(scheduleId.utf8)).prefix(scheduleSessionHashBytes)
-        return "\(base)\(scheduleSessionMarker)\(digest.map { String(format: "%02x", $0) }.joined())"
-    }
-
-    /// 是否为该 Bot 的独立定时任务后台会话终端名
-    public static func isScheduleSessionName(_ name: String, base: String) -> Bool {
-        name.hasPrefix("\(base)\(scheduleSessionMarker)")
-    }
-
-    /// 定时任务后台会话可用的可选工具组白名单：排除定时任务（防止自我繁殖死循环）、交互卡片（后台无人响应会卡住）、
-    /// Bot 协作（防止互相触发）与编码子代理（子代理归属主会话，后台会话里起会错位）
-    static let scheduleSessionToolGroups: Set<BotToolGroup> = [.artifacts, .memory, .appleServices]
-
-    /// lulubot 工具的调用方：定时任务后台会话按白名单与 Bot 自身开关取交集，其余会话按 Bot 自己的开关
-    /// - sessionKey：MCP 请求带来的会话终端名，缺省视为主会话
-    public func mcpCaller(sessionKey: String?) -> Bot {
-        guard let sessionKey, Self.isScheduleSessionName(sessionKey, base: herdrSessionName) else { return self }
-        var caller = self
-        caller.disabledToolGroups.formUnion(Set(BotToolGroup.optionalGroups).subtracting(Self.scheduleSessionToolGroups))
-        return caller
-    }
-
-    /// 独立定时任务后台会话终端名中的标记段（`<Bot 终端名>-sched-…`）
-    static let scheduleSessionMarker = "-sched-"
-    /// 定时任务会话终端名里任务 id 哈希取的字节数（4 字节即 8 位十六进制）
-    private static let scheduleSessionHashBytes = 4
-    /// 定时任务后台会话派生 UUID 的作用域标识
-    private static let scheduleSessionScope = "schedule"
-
-    static func derivedSessionId(botId: String, scope: String) -> String {
-        var bytes = MD5.hash(Data("\(botId)/\(scope)".utf8))
-        // 标成 RFC 4122 第 3 版（基于名字的 MD5）UUID
-        bytes[6] = (bytes[6] & 0x0F) | 0x30
-        bytes[8] = (bytes[8] & 0x3F) | 0x80
-        let uuid = UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-                               bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
-        return uuid.uuidString.lowercased()
-    }
-}
-

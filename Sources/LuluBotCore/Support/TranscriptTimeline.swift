@@ -80,8 +80,8 @@ public enum TranscriptEntry: Identifiable, Equatable, Sendable {
                 raw.append(.reset(task))
                 continue
             }
-            // Bot 主动消息与群成员任务没有用户消息，只显示它的正文
-            if !task.isProactive && !task.isGroupMemberTask {
+            // Bot 主动消息没有用户消息，只显示它的正文
+            if !task.isProactive {
                 raw.append(.user(task))
                 raw += task.followUps.map { .followUp(task, $0) }
             }
@@ -102,7 +102,7 @@ public enum TranscriptEntry: Identifiable, Equatable, Sendable {
 
         return sorted.enumerated().map { index, entry in
             let previousTaskId = index > 0 ? sorted[index - 1].task.id : nil
-            guard previousTaskId != entry.task.id, !entry.task.isProactive, !entry.task.isGroupMemberTask,
+            guard previousTaskId != entry.task.id, !entry.task.isProactive,
                   case .reply(let task, let reply, _, let postIndex) = entry else { return entry }
             // 内部子代理唤醒提示行已隐藏，回复不再生成指向不可见提示词的引用标签
             guard !task.isSubagentWake else { return entry }
@@ -272,9 +272,9 @@ public enum TranscriptJumpResolver {
         }
         switch target {
         case .userMessage:
-            return !task.isProactive && !task.isGroupMemberTask
+            return !task.isProactive
         case .followUp(_, let followUpId):
-            return !task.isProactive && !task.isGroupMemberTask && task.followUps.contains { $0.id == followUpId }
+            return !task.isProactive && task.followUps.contains { $0.id == followUpId }
         case .reply:
             return task.reply != nil && task.fromBotId == nil
         case .post(_, let postIndex):
