@@ -71,6 +71,10 @@ type SubagentWatch struct {
 	DeliverablePath string `json:"deliverablePath,omitempty"`
 	// LastReportedFileModNano 上次汇报采用的交付文件修改时间（UnixNano，防止多轮重复读取旧内容）。
 	LastReportedFileModNano int64 `json:"lastReportedFileModNano,omitempty"`
+	// Starting 表示已持久化登记启动意图但尚未完成首条任务投递。
+	Starting bool `json:"starting,omitempty"`
+	// StartedAt 登记启动意图的时间，用于判定启动中途崩溃后的残留登记。
+	StartedAt *protocol.Timestamp `json:"startedAt,omitempty"`
 }
 
 // WatchedSubagentRef 聚合扫描得到的活跃异步子代理及其所属协作板 ID。

@@ -268,7 +268,7 @@ func (a *ExternalAgent) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// BuiltinAgents 返回与 Swift ExternalAgent.builtins 完全一致的内置 Agent 列表副本；`{session_id}` 为会话 ID 占位符，Codex / AGY 无记录时回退最近会话参数。
+// BuiltinAgents 返回与 Swift ExternalAgent.builtins 完全一致的内置 Agent 列表副本；`{session_id}` 为会话 ID 占位符，Codex / AGY 仅在记录真实会话 ID 时恢复。
 func BuiltinAgents() []ExternalAgent {
 	return []ExternalAgent{
 		{

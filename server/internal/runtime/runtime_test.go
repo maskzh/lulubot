@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -595,5 +596,100 @@ func TestSanitizeServerProcessEnv(t *testing.T) {
 	}
 	if v := os.Getenv("LULUBOT_KEEP_FLAG"); v != "1" {
 		t.Fatalf("普通变量应保留，实际 %q", v)
+	}
+}
+
+func TestStopTerminalReturnsErrorAndRechecksTerminal(t *testing.T) {
+	tmp := t.TempDir()
+	hc := makeFakeHC(t, tmp)
+	var mu sync.Mutex
+	var calls [][]string
+	killFail := false
+	rmFail := false
+	lsOut := `{"terminals":[]}`
+	lsFail := false
+	fr := &fakeRunner{handler: func(_ context.Context, spec CommandSpec) (string, error) {
+		mu.Lock()
+		calls = append(calls, append([]string(nil), spec.Args...))
+		mu.Unlock()
+		switch spec.Args[0] {
+		case "kill":
+			if killFail {
+				return "", errors.New("kill failed")
+			}
+			return "", nil
+		case "rm":
+			if rmFail {
+				return "", errors.New("rm failed")
+			}
+			return "", nil
+		case "ls":
+			if lsFail {
+				return "", errors.New("ls failed")
+			}
+			return lsOut, nil
+		}
+		return "", nil
+	}}
+	rt := NewHerdrRuntime(HerdrOptions{Runner: fr, BundledHCPath: hc, SessionName: "test-stop"})
+	reset := func() {
+		mu.Lock()
+		calls = nil
+		mu.Unlock()
+	}
+	hasCall := func(name string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range calls {
+			if len(c) > 0 && c[0] == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. kill 失败且 ls 复核终端仍存活：返回错误且不继续 rm
+	killFail, rmFail, lsFail = true, false, false
+	lsOut = `{"terminals":[{"name":"term-1","state":"live"}]}`
+	reset()
+	if err := rt.StopTerminal(context.Background(), "term-1"); err == nil {
+		t.Fatalf("kill 失败且终端仍存活时应返回错误")
+	}
+	if hasCall("rm") {
+		t.Fatalf("kill 失败且终端仍存活时不应继续执行 rm")
+	}
+	if !hasCall("ls") {
+		t.Fatalf("kill 失败时应通过 hc ls 复核终端是否仍存在")
+	}
+
+	// 2. kill 失败但 ls 复核终端已不存在：视为已停止，rm 成功即返回 nil
+	killFail, rmFail, lsFail = true, false, false
+	lsOut = `{"terminals":[]}`
+	reset()
+	if err := rt.StopTerminal(context.Background(), "term-1"); err != nil {
+		t.Fatalf("kill 失败但终端已不存在时应视为已停止: %v", err)
+	}
+
+	// 3. kill 成功、rm 失败且 ls 记录仍存在：返回错误
+	killFail, rmFail, lsFail = false, true, false
+	lsOut = `{"terminals":[{"name":"term-1","state":"finished"}]}`
+	reset()
+	if err := rt.StopTerminal(context.Background(), "term-1"); err == nil {
+		t.Fatalf("rm 失败且终端记录仍存在时应返回错误")
+	}
+
+	// 4. rm 失败但 ls 复核记录已不存在：视为清理完成
+	killFail, rmFail, lsFail = false, true, false
+	lsOut = `{"terminals":[]}`
+	reset()
+	if err := rt.StopTerminal(context.Background(), "term-1"); err != nil {
+		t.Fatalf("rm 失败但终端记录已不存在时应视为已清理: %v", err)
+	}
+
+	// 5. kill 失败且 ls 复核本身失败：返回错误供调用方重试
+	killFail, rmFail, lsFail = true, false, true
+	reset()
+	if err := rt.StopTerminal(context.Background(), "term-1"); err == nil {
+		t.Fatalf("kill 失败且复核失败时应返回错误")
 	}
 }

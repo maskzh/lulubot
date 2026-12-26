@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,11 +27,16 @@ import (
 
 // mockHerdrRunner 模拟 herdr-core 子进程执行器，完全隔离真实环境。
 type mockHerdrRunner struct {
-	mu           sync.Mutex
-	liveTerms    map[string]bool
-	turns        map[string]int
-	sentMessages []sentMessageRecord
-	killedTerms  []string
+	mu                sync.Mutex
+	liveTerms         map[string]bool
+	turns             map[string]int
+	sentMessages      []sentMessageRecord
+	killedTerms       []string
+	runCalls          [][]string
+	statusSinceMS     map[string]int64
+	killAttempts      int
+	killFailures      int
+	killFailRemaining int
 }
 
 type sentMessageRecord struct {
@@ -40,8 +46,9 @@ type sentMessageRecord struct {
 
 func newMockHerdrRunner() *mockHerdrRunner {
 	return &mockHerdrRunner{
-		liveTerms: make(map[string]bool),
-		turns:     make(map[string]int),
+		liveTerms:     make(map[string]bool),
+		turns:         make(map[string]int),
+		statusSinceMS: make(map[string]int64),
 	}
 }
 
@@ -61,6 +68,7 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 				break
 			}
 		}
+		m.runCalls = append(m.runCalls, append([]string(nil), spec.Args...))
 		if term != "" {
 			m.liveTerms[term] = true
 		}
@@ -71,6 +79,9 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 			return `{"name":"` + term + `","state":"finished"}`, nil
 		}
 		turn := m.turns[term]
+		if since := m.statusSinceMS[term]; since > 0 {
+			return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":"idle"},"turn":%d,"status_ms":%d}`, term, turn, since), nil
+		}
 		return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":"idle"},"turn":%d}`, term, turn), nil
 	case "send":
 		term := spec.Args[len(spec.Args)-2]
@@ -87,12 +98,31 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 	case "kill":
 		if len(spec.Args) > 1 {
 			term := spec.Args[1]
+			m.killAttempts++
+			if m.killFailRemaining > 0 {
+				m.killFailRemaining--
+				m.killFailures++
+				return "", errors.New("kill failed")
+			}
 			delete(m.liveTerms, term)
 			m.killedTerms = append(m.killedTerms, term)
 		}
 		return "", nil
 	case "ls":
-		return `{"terminals":[]}`, nil
+		for _, arg := range spec.Args {
+			if arg == rt.SubagentKindLabel {
+				return `{"terminals":[]}`, nil
+			}
+		}
+		list := make([]map[string]any, 0, len(m.liveTerms))
+		for term, live := range m.liveTerms {
+			if !live {
+				continue
+			}
+			list = append(list, map[string]any{"name": term, "state": "live"})
+		}
+		raw, _ := json.Marshal(map[string]any{"terminals": list})
+		return string(raw), nil
 	default:
 		return "", nil
 	}

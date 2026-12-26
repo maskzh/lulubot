@@ -7,12 +7,27 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/group"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/store"
+)
+
+// 冷启动历史问答补注相关常量。
+const (
+	// coldStartHistoryFetchLimit 补注前最多拉取的最近历史任务条数。
+	coldStartHistoryFetchLimit = 20
+	// coldStartHistoryMaxTurns 补注最多包含的最近问答轮数。
+	coldStartHistoryMaxTurns = 6
+	// coldStartHistoryMaxRunes 补注最近问答原文的总字数预算（rune）。
+	coldStartHistoryMaxRunes = 4000
+	// coldStartHistoryHeaderFormat 冷启动首条消息前补注最近问答上下文的格式模板。
+	coldStartHistoryHeaderFormat = "【本会话最近的问答记录（原文节选）】\n%s\n\n【当前消息】\n%s"
+	// coldStartHistoryTurnFormat 单轮历史问答的格式模板。
+	coldStartHistoryTurnFormat = "用户：%s\n助手：%s"
 )
 
 // mutateTask 在任务写锁与文件锁下原子读取、修改并保存指定任务，返回更新后的任务快照。
@@ -478,13 +493,100 @@ func (e *Engine) dispatchOnceToRuntime(ctx context.Context, message string, targ
 		return rt.SendReceipt{}, err
 	}
 	if didStart {
-		turn, err := e.runtime.DispatchInitialTask(ctx, target.HerdrSessionName, message, target.WorkspacePath, target.Name)
+		initialMessage := e.augmentColdStartMessage(target, message)
+		turn, err := e.runtime.DispatchInitialTask(ctx, target.HerdrSessionName, initialMessage, target.WorkspacePath, target.Name)
 		if err != nil {
 			return rt.SendReceipt{}, err
 		}
 		return rt.SendReceipt{Turn: turn}, nil
 	}
 	return e.runtime.Dispatch(ctx, target, message)
+}
+
+// augmentColdStartMessage 为无真实外部会话记录的 Codex / AGY 冷启动首条消息注入本会话最近问答原文。
+func (e *Engine) augmentColdStartMessage(bot protocol.Bot, message string) string {
+	if !bot.HasConversation {
+		return message
+	}
+	agent, ok := e.findAgent(bot.AgentID)
+	if !ok || (agent.Integration != protocol.IntegrationCodex && agent.Integration != protocol.IntegrationAgy) {
+		return message
+	}
+	if strings.TrimSpace(e.store.LoadAgentSessions()[bot.HerdrSessionName]) != "" {
+		return message
+	}
+	history := e.recentHistoryQAText(bot.ID)
+	if history == "" {
+		return message
+	}
+	return fmt.Sprintf(coldStartHistoryHeaderFormat, history, message)
+}
+
+// recentHistoryQAText 按时间正序整理最近若干轮问答原文，并按字数预算从最新一轮向前截取。
+func (e *Engine) recentHistoryQAText(conversationID string) string {
+	page := e.store.LoadTaskHistory(conversationID, nil, coldStartHistoryFetchLimit)
+	type qaTurn struct {
+		user      string
+		assistant string
+	}
+	turns := make([]qaTurn, 0, len(page.Tasks))
+	for _, tk := range page.Tasks {
+		if tk.IsSystemEvent || tk.Status == protocol.TaskStatusContextReset || tk.IsSubagentWake() || tk.Reply == nil {
+			continue
+		}
+		user := strings.TrimSpace(tk.UserFacingPrompt())
+		if user == "" {
+			continue
+		}
+		prompts := []string{user}
+		for _, fu := range tk.FollowUps {
+			if p := strings.TrimSpace(fu.Prompt); p != "" {
+				prompts = append(prompts, "补充："+p)
+			}
+		}
+		assistant := strings.TrimSpace(tk.Reply.Text)
+		if assistant == "" {
+			continue
+		}
+		turns = append(turns, qaTurn{user: strings.Join(prompts, "\n"), assistant: assistant})
+	}
+	if len(turns) > coldStartHistoryMaxTurns {
+		turns = turns[len(turns)-coldStartHistoryMaxTurns:]
+	}
+	chosen := make([]string, 0, len(turns))
+	used := 0
+	for i := len(turns) - 1; i >= 0; i-- {
+		remaining := coldStartHistoryMaxRunes - used
+		if remaining <= 0 {
+			break
+		}
+		text := fmt.Sprintf(coldStartHistoryTurnFormat, turns[i].user, turns[i].assistant)
+		if utf8.RuneCountInString(text) > remaining {
+			text = truncateRunesToBudget(text, remaining)
+		}
+		chosen = append(chosen, text)
+		used += utf8.RuneCountInString(text)
+	}
+	for i, j := 0, len(chosen)-1; i < j; i, j = i+1, j-1 {
+		chosen[i], chosen[j] = chosen[j], chosen[i]
+	}
+	return strings.Join(chosen, "\n\n")
+}
+
+// truncateRunesToBudget 将文本截断到不超过 limit 个 rune（含省略号）。
+func truncateRunesToBudget(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(strings.TrimSpace(text))
+	if len(runes) <= limit {
+		return string(runes)
+	}
+	suffix := []rune(boardTruncateSuffix)
+	if len(suffix) >= limit {
+		return string(suffix[:limit])
+	}
+	return string(runes[:limit-len(suffix)]) + boardTruncateSuffix
 }
 
 func (e *Engine) ensureAgentSession(ctx context.Context, bot protocol.Bot) (bool, error) {

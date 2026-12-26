@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -26,6 +27,8 @@ const (
 	subagentDeliverableSummaryLabel = "交付文件摘要"
 	// subagentTailSummaryLabel 兜底采用终端截尾输出时的摘要标签。
 	subagentTailSummaryLabel = "最近输出摘要"
+	// subagentStartingGrace 启动意图超过此时长仍无对应终端时视为启动中途崩溃，静默回滚登记。
+	subagentStartingGrace = 2 * time.Minute
 )
 
 // subagentTailNoiseMarkers 终端 TUI 底部状态栏常见杂音关键词（小写匹配），命中则从尾部剥离。
@@ -69,8 +72,38 @@ func (e *Engine) resolveAsyncSubagentBoardRoot(caller protocol.Bot, termName str
 	return rootID, parentIDStr
 }
 
-// registerAsyncSubagentWatch 将异步启动的编码子代理挂载到协作板（记录追踪状态与可选交付文件路径）。
+// registerAsyncSubagentWatch 在启动终端前先持久化登记异步子代理的执行意图（追踪状态与可选交付文件路径）。
 func (e *Engine) registerAsyncSubagentWatch(
+	caller protocol.Bot,
+	termName string,
+	agentID string,
+	cwd string,
+	rootID string,
+	parentIDStr string,
+	deliverablePath string,
+) {
+	e.ensureBoardCoordinator(rootID, caller.ID)
+	now := protocol.NewTimestamp(e.clock().UTC())
+	_, _, _ = e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
+		if state.Subagents == nil {
+			state.Subagents = map[string]store.SubagentWatch{}
+		}
+		state.Subagents[termName] = store.SubagentWatch{
+			SubagentID:      termName,
+			OwnerBotID:      caller.ID,
+			AgentID:         agentID,
+			CWD:             cwd,
+			ParentTaskID:    parentIDStr,
+			DeliverablePath: deliverablePath,
+			Starting:        true,
+			StartedAt:       &now,
+		}
+		return true
+	})
+}
+
+// recordAsyncSubagentDispatch 在异步子代理终端启动成功后写入共享板的派发条目。
+func (e *Engine) recordAsyncSubagentDispatch(
 	caller protocol.Bot,
 	termName string,
 	agentID string,
@@ -78,13 +111,7 @@ func (e *Engine) registerAsyncSubagentWatch(
 	taskPrompt string,
 	rootID string,
 	parentIDStr string,
-	deliverablePath string,
-	initialTurn *int,
 ) {
-	awaitTurn := 0
-	if initialTurn != nil && *initialTurn > 0 {
-		awaitTurn = *initialTurn
-	}
 	now := protocol.NewTimestamp(e.clock().UTC())
 	_, _, _ = e.store.AppendBoardEntry(rootID, store.BoardEntry{
 		Timestamp:    now,
@@ -98,21 +125,49 @@ func (e *Engine) registerAsyncSubagentWatch(
 		Depth:        0,
 		DedupKey:     "subagent-start:" + termName,
 	})
-	e.ensureBoardCoordinator(rootID, caller.ID)
+}
 
+// markAsyncSubagentStarted 在首条任务投递成功后结束启动中状态并记录基线 turn。
+func (e *Engine) markAsyncSubagentStarted(rootID, subagentID string, initialTurn *int) {
+	awaitTurn := 0
+	if initialTurn != nil && *initialTurn > 0 {
+		awaitTurn = *initialTurn
+	}
+	_, _, _ = e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
+		w, exists := state.Subagents[subagentID]
+		if !exists {
+			return false
+		}
+		changed := false
+		if w.Starting {
+			w.Starting = false
+			changed = true
+		}
+		if w.AwaitTurnAfter != awaitTurn {
+			w.AwaitTurnAfter = awaitTurn
+			changed = true
+		}
+		if !changed {
+			return false
+		}
+		state.Subagents[subagentID] = w
+		return true
+	})
+}
+
+// rollbackAsyncSubagentWatch 在异步子代理启动失败时回滚已登记的追踪记录。
+func (e *Engine) rollbackAsyncSubagentWatch(rootID, subagentID string) {
+	if strings.TrimSpace(rootID) == "" {
+		return
+	}
 	_, _, _ = e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
 		if state.Subagents == nil {
-			state.Subagents = map[string]store.SubagentWatch{}
+			return false
 		}
-		state.Subagents[termName] = store.SubagentWatch{
-			SubagentID:      termName,
-			OwnerBotID:      caller.ID,
-			AgentID:         agentID,
-			CWD:             cwd,
-			ParentTaskID:    parentIDStr,
-			AwaitTurnAfter:  awaitTurn,
-			DeliverablePath: deliverablePath,
+		if _, exists := state.Subagents[subagentID]; !exists {
+			return false
 		}
+		delete(state.Subagents, subagentID)
 		return true
 	})
 }
@@ -193,6 +248,17 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 	for subagentID, ref := range watched {
 		watch := ref.Watch
 		rootID := ref.RootTaskID
+
+		// 启动意图尚未收尾：终端已存活则等待启动完成；超过宽限期仍不存在说明启动中途崩溃，静默回滚登记
+		if watch.Starting {
+			if _, alive := liveByName[subagentID]; alive {
+				continue
+			}
+			if watch.StartedAt == nil || e.clock().UTC().Sub(watch.StartedAt.Time) >= subagentStartingGrace {
+				e.rollbackAsyncSubagentWatch(rootID, subagentID)
+			}
+			continue
+		}
 
 		if info, alive := liveByName[subagentID]; alive {
 			curTurn := subagentEffectiveTurn(info)
@@ -368,6 +434,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 				continue
 			}
 			// 异步子代理汇报直接唤醒父 Bot（SenderBotID 置为 owner.ID 以在 UI 中呈现为居中胶囊而非用户气泡；走忙时 pendingWake 合并拉取）
+			// 异步汇报同样计入自动唤醒预算并受熔断保护
 			_, _ = e.enqueueOrDeliverBoardWakeLocked(
 				act.rootID,
 				owner,
@@ -376,7 +443,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 				act.subagentID,
 				0,
 				act.text,
-				false,
+				true,
 			)
 		}
 	})

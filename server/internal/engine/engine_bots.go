@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -269,7 +270,9 @@ func (e *Engine) updateBot(bot protocol.Bot) {
 		target := bot
 		e.spawn(func(ctx context.Context) {
 			if e.runtime != nil && e.runtime.IsAvailable() {
-				e.runtime.StopTerminal(ctx, target.HerdrSessionName)
+				if err := e.runtime.StopTerminal(ctx, target.HerdrSessionName); err != nil {
+					log.Printf("[bot] 停止终端 %s 失败：%v", target.HerdrSessionName, err)
+				}
 			}
 			e.refreshBotStates(ctx, target.HerdrSessionName)
 		})
@@ -369,7 +372,9 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) {
 			memoryNamespace := target.MemoryNamespace
 			e.spawn(func(ctx context.Context) {
 				if stopTerm {
-					e.runtime.StopTerminal(ctx, termName)
+					if err := e.runtime.StopTerminal(ctx, termName); err != nil {
+						log.Printf("[bot] 删除 Bot 时停止终端 %s 失败：%v", termName, err)
+					}
 				}
 				if purgeData {
 					if !sharedWorkspaceWithOther {

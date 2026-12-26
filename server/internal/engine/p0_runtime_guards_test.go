@@ -1,0 +1,191 @@
+package engine_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/maskzh/lulubot/server/internal/engine"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	rt "github.com/maskzh/lulubot/server/internal/runtime"
+	"github.com/maskzh/lulubot/server/internal/secrets"
+	"github.com/maskzh/lulubot/server/internal/store"
+	"github.com/maskzh/lulubot/server/internal/transport"
+)
+
+func newReclaimHarness(t *testing.T) *testHarness {
+	t.Helper()
+	root := t.TempDir()
+	fakeHC := filepath.Join(root, "hc")
+	if err := os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("创建假 hc 失败: %v", err)
+	}
+	runner := newMockHerdrRunner()
+	herdr := rt.NewHerdrRuntime(rt.HerdrOptions{
+		Runner:        runner,
+		BundledHCPath: fakeHC,
+		SessionName:   "test-reclaim",
+		Timings: &rt.Timings{
+			SessionReadyWait:       20 * time.Millisecond,
+			SessionReadyPoll:       5 * time.Millisecond,
+			UnreportedStartupWait:  5 * time.Millisecond,
+			DeliverySampleInterval: 5 * time.Millisecond,
+			StableSamplesRequired:  2,
+			DeliverySamples:        5,
+			InitialDeliveryAttempt: 1,
+		},
+	})
+	st := store.NewFileStore(root)
+	eng := engine.New(st, engine.Options{
+		Build:                 "reclaim-test",
+		HomeDirectory:         root,
+		Runtime:               herdr,
+		DisableEventFollower:  true,
+		DisableScheduleLoop:   false,
+		ScheduleCheckInterval: 25 * time.Millisecond,
+		IdleReclaimDuration:   20 * time.Millisecond,
+		IdleReclaimCheckEvery: 20 * time.Millisecond,
+		Secrets:               secrets.New(secrets.NewMemoryStore(nil), nil),
+		RenderCardTimeout:     5 * time.Second,
+		TurnSettleDuration:    50 * time.Millisecond,
+		AgentInstalledLookup:  func(string) bool { return true },
+		RexInstalledDetector:  func() bool { return true },
+	})
+	if err := eng.Start(); err != nil {
+		t.Fatalf("Engine Start 失败: %v", err)
+	}
+	sock := filepath.Join(root, "s.sock")
+	srv := transport.NewServer(transport.ServerConfig{
+		SocketPath:            sock,
+		Build:                 "reclaim-test",
+		GeneratedContentStore: st.GeneratedContentStore(),
+		Handler:               eng,
+		MacInvokeTimeout:      1 * time.Second,
+	})
+	if err := srv.Start(); err != nil {
+		eng.Stop()
+		t.Fatalf("Server Start 失败: %v", err)
+	}
+	eng.SetMacInvoker(srv.InvokeMac)
+	t.Cleanup(func() {
+		srv.Close()
+		eng.Stop()
+	})
+	return &testHarness{t: t, root: root, sock: sock, store: st, runner: runner, eng: eng, srv: srv}
+}
+
+func TestReclaimRetriesFailedStop(t *testing.T) {
+	h := newReclaimHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "触发空闲回收重试", "displayPrompt": "触发空闲回收重试"})
+	waitUntil(t, 2*time.Second, "首条消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 1 })
+	var taskID string
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == bot.ID {
+			taskID = tk.ID
+		}
+	}
+	replyArgs, _ := json.Marshal(map[string]any{"task_id": taskID, "text": "已完成"})
+	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": bot.ID, "tool": "reply", "arguments": string(replyArgs)}); r.Kind != protocol.ReplyKindText {
+		t.Fatalf("reply 失败: %+v", r)
+	}
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	waitUntil(t, 2*time.Second, "任务已结单", func() bool {
+		for _, tk := range h.store.LoadTasks() {
+			if tk.BotID == bot.ID && protocol.IsPendingTaskStatus(tk.Status) {
+				return false
+			}
+		}
+		return true
+	})
+
+	// 构造空闲已久的主会话，并让第 1 次 kill 失败且终端仍存活
+	h.runner.mu.Lock()
+	h.runner.liveTerms[bot.HerdrSessionName] = true
+	h.runner.statusSinceMS[bot.HerdrSessionName] = time.Now().Add(-2 * time.Hour).UnixMilli()
+	h.runner.killFailRemaining = 1
+	h.runner.mu.Unlock()
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+
+	waitUntil(t, 3*time.Second, "回收循环重试并成功停止终端", func() bool {
+		h.runner.mu.Lock()
+		defer h.runner.mu.Unlock()
+		return h.runner.killAttempts >= 2 && !h.runner.liveTerms[bot.HerdrSessionName]
+	})
+	h.runner.mu.Lock()
+	defer h.runner.mu.Unlock()
+	if h.runner.killFailures != 1 {
+		t.Fatalf("应观察到 1 次 kill 失败并触发重试，实际失败 %d 次、总尝试 %d 次", h.runner.killFailures, h.runner.killAttempts)
+	}
+}
+
+func TestColdStartHistory(t *testing.T) {
+	agents := []protocol.ExternalAgent{
+		protocol.BuiltinAgents()[1],
+		protocol.BuiltinAgents()[2],
+	}
+	for _, agent := range agents {
+		t.Run(string(agent.Integration), func(t *testing.T) {
+			h := newTestHarness(t, false)
+			c := h.dialUnix(protocol.ClientKindTool)
+			bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateBot, map[string]any{"agent": agent}).Bot)
+
+			_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "第一轮问题", "displayPrompt": "第一轮问题"})
+			waitUntil(t, 2*time.Second, "第一轮消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 1 })
+			if strings.Contains(h.runner.messagesFor(bot.HerdrSessionName)[0], "第一轮回答") {
+				t.Fatalf("首次冷启动不应补注不存在的历史答复")
+			}
+			var taskID string
+			for _, tk := range h.store.LoadTasks() {
+				if tk.BotID == bot.ID {
+					taskID = tk.ID
+				}
+			}
+			replyArgs, _ := json.Marshal(map[string]any{"task_id": taskID, "text": "第一轮回答"})
+			if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": bot.ID, "tool": "reply", "arguments": string(replyArgs)}); r.Kind != protocol.ReplyKindText {
+				t.Fatalf("reply 失败: %+v", r)
+			}
+			waitUntil(t, 2*time.Second, "Bot 记录已有对话", func() bool {
+				for _, b := range h.store.LoadBots() {
+					if b.ID == bot.ID && b.HasConversation {
+						return true
+					}
+				}
+				return false
+			})
+
+			// 模拟终端退出且未记录外部会话 ID，触发 Codex / AGY 冷启动
+			h.runner.mu.Lock()
+			delete(h.runner.liveTerms, bot.HerdrSessionName)
+			h.runner.runCalls = nil
+			h.runner.mu.Unlock()
+
+			_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "第二轮问题", "displayPrompt": "第二轮问题"})
+			waitUntil(t, 2*time.Second, "第二轮消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 2 })
+			second := h.runner.messagesFor(bot.HerdrSessionName)[1]
+			for _, want := range []string{"第一轮问题", "第一轮回答", "第二轮问题"} {
+				if !strings.Contains(second, want) {
+					t.Fatalf("冷启动首条消息缺少上下文 %q:\n%s", want, second)
+				}
+			}
+
+			h.runner.mu.Lock()
+			var launched string
+			if len(h.runner.runCalls) > 0 {
+				launched = strings.Join(h.runner.runCalls[len(h.runner.runCalls)-1], " ")
+			}
+			h.runner.mu.Unlock()
+			if launched == "" {
+				t.Fatalf("未记录到冷启动命令")
+			}
+			if strings.Contains(launched, "--last") || strings.Contains(launched, "--continue") || strings.Contains(launched, " resume ") || strings.Contains(launched, "--conversation") {
+				t.Fatalf("冷启动命令不应包含最近会话恢复参数: %s", launched)
+			}
+		})
+	}
+}

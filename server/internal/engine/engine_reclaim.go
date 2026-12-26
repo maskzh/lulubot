@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"log"
 	"reflect"
 	"sort"
 	"sync"
@@ -221,7 +222,9 @@ func (e *Engine) stopSubagent(name string) {
 		return
 	}
 	e.spawn(func(ctx context.Context) {
-		e.runtime.StopTerminal(ctx, name)
+		if err := e.runtime.StopTerminal(ctx, name); err != nil {
+			log.Printf("[subagent] 停止子代理终端 %s 失败：%v", name, err)
+		}
 		e.refreshSubagents(ctx)
 	})
 }
@@ -274,7 +277,10 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 				if e.doSync(func() {
 					hasPending = e.hasPendingMainTaskLocked(target.ID)
 				}) && !hasPending {
-					e.runtime.StopTerminal(ctx, target.HerdrSessionName)
+					if err := e.runtime.StopTerminal(ctx, target.HerdrSessionName); err != nil {
+						// 停止失败时保留状态，下一次回收检查会再次尝试
+						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", target.HerdrSessionName, err)
+					}
 				}
 			}
 			e.doSync(func() {

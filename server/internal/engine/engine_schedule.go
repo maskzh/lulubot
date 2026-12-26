@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"log"
 	"reflect"
 	"time"
 
@@ -70,7 +71,9 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 		},
 		Deliver: func(ctx context.Context, req schedule.DeliveryRequest) error {
 			if req.Rotated && req.PreviousSession != nil && e.runtime != nil && e.runtime.IsAvailable() {
-				e.runtime.StopTerminal(ctx, req.PreviousSession.HerdrSessionName)
+				if err := e.runtime.StopTerminal(ctx, req.PreviousSession.HerdrSessionName); err != nil {
+					log.Printf("[schedule] 停止轮换前会话终端 %s 失败：%v", req.PreviousSession.HerdrSessionName, err)
+				}
 			}
 			return e.deliverDirectMessage(ctx, req.Message, req.TargetSession)
 		},
@@ -245,7 +248,8 @@ func (e *Engine) clearScheduleActiveLocked(sched protocol.BotSchedule, bot proto
 
 func (e *Engine) stopScheduleSessionLocked(sched protocol.BotSchedule, bot protocol.Bot, forgetConversation bool) {
 	sess := schedule.ScheduleSession(bot, sched, false)
-	if _, ok := e.scheduleSessionStatuses[sched.ID]; ok {
+	prevStatus, hadStatus := e.scheduleSessionStatuses[sched.ID]
+	if hadStatus {
 		delete(e.scheduleSessionStatuses, sched.ID)
 		e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
 			ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
@@ -262,10 +266,22 @@ func (e *Engine) stopScheduleSessionLocked(sched protocol.BotSchedule, bot proto
 	schedID := sched.ID
 	termName := sess.HerdrSessionName
 	e.spawn(func(ctx context.Context) {
+		var stopErr error
 		if e.runtime != nil && e.runtime.IsAvailable() {
-			e.runtime.StopTerminal(ctx, termName)
+			stopErr = e.runtime.StopTerminal(ctx, termName)
+			if stopErr != nil {
+				log.Printf("[schedule] 停止独立定时会话终端 %s 失败，将在下次回收检查重试：%v", termName, stopErr)
+			}
 		}
 		e.doAsync(func() {
+			if stopErr != nil && hadStatus && !forgetConversation {
+				if _, exists := e.scheduleSessionStatuses[schedID]; !exists {
+					e.scheduleSessionStatuses[schedID] = prevStatus
+					e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
+						ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
+					})
+				}
+			}
 			delete(e.stoppingScheduleIDs, schedID)
 		})
 	})

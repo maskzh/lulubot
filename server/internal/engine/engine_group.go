@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log"
 
 	"github.com/maskzh/lulubot/server/internal/group"
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -97,7 +98,9 @@ func (e *Engine) stopGroupSessionsLocked(bot protocol.Bot, matches func(groupID 
 		targets := sessions
 		e.spawn(func(ctx context.Context) {
 			for _, s := range targets {
-				e.runtime.StopTerminal(ctx, s.HerdrSessionName)
+				if err := e.runtime.StopTerminal(ctx, s.HerdrSessionName); err != nil {
+					log.Printf("[group] 停止群会话终端 %s 失败：%v", s.HerdrSessionName, err)
+				}
 			}
 		})
 	}

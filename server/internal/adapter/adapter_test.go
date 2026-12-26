@@ -424,7 +424,7 @@ func TestLaunchCommandSessionIDPlaceholders(t *testing.T) {
 		t.Fatalf("Claude 无记录恢复应使用有效会话 ID: %v", claudeFallback)
 	}
 
-	// Codex：首次启动不带恢复参数；有记录恢复指定 ID；无记录回退 --last
+	// Codex：首次启动不带恢复参数；有记录恢复指定 ID；无记录冷启动且不出现 --last
 	codexFresh := LaunchCommand(fresh, codex, helpers, LaunchOptions{})
 	noPlaceholder("Codex 首次启动", codexFresh)
 	if slices.Contains(codexFresh, "resume") || slices.Contains(codexFresh, "--last") {
@@ -436,12 +436,12 @@ func TestLaunchCommandSessionIDPlaceholders(t *testing.T) {
 		t.Fatalf("Codex 恢复应使用记录的会话 ID: %v", codexResume)
 	}
 	codexFallback := LaunchCommand(withSession, codex, helpers, LaunchOptions{})
-	noPlaceholder("Codex 无记录恢复", codexFallback)
-	if !containsPair(codexFallback, "resume", "--last") {
-		t.Fatalf("Codex 无记录恢复应回退 --last: %v", codexFallback)
+	noPlaceholder("Codex 无记录冷启动", codexFallback)
+	if slices.Contains(codexFallback, "resume") || slices.Contains(codexFallback, "--last") {
+		t.Fatalf("Codex 无记录时应冷启动且不含 --last: %v", codexFallback)
 	}
 
-	// AGY：首次启动不带恢复参数；有记录用 --conversation；无记录回退 --continue
+	// AGY：首次启动不带恢复参数；有记录用 --conversation；无记录冷启动且不出现 --continue
 	agyFresh := LaunchCommand(fresh, agy, helpers, LaunchOptions{})
 	noPlaceholder("AGY 首次启动", agyFresh)
 	if slices.Contains(agyFresh, "--conversation") || slices.Contains(agyFresh, "--continue") {
@@ -453,9 +453,9 @@ func TestLaunchCommandSessionIDPlaceholders(t *testing.T) {
 		t.Fatalf("AGY 恢复应使用记录的会话 ID: %v", agyResume)
 	}
 	agyFallback := LaunchCommand(withSession, agy, helpers, LaunchOptions{})
-	noPlaceholder("AGY 无记录恢复", agyFallback)
-	if !slices.Contains(agyFallback, "--continue") || slices.Contains(agyFallback, "--conversation") {
-		t.Fatalf("AGY 无记录恢复应回退 --continue: %v", agyFallback)
+	noPlaceholder("AGY 无记录冷启动", agyFallback)
+	if slices.Contains(agyFallback, "--conversation") || slices.Contains(agyFallback, "--continue") {
+		t.Fatalf("AGY 无记录时应冷启动且不含 --continue: %v", agyFallback)
 	}
 
 	// Pi：启动与恢复都使用有效会话 ID

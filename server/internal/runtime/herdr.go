@@ -75,6 +75,8 @@ const (
 	eventChannelBuffer = 64
 	// sessionHashBytes 自定义 LULUBOT_HOME 派生 HC_SESSION 后缀的哈希字节数。
 	sessionHashBytes = 4
+	// protocolTerminalStateLive herdr 终端记录中存活状态的 state 值。
+	protocolTerminalStateLive = "live"
 )
 
 // SendReceipt herdr-core `send` 回执。
@@ -586,10 +588,51 @@ func (h *HerdrRuntime) InterruptTerminal(ctx context.Context, name string, timeo
 	return err
 }
 
-// StopTerminal 结束并移除指定终端。
-func (h *HerdrRuntime) StopTerminal(ctx context.Context, name string) {
-	_, _ = h.runHC(ctx, []string{"kill", name}, "", true)
-	_, _ = h.runHC(ctx, []string{"rm", name}, "", true)
+// StopTerminal 结束并移除指定终端；kill 失败时以 hc ls 复核终端是否仍存活，仍存活或复核失败返回错误供调用方重试。
+func (h *HerdrRuntime) StopTerminal(ctx context.Context, name string) error {
+	if _, err := h.runHC(ctx, []string{"kill", name}, "", true); err != nil {
+		states, lsErr := h.listTerminalStates(ctx)
+		if lsErr != nil || states[name] == protocolTerminalStateLive {
+			return fmt.Errorf("结束终端 %s 失败：%w", name, err)
+		}
+	}
+	if _, err := h.runHC(ctx, []string{"rm", name}, "", true); err != nil {
+		states, lsErr := h.listTerminalStates(ctx)
+		if lsErr != nil {
+			return fmt.Errorf("移除终端 %s 失败：%w", name, err)
+		}
+		if _, exists := states[name]; exists {
+			return fmt.Errorf("移除终端 %s 失败：%w", name, err)
+		}
+	}
+	return nil
+}
+
+// listTerminalStates 通过 `hc ls --all --json` 查询当前会话空间内的终端状态（终端名 → state）。
+func (h *HerdrRuntime) listTerminalStates(ctx context.Context) (map[string]string, error) {
+	out, err := h.runHC(ctx, []string{"ls", "--all", "--json"}, "", true)
+	if err != nil {
+		return nil, err
+	}
+	var root struct {
+		Terminals []map[string]any `json:"terminals"`
+	}
+	if err := json.Unmarshal([]byte(out), &root); err != nil {
+		return nil, err
+	}
+	states := make(map[string]string, len(root.Terminals))
+	for _, rec := range root.Terminals {
+		name, _ := rec["name"].(string)
+		if name == "" {
+			name, _ = rec["address"].(string)
+		}
+		if name == "" {
+			continue
+		}
+		state, _ := rec["state"].(string)
+		states[name] = state
+	}
+	return states, nil
 }
 
 // StopServer 停止当前会话空间对应的 herdr-core 守护进程（不触发版本不匹配重启）。

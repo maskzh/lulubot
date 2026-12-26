@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -399,7 +400,9 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 	e.refreshAgentModelsForAgentAsync(target.AgentID)
 	e.spawn(func(ctx context.Context) {
 		if e.runtime != nil && e.runtime.IsAvailable() {
-			e.runtime.StopTerminal(ctx, target.HerdrSessionName)
+			if err := e.runtime.StopTerminal(ctx, target.HerdrSessionName); err != nil {
+				log.Printf("[topic] 重置话题时停止终端 %s 失败：%v", target.HerdrSessionName, err)
+			}
 		}
 		_ = e.store.RemoveAgentSessions(func(name string) bool { return name == target.HerdrSessionName })
 		e.refreshBotStates(ctx, target.HerdrSessionName)
