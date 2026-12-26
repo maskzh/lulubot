@@ -152,6 +152,15 @@ public struct ThreadSwitcherList: View {
                         }
                         .buttonStyle(.plain)
                         .nativeContextActions { contextMenu(for: item) }
+                        #if os(iOS)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if allowsEditing && !item.thread.isDefault {
+                                Button(L("关闭", "Close"), role: .destructive) {
+                                    onClose(item.thread)
+                                }
+                            }
+                        }
+                        #endif
                     }
                     if let onNewTopic = group.onNewTopic {
                         Button(action: onNewTopic) {

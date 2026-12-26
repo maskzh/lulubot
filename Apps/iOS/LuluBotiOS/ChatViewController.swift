@@ -20,7 +20,7 @@ private enum CameraPhotoEncoding {
 ///   配 `UIScrollEdgeElementContainerInteraction` 驱动底部柔边虚化，键盘与多行变化单路径同步 `contentInset.bottom`
 /// - 顶栏：原生 `navigationItem.titleView` 胶囊 + `rightBarButtonItem` 菜单
 @MainActor
-final class ChatViewController: UIViewController, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+final class ChatViewController: UIViewController, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
     /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_DETAIL 让打开的会话直接进入详细信息（截图验收用）
     private static var debugShowsDetail: Bool {
         #if DEBUG
@@ -88,8 +88,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var lastTargetExisted = true
     /// 上一次构建右上角菜单时的 Rex 入口显示状态、连接状态、默认话题标记与话题数（避免重复重建，同时响应变化）
     private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool, topicCount: Int)?
-    /// 最后一次构建项目顶栏按钮时的项目、受阻与进行中卡片数及归档状态
-    private var lastProjectBarState: (projectId: String, blockedCount: Int, doingCount: Int, isArchived: Bool)?
+    /// 最后一次构建项目顶栏按钮时的项目、受阻与进行中卡片数、归档状态及连接状态
+    private var lastProjectBarState: (projectId: String, blockedCount: Int, doingCount: Int, isArchived: Bool, status: ServerConnectionStatus)?
     /// 上一次标题栏所属项目与只读态（变化时重建 titleView）
     private var lastTitleProjectId: String?
     /// 已归档项目只读提示浮层宿主（仅只读项目存在）
@@ -280,17 +280,30 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         titleHost.safeAreaRegions = []
         titleHost.view.backgroundColor = .clear
         navigationItem.titleView = titleHost.view
-        // 中间胶囊短按仍由 SwiftUI Button 处理，长按由原生手势接管（识别时取消触摸，避免松手误触发短按）
+        // 胶囊不再套 SwiftUI Button，用 UIKit 手势识别短按 / 长按，避免与交互式玻璃内部手势打架
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleTitleLongPress(_:)))
-        longPress.minimumPressDuration = Self.titleLongPressDuration
+        longPress.minimumPressDuration = SessionHeaderCapsuleMetrics.longPressDuration
+        longPress.delegate = self
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTitleTap))
+        tap.require(toFail: longPress)
+        tap.delegate = self
         titleHost.view.addGestureRecognizer(longPress)
+        titleHost.view.addGestureRecognizer(tap)
         refreshTrailingMenu()
     }
 
-    /// 顶栏胶囊长按触发时长（秒），沿用系统默认长按阈值
-    private static let titleLongPressDuration: TimeInterval = 0.5
+    /// 顶栏胶囊短按：单聊打开 Bot 详情，项目聊打开项目信息页
+    @objc private func handleTitleTap() {
+        guard let target = mirror.target(for: conversationId) else { return }
+        if let project = mirror.project(for: target.thread) {
+            let liveProject = mirror.project(id: project.id) ?? project
+            onOpenProjectInfo(liveProject.id)
+        } else {
+            onOpenDetail()
+        }
+    }
 
-    /// 顶栏胶囊长按：单聊弹出话题列表、项目聊弹出成员与话题，并给出轻触感反馈
+    /// 顶栏胶囊长按：单聊弹出话题列表，项目聊弹出成员与话题，并给出轻触感反馈
     @objc private func handleTitleLongPress(_ recognizer: UILongPressGestureRecognizer) {
         guard recognizer.state == .began else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -300,6 +313,11 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         } else {
             presentThreadSwitcher()
         }
+    }
+
+    /// 让胶囊手势可与交互式玻璃内部手势并行识别，避免触摸被其中一方吞掉
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
     }
 
     private func setupTranscript() {
@@ -430,6 +448,12 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                         guard let self else { return }
                         let liveProject = self.mirror.project(id: project.id) ?? project
                         self.onOpenProjectInfo(liveProject.id)
+                    },
+                    onOpenMembers: { [weak self] in
+                        guard let self else { return }
+                        let liveTarget = self.mirror.target(for: self.conversationId) ?? target
+                        let liveProject = self.mirror.project(id: project.id) ?? project
+                        self.presentProjectMembersSheet(target: liveTarget, project: liveProject)
                     }
                 )
                 .dynamicTypeSize(dynamicTypeSize)
@@ -440,7 +464,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             ChatHeaderCapsuleView(
                 mirror: mirror,
                 conversationId: conversationId,
-                onOpenDetail: { [weak self] in self?.onOpenDetail() }
+                onOpenDetail: { [weak self] in self?.onOpenDetail() },
+                onOpenTopics: { [weak self] in
+                    DispatchQueue.main.async { self?.presentThreadSwitcher() }
+                }
             )
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, session.remoteFiles)
@@ -836,23 +863,49 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private func refreshProjectBarItems(target: ChatTarget, project: Project) {
         let counts = mirror.projectProgressCounts(projectId: project.id)
         let isArchived = project.status != .active
+        let status = ServerConnectionStatus(session: session)
         if let last = lastProjectBarState,
            last.projectId == project.id,
            last.blockedCount == counts.blocked,
            last.doingCount == counts.doing,
-           last.isArchived == isArchived {
+           last.isArchived == isArchived,
+           last.status == status {
             return
         }
-        lastProjectBarState = (project.id, counts.blocked, counts.doing, isArchived)
+        lastProjectBarState = (project.id, counts.blocked, counts.doing, isArchived, status)
+        let symbolName = status.isFailing ? ServerConnectionStatus.warningSymbol : "ellipsis"
         let more = UIBarButtonItem(
-            image: Self.projectMoreImage(hasBlocked: counts.blocked > 0),
-            menu: NativeMenuBuilder.uiMenu(projectMoreMenuModel(target: target, project: project))
+            image: Self.projectMoreImage(symbolName: symbolName, hasBlocked: counts.blocked > 0),
+            menu: deferredProjectMoreMenu(status: status)
         )
-        more.accessibilityLabel = counts.blocked > 0
+        if status == .connecting {
+            more.addSymbolEffect(.pulse)
+        }
+        let baseLabel = counts.blocked > 0
             ? L("更多，\(counts.blocked) 项受阻", "More, \(counts.blocked) blocked")
             : L("更多", "More")
+        more.accessibilityLabel = status == .connected ? baseLabel : "\(baseLabel)，\(status.title)"
         navigationItem.rightBarButtonItems = nil
         navigationItem.rightBarButtonItem = more
+    }
+
+    /// 项目会话「更多」菜单每次展开时按最新镜像与连接状态现拼，避免 Rex 开关、进展计数与归档状态过期
+    private func deferredProjectMoreMenu(status: ServerConnectionStatus) -> UIMenu {
+        UIMenu(title: status == .connected ? "" : status.title, children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                let build: @MainActor () -> [UIMenuElement] = {
+                    guard let self,
+                          let target = self.mirror.target(for: self.conversationId),
+                          let project = self.mirror.project(for: target.thread) else { return [] }
+                    return NativeMenuBuilder.uiMenu(self.projectMoreMenuModel(target: target, project: project)).children
+                }
+                if Foundation.Thread.isMainThread {
+                    MainActor.assumeIsolated { completion(build()) }
+                } else {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }
+                }
+            }
+        ])
     }
 
     /// 项目会话「更多」菜单：成员与话题、开启新话题、项目进展（含数量摘要）、查看生成内容、用 Rex 打开
@@ -908,9 +961,9 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     /// 项目会话「更多」图标（有受阻卡片时右上角叠极简橙色微点）
-    private static func projectMoreImage(hasBlocked: Bool) -> UIImage? {
+    private static func projectMoreImage(symbolName: String, hasBlocked: Bool) -> UIImage? {
         let config = UIImage.SymbolConfiguration(pointSize: DS.FontSize.xl, weight: .medium)
-        guard let base = UIImage(systemName: "ellipsis", withConfiguration: config) else { return nil }
+        guard let base = UIImage(systemName: symbolName, withConfiguration: config) else { return nil }
         let tinted = base.withTintColor(.label, renderingMode: .alwaysOriginal)
         guard hasBlocked else { return tinted }
         let dotSize = DS.Bubble.typingDotSize

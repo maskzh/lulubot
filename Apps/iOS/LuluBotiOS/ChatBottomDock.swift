@@ -24,22 +24,31 @@ final class ChatComposerFocusBridge {
     }
 }
 
-/// 顶栏 Bot 胶囊按钮（独立子视图，只订阅顶栏所需的状态）；点击打开 Bot 详情
+/// 顶栏会话胶囊的共享手势参数
+enum SessionHeaderCapsuleMetrics {
+    /// 长按弹出话题 / 成员与话题列表的触发时长（秒）
+    static let longPressDuration: TimeInterval = 0.45
+}
+
+/// 顶栏 Bot 胶囊按钮（独立子视图，只订阅顶栏所需的状态）；短按打开 Bot 详情，长按弹出话题列表
 struct ChatHeaderCapsuleView: View {
     let mirror: EngineMirror
     let conversationId: String
     let onOpenDetail: () -> Void
+    let onOpenTopics: () -> Void
 
     var body: some View {
         if let target = mirror.target(for: conversationId) {
-            Button(action: onOpenDetail) {
-                content(for: target)
-                    .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
-                    .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
-                    .frame(height: DS.Control.capsuleHeight)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-            }
-            .buttonStyle(.plain)
+            content(for: target)
+                .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
+                .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
+                .frame(height: DS.Control.capsuleHeight)
+                .contentShape(.capsule)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default) { onOpenDetail() }
+                .accessibilityAction(named: Text(L("话题列表", "Topics"))) { onOpenTopics() }
         }
     }
 

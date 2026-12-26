@@ -3,29 +3,32 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// iOS 顶栏项目标题胶囊：项目名 +「成员 · 话题」，点击打开项目信息页（push 到导航栈）
+/// iOS 顶栏项目标题胶囊：项目名 +「成员 · 话题」，短按打开项目信息页（push 到导航栈），长按弹出成员与话题
 struct ProjectHeaderCapsuleView: View {
     let mirror: EngineMirror
     let project: Project
     let target: ChatTarget
     let onOpenInfo: () -> Void
+    let onOpenMembers: () -> Void
 
     var body: some View {
         let liveProject = mirror.project(id: project.id) ?? project
         let liveTarget = mirror.target(for: target.thread.id) ?? target
-        Button(action: onOpenInfo) {
-            ProjectHeaderCapsule(
-                project: liveProject,
-                bot: liveTarget.bot,
-                thread: liveTarget.thread,
-                showsMembersAffordance: false
-            )
-            .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
-            .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
-            .frame(height: DS.Control.capsuleHeight)
-            .glassEffect(.regular.interactive(), in: .capsule)
-        }
-        .buttonStyle(.plain)
+        ProjectHeaderCapsule(
+            project: liveProject,
+            bot: liveTarget.bot,
+            thread: liveTarget.thread,
+            showsMembersAffordance: false
+        )
+        .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
+        .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
+        .frame(height: DS.Control.capsuleHeight)
+        .contentShape(.capsule)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default) { onOpenInfo() }
+        .accessibilityAction(named: Text(L("成员与话题", "Members & Topics"))) { onOpenMembers() }
     }
 }
 
