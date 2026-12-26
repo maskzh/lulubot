@@ -156,7 +156,7 @@
 - 同一话题严格串行：已有运行中任务时，新消息进入追问或排队；不同话题并行执行，取消/中断只作用于目标话题。
 - 同 Bot 多个话题指向同一 `targetDir` 时均可运行，后启动话题的首条消息前附 worktree 建议提示（不强制阻断）。
 - 所有引擎（`claudeCode` / `codex` / `agy` / `pi`）在话题运行前后均不向 `targetDir` 写入任何文件：
-  - hosted 模式在 `runDir` 生成指令/引擎配置，并以 `runDir/target` 软链指向 `targetDir`，通过授权参数 `--add-dir` 等方式访问目标目录；
+  - hosted 模式在 `runDir` 生成指令/引擎配置，并以 `runDir/target` 软链指向 `targetDir`，通过引擎授权参数访问目标目录（Claude Code 写入 `RunDir/.claude/settings.local.json` 的 `permissions.additionalDirectories` / `permissions.allow`，不使用会触发交互确认的 `--add-dir`）；
   - Claude Code direct 模式在 `targetDir` 以 cwd 运行，配置、指令文件与会话仍写入 `runDir`，通过命令行参数注入；
   - 未绑定会话的 Codex / AGY 冷启动时注入本话题最近问答原文，启动命令不含 `--last` / `--continue`。
 - 执行意图先持久化：仅开放且 `Run == nil` 的话题可写 `starting`；终端启动成功后再按代次 CAS 推进为 `running`，推进失败立即停掉刚启动的终端。停止统一走幂等流程：按代次 CAS 写 `stopping` → 停终端 → 按代次 CAS 清空 `Run`，失败保留 `stopping` 供对账/回收重试。

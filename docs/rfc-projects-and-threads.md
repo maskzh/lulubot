@@ -204,7 +204,7 @@ type Project struct {
 
 | 模式 | cwd | 指令 / MCP / Hooks 来源 | 适用 |
 | :--- | :--- | :--- | :--- |
-| **hosted**（基线，4 引擎通用） | `RunDir` | 全部生成在 `RunDir`；目标目录以 `RunDir/target` 软链 + `--add-dir`（支持时）挂载为授权目录 | 无目标目录的话题（全部引擎）；有目标目录但引擎不能参数化注入（agy；pi 的 MCP） |
+| **hosted**（基线，4 引擎通用） | `RunDir` | 全部生成在 `RunDir`；目标目录以 `RunDir/target` 软链 + 引擎授权参数挂载为授权目录（Claude Code 走 `settings.local.json` 的 `permissions`，不用 `--add-dir`） | 无目标目录的话题（全部引擎）；有目标目录但引擎不能参数化注入（agy；pi 的 MCP） |
 | **direct**（能力门控优化） | `TargetDir` | 指令走 `--append-system-prompt-file RunDir/AGENTS.md`；MCP 走 `--mcp-config RunDir/.mcp.json`；会话文件放 `RunDir`；零文件写入 cwd | 有目标目录且引擎全参数注入：claude-code；codex（见下） |
 
 direct 的价值：引擎在真实仓库根启动，git 根识别、仓库自身 `AGENTS.md` / `CLAUDE.md` 原生加载、相对路径工具都正常；hosted 下这些要靠 Agent 自己 `cd target`。

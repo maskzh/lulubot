@@ -52,6 +52,33 @@ struct MessageSearchHitRow: View {
     }
 }
 
+/// 消息搜索结果分组标题：左侧头像与会话名、右侧命中数量
+struct SearchResultGroupHeader: View {
+    let group: MessageSearchGroup
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.sm) {
+            switch group.avatar {
+            case .bot(let bot):
+                BotAvatar(bot: bot, size: DS.Avatar.sm, emojiScale: BotListRowMetrics.searchAvatarEmojiScale)
+            case .none:
+                EmptyView()
+            }
+            Text(group.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: DS.Spacing.xs)
+            Text(L("匹配 \(group.totalHits) 条", "\(group.totalHits) matches"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .environment(\.remoteFiles, group.remoteFiles)
+        .textCase(nil)
+    }
+}
+
 /// 将文本中命中搜索词的部分标成品牌色加粗，其余保持原样
 func searchHighlightedText(_ text: String, query: String, baseFont: Font) -> AttributedString {
     let ranges = ConversationSearch.matchRanges(in: text, query: query)

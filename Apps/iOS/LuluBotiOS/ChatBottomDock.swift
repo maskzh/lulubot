@@ -24,15 +24,15 @@ final class ChatComposerFocusBridge {
     }
 }
 
-/// 顶栏 Bot 话题胶囊按钮（独立子视图，只订阅顶栏所需的状态）；点击打开话题切换列表
+/// 顶栏 Bot 胶囊按钮（独立子视图，只订阅顶栏所需的状态）；点击打开 Bot 详情
 struct ChatHeaderCapsuleView: View {
     let mirror: EngineMirror
     let conversationId: String
-    let onOpenThreads: () -> Void
+    let onOpenDetail: () -> Void
 
     var body: some View {
         if let target = mirror.target(for: conversationId) {
-            Button(action: onOpenThreads) {
+            Button(action: onOpenDetail) {
                 content(for: target)
                     .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
                     .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)

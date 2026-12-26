@@ -4,21 +4,27 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// 会话列表：底部「对话 / 项目」双入口。对话页只展示长期 Bot 跨服务器扁平混排（沿用「信息」风格，按最近更新时间倒序，
-/// 支持消息搜索与多服务器筛选）；项目页只展示活跃项目与已归档只读入口，点击项目直接进入现有聊天页
+/// 首页分区：原生 Tab Bar 各 Tab 的根列表
+enum HomeSection {
+    /// 长期 Bot 对话列表
+    case chats
+    /// 活跃项目列表
+    case projects
+}
+
+/// 会话列表根页：对话分区只展示长期 Bot 跨服务器扁平混排（沿用「信息」风格，按最近更新时间倒序，支持多服务器筛选）；
+/// 项目分区只展示活跃项目与已归档只读入口，点击项目直接进入现有聊天页
 struct BotListView: View {
     @Bindable var state: MobileState
+    let section: HomeSection
+    @Bindable var filter: HomeFilterState
     let onSelectConversation: (ConversationRef) -> Void
     let onOpenConversationFromRoot: (ConversationRef) -> Void
     let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
     let onOpenSettings: () -> Void
     @State private var didOpenDebugInitialBot = false
-    @State private var searchText = ""
-    @State private var messageSearch = ConversationSearchModel<ConversationModels>()
-    /// 顶栏服务器筛选：nil 表示全部
-    @State private var selectedServerId: String?
-    /// 底部双入口选中页签
-    @State private var selectedTab: HomeTab = .chats
+    @State private var didOpenDebugProject = false
+    @State private var didPresentDebugCreateProject = false
     /// 正在新建项目的服务器连接
     @State private var newProjectConnection: ServerConnection<ConversationModels>?
     /// 已归档项目只读列表 sheet 是否展开
@@ -32,7 +38,8 @@ struct BotListView: View {
 
     /// 实际生效的服务器筛选：所选服务器已不在连接中时回退到全部
     private var activeServerFilterId: String? {
-        guard let selectedServerId, connections.contains(where: { $0.id == selectedServerId }) else { return nil }
+        guard let selectedServerId = filter.selectedServerId,
+              connections.contains(where: { $0.id == selectedServerId }) else { return nil }
         return selectedServerId
     }
 
@@ -67,74 +74,54 @@ struct BotListView: View {
         #endif
     }
 
+    /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_PROJECT 为 1 时自动打开首个活跃项目（截图验收用）
+    private static var debugOpensProject: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_OPEN_PROJECT"] == "1"
+        #else
+        false
+        #endif
+    }
+
+    /// 调试构建：环境变量 LULUBOT_DEBUG_CREATE_PROJECT 为 1 时自动展开新建项目表单（截图验收用）
+    private static var debugPresentsCreateProject: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_CREATE_PROJECT"] == "1"
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         let allEntries = entries
-        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isSearchActive = !trimmedQuery.isEmpty
-        let resultGroups = messageSearch.resultsQuery == trimmedQuery ? messageSearch.groups : []
-        let isAwaitingResults = isSearchActive
-            && (messageSearch.isSearching || messageSearch.resultsQuery != trimmedQuery)
-        let activeProjects = filteredProjectItems(trimmedQuery: trimmedQuery)
+        let activeProjects = filteredProjectItems()
         let archivedItems = filteredArchivedItems()
         List {
-            if selectedTab == .chats {
-                if !isSearchActive {
-                    ForEach(allEntries) { entry in
-                        entryButton(entry, isFirst: entry.id == allEntries.first?.id)
-                    }
-                } else {
-                    ForEach(resultGroups) { group in
-                        Section {
-                            ForEach(group.hits) { hit in
-                                let canOpen = state.pool.connection(for: group.ref)?.session.mirror.target(for: group.ref.conversationId) != nil
-                                Button {
-                                    guard canOpen else { return }
-                                    onLocateMessage(group.ref, hit.jumpTarget)
-                                } label: {
-                                    MessageSearchHitRow(hit: hit, conversationName: group.name, query: trimmedQuery, isClosed: !canOpen)
-                                }
-                                .buttonStyle(.plain)
-                                .tint(.primary)
-                                .disabled(!canOpen)
-                            }
-                        } header: {
-                            searchSectionHeader(group: group)
-                        }
-                    }
+            if section == .chats {
+                ForEach(allEntries) { entry in
+                    entryButton(entry, isFirst: entry.id == allEntries.first?.id)
                 }
             } else {
-                projectTabSections(active: activeProjects, isSearchActive: isSearchActive)
+                ForEach(activeProjects, id: \.id) { item in
+                    projectRow(item, isFirst: item.id == activeProjects.first?.id)
+                }
             }
         }
         .listStyle(.plain)
         .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollDismissesKeyboard(.interactively)
         .overlay {
-            if selectedTab == .chats {
+            if section == .chats {
                 if allEntries.isEmpty {
                     listOverlay(isEmpty: true)
-                } else if isSearchActive, resultGroups.isEmpty {
-                    if isAwaitingResults {
-                        ProgressView()
-                    } else {
-                        ContentUnavailableView.search(text: trimmedQuery)
-                    }
                 }
-            } else if activeProjects.isEmpty && archivedItems.isEmpty {
-                if isSearchActive {
-                    ContentUnavailableView.search(text: trimmedQuery)
-                } else {
-                    projectEmptyOverlay()
-                }
+            } else if activeProjects.isEmpty {
+                projectEmptyOverlay()
             }
         }
-        .task(id: searchTaskKey(query: trimmedQuery)) {
-            guard selectedTab == .chats else { return }
-            await messageSearch.update(query: searchText, connections: filteredConnections)
-        }
         .onChange(of: connections.map(\.id), initial: true) { _, ids in
-            if let selectedServerId, !ids.contains(selectedServerId) {
-                self.selectedServerId = nil
+            if let selected = filter.selectedServerId, !ids.contains(selected) {
+                filter.selectedServerId = nil
             }
         }
         .background(
@@ -146,10 +133,14 @@ struct BotListView: View {
                 showsFilter: isMultiServer,
                 isFilterActive: activeServerFilterId != nil,
                 onOpenSettings: onOpenSettings,
+                createAction: projectCreateAction,
+                createAccessibilityLabel: section == .projects
+                    ? L("新建项目", "New Project")
+                    : L("新建 Bot", "New Bot"),
                 createMenu: toolbarCreateMenu,
                 filterMenu: toolbarFilterMenu,
-                query: $searchText,
-                selectedTab: $selectedTab
+                showsMore: section == .projects,
+                moreMenu: toolbarMoreMenu
             )
             .allowsHitTesting(false)
         )
@@ -181,50 +172,22 @@ struct BotListView: View {
                 onSelect: { item in
                     isArchivedSheetPresented = false
                     openProject(item.project.id, on: item.connection)
-                },
-                onClose: { isArchivedSheetPresented = false }
+                }
             )
         }
-        // 调试构建：拿到快照后直接打开指定 Bot
+        // 调试构建：拿到快照后直接打开指定 Bot / 首个项目或展开新建项目表单
         .onChange(of: state.snapshotLoadedServerIds, initial: true) { _, _ in
             openDebugInitialBotIfNeeded()
+            openDebugProjectIfNeeded()
+            presentDebugCreateProjectIfNeeded()
         }
     }
 
-    // MARK: - 项目页签
+    // MARK: - 项目分区
 
-    @ViewBuilder
-    private func projectTabSections(active: [ServerProjectItem<ConversationModels>], isSearchActive: Bool) -> some View {
-        if !active.isEmpty {
-            Section {
-                ForEach(active, id: \.id) { item in
-                    projectRow(item, isFirst: item.id == active.first?.id)
-                }
-            } header: {
-                Text(L("活跃项目", "Active Projects"))
-                    .textCase(nil)
-            }
-        }
-        if !isSearchActive {
-            Section {
-                Button {
-                    isArchivedSheetPresented = true
-                } label: {
-                    Label(L("已归档项目", "Archived Projects"), systemImage: "archivebox")
-                        .foregroundStyle(Color.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .tint(.primary)
-            }
-        }
-    }
-
-    private func filteredProjectItems(trimmedQuery: String) -> [ServerProjectItem<ConversationModels>] {
+    private func filteredProjectItems() -> [ServerProjectItem<ConversationModels>] {
         let visibleIds = Set(filteredConnections.map(\.id))
-        return state.pool.activeProjectItems().filter { item in
-            guard visibleIds.contains(item.connection.id) else { return false }
-            return trimmedQuery.isEmpty || item.project.name.localizedCaseInsensitiveContains(trimmedQuery)
-        }
+        return state.pool.activeProjectItems().filter { visibleIds.contains($0.connection.id) }
     }
 
     private func filteredArchivedItems() -> [ServerProjectItem<ConversationModels>] {
@@ -232,20 +195,31 @@ struct BotListView: View {
         return state.pool.archivedProjectItems().filter { visibleIds.contains($0.connection.id) }
     }
 
+    /// 项目行与 Bot 会话行完全同构：48pt 项目图标、同样的行距、两行副标题、右侧最近时间与未读角标
     private func projectRow(_ item: ServerProjectItem<ConversationModels>, isFirst: Bool) -> some View {
         Button {
             openProject(item.project.id, on: item.connection)
         } label: {
-            ProjectListRow(
-                project: item.project,
+            ConversationRow(
+                title: item.project.name,
                 subtitle: ProjectSubtitle.forOverview(item.overview),
-                unreadCount: item.overview.unreadCount,
-                isBusy: item.overview.isBusy
-            )
+                date: latestActivity(for: item),
+                isPinned: false,
+                unreadCount: item.overview.unreadCount
+            ) {
+                ProjectIcon(size: Self.avatarSize, isBusy: item.overview.isBusy)
+            } titleAccessory: {
+                EmptyView()
+            }
         }
         .tint(.primary)
         .listRowInsets(Self.rowInsets)
         .listRowSeparator(.hidden, edges: isFirst ? .top : [])
+    }
+
+    /// 项目最近活跃时间：取项目内开放话题的最新活跃时间
+    private func latestActivity(for item: ServerProjectItem<ConversationModels>) -> Date? {
+        item.connection.session.mirror.projectThreads(projectId: item.project.id).map(\.lastActiveAt).max()
     }
 
     /// 打开项目落点话题并推入聊天页（落点、自动新建与只读回退由共享引擎会话处理）
@@ -269,7 +243,7 @@ struct BotListView: View {
         }
     }
 
-    // MARK: - 对话页签
+    // MARK: - 对话分区
 
     private func entryButton(_ entry: ListEntry, isFirst: Bool) -> some View {
         let session = entry.connection.session
@@ -330,40 +304,6 @@ struct BotListView: View {
         }
     }
 
-    /// 搜索结果分组标题：左侧头像与会话名、右侧命中数量
-    private func searchSectionHeader(group: MessageSearchGroup) -> some View {
-        HStack(spacing: DS.Spacing.sm) {
-            searchAvatar(group.avatar)
-            Text(group.name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Spacer(minLength: DS.Spacing.xs)
-            Text(L("匹配 \(group.totalHits) 条", "\(group.totalHits) matches"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .environment(\.remoteFiles, group.remoteFiles)
-        .textCase(nil)
-    }
-
-    /// 搜索结果分组头像：话题所属 Bot 头像
-    @ViewBuilder
-    private func searchAvatar(_ avatar: MessageSearchAvatar) -> some View {
-        switch avatar {
-        case .bot(let bot):
-            BotAvatar(bot: bot, size: DS.Avatar.sm, emojiScale: BotListRowMetrics.searchAvatarEmojiScale)
-        case .none:
-            EmptyView()
-        }
-    }
-
-    /// 搜索任务标识：查询词、服务器筛选或连接变化时重新发起搜索
-    private func searchTaskKey(query: String) -> String {
-        "\(query)|\(activeServerFilterId ?? "all")|\(filteredConnections.map(\.id).joined(separator: ","))|\(selectedTab.rawValue)"
-    }
-
     /// 列表空状态占位
     @ViewBuilder
     private func listOverlay(isEmpty: Bool) -> some View {
@@ -391,7 +331,7 @@ struct BotListView: View {
         let selected = activeServerFilterId
         var elements: [MenuElement] = [
             .action(title: L("全部", "All"), icon: .systemImage(ServerIcon.cloud.symbolName), isChecked: selected == nil) {
-                selectedServerId = nil
+                filter.selectedServerId = nil
             }
         ]
         for connection in connections {
@@ -400,26 +340,46 @@ struct BotListView: View {
                 icon: .systemImage(state.icon(for: connection.address).symbolName),
                 isChecked: selected == connection.id
             ) {
-                selectedServerId = connection.id
+                filter.selectedServerId = connection.id
             })
         }
         return MenuModel(elements: elements)
     }
 
-    /// 顶栏「+」新建菜单：对话页签列新建 Bot + 新建项目；项目页签仅列新建项目（已归档入口只在项目页底部）
+    /// 项目分区顶栏「⋯」菜单：已归档项目入口（带归档数量副标题）
+    private func toolbarMoreMenu() -> MenuModel {
+        let count = filteredArchivedItems().count
+        return MenuModel(elements: [
+            .action(
+                title: L("已归档项目", "Archived Projects"),
+                subtitle: count > 0 ? L("\(count) 个", "\(count) archived") : nil,
+                icon: .systemImage("archivebox")
+            ) {
+                isArchivedSheetPresented = true
+            }
+        ])
+    }
+
+    /// 顶栏「+」菜单：对话分区只列新建 Bot（多服按服务器分组）；项目分区只列各服务器的「新建项目」
     private func toolbarCreateMenu() -> MenuModel {
+        let isProjects = section == .projects
         let servers = connections.map { connection -> ServerCreateMenuServer in
-            let agents = selectedTab == .projects ? [] : connection.session.mirror.creatableAgents
-            return ServerCreateMenuServer(
+            ServerCreateMenuServer(
                 id: connection.id,
                 title: state.serverTitle(for: connection.id),
-                agents: agents,
-                isConnected: selectedTab == .projects || connection.isConnected,
+                agents: isProjects ? [] : connection.session.mirror.creatableAgents,
+                isConnected: isProjects || connection.isConnected,
                 onSelectAgent: { agent in create(agent: agent, connection: connection) },
-                onCreateProject: { newProjectConnection = connection }
+                onCreateProject: isProjects ? { newProjectConnection = connection } : nil
             )
         }
         return ServerCreateMenu.model(servers: servers)
+    }
+
+    /// 项目分区单选服务器（单服或已按某台服务器筛选）时「+」直接弹出新建项目表单，多服未筛选时走菜单选服务器
+    private var projectCreateAction: (@MainActor () -> Void)? {
+        guard section == .projects, filteredConnections.count == 1, let connection = filteredConnections.first else { return nil }
+        return { newProjectConnection = connection }
     }
 
     private func create(agent: ExternalAgent, connection: ServerConnection<ConversationModels>) {
@@ -477,8 +437,8 @@ struct BotListView: View {
     }
 
     private var canCreate: Bool {
-        if selectedTab == .projects { return !connections.isEmpty }
-        return connections.contains(where: \.isConnected)
+        if section == .projects { return !filteredConnections.isEmpty }
+        return filteredConnections.contains(where: \.isConnected)
     }
 
     private func openDebugInitialBotIfNeeded() {
@@ -490,6 +450,20 @@ struct BotListView: View {
             onOpenConversationFromRoot(ConversationRef(serverId: connection.id, conversationId: id))
             return
         }
+    }
+
+    private func openDebugProjectIfNeeded() {
+        guard !didOpenDebugProject, Self.debugOpensProject, section == .projects else { return }
+        guard let first = filteredProjectItems().first else { return }
+        didOpenDebugProject = true
+        openProject(first.project.id, on: first.connection)
+    }
+
+    private func presentDebugCreateProjectIfNeeded() {
+        guard !didPresentDebugCreateProject, Self.debugPresentsCreateProject, newProjectConnection == nil else { return }
+        guard let connection = filteredConnections.first(where: { $0.session.mirror.hasLoadedSnapshot }) else { return }
+        didPresentDebugCreateProject = true
+        newProjectConnection = connection
     }
 
     private func row(_ bot: Bot, mirror: EngineMirror) -> some View {
@@ -521,7 +495,7 @@ struct BotListView: View {
 }
 
 /// iOS 首页会话列表行排版尺寸（对齐 Apple「信息」列表舒展比例）
-private enum BotListRowMetrics {
+enum BotListRowMetrics {
     /// 首页会话列表头像直径（对齐 Apple「信息」列表大圆头像比例）
     static let avatarSize: CGFloat = 48
     /// 列表行上下内边距（配合标题与两行摘要，使总行高落在约 84pt 的舒展区间）

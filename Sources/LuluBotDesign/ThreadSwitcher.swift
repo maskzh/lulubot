@@ -139,7 +139,6 @@ public struct ThreadSwitcherList: View {
         List {
             ForEach(groups) { group in
                 Section {
-                    if let header = group.header { header }
                     if group.items.isEmpty, let emptyText = group.emptyText {
                         Text(emptyText)
                             .font(.caption)
@@ -159,6 +158,10 @@ public struct ThreadSwitcherList: View {
                             Label(L("新话题", "New Topic"), systemImage: "plus.bubble")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                    }
+                } header: {
+                    if let header = group.header {
+                        header.textCase(nil)
                     }
                 }
             }
@@ -239,6 +242,7 @@ public struct ThreadSwitcherSheet: View {
     let onNewTopic: () -> Void
     let onRename: (BotThread, String) -> Void
     let onClose: (BotThread) -> Void
+    @Environment(\.dismiss) private var dismiss
 
     public init(
         mirror: EngineMirror,
@@ -271,6 +275,11 @@ public struct ThreadSwitcherSheet: View {
             .navigationTitle(L("话题", "Topics"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) { dismiss() }
+                }
+            }
             #endif
         }
     }

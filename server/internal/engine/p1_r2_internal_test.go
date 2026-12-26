@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,6 +21,8 @@ type p1R2Runner struct {
 	getErr  error
 	killErr error
 	sent    chan string
+	lsJSON  string
+	killed  []string
 }
 
 func (r *p1R2Runner) Run(_ context.Context, spec rt.CommandSpec) (string, error) {
@@ -28,6 +31,9 @@ func (r *p1R2Runner) Run(_ context.Context, spec rt.CommandSpec) (string, error)
 	}
 	switch spec.Args[0] {
 	case "ls":
+		if r.lsJSON != "" {
+			return r.lsJSON, nil
+		}
 		return `{"terminals":[]}`, nil
 	case "get":
 		if r.getErr != nil {
@@ -46,6 +52,9 @@ func (r *p1R2Runner) Run(_ context.Context, spec rt.CommandSpec) (string, error)
 	case "kill":
 		if r.killErr != nil {
 			return "", r.killErr
+		}
+		if len(spec.Args) > 1 {
+			r.killed = append(r.killed, spec.Args[1])
 		}
 		return "", nil
 	case "read":
@@ -116,6 +125,50 @@ func TestP1ReconcileMissingTerminalClearsAllRunStates(t *testing.T) {
 				t.Errorf("not_found 终端应清空 %s 状态 Run，实际保留 %+v", state, cur.Run)
 			}
 		})
+	}
+}
+
+func TestP1ReconcileUnknownTerminalsDoNotNotifyTaskFailed(t *testing.T) {
+	runner := &p1R2Runner{}
+	e, _ := newP1R2Engine(t, runner)
+	// 启动完成后再注入遗留终端快照，聚焦本次对账行为
+	runner.lsJSON = `{"terminals":[
+		{"name":"bot-63810a","state":"finished"},
+		{"name":"bot-730f7f","state":"finished"},
+		{"name":"unknown-live","state":"live"},
+		{"name":"th-orphan-g1","state":"live"},
+		{"name":"th-finished-g1","state":"finished"},
+		{"name":"sub-123","state":"live"}
+	]}`
+	if _, err := e.createLead(protocol.BuiltinAgents()[0]); err != nil {
+		t.Fatal(err)
+	}
+	beforeCursor := e.eventLog.Cursor()
+	if err := e.reconcileThreadRuns(context.Background()); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	events, ok := e.eventLog.EventsAfter(beforeCursor)
+	if !ok {
+		t.Fatalf("无法读取事件日志（after=%+v）", beforeCursor)
+	}
+	for _, raw := range events {
+		var env struct {
+			Event string          `json:"event"`
+			Data  json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(raw, &env) != nil || env.Event != protocol.EventNotify {
+			continue
+		}
+		var data protocol.NotifyEventData
+		if json.Unmarshal(env.Data, &data) != nil {
+			continue
+		}
+		if data.Notification.Kind == protocol.NotifyKindTaskFailed {
+			t.Fatalf("对账不应发出任务执行失败通知: %+v", data)
+		}
+	}
+	if len(runner.killed) != 1 || runner.killed[0] != "th-orphan-g1" {
+		t.Fatalf("仅应回收旧代次存活 th- 终端，实际回收 %v", runner.killed)
 	}
 }
 

@@ -1,19 +1,19 @@
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
+import Observation
 import SwiftUI
 import UIKit
 
-/// iOS 首页底部导航入口（对话 / 项目）
-enum HomeTab: Int {
-    /// 长期 Bot 对话列表
-    case chats
-    /// 项目列表
-    case projects
+/// 首页共享筛选状态：对话 / 项目 / 搜索三个 Tab 共用同一服务器筛选
+@MainActor
+@Observable
+final class HomeFilterState {
+    /// 所选服务器连接 id，nil 表示全部
+    var selectedServerId: String?
 }
 
-/// iOS 首页导航栏与底部工具栏桥接：导航栏右侧为独立「新建」按钮与「服务器 + 筛选」按钮组（服务器在左、筛选在右），底部工具栏左侧为「对话 / 项目」双入口，右侧为搜索按钮（点击原地展开搜索框）；
-/// 新建与筛选菜单用 deferred 构建避免被 SwiftUI 刷新打断，搜索框输入实时回写到 SwiftUI 查询状态
+/// iOS 首页导航栏桥接：右侧为「+」独立按钮与「服务器 + 筛选」按钮组（服务器在左、筛选在右）；菜单用 deferred 构建避免被 SwiftUI 刷新打断
 struct BotListToolbarBridge: UIViewControllerRepresentable {
     let serverIcon: ServerIcon
     let status: ServerConnectionStatus
@@ -23,10 +23,15 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
     /// 是否已按具体服务器筛选（非「全部」），用于筛选按钮激活色
     let isFilterActive: Bool
     let onOpenSettings: () -> Void
+    /// 「+」直接执行的动作（项目页单选服务器时为新建项目）；nil 表示展开菜单
+    let createAction: (@MainActor () -> Void)?
+    /// 「+」按钮的无障碍标签（对话页「新建 Bot」/ 项目页「新建项目」）
+    let createAccessibilityLabel: String
     let createMenu: @MainActor () -> MenuModel
     let filterMenu: @MainActor () -> MenuModel
-    @Binding var query: String
-    @Binding var selectedTab: HomeTab
+    /// 项目分区是否显示最右侧「更多」按钮（对话分区不显示）
+    let showsMore: Bool
+    let moreMenu: @MainActor () -> MenuModel
 
     func makeUIViewController(context: Context) -> Controller {
         Controller()
@@ -41,15 +46,17 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             showsFilter: showsFilter,
             isFilterActive: isFilterActive,
             onOpenSettings: onOpenSettings,
+            createAction: createAction,
+            createAccessibilityLabel: createAccessibilityLabel,
             createMenu: createMenu,
             filterMenu: filterMenu,
-            query: $query,
-            selectedTab: $selectedTab
+            showsMore: showsMore,
+            moreMenu: moreMenu
         )
     }
 
     @MainActor
-    final class Controller: UIViewController, UISearchResultsUpdating, UISearchControllerDelegate {
+    final class Controller: UIViewController {
         /// 顶栏筛选按钮图标（与生成内容页筛选按钮一致）
         private static let filterSymbolName = "line.3.horizontal.decrease"
 
@@ -60,22 +67,20 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var showsFilter = false
         private var isFilterActive = false
         private var onOpenSettings: () -> Void = {}
+        private var createAction: (@MainActor () -> Void)?
+        private var createAccessibilityLabel = L("新建", "New")
         private var createMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var filterMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
-        private var query: Binding<String>?
-        private var selectedTab: Binding<HomeTab>?
+        private var showsMore = false
+        private var moreMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var statusItem: UIBarButtonItem?
         private var lastShownStatus: ServerConnectionStatus?
         private var lastShownIcon: ServerIcon?
-        private var searchController: UISearchController?
-        private var searchItem: UIBarButtonItem?
         private var createItem: UIBarButtonItem?
+        /// 「+」按钮当前形态：true 为直接动作，false 为菜单，nil 为尚未创建
+        private var lastCreateIsAction: Bool?
         private var filterItem: UIBarButtonItem?
-        /// 底部工具栏「对话 / 项目」双入口分段控件
-        private var tabSegment: UISegmentedControl?
-        private var tabItem: UIBarButtonItem?
-        /// 底部工具栏弹性占位：把搜索按钮推到最右侧
-        private let toolbarSpacer = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
+        private var moreItem: UIBarButtonItem?
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
@@ -113,10 +118,12 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             showsFilter: Bool,
             isFilterActive: Bool,
             onOpenSettings: @escaping () -> Void,
+            createAction: (@MainActor () -> Void)?,
+            createAccessibilityLabel: String,
             createMenu: @escaping @MainActor () -> MenuModel,
             filterMenu: @escaping @MainActor () -> MenuModel,
-            query: Binding<String>,
-            selectedTab: Binding<HomeTab>
+            showsMore: Bool,
+            moreMenu: @escaping @MainActor () -> MenuModel
         ) {
             self.serverIcon = serverIcon
             self.status = status
@@ -125,44 +132,24 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             self.showsFilter = showsFilter
             self.isFilterActive = isFilterActive
             self.onOpenSettings = onOpenSettings
+            self.createAction = createAction
+            self.createAccessibilityLabel = createAccessibilityLabel
             self.createMenu = createMenu
             self.filterMenu = filterMenu
-            self.query = query
-            self.selectedTab = selectedTab
-            syncTabSegment()
+            self.showsMore = showsMore
+            self.moreMenu = moreMenu
             applyToolbarIfAttached()
         }
 
-        /// 同步底部双入口的选中态与搜索框占位文案
-        private func syncTabSegment() {
-            let tab = selectedTab?.wrappedValue ?? .chats
-            if tabSegment?.selectedSegmentIndex != tab.rawValue {
-                tabSegment?.selectedSegmentIndex = tab.rawValue
-            }
-            let placeholder = tab == .chats ? L("搜索会话", "Search Conversations") : L("搜索项目", "Search Projects")
-            if searchController?.searchBar.placeholder != placeholder {
-                searchController?.searchBar.placeholder = placeholder
-            }
-        }
-
-        /// 组装首页按钮：导航栏右侧从左到右为「+」独立按钮、「服务器 + 筛选」按钮组，底部工具栏右侧为搜索按钮
+        /// 组装首页导航栏右侧按钮：视觉从左到右为「+」、服务器、筛选（服务器与筛选相邻同组）
         private func applyToolbarIfAttached() {
             guard let parent else { return }
             let navItem = parent.navigationItem
-            if !(navItem.leftBarButtonItems ?? []).isEmpty {
-                navItem.leftBarButtonItems = nil
-            }
-            // rightBarButtonItems 第一个最靠右：视觉顺序为「+」、服务器、筛选（服务器与筛选相邻同组）
-            let rightItems = [makeFilterItem(), makeStatusItem(), makeCreateItem()].compactMap { $0 }
+            // rightBarButtonItems 第一个最靠右：视觉顺序为「+」、服务器、筛选（、更多，项目分区），服务器 / 筛选 / 更多相邻同组
+            let rightItems = [makeMoreItem(), makeFilterItem(), makeStatusItem(), makeCreateItem()].compactMap { $0 }
             let currentRight = navItem.rightBarButtonItems ?? []
             if currentRight.count != rightItems.count || zip(currentRight, rightItems).contains(where: { $0 !== $1 }) {
                 navItem.rightBarButtonItems = rightItems.isEmpty ? nil : rightItems
-            }
-
-            let items = [makeTabItem(), toolbarSpacer, makeSearchItem(in: parent)].compactMap { $0 }
-            let current = parent.toolbarItems ?? []
-            if current.count != items.count || zip(current, items).contains(where: { $0 !== $1 }) {
-                parent.toolbarItems = items
             }
         }
 
@@ -186,71 +173,52 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             return statusItem ?? UIBarButtonItem()
         }
 
-        /// 底部「对话 / 项目」双入口（原生分段控件，保持系统外观，不使用品牌色）
-        private func makeTabItem() -> UIBarButtonItem? {
-            if tabItem == nil {
-                let segment = UISegmentedControl(items: [L("对话", "Chats"), L("项目", "Projects")])
-                segment.selectedSegmentIndex = selectedTab?.wrappedValue.rawValue ?? 0
-                segment.addAction(UIAction { [weak self] _ in
-                    guard let self, let segment = self.tabSegment else { return }
-                    self.selectedTab?.wrappedValue = HomeTab(rawValue: segment.selectedSegmentIndex) ?? .chats
-                }, for: .valueChanged)
-                segment.setContentHuggingPriority(.required, for: .horizontal)
-                segment.accessibilityLabel = L("首页入口", "Home Sections")
-                let item = UIBarButtonItem(customView: segment)
-                tabSegment = segment
-                tabItem = item
-            }
-            return tabItem
-        }
-
-        /// 系统集成搜索按钮（iOS 26 底部工具栏集成搜索，平时展示搜索按钮，点击原地展开搜索框）
-        private func makeSearchItem(in parent: UIViewController) -> UIBarButtonItem? {
-            if searchController == nil {
-                let controller = UISearchController(searchResultsController: nil)
-                controller.searchResultsUpdater = self
-                controller.delegate = self
-                controller.obscuresBackgroundDuringPresentation = false
-                controller.searchBar.placeholder = L("搜索会话", "Search Conversations")
-                controller.searchBar.autocapitalizationType = .none
-                controller.searchBar.autocorrectionType = .no
-                searchController = controller
-            }
-            guard let searchController else { return nil }
-            let navItem = parent.navigationItem
-            if navItem.searchController !== searchController {
-                navItem.searchController = searchController
-                navItem.preferredSearchBarPlacement = .integratedButton
-                navItem.hidesSearchBarWhenScrolling = false
-            }
-            if searchItem == nil {
-                let item = navItem.searchBarPlacementBarButtonItem
-                item.accessibilityLabel = L("搜索", "Search")
-                // 保持独立圆形玻璃按钮
-                item.sharesBackground = false
-                searchItem = item
-            }
-            return searchItem
-        }
-
-        /// 「新建 Bot」独立按钮（顶栏右侧，位于「服务器 + 筛选」按钮组左侧，菜单延迟构建）
+        /// 「+」独立按钮（顶栏右侧，位于「服务器 + 筛选」按钮组左侧）：直接动作与菜单两种形态按需重建
         private func makeCreateItem() -> UIBarButtonItem? {
             guard showsCreate else {
                 createItem = nil
+                lastCreateIsAction = nil
                 return nil
             }
-            if createItem == nil {
-                let item = UIBarButtonItem(
-                    image: UIImage(systemName: "plus"),
-                    menu: deferredMenu { [weak self] in self?.createMenu() ?? MenuModel(elements: []) }
-                )
-                item.accessibilityLabel = L("新建", "New")
+            let isAction = createAction != nil
+            if createItem == nil || lastCreateIsAction != isAction {
+                lastCreateIsAction = isAction
+                let item: UIBarButtonItem
+                if isAction {
+                    item = UIBarButtonItem(
+                        image: UIImage(systemName: "plus"),
+                        primaryAction: UIAction { [weak self] _ in self?.createAction?() }
+                    )
+                } else {
+                    item = UIBarButtonItem(
+                        image: UIImage(systemName: "plus"),
+                        menu: deferredMenu { [weak self] in self?.createMenu() ?? MenuModel(elements: []) }
+                    )
+                }
                 // 不与右侧按钮组共享玻璃背景，保持独立圆形按钮
                 item.sharesBackground = false
                 createItem = item
             }
+            createItem?.accessibilityLabel = createAccessibilityLabel
             createItem?.isEnabled = canCreate
             return createItem
+        }
+
+        /// 「更多」按钮（项目分区最右侧，与服务器 / 筛选按钮共享同一玻璃背景；菜单延迟构建）
+        private func makeMoreItem() -> UIBarButtonItem? {
+            guard showsMore else {
+                moreItem = nil
+                return nil
+            }
+            if moreItem == nil {
+                let item = UIBarButtonItem(
+                    image: UIImage(systemName: "ellipsis"),
+                    menu: deferredMenu { [weak self] in self?.moreMenu() ?? MenuModel(elements: []) }
+                )
+                item.accessibilityLabel = L("更多", "More")
+                moreItem = item
+            }
+            return moreItem
         }
 
         /// 服务器筛选按钮（顶栏右侧「服务器 + 筛选」按钮组的右位，仅多服显示；菜单延迟构建；选中具体服务器时系统激活态 + 品牌色）
@@ -286,17 +254,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
                     }
                 }
             ])
-        }
-
-        func updateSearchResults(for searchController: UISearchController) {
-            let text = searchController.searchBar.text ?? ""
-            guard query?.wrappedValue != text else { return }
-            query?.wrappedValue = text
-        }
-
-        func didDismissSearchController(_ searchController: UISearchController) {
-            guard query?.wrappedValue.isEmpty == false else { return }
-            query?.wrappedValue = ""
         }
     }
 }

@@ -30,12 +30,32 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         #endif
     }
 
+    /// 调试构建：环境变量 LULUBOT_DEBUG_PROJECT_SHEET 指定项目会话打开后直接弹出的 Sheet（截图验收用）
+    private static var debugProjectSheet: String? {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_PROJECT_SHEET"]
+        #else
+        nil
+        #endif
+    }
+
+    /// 调试构建：环境变量 LULUBOT_DEBUG_SHOW_TOPICS 为 1 时打开普通单聊后自动拉起话题切换 Sheet（截图验收用）
+    private static var debugShowsTopics: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_SHOW_TOPICS"] == "1"
+        #else
+        false
+        #endif
+    }
+
     let session: EngineSession
     let models: ConversationModels
     let serverId: String
     let conversationId: String
     private let onOpenDetail: () -> Void
     private let onOpenGeneratedContent: () -> Void
+    /// 推入项目信息页（由导航宿主统一压栈，与 Bot 详情页一致）
+    private let onOpenProjectInfo: (String) -> Void
     /// 切到指定话题（由导航宿主推入新话题的聊天页）
     private let onSelectThread: (String) -> Void
 
@@ -61,11 +81,15 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var isObservingTarget = false
     private var isObservingReadState = false
     private var hasTriggeredDebugDetail = false
+    /// 调试构建：是否已触发过自动弹出项目 Sheet
+    private var hasTriggeredDebugProjectSheet = false
+    /// 调试构建：是否已触发过自动打开话题切换 Sheet
+    private var hasTriggeredDebugTopics = false
     private var lastTargetExisted = true
-    /// 上一次构建右上角菜单时的 Rex 入口显示状态与连接状态（避免重复重建，同时响应两者变化）
-    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool)?
-    /// 上一次项目顶栏按钮状态（项目 ID、受阻卡片数、是否只读）
-    private var lastProjectBarState: (projectId: String, blockedCount: Int, isArchived: Bool)?
+    /// 上一次构建右上角菜单时的 Rex 入口显示状态、连接状态、默认话题标记与话题数（避免重复重建，同时响应变化）
+    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool, topicCount: Int)?
+    /// 最后一次构建项目顶栏按钮时的项目、受阻与进行中卡片数及归档状态
+    private var lastProjectBarState: (projectId: String, blockedCount: Int, doingCount: Int, isArchived: Bool)?
     /// 上一次标题栏所属项目与只读态（变化时重建 titleView）
     private var lastTitleProjectId: String?
     /// 已归档项目只读提示浮层宿主（仅只读项目存在）
@@ -91,6 +115,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         dynamicTypeSize: DynamicTypeSize,
         onOpenDetail: @escaping () -> Void,
         onOpenGeneratedContent: @escaping () -> Void,
+        onOpenProjectInfo: @escaping (String) -> Void,
         onSelectThread: @escaping (String) -> Void
     ) {
         self.session = session
@@ -100,6 +125,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenDetail = onOpenDetail
         self.onOpenGeneratedContent = onOpenGeneratedContent
+        self.onOpenProjectInfo = onOpenProjectInfo
         self.onSelectThread = onSelectThread
         self.transcriptController = ChatTranscriptCollectionController(
             session: session,
@@ -143,10 +169,46 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             isAppActive = UIApplication.shared.applicationState == .active
             syncReadState()
             mentionOverlayController.setVisibleOnScreen(true)
+            triggerDebugProjectSheetIfNeeded()
+            triggerDebugTopicsIfNeeded()
         }
         if Self.debugShowsDetail, !hasTriggeredDebugDetail {
             hasTriggeredDebugDetail = true
             onOpenDetail()
+        }
+    }
+
+    /// 调试构建：按环境变量自动弹出项目信息 / 进展 / 成员与话题 Sheet（截图验收用）
+    private func triggerDebugProjectSheetIfNeeded() {
+        guard !hasTriggeredDebugProjectSheet, let sheet = Self.debugProjectSheet,
+              let target = mirror.target(for: conversationId),
+              let project = mirror.project(for: target.thread) else { return }
+        hasTriggeredDebugProjectSheet = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let liveProject = self.mirror.project(id: project.id) ?? project
+            switch sheet {
+            case "info":
+                self.onOpenProjectInfo(liveProject.id)
+            case "progress":
+                self.presentProjectProgressSheet(liveProject)
+            case "members":
+                self.presentProjectMembersSheet(target: target, project: liveProject)
+            default:
+                break
+            }
+        }
+    }
+
+    /// 调试构建：按环境变量自动打开普通单聊的话题切换 Sheet（截图验收用）
+    private func triggerDebugTopicsIfNeeded() {
+        guard !hasTriggeredDebugTopics, Self.debugShowsTopics,
+              mirror.target(for: conversationId) != nil,
+              let thread = mirror.thread(id: conversationId),
+              mirror.project(for: thread) == nil else { return }
+        hasTriggeredDebugTopics = true
+        DispatchQueue.main.async { [weak self] in
+            self?.presentThreadSwitcher()
         }
     }
 
@@ -218,7 +280,26 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         titleHost.safeAreaRegions = []
         titleHost.view.backgroundColor = .clear
         navigationItem.titleView = titleHost.view
+        // 中间胶囊短按仍由 SwiftUI Button 处理，长按由原生手势接管（识别时取消触摸，避免松手误触发短按）
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleTitleLongPress(_:)))
+        longPress.minimumPressDuration = Self.titleLongPressDuration
+        titleHost.view.addGestureRecognizer(longPress)
         refreshTrailingMenu()
+    }
+
+    /// 顶栏胶囊长按触发时长（秒），沿用系统默认长按阈值
+    private static let titleLongPressDuration: TimeInterval = 0.5
+
+    /// 顶栏胶囊长按：单聊弹出话题列表、项目聊弹出成员与话题，并给出轻触感反馈
+    @objc private func handleTitleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        guard let target = mirror.target(for: conversationId) else { return }
+        if let project = mirror.project(for: target.thread) {
+            presentProjectMembersSheet(target: target, project: mirror.project(id: project.id) ?? project)
+        } else {
+            presentThreadSwitcher()
+        }
     }
 
     private func setupTranscript() {
@@ -345,10 +426,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                     mirror: mirror,
                     project: project,
                     target: target,
-                    onOpenMembers: { [weak self] in
+                    onOpenInfo: { [weak self] in
                         guard let self else { return }
                         let liveProject = self.mirror.project(id: project.id) ?? project
-                        self.presentProjectMembersSheet(target: target, project: liveProject)
+                        self.onOpenProjectInfo(liveProject.id)
                     }
                 )
                 .dynamicTypeSize(dynamicTypeSize)
@@ -359,7 +440,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             ChatHeaderCapsuleView(
                 mirror: mirror,
                 conversationId: conversationId,
-                onOpenThreads: { [weak self] in self?.presentThreadSwitcher() }
+                onOpenDetail: { [weak self] in self?.onOpenDetail() }
             )
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, session.remoteFiles)
@@ -625,16 +706,24 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         .environment(\.remoteFiles, session.remoteFiles)
         let host = UIHostingController(rootView: AnyView(root))
         host.modalPresentationStyle = .pageSheet
-        if let sheet = host.sheetPresentationController {
-            sheet.detents = [.medium(), .large()]
-        }
-        present(host, animated: true)
+        presentSheet(host)
     }
 
+    /// 弹出页统一挂在导航控制器上：就地替换栈顶聊天页时不影响正在收起的 Sheet
+    private func presentSheet(_ host: UIViewController) {
+        (navigationController ?? self).present(host, animated: true)
+    }
+
+    /// 收起挂在导航控制器上的 Sheet
+    private func dismissSheet() {
+        (navigationController ?? self).dismiss(animated: true)
+    }
+
+    /// 先就地换好底层聊天页，再收起 Sheet；Sheet 滑落后直接露出新话题，不出现横向推入跳变
     private func selectThreadFromSheet(_ threadId: String) {
-        dismiss(animated: true) { [weak self] in
-            self?.onSelectThread(threadId)
-        }
+        let presenter = navigationController ?? self
+        onSelectThread(threadId)
+        presenter.dismiss(animated: true)
     }
 
     private func createThreadFromSheet() {
@@ -642,7 +731,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         Task { [weak self] in
             guard let self, let threadId = await self.session.startNewTopic(botId: bot.id, fromThreadId: self.conversationId) else { return }
             if threadId == self.conversationId {
-                self.dismiss(animated: true)
+                self.dismissSheet()
             } else {
                 self.selectThreadFromSheet(threadId)
             }
@@ -678,26 +767,42 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
         let status = ServerConnectionStatus(session: session)
         let isDefaultThread = mirror.thread(id: conversationId)?.isDefault ?? false
+        let topicCount = mirror.switchItems(for: target.bot).count
         if navigationItem.rightBarButtonItem != nil,
            let last = lastMenuState,
            last.showsRex == showsRex,
            last.status == status,
-           last.isDefaultThread == isDefaultThread {
+           last.isDefaultThread == isDefaultThread,
+           last.topicCount == topicCount {
             return
         }
-        lastMenuState = (showsRex, status, isDefaultThread)
-        var elements: [MenuElement] = []
+        lastMenuState = (showsRex, status, isDefaultThread, topicCount)
+        var elements: [MenuElement] = [
+            .action(
+                title: L("话题列表", "Topics"),
+                subtitle: topicCount > 1 ? L("\(topicCount) 个话题", "\(topicCount) topics") : nil,
+                icon: .systemImage(Self.topicSymbolName)
+            ) { [weak self] in
+                DispatchQueue.main.async { self?.presentThreadSwitcher() }
+            },
+            .action(
+                title: L("开启新话题", "New Topic"),
+                icon: .systemImage("plus.bubble")
+            ) { [weak self] in
+                self?.startNewTopic()
+            },
+            .action(
+                title: L("查看生成内容", "View Generated Content"),
+                icon: .systemImage("square.grid.2x2")
+            ) { [weak self] in
+                self?.onOpenGeneratedContent()
+            },
+        ]
         if showsRex {
             elements.append(.action(title: L("用 Rex 打开", "Open in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
                 self?.session.openInRex(target.bot)
             })
         }
-        elements.append(.action(
-            title: L("开启新话题", "New Topic"),
-            icon: .systemImage("plus.bubble")
-        ) { [weak self] in
-            self?.startNewTopic()
-        })
         if isDefaultThread {
             elements.append(.action(
                 title: L("清空上下文", "Clear Context"),
@@ -706,18 +811,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 self?.session.perform(.resetBotContext(target.bot))
             })
         }
-        elements.append(.action(
-            title: L("会话详情", "Details"),
-            icon: .systemImage("info.circle")
-        ) { [weak self] in
-            self?.onOpenDetail()
-        })
-        elements.append(.action(
-            title: L("查看生成内容", "View Generated Content"),
-            icon: .systemImage("square.grid.2x2")
-        ) { [weak self] in
-            self?.onOpenGeneratedContent()
-        })
         // 更多按钮兼作连接状态指示：连接中图标呼吸闪动，异常时换成空心感叹号
         let item = UIBarButtonItem(
             image: UIImage(systemName: status.isFailing ? ServerConnectionStatus.warningSymbol : "ellipsis"),
@@ -728,53 +821,96 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             item.addSymbolEffect(.pulse)
         }
         item.accessibilityLabel = status == .connected ? L("更多", "More") : "\(L("更多", "More"))，\(status.title)"
+        navigationItem.rightBarButtonItems = nil
         navigationItem.rightBarButtonItem = item
     }
+
+    /// 顶栏「话题列表 / 成员与话题」菜单项图标
+    private static let topicSymbolName = "text.bubble"
 
     // MARK: - 项目顶栏与底部 sheet
 
     private static let progressSymbolName = "chart.bar.doc.horizontal"
 
-    /// 项目话题顶栏右侧两个独立圆形玻璃按钮：进展（有受阻卡片带微点）与项目信息 ⋯
+    /// 项目话题顶栏右侧仅保留单个「更多」按钮（有受阻卡片时带微橙点）
     private func refreshProjectBarItems(target: ChatTarget, project: Project) {
         let counts = mirror.projectProgressCounts(projectId: project.id)
         let isArchived = project.status != .active
         if let last = lastProjectBarState,
            last.projectId == project.id,
            last.blockedCount == counts.blocked,
+           last.doingCount == counts.doing,
            last.isArchived == isArchived {
             return
         }
-        lastProjectBarState = (project.id, counts.blocked, isArchived)
-        let progress = UIBarButtonItem(
-            image: Self.projectProgressImage(hasBlocked: counts.blocked > 0),
-            primaryAction: UIAction { [weak self] _ in
-                guard let self else { return }
-                let liveProject = self.mirror.project(id: project.id) ?? project
-                self.presentProjectProgressSheet(liveProject)
-            }
+        lastProjectBarState = (project.id, counts.blocked, counts.doing, isArchived)
+        let more = UIBarButtonItem(
+            image: Self.projectMoreImage(hasBlocked: counts.blocked > 0),
+            menu: NativeMenuBuilder.uiMenu(projectMoreMenuModel(target: target, project: project))
         )
-        progress.accessibilityLabel = counts.blocked > 0
-            ? L("进展，\(counts.blocked) 项受阻", "Progress, \(counts.blocked) blocked")
-            : L("进展", "Progress")
-        progress.sharesBackground = false
-        let info = UIBarButtonItem(
-            image: UIImage(systemName: "ellipsis"),
-            primaryAction: UIAction { [weak self] _ in
-                guard let self else { return }
-                let liveProject = self.mirror.project(id: project.id) ?? project
-                self.presentProjectInfoSheet(liveProject)
-            }
-        )
-        info.accessibilityLabel = L("项目信息", "Project Info")
-        info.sharesBackground = false
-        navigationItem.rightBarButtonItems = [info, progress]
+        more.accessibilityLabel = counts.blocked > 0
+            ? L("更多，\(counts.blocked) 项受阻", "More, \(counts.blocked) blocked")
+            : L("更多", "More")
+        navigationItem.rightBarButtonItems = nil
+        navigationItem.rightBarButtonItem = more
     }
 
-    /// 进展图标（有受阻卡片时右上角叠极简橙色微点）
-    private static func projectProgressImage(hasBlocked: Bool) -> UIImage? {
+    /// 项目会话「更多」菜单：成员与话题、开启新话题、项目进展（含数量摘要）、查看生成内容、用 Rex 打开
+    private func projectMoreMenuModel(target: ChatTarget, project: Project) -> MenuModel {
+        let counts = mirror.projectProgressCounts(projectId: project.id)
+        let liveProject = mirror.project(id: project.id) ?? project
+        let status = ServerConnectionStatus(session: session)
+        var elements: [MenuElement] = [
+            .action(
+                title: L("成员与话题", "Members & Topics"),
+                icon: .systemImage(Self.topicSymbolName)
+            ) { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    let current = self.mirror.project(id: liveProject.id) ?? liveProject
+                    let liveTarget = self.mirror.target(for: self.conversationId) ?? target
+                    self.presentProjectMembersSheet(target: liveTarget, project: current)
+                }
+            },
+            .action(
+                title: L("开启新话题", "New Topic"),
+                icon: .systemImage("plus.bubble")
+            ) { [weak self] in
+                self?.startNewTopic()
+            },
+            .action(
+                title: ProjectProgressMenuText.title,
+                subtitle: ProjectProgressMenuText.subtitle(for: counts),
+                icon: .systemImage(Self.progressSymbolName)
+            ) { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    let current = self.mirror.project(id: liveProject.id) ?? liveProject
+                    self.presentProjectProgressSheet(current)
+                }
+            },
+            .action(
+                title: L("查看生成内容", "View Generated Content"),
+                icon: .systemImage("square.grid.2x2")
+            ) { [weak self] in
+                self?.onOpenGeneratedContent()
+            },
+        ]
+        if mirror.sessionTerminalEntry(platform: .iOS) == .rex {
+            elements.append(.action(
+                title: L("用 Rex 打开", "Open in Rex"),
+                icon: .systemImage(SessionTerminalEntry.symbolName)
+            ) { [weak self] in
+                self?.session.openInRex(target.bot)
+            })
+        }
+        return MenuModel(title: status == .connected ? "" : status.title, elements: elements)
+    }
+
+    /// 项目会话「更多」图标（有受阻卡片时右上角叠极简橙色微点）
+    private static func projectMoreImage(hasBlocked: Bool) -> UIImage? {
         let config = UIImage.SymbolConfiguration(pointSize: DS.FontSize.xl, weight: .medium)
-        guard let base = UIImage(systemName: progressSymbolName, withConfiguration: config) else { return nil }
+        guard let base = UIImage(systemName: "ellipsis", withConfiguration: config) else { return nil }
         let tinted = base.withTintColor(.label, renderingMode: .alwaysOriginal)
         guard hasBlocked else { return tinted }
         let dotSize = DS.Bubble.typingDotSize
@@ -793,17 +929,14 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         return image.withRenderingMode(.alwaysOriginal)
     }
 
-    /// 底部 sheet 通用配置
-    private func presentProjectSheet(_ root: AnyView, detents: [UISheetPresentationController.Detent] = [.medium(), .large()]) {
+    /// 全高 page sheet 通用配置（使用系统默认 .large()，不设半高 detent）
+    private func presentProjectSheet(_ root: AnyView) {
         let host = UIHostingController(rootView: root)
         host.modalPresentationStyle = .pageSheet
-        if let sheet = host.sheetPresentationController {
-            sheet.detents = detents
-        }
-        present(host, animated: true)
+        presentSheet(host)
     }
 
-    /// 顶部标题点击：底部 sheet「成员与话题」
+    /// 顶栏项目胶囊点击：底部 sheet「成员与话题」
     private func presentProjectMembersSheet(target: ChatTarget, project: Project) {
         presentProjectSheet(AnyView(
             ProjectMemberTopicsSheet(
@@ -811,7 +944,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 projectId: project.id,
                 currentThreadId: conversationId,
                 onSelectThread: { [weak self] threadId in
-                    self?.dismiss(animated: true) { self?.onSelectThread(threadId) }
+                    self?.selectThreadFromSheet(threadId)
                 },
                 onNewTopic: { [weak self] bot in
                     self?.createProjectTopicFromSheet(bot, in: project)
@@ -825,7 +958,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                     Task { [weak self] in
                         guard let self, await self.session.closeThread(threadId: thread.id) != nil else { return }
                         if thread.id == self.conversationId {
-                            self.dismiss(animated: true) { self.onSelectThread(thread.botId) }
+                            self.selectThreadFromSheet(thread.botId)
                         }
                     }
                 }
@@ -839,18 +972,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private func presentProjectProgressSheet(_ project: Project) {
         presentProjectSheet(AnyView(
             ProjectProgressSheet(mirror: mirror, projectId: project.id) { [weak self] threadId in
-                self?.dismiss(animated: true) { self?.onSelectThread(threadId) }
-            }
-            .dynamicTypeSize(dynamicTypeSize)
-            .environment(\.remoteFiles, session.remoteFiles)
-        ))
-    }
-
-    /// ⋯ 按钮：项目信息 sheet（共享视图自带归档预检与居中 alert 确认）
-    private func presentProjectInfoSheet(_ project: Project) {
-        presentProjectSheet(AnyView(
-            ProjectInfoSheet(session: session, projectId: project.id) { [weak self] in
-                self?.dismiss(animated: true)
+                self?.selectThreadFromSheet(threadId)
             }
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, session.remoteFiles)
@@ -860,7 +982,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private func createProjectTopicFromSheet(_ bot: Bot, in project: Project) {
         Task { [weak self] in
             guard let self, let thread = await self.session.createProjectThread(botId: bot.id, projectId: project.id) else { return }
-            self.dismiss(animated: true) { self.onSelectThread(thread.id) }
+            self.selectThreadFromSheet(thread.id)
         }
     }
 

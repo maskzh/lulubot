@@ -102,8 +102,10 @@ public struct ProjectHeaderCapsule: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(project.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
                 Text("\(bot.name) · \(thread.title)").font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             if showsMembersAffordance {
                 HStack(spacing: DS.Spacing.xxs) {
@@ -173,6 +175,16 @@ public struct ProjectListRow: View {
         }
     }
 }
+/// 项目进展菜单项文案（双端共用）
+public enum ProjectProgressMenuText {
+    /// 菜单项标题
+    public static let title = L("项目进展", "Project Progress")
+    /// 菜单项副标题：进行中与受阻数量摘要
+    public static func subtitle(for counts: ProjectProgressCounts) -> String {
+        L("进行中 \(counts.doing) · 受阻 \(counts.blocked)", "\(counts.doing) doing · \(counts.blocked) blocked")
+    }
+}
+
 /// 归档确认弹窗文案（Mac 与 iOS 共用，确认样式由各端原生弹窗承载）
 public enum ProjectArchivePrompt {
     /// 弹窗标题
