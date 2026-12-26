@@ -744,7 +744,7 @@ extension EngineReply: Codable {
             return .bot(try r.decode(Bot.self, forKey: .bot))
         }
         if r.contains(.thread) {
-            return .thread(try r.decode(LuluBotCore.Thread.self, forKey: .thread))
+            return .thread(try r.decode(BotThread.self, forKey: .thread))
         }
         if r.contains(.imTest) {
             return .imTest(try r.decode(IMTestResult.self, forKey: .imTest))

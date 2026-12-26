@@ -605,7 +605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .newTopic:
             guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
                   let targetBot = appState.bot(for: targetRef) else { return false }
-            appState.resetBotContext(targetBot, on: appState.connection(for: targetRef), from: targetRef.conversationId)
+            appState.startNewTopic(for: targetBot, from: targetRef.conversationId, on: appState.connection(for: targetRef))
             return true
         case .toggleWindowPin:
             guard let standaloneRef else { return false }

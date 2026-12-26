@@ -6,9 +6,6 @@ import LuluBotKit
 import Observation
 import UserNotifications
 
-/// 话题模型别名：避免与 Foundation.Thread 在模块内产生类型歧义
-typealias Thread = LuluBotCore.Thread
-
 /// iOS 端状态：多台远程服务器地址与连接池；业务状态、操作、提示与草稿全部在共享的 `EngineSession`
 @MainActor
 @Observable
@@ -72,11 +69,14 @@ final class MobileState {
         connections.filter { $0.session.mirror.hasLoadedSnapshot }.map(\.id)
     }
 
-    /// 各连接会话列表与快照状态签名（驱动导航容器在增删改排序会话时同步预热与清理缓存）
+    /// 各连接开放话题复合键与快照状态签名（驱动导航容器在增删话题时同步预热与清理缓存）
     var railSignature: String {
         connections.map { connection in
             let mirror = connection.session.mirror
-            return "\(connection.id):\(mirror.hasLoadedSnapshot):\(mirror.railIds.joined(separator: ","))"
+            let openKeys = mirror.threads.map {
+                ConversationRef(serverId: connection.id, conversationId: $0.id).compositeKey
+            }.sorted()
+            return "\(connection.id):\(mirror.hasLoadedSnapshot):\(openKeys.joined(separator: ","))"
         }.joined(separator: ";")
     }
 

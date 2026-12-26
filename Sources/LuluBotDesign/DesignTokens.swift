@@ -1,7 +1,4 @@
 import LuluBotCore
-
-/// 话题模型别名：避免与 Foundation.Thread 在模块内产生类型歧义
-typealias Thread = LuluBotCore.Thread
 import SwiftUI
 #if canImport(AppKit)
 import AppKit

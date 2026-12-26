@@ -12,15 +12,13 @@ struct EngineMirrorTests {
         bot: String,
         kind: ThreadKind = .user,
         lastActiveAt seconds: TimeInterval = 0
-    ) -> Thread {
+    ) -> BotThread {
         let date = Date(timeIntervalSince1970: seconds)
-        return Thread(
+        return BotThread(
             id: id,
             botId: bot,
             title: id,
             kind: kind,
-            createdAt: date,
-            updatedAt: date,
             lastActiveAt: date
         )
     }
@@ -44,7 +42,7 @@ struct EngineMirrorTests {
         return task
     }
 
-    private func target(for bot: Bot, thread: Thread? = nil) -> ChatTarget {
+    private func target(for bot: Bot, thread: BotThread? = nil) -> ChatTarget {
         ChatTarget(bot: bot, thread: thread ?? makeThread(bot.id, bot: bot.id, kind: .default))
     }
 
@@ -107,7 +105,7 @@ struct EngineMirrorTests {
         let def = makeThread("a", bot: "a", kind: .default, lastActiveAt: 1)
         let older = makeThread("t-old", bot: "a", lastActiveAt: 10)
         let newer = makeThread("t-new", bot: "a", lastActiveAt: 20)
-        let closed = Thread(id: "t-closed", botId: "a", title: "closed", kind: .user, status: .closed)
+        let closed = BotThread(id: "t-closed", botId: "a", title: "closed", kind: .user, status: .closed)
         mirror.apply(.bots([bot]))
         mirror.apply(.threads(ThreadDelta(upserted: [older, def, newer, closed], removedIds: [])))
         #expect(mirror.openThreads(for: "a").map(\.id) == ["a", "t-new", "t-old"])
@@ -250,26 +248,19 @@ struct EngineMirrorTests {
         #expect(!mirror.apply(.serverSettings(serverSettings)))
     }
 
-    @Test("话题是否有对话 / 在线决定能否开启新话题；子代理按话题隔离")
-    func canStartNewTopicTracksConversationAndStatus() {
+    @Test("新话题防抖只针对空非默认话题：忙闲与子代理不阻止新建并行话题")
+    func newTopicDebounceOnlyEmptyNonDefaultThread() {
         let mirror = EngineMirror()
-        let fresh = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
-        var thread = makeThread("a", bot: "a", kind: .default)
-        mirror.apply(.bots([fresh]))
-        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
-        #expect(!mirror.canStartNewTopic(forThread: "a"))
-
-        // 话题在线时允许开启新话题
-        mirror.apply(.threadStatuses(["a": BotRuntimeStatus(state: .idle)]))
-        #expect(mirror.canStartNewTopic(forThread: "a"))
-
-        // 回到离线但已有任务记录时仍允许开启新话题
-        mirror.apply(.threadStatuses(["a": BotRuntimeStatus(state: .offline)]))
-        thread.session = ThreadSession(integration: "codex", externalId: "ext-1", state: .bound)
-        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
-        #expect(mirror.canStartNewTopic(forThread: "a"))
-
-        // 存在子代理时禁止开启新话题；子代理结束后恢复
+        let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        let def = makeThread("a", bot: "a", kind: .default)
+        let emptyTopic = makeThread("a-empty", bot: "a")
+        let busyTopic = makeThread("a-busy", bot: "a")
+        mirror.apply(.bots([bot]))
+        mirror.apply(.threads(ThreadDelta(upserted: [def, emptyTopic, busyTopic], removedIds: [])))
+        mirror.apply(.threadStatuses([
+            "a": BotRuntimeStatus(state: .working),
+            "a-busy": BotRuntimeStatus(state: .blocked)
+        ]))
         let running = SubagentTerminalInfo(
             name: "sub-1",
             agentId: "claude-code",
@@ -277,12 +268,98 @@ struct EngineMirrorTests {
             isLive: true,
             status: BotRuntimeStatus(state: .working)
         )
-        mirror.apply(.subagents(["a": [running]]))
-        #expect(mirror.hasSubagents(forThread: "a"))
-        #expect(!mirror.canStartNewTopic(forThread: "a"))
-        mirror.apply(.subagents([:]))
-        #expect(!mirror.hasSubagents(forThread: "a"))
-        #expect(mirror.canStartNewTopic(forThread: "a"))
+        mirror.apply(.subagents(["a-busy": [running]]))
+
+        #expect(mirror.isThreadBusy("a"))
+        #expect(mirror.isThreadBusy("a-busy"))
+        #expect(mirror.hasSubagents(forThread: "a-busy"))
+        // 默认话题允许继续新建；只有没有消息的非默认话题才停留不重复新建
+        #expect(mirror.shouldStartNewTopic(from: "a"))
+        #expect(!mirror.shouldStartNewTopic(from: "a-busy"))
+        #expect(mirror.isThreadBusy("a-empty") == false)
+        #expect(!mirror.shouldStartNewTopic(from: "a-empty"))
+        mirror.apply(.tasks([
+            task("t0", bot: "a", thread: "a-busy", status: .running, at: 0),
+            task("t1", bot: "a", thread: "a-empty", status: .running, at: 1)
+        ]))
+        #expect(mirror.shouldStartNewTopic(from: "a-busy"))
+        #expect(mirror.shouldStartNewTopic(from: "a-empty"))
+        #expect(mirror.isThreadBusy("a-empty"))
+    }
+
+    @Test("连续两次快照少一个话题：threads 整表替换移除旧话题")
+    func fullSnapshotReplacesThreads() {
+        let mirror = EngineMirror()
+        let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        let def = makeThread("a", bot: "a", kind: .default)
+        let other = makeThread("a-2", bot: "a")
+        var t = task("t2", bot: "a", thread: "a-2", at: 101)
+        t.reply = TaskReply(text: "回复", createdAt: Date(timeIntervalSince1970: 102))
+        let cursors = ["a": Date(timeIntervalSince1970: 100), "a-2": Date(timeIntervalSince1970: 100)]
+        let first = EngineSnapshot(
+            bots: [bot], agents: [], threads: [def, other], tasks: [t],
+            surfaces: [], schedules: [], threadStatuses: [:], sessionTitles: [:],
+            threadActivities: [:], subagentsByThread: [:],
+            imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],
+            readCursors: cursors
+        )
+        for event in first.events { mirror.apply(event) }
+        #expect(mirror.threads.map(\.id) == ["a", "a-2"])
+        #expect(mirror.totalUnreadCount == 1)
+
+        let second = EngineSnapshot(
+            bots: [bot], agents: [], threads: [def], tasks: [t],
+            surfaces: [], schedules: [], threadStatuses: [:], sessionTitles: [:],
+            threadActivities: [:], subagentsByThread: [:],
+            imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],
+            readCursors: cursors
+        )
+        for event in second.events {
+            mirror.apply(event)
+        }
+        #expect(mirror.threads.map(\.id) == ["a"])
+        #expect(mirror.target(for: "a-2") == nil)
+        #expect(mirror.totalUnreadCount == 0)
+        #expect(mirror.unreadCount(forBot: bot) == 0)
+    }
+
+    @Test("移除话题后总未读归零；历史任务不补回已关闭话题")
+    func removingThreadClearsUnread() {
+        let mirror = EngineMirror()
+        let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        let def = makeThread("a", bot: "a", kind: .default)
+        let other = makeThread("a-2", bot: "a")
+        mirror.apply(.bots([bot]))
+        mirror.apply(.threads(ThreadDelta(upserted: [def, other], removedIds: [])))
+        mirror.apply(.readCursors(["a": Date(timeIntervalSince1970: 100), "a-2": Date(timeIntervalSince1970: 100)]))
+        var t = task("t2", bot: "a", thread: "a-2", at: 101)
+        t.reply = TaskReply(text: "回复", createdAt: Date(timeIntervalSince1970: 102))
+        mirror.apply(.tasks([t]))
+        #expect(mirror.totalUnreadCount == 1)
+
+        mirror.apply(.threads(ThreadDelta(upserted: [], removedIds: ["a-2"])))
+        #expect(mirror.totalUnreadCount == 0)
+        #expect(mirror.unreadCount(forBot: bot) == 0)
+        #expect(mirror.unreadCount(for: "a-2") == 0)
+        #expect(mirror.tasks(for: "a-2").map(\.id) == ["t2"])
+    }
+
+    @Test("缓存加载期未读回退只补现有 Bot 默认话题，不推导历史话题")
+    func unreadFallbackOnlyCoversBotDefaults() {
+        let mirror = EngineMirror()
+        let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        mirror.apply(.bots([bot]))
+        mirror.apply(.readCursors(["a": Date(timeIntervalSince1970: 100), "a-closed": Date(timeIntervalSince1970: 100)]))
+        var defTask = task("t1", bot: "a", at: 101)
+        defTask.reply = TaskReply(text: "默认话题回复", createdAt: Date(timeIntervalSince1970: 102))
+        var closedTask = task("t2", bot: "a", thread: "a-closed", at: 101)
+        closedTask.reply = TaskReply(text: "已关闭话题回复", createdAt: Date(timeIntervalSince1970: 102))
+        mirror.apply(.tasks([defTask, closedTask]))
+
+        #expect(mirror.unreadCount(for: "a") == 1)
+        #expect(mirror.unreadCount(for: "a-closed") == 0)
+        #expect(mirror.totalUnreadCount == 1)
+        #expect(mirror.unreadCount(forBot: bot) == 1)
     }
 
     @Test("未读按话题分别统计；Bot 行展示汇总未读")

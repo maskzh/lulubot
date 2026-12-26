@@ -158,8 +158,16 @@ public final class EngineSession {
         return nil
     }
 
+    /// 新建话题并返回应选中的话题 ID；当前已是没有消息的非默认话题时停留当前并返回它，不重复新建
+    public func startNewTopic(botId: String, fromThreadId: String?) async -> String? {
+        if let fromThreadId, !mirror.shouldStartNewTopic(from: fromThreadId) {
+            return fromThreadId
+        }
+        return await createThread(botId: botId)?.id
+    }
+
     /// 新建话题，成功时返回它，失败时提示
-    public func createThread(botId: String, title: String? = nil, targetDir: String? = nil) async -> LuluBotCore.Thread? {
+    public func createThread(botId: String, title: String? = nil, targetDir: String? = nil) async -> BotThread? {
         do {
             if case .thread(let thread) = try await request(.createThread(botId: botId, title: title, targetDir: targetDir)) {
                 return thread
@@ -171,7 +179,7 @@ public final class EngineSession {
     }
 
     /// 重命名话题，成功时返回更新后的话题，失败时提示
-    public func renameThread(threadId: String, title: String) async -> LuluBotCore.Thread? {
+    public func renameThread(threadId: String, title: String) async -> BotThread? {
         do {
             if case .thread(let thread) = try await request(.renameThread(threadId: threadId, title: title)) {
                 return thread
@@ -183,7 +191,7 @@ public final class EngineSession {
     }
 
     /// 关闭话题，成功时返回关闭后的话题，失败时提示
-    public func closeThread(threadId: String) async -> LuluBotCore.Thread? {
+    public func closeThread(threadId: String) async -> BotThread? {
         do {
             if case .thread(let thread) = try await request(.closeThread(threadId: threadId)) {
                 return thread
@@ -289,9 +297,7 @@ public final class EngineSession {
     /// 否则不设 resume 游标，连接后自动拉一次全量快照补齐新增字段（避免升级后漏同步 isRexInstalled、serverSettings 等字段）
     private func restoreCache(for client: EngineClient) {
         guard let entry = cache?.load(for: client.endpoint) else { return }
-        // 先恢复主目录：补发不带快照，回复附件要按它展开 ~
-        remoteFiles.homeDirectory = entry.snapshot.homeDirectory
-        for event in entry.snapshot.events { handle(event) }
+        applyFullSnapshot(entry.snapshot)
         mirror.hasLoadedSnapshot = true
         onSnapshotLoaded?()
         if entry.schemaVersion == SnapshotCache.currentSchemaVersion, entry.snapshot.hasCompleteCapabilityFields {
@@ -322,8 +328,7 @@ public final class EngineSession {
         }
         client.onSnapshot = { [weak self] snapshot in
             guard let self else { return }
-            self.remoteFiles.homeDirectory = snapshot.homeDirectory
-            for event in snapshot.events { self.handle(event) }
+            self.applyFullSnapshot(snapshot)
             self.mirror.hasLoadedSnapshot = true
             self.onSnapshotLoaded?()
         }
@@ -333,6 +338,15 @@ public final class EngineSession {
                 ?? SystemActionResponse(id: request.id, ok: false, output: "该客户端不提供 Mac 系统能力")
         }
         client.start()
+    }
+
+    /// 缓存回放与服务端全量快照共用入口：threads 按快照整表替换，其余事件照常走增量路径
+    private func applyFullSnapshot(_ snapshot: EngineSnapshot) {
+        // 先恢复主目录：补发不带快照，回复附件要按它展开 ~
+        remoteFiles.homeDirectory = snapshot.homeDirectory
+        for event in snapshot.events {
+            handle(event)
+        }
     }
 
     private func handle(_ event: EngineEvent) {

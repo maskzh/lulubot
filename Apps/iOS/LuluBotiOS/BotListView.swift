@@ -77,13 +77,16 @@ struct BotListView: View {
                 ForEach(resultGroups) { group in
                     Section {
                         ForEach(group.hits) { hit in
+                            let canOpen = state.pool.connection(for: group.ref)?.session.mirror.target(for: group.ref.conversationId) != nil
                             Button {
+                                guard canOpen else { return }
                                 onLocateMessage(group.ref, hit.jumpTarget)
                             } label: {
-                                MessageSearchHitRow(hit: hit, conversationName: group.name, query: trimmedQuery)
+                                MessageSearchHitRow(hit: hit, conversationName: group.name, query: trimmedQuery, isClosed: !canOpen)
                             }
                             .buttonStyle(.plain)
                             .tint(.primary)
+                            .disabled(!canOpen)
                         }
                     } header: {
                         searchSectionHeader(group: group)

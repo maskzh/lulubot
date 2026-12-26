@@ -37,7 +37,7 @@ public enum ConversationPreview {
 
     /// 指定话题摘要：等待处理与工作中显示状态说明，否则显示最近一条回复
     @MainActor
-    public static func subtitle(for bot: Bot, thread: LuluBotCore.Thread, status: BotRuntimeStatus, mirror: EngineMirror) -> String {
+    public static func subtitle(for bot: Bot, thread: BotThread, status: BotRuntimeStatus, mirror: EngineMirror) -> String {
         let fallback = thread.isDefault ? (bot.summary ?? "") : thread.title
         return subtitle(for: bot, threadId: thread.id, status: status, fallback: fallback, mirror: mirror)
     }

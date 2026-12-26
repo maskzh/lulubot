@@ -205,7 +205,7 @@ final class ConversationStackContainerController: UIViewController {
 
     /// 清理已删除会话或已移除服务器的栈外缓存控制器（sync 与返回列表时均调用，防止曾压栈的已删会话泄漏）
     private func pruneStaleCachedControllers() {
-        let liveKeys = Set(allRailRefs().map(\.compositeKey))
+        let liveKeys = Set(allOpenRefs().map(\.compositeKey))
         _ = mountPool.prune(keeping: liveKeys)
         for (ref, vc) in cachedControllers where !liveKeys.contains(ref.compositeKey) && !isInNavigationStack(vc) {
             detachFromStaging(vc)
@@ -350,13 +350,24 @@ final class ConversationStackContainerController: UIViewController {
         )
     }
 
-    /// 当前全部连接按顺序展开的会话引用（用于预挂载与缓存清理）
-    private func allRailRefs() -> [ConversationRef] {
-        state.connections.flatMap { connection in
-            connection.session.mirror.railIds.map {
-                ConversationRef(serverId: connection.id, conversationId: $0)
+    /// 当前全部连接展开的开放话题引用：默认话题优先，其余按 Bot 内最近活跃顺序（用于预热与缓存存活）
+    private func allOpenRefs() -> [ConversationRef] {
+        var defaults: [ConversationRef] = []
+        var others: [ConversationRef] = []
+        for connection in state.connections {
+            let mirror = connection.session.mirror
+            for bot in mirror.bots {
+                for thread in mirror.openThreads(for: bot.id) {
+                    let ref = ConversationRef(serverId: connection.id, conversationId: thread.id)
+                    if thread.isDefault {
+                        defaults.append(ref)
+                    } else {
+                        others.append(ref)
+                    }
+                }
             }
         }
+        return defaults + others
     }
 
     private func controller(for ref: ConversationRef) -> ChatViewController? {
@@ -389,14 +400,14 @@ final class ConversationStackContainerController: UIViewController {
 
     /// 快照就绪后按连接与侧栏顺序空闲预挂载未挂载的顶部会话，与 Mac 端共用 `ConversationMountPool` 节拍
     private func scheduleIdlePrewarmIfNeeded() {
-        let keys = allRailRefs().map(\.compositeKey)
+        let keys = allOpenRefs().map(\.compositeKey)
         guard prewarmTask == nil,
               mountPool.nextPrewarmCandidate(from: keys) != nil else { return }
         prewarmTask = Task { @MainActor [weak self] in
             defer { self?.prewarmTask = nil }
             try? await Task.sleep(for: ConversationMountPool.prewarmInitialDelay)
             while !Task.isCancelled, let self {
-                let refs = self.allRailRefs()
+                let refs = self.allOpenRefs()
                 let keys = refs.map(\.compositeKey)
                 guard self.state.connections.contains(where: { $0.session.mirror.hasLoadedSnapshot }),
                       let nextKey = self.mountPool.nextPrewarmCandidate(from: keys),

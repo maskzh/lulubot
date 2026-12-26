@@ -7,7 +7,6 @@ import SwiftUI
 // MARK: - 左侧 Bot 头像栏
 
 /// 主窗口左侧常驻头像栏：上方滚动跨服务器 Bot 列表（置顶优先 + 最近更新时间倒序混排）与「+」新建按钮，底部常驻「快捷键 / 应用设置」
-/// 多话题的 Bot 可展开显示其开放话题（默认话题置顶，其余按最近活跃倒序）
 struct BotRail: View {
     @Bindable var state: AppState
     let isNewBotMenuPresented: Bool
@@ -22,15 +21,13 @@ struct BotRail: View {
     /// 头像直径（配合 99pt 侧栏，含 4pt 描边外径 58pt，左右各留 20.5pt 与红绿灯 20pt 边距对齐）
     static var avatarSize: CGFloat { WindowLayout.railAvatarSize }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 已展开话题列表的 Bot（键为 `ConversationRef.compositeKey`）
-    @State private var expandedBotKeys: Set<String> = []
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: DS.Spacing.lg) {
                     ForEach(state.sortedConversationItems, id: \.ref) { item in
-                        railSection(item)
+                        railItem(item)
                     }
 
                     GlassEffectContainer {
@@ -80,42 +77,6 @@ struct BotRail: View {
         }
     }
 
-    @ViewBuilder
-    private func railSection(_ item: ServerConversationItem<ConversationModels>) -> some View {
-        let bot = item.target.bot
-        let mirror = item.connection.session.mirror
-        let threads = mirror.openThreads(for: bot.id)
-        let key = item.ref.compositeKey
-        let isExpanded = expandedBotKeys.contains(key)
-        VStack(spacing: DS.Spacing.xs) {
-            railItem(item)
-            if threads.count > 1 {
-                Button {
-                    if isExpanded {
-                        expandedBotKeys.remove(key)
-                    } else {
-                        expandedBotKeys.insert(key)
-                    }
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(isExpanded ? 0 : -90))
-                        .frame(width: 22, height: 16)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isExpanded ? L("收起话题", "Collapse Topics") : L("展开话题", "Expand Topics"))
-                .help(isExpanded ? L("收起话题", "Collapse Topics") : L("展开话题", "Expand Topics"))
-                if isExpanded {
-                    ForEach(threads, id: \.id) { thread in
-                        threadRow(thread, bot: bot, connection: item.connection)
-                    }
-                }
-            }
-        }
-    }
-
     private func railItem(_ item: ServerConversationItem<ConversationModels>) -> some View {
         let bot = item.target.bot
         let connection = item.connection
@@ -144,49 +105,18 @@ struct BotRail: View {
         .nativeContextActions { railMenuModel(for: item) }
     }
 
-    private func threadRow(_ thread: Thread, bot: Bot, connection: MacConnection) -> some View {
-        let mirror = connection.session.mirror
-        let ref = ConversationRef(serverId: connection.id, conversationId: thread.id)
-        let isSelected = state.selectedConversationRef == ref
-        let status = mirror.status(of: thread, bot: bot)
-        let unread = mirror.unreadCount(for: thread.id)
-        return Button {
-            if NSApp.currentEvent?.clickCount == 2 {
-                onOpenWindow(ref)
-            } else {
-                state.selectConversation(ref)
-            }
-        } label: {
-            SidebarThreadRow(
-                thread: thread,
-                isBusy: status.state == .working || status.state == .blocked,
-                unreadCount: unread,
-                isSelected: isSelected
-            )
-        }
-        .buttonStyle(.plain)
-        .help(thread.title)
-        .nativeContextActions {
-            var elements: [MenuElement] = [
-                .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
-                    onOpenWindow(ref)
-                }
-            ]
-            if !thread.isDefault {
-                elements.append(.separator)
-                elements.append(.action(title: L("关闭话题", "Close Topic"), icon: .systemImage("xmark.circle"), role: .destructive) {
-                    state.closeThread(thread, on: connection)
-                })
-            }
-            return MenuModel(elements: elements)
-        }
-    }
-
     /// 侧栏 Bot 项的右键菜单：新窗口、置顶 / 取消置顶、删除
     private func railMenuModel(for item: ServerConversationItem<ConversationModels>) -> MenuModel {
         let bot = item.target.bot
         let mirror = item.connection.session.mirror
         let pinned = mirror.isPinned(bot.id)
+        let currentThreadId: String? = if let ref = state.selectedConversationRef,
+                                         ref.serverId == item.connection.id,
+                                         mirror.target(for: ref.conversationId)?.bot.id == bot.id {
+            ref.conversationId
+        } else {
+            nil
+        }
         var elements: [MenuElement] = [
             .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
                 onOpenWindow(item.ref)
@@ -198,10 +128,9 @@ struct BotRail: View {
             },
             .action(
                 title: L("开启新话题", "New Topic"),
-                icon: .systemImage("plus.bubble"),
-                isEnabled: mirror.canStartNewTopic(forThread: bot.id)
+                icon: .systemImage("plus.bubble")
             ) {
-                state.startNewTopic(for: bot, from: bot.id, on: item.connection)
+                state.startNewTopic(for: bot, from: currentThreadId ?? bot.id, on: item.connection)
             }
         ]
         if !bot.isLead {
@@ -227,40 +156,6 @@ struct BotRail: View {
             return "\(label)（⌘\(index + 1)）"
         }
         return label
-    }
-}
-
-/// 侧栏中展开显示的话题行：标题 + 忙闲 / 未读标记
-private struct SidebarThreadRow: View {
-    let thread: Thread
-    let isBusy: Bool
-    let unreadCount: Int
-    let isSelected: Bool
-
-    var body: some View {
-        HStack(spacing: DS.Spacing.xs) {
-            Circle()
-                .fill(isBusy ? BrandTheme.accent : Color.secondary.opacity(0.35))
-                .frame(width: 5, height: 5)
-            Text(thread.title)
-                .font(.caption2)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-            if unreadCount > 0 {
-                Text("\(unreadCount)")
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(BrandTheme.accent)
-            }
-        }
-        .padding(.horizontal, DS.Spacing.xs)
-        .padding(.vertical, DS.Spacing.xxs)
-        .frame(maxWidth: 76, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                .fill(isSelected ? BrandTheme.subtleTintFill : AnyShapeStyle(Color.clear))
-        )
-        .contentShape(Rectangle())
     }
 }
 

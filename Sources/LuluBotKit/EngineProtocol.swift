@@ -182,7 +182,7 @@ public enum EngineReply: Sendable {
     case snapshot(EngineSnapshot, cursor: EventCursor)
     case fileChunk(Data, totalSize: Int)
     case bot(Bot)
-    case thread(LuluBotCore.Thread)
+    case thread(BotThread)
     case imTest(IMTestResult)
     /// 未识别出调用方时为 nil（如用户在 Bot 工作区之外自己运行 Agent）
     case mcpSession(MCPSession?)

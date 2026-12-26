@@ -166,7 +166,7 @@ extension EngineSnapshot: Codable {
         self.init(
             bots: try c.decodeIfPresent([Bot].self, forKey: .bots) ?? [],
             agents: try c.decodeIfPresent([ExternalAgent].self, forKey: .agents) ?? [],
-            threads: try c.decodeIfPresent([LuluBotCore.Thread].self, forKey: .threads) ?? [],
+            threads: try c.decodeIfPresent([BotThread].self, forKey: .threads) ?? [],
             tasks: try c.decodeIfPresent([DispatchTask].self, forKey: .tasks) ?? [],
             surfaces: try c.decodeIfPresent([BotSurface].self, forKey: .surfaces) ?? [],
             schedules: try c.decodeIfPresent([BotSchedule].self, forKey: .schedules) ?? [],
@@ -323,6 +323,11 @@ extension EngineEvent: Codable {
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(delta.upserted, forKey: .upserted)
             try d.encode(delta.removedIds, forKey: .removedIds)
+        case .threadsSnapshot(let threads):
+            try container.encode(EventName.threads.rawValue, forKey: eventKey)
+            var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
+            try d.encode(threads, forKey: .upserted)
+            try d.encode([String](), forKey: .removedIds)
         case .tasks(let tasks):
             try container.encode(EventName.tasks.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -435,7 +440,7 @@ extension EngineEvent: Codable {
             return .installedAgents(try d.decode([String].self, forKey: .agentIds))
         case .threads:
             return .threads(ThreadDelta(
-                upserted: try d.decodeIfPresent([LuluBotCore.Thread].self, forKey: .upserted) ?? [],
+                upserted: try d.decodeIfPresent([BotThread].self, forKey: .upserted) ?? [],
                 removedIds: try d.decodeIfPresent([String].self, forKey: .removedIds) ?? []
             ))
         case .tasks:

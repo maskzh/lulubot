@@ -13,8 +13,8 @@ struct ConversationPreviewTests {
         return bot
     }
 
-    private func makeThread(_ id: String, bot: String, kind: ThreadKind = .user, title: String? = nil) -> Thread {
-        Thread(id: id, botId: bot, title: title ?? id, kind: kind)
+    private func makeThread(_ id: String, bot: String, kind: ThreadKind = .user, title: String? = nil) -> BotThread {
+        BotThread(id: id, botId: bot, title: title ?? id, kind: kind)
     }
 
     @Test("Bot 默认话题摘要：等待处理显示阻塞说明，否则展示最近回复或用户提问")

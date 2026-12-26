@@ -341,7 +341,7 @@ struct GoServerInteropTests {
         #expect(defaultAlpha.botId == botAlpha.id)
         #expect(defaultAlpha.status == .open)
         #expect(snap.threads.contains { $0.botId == botBeta.id && $0.kind == .default })
-        #expect(snap.threads.contains { $0.botId == botAlpha.id && $0.kind == .schedule && $0.scheduleId == schedule.id })
+        #expect(snap.threads.contains { $0.botId == botAlpha.id && $0.kind == .schedule && $0.id == "thread-\(schedule.id)" })
         #expect(snap.threads.allSatisfy { $0.status == .open })
         #expect(snap.tasks.contains { $0.id == currentTask.id && $0.threadId == botAlpha.id && $0.reply?.text == "Protocol v12 互通正常" })
         #expect(snap.surfaces.map(\.id) == [surface.id])

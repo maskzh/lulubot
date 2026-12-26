@@ -32,7 +32,7 @@ public struct EngineSnapshot: Sendable {
     public var bots: [Bot]
     public var agents: [ExternalAgent]
     /// 仅包含开放话题（按 Bot、默认话题优先、最近活跃排序）
-    public var threads: [LuluBotCore.Thread]
+    public var threads: [BotThread]
     public var tasks: [DispatchTask]
     public var surfaces: [BotSurface]
     public var schedules: [BotSchedule]
@@ -66,7 +66,7 @@ public struct EngineSnapshot: Sendable {
     public var generatedContents: [GeneratedContentMeta]?
 
     public init(
-        bots: [Bot], agents: [ExternalAgent], threads: [LuluBotCore.Thread], tasks: [DispatchTask],
+        bots: [Bot], agents: [ExternalAgent], threads: [BotThread], tasks: [DispatchTask],
         surfaces: [BotSurface], schedules: [BotSchedule], threadStatuses: [String: BotRuntimeStatus],
         sessionTitles: [String: String], threadActivities: [String: BotActivity],
         subagentsByThread: [String: [SubagentTerminalInfo]],
@@ -119,6 +119,8 @@ public enum EngineEvent: Sendable {
     case installedAgents([String])
     /// 话题新增 / 更新与关闭移除的增量事件
     case threads(ThreadDelta)
+    /// 全量快照中的开放话题整表替换（快照回放本地使用，不走线协议）
+    case threadsSnapshot([BotThread])
     case tasks([DispatchTask])
     /// 只带变化的任务（免整表推送，表达不了时 server 退回 `.tasks`）
     case tasksChanged(TaskDelta)
@@ -159,10 +161,10 @@ public enum EngineEvent: Sendable {
 
 /// 话题列表的增量：更新的话题原位替换，关闭的话题按 id 移除
 public struct ThreadDelta: Codable, Equatable, Sendable {
-    public var upserted: [LuluBotCore.Thread]
+    public var upserted: [BotThread]
     public var removedIds: [String]
 
-    public init(upserted: [LuluBotCore.Thread], removedIds: [String]) {
+    public init(upserted: [BotThread], removedIds: [String]) {
         self.upserted = upserted
         self.removedIds = removedIds
     }
@@ -170,10 +172,10 @@ public struct ThreadDelta: Codable, Equatable, Sendable {
     public var isEmpty: Bool { upserted.isEmpty && removedIds.isEmpty }
 
     /// 合并到现有话题列表
-    public func applied(to threads: [LuluBotCore.Thread]) -> [LuluBotCore.Thread] {
+    public func applied(to threads: [BotThread]) -> [BotThread] {
         let removed = Set(removedIds)
         var pending = Dictionary(upserted.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        var kept = threads.compactMap { thread -> LuluBotCore.Thread? in
+        var kept = threads.compactMap { thread -> BotThread? in
             guard !removed.contains(thread.id) else { return nil }
             return pending.removeValue(forKey: thread.id) ?? thread
         }

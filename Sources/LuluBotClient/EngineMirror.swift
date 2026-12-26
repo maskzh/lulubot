@@ -15,7 +15,7 @@ public final class EngineMirror {
     /// server 探测到已安装的 Agent id；旧版 server 不报时为 nil
     public private(set) var installedAgentIds: Set<String>?
     /// 全部开放话题（快照按 Bot、默认话题优先、最近活跃排序）
-    public private(set) var threads: [LuluBotCore.Thread] = []
+    public private(set) var threads: [BotThread] = []
     /// 全部任务（新的在前）
     public private(set) var tasks: [DispatchTask] = []
     /// Bot 通过 render 创建的 A2UI 交互卡片
@@ -116,6 +116,11 @@ public final class EngineMirror {
             let next = delta.applied(to: threads).filter(\.isOpen)
             guard threads != next else { return false }
             threads = next
+            recomputeUnreadCounts()
+        case .threadsSnapshot(let next):
+            let open = next.filter(\.isOpen)
+            guard threads != open else { return false }
+            threads = open
             recomputeUnreadCounts()
         case .tasks(let next):
             guard tasks != next else { return false }
@@ -271,11 +276,11 @@ public final class EngineMirror {
         bots.map(\.id)
     }
 
-    /// 全部开放话题 ID（未读统计与事件关联用）
-    private var allThreadIds: [String] {
-        let threadIds = threads.map(\.id)
-        let extra = tasksByConversation.keys.filter { !threadIds.contains($0) }
-        return threadIds + extra
+    /// 未读统计使用的话题 ID：只统计开放话题，并补现有 Bot 的默认话题 ID 作为缓存加载期回退
+    private var unreadThreadIds: [String] {
+        var ids = Set(threads.map(\.id))
+        for bot in bots { ids.insert(bot.id) }
+        return Array(ids)
     }
 
     /// Bot 当前生效模型的精简展示摘要（优先用户配置 `bot.model`，未配置时回退运行时上报 `botModels[bot.id]`）
@@ -291,7 +296,7 @@ public final class EngineMirror {
     }
 
     /// 指定话题的展示状态：有进行中任务时立即显示为工作中，并补上钩子上报的实时动作
-    public func status(of thread: LuluBotCore.Thread, bot: Bot? = nil) -> BotRuntimeStatus {
+    public func status(of thread: BotThread, bot: Bot? = nil) -> BotRuntimeStatus {
         let reported = threadStatuses[thread.id] ?? .offline
         let earliestPendingAt = earliestPendingByThread[thread.id]
         let hasPendingTasks = earliestPendingAt != nil
@@ -356,7 +361,7 @@ public final class EngineMirror {
         }
         var nextByConversation: [String: Int] = [:]
         var total = 0
-        for id in allThreadIds {
+        for id in unreadThreadIds {
             guard let cursor = cursors[id] else { continue }
             let count = UnreadCalculator.unreadCount(
                 for: id,
@@ -484,12 +489,10 @@ public final class EngineMirror {
 }
 
 extension EngineSnapshot {
-    /// 按事件拆开，与增量事件走同一写入路径
+    /// 按事件拆开，与增量事件走同一写入路径（线程按快照整表替换）
     public var events: [EngineEvent] {
         [
-            .serverSettings(serverSettings), .agents(agents), .threads(
-                ThreadDelta(upserted: threads, removedIds: [])
-            ), .bots(bots),
+            .serverSettings(serverSettings), .agents(agents), .threadsSnapshot(threads), .bots(bots),
             .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .threadStatuses(threadStatuses),
             .sessionTitles(sessionTitles), .threadActivities(threadActivities), .subagents(subagentsByThread),
             .imStatuses(imStatuses), .sharedSkills(sharedSkills)
@@ -508,13 +511,13 @@ extension EngineSnapshot {
 /// 会话 id（草稿、上下文、对话模型、窗口的键）为 threadId（默认话题等于 botId）
 public struct ChatTarget: Equatable, Identifiable, Sendable {
     public let bot: Bot
-    public let thread: LuluBotCore.Thread
+    public let thread: BotThread
 
     public var id: String { thread.id }
     public var botId: String { bot.id }
     public var name: String { bot.name }
 
-    public init(bot: Bot, thread: LuluBotCore.Thread) {
+    public init(bot: Bot, thread: BotThread) {
         self.bot = bot
         self.thread = thread
     }
@@ -532,39 +535,36 @@ extension EngineMirror {
             return ChatTarget(bot: bot, thread: thread)
         }
         // 话题列表尚未到达或来自旧缓存时，用 Bot 字段拼出默认话题兜底
-        let fallback = LuluBotCore.Thread(
+        let fallback = BotThread(
             id: bot.id,
             botId: bot.id,
             title: bot.name,
-            kind: .default,
-            runDir: bot.workspacePath,
-            agentId: bot.agentId,
-            createdAt: bot.createdAt
+            kind: .default
         )
         return ChatTarget(bot: bot, thread: fallback)
     }
 
     /// Bot 的默认话题
-    public func defaultThread(for bot: Bot) -> LuluBotCore.Thread? {
+    public func defaultThread(for bot: Bot) -> BotThread? {
         threads.first { $0.botId == bot.id && $0.isDefault } ?? threads.first { $0.botId == bot.id }
     }
 
     /// 指定话题的展示目标
-    public func target(for thread: LuluBotCore.Thread) -> ChatTarget? {
+    public func target(for thread: BotThread) -> ChatTarget? {
         bots.first { $0.id == thread.botId }.map { ChatTarget(bot: $0, thread: thread) }
     }
 
-    public func thread(id: String) -> LuluBotCore.Thread? {
+    public func thread(id: String) -> BotThread? {
         threads.first { $0.id == id }
     }
 
     /// 该 Bot 的全部开放话题
-    public func threads(for botId: String) -> [LuluBotCore.Thread] {
+    public func threads(for botId: String) -> [BotThread] {
         threads.filter { $0.botId == botId && $0.isOpen }
     }
 
     /// 该 Bot 的开放话题排序：默认话题置顶，其余按最近活跃倒序
-    public func openThreads(for botId: String) -> [LuluBotCore.Thread] {
+    public func openThreads(for botId: String) -> [BotThread] {
         threads(for: botId).sorted { lhs, rhs in
             if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
             if lhs.lastActiveAt != rhs.lastActiveAt { return lhs.lastActiveAt > rhs.lastActiveAt }
@@ -744,23 +744,17 @@ extension EngineMirror {
         return state == .working || state == .blocked
     }
 
-    /// Bot 是否处于忙态：任一话题存在未完成任务，或任一话题运行态为工作中 / 待处理
+    /// Bot 是否处于忙态：任一开放话题处于忙态（含默认话题回退）
     public func isBotBusy(_ bot: Bot) -> Bool {
-        if tasks.contains(where: { $0.botId == bot.id && $0.status.isPending }) {
-            return true
-        }
-        let state = status(of: bot).state
-        return state == .working || state == .blocked
-    }
-
-    /// 话题是否已有对话或会话在线
-    public func hasConversation(_ thread: LuluBotCore.Thread) -> Bool {
-        thread.session.state != .none || !thread.session.externalId.isEmpty || status(of: thread).state != .offline
+        let ids = threads(for: bot.id).map(\.id)
+        if ids.isEmpty { return isThreadBusy(bot.id) }
+        return ids.contains { isThreadBusy($0) }
     }
 
     /// 切换 Agent 会结束该 Bot 现有全部话题会话，需先让用户确认
     public func switchingAgentEndsConversation(_ bot: Bot) -> Bool {
-        threads(for: bot.id).contains { hasConversation($0) } || !tasks(for: bot.id).isEmpty
+        threads(for: bot.id).contains { status(of: $0).state != .offline || !tasks(for: $0.id).isEmpty }
+            || !tasks(for: bot.id).isEmpty
     }
 
     /// 该 Bot 任一话题下是否存在运行中的子代理
@@ -773,17 +767,10 @@ extension EngineMirror {
         !subagents(forThread: conversationId).isEmpty
     }
 
-    /// 指定话题已有对话或会话在线、且不存在运行中子代理时才需要开启新话题，避免空话题重复新建
-    public func canStartNewTopic(forThread conversationId: String) -> Bool {
-        guard let thread = thread(id: conversationId) else { return false }
-        return !hasSubagents(forThread: conversationId)
-            && (hasConversation(thread) || !tasks(for: conversationId).isEmpty)
-    }
-
-    /// 默认话题是否满足开启新话题条件（旧 UI 兼容入口）
-    public func canStartNewTopic(_ bot: Bot) -> Bool {
-        guard let thread = defaultThread(for: bot) else { return false }
-        return canStartNewTopic(forThread: thread.id)
+    /// 新话题操作是否应新建：只有当前已是没有消息的非默认话题时返回 false，直接停留不重复新建
+    public func shouldStartNewTopic(from threadId: String?) -> Bool {
+        guard let threadId, let thread = thread(id: threadId) else { return true }
+        return thread.isDefault || !tasks(for: threadId).isEmpty
     }
 }
 

@@ -63,7 +63,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var hasTriggeredDebugDetail = false
     private var lastTargetExisted = true
     /// 上一次构建右上角菜单时的 Rex 入口显示状态与连接状态（避免重复重建，同时响应两者变化）
-    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, canStartNewTopic: Bool)?
+    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool)?
     /// 当前是否处于导航栈后台预挂载预热阶段（预热绝不可触发自动已读）
     private var isPrewarming = false
     /// 当前页面是否正处于屏幕可见状态（viewDidAppear 至 viewWillDisappear 之间）
@@ -214,7 +214,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func setupTranscript() {
-        // 仅在当前话题已有对话或会话在线时允许底部上拉开启新话题（空话题不启用）
+        // 当前已是没有消息的非默认话题时不上拉重复新建（与 EngineSession.startNewTopic 防抖一致）
         refreshPullToNewTopic()
         transcriptController.onQuoteFocused = { [weak self] in
             self?.focusBridge.requestFocus()
@@ -499,8 +499,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     private func refreshPullToNewTopic() {
         guard mirror.target(for: conversationId) != nil,
-              mirror.canStartNewTopic(forThread: conversationId),
-              !mirror.isThreadBusy(conversationId) else {
+              mirror.shouldStartNewTopic(from: conversationId) else {
             transcriptController.onPullToNewTopic = nil
             return
         }
@@ -510,12 +509,14 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         }
     }
 
-    /// 在当前 Bot 下新建话题并切换过去
+    /// 在当前 Bot 下新建话题并切换过去（防抖由 EngineSession 统一处理）
     private func startNewTopic() {
         guard let bot = mirror.target(for: conversationId)?.bot else { return }
         Task { [weak self] in
-            guard let self, let thread = await self.session.createThread(botId: bot.id) else { return }
-            self.onSelectThread(thread.id)
+            guard let self, let threadId = await self.session.startNewTopic(botId: bot.id, fromThreadId: self.conversationId) else { return }
+            if threadId != self.conversationId {
+                self.onSelectThread(threadId)
+            }
         }
     }
 
@@ -560,12 +561,16 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private func createThreadFromSheet() {
         guard let bot = mirror.target(for: conversationId)?.bot else { return }
         Task { [weak self] in
-            guard let self, let thread = await self.session.createThread(botId: bot.id) else { return }
-            self.selectThreadFromSheet(thread.id)
+            guard let self, let threadId = await self.session.startNewTopic(botId: bot.id, fromThreadId: self.conversationId) else { return }
+            if threadId == self.conversationId {
+                self.dismiss(animated: true)
+            } else {
+                self.selectThreadFromSheet(threadId)
+            }
         }
     }
 
-    private func closeThreadFromSheet(_ thread: Thread) {
+    private func closeThreadFromSheet(_ thread: BotThread) {
         Task { [weak self] in
             guard let self else { return }
             let closed = await self.session.closeThread(threadId: thread.id)
@@ -582,15 +587,15 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         }
         let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
         let status = ServerConnectionStatus(session: session)
-        let canStartNewTopic = mirror.canStartNewTopic(forThread: conversationId)
+        let isDefaultThread = mirror.thread(id: conversationId)?.isDefault ?? false
         if navigationItem.rightBarButtonItem != nil,
            let last = lastMenuState,
            last.showsRex == showsRex,
            last.status == status,
-           last.canStartNewTopic == canStartNewTopic {
+           last.isDefaultThread == isDefaultThread {
             return
         }
-        lastMenuState = (showsRex, status, canStartNewTopic)
+        lastMenuState = (showsRex, status, isDefaultThread)
         var elements: [MenuElement] = []
         if showsRex {
             elements.append(.action(title: L("用 Rex 打开", "Open in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
@@ -599,11 +604,18 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         }
         elements.append(.action(
             title: L("开启新话题", "New Topic"),
-            icon: .systemImage("plus.bubble"),
-            isEnabled: canStartNewTopic
+            icon: .systemImage("plus.bubble")
         ) { [weak self] in
             self?.startNewTopic()
         })
+        if isDefaultThread {
+            elements.append(.action(
+                title: L("清空上下文", "Clear Context"),
+                icon: .systemImage("arrow.counterclockwise")
+            ) { [weak self] in
+                self?.session.perform(.resetBotContext(target.bot))
+            })
+        }
         elements.append(.action(
             title: L("会话详情", "Details"),
             icon: .systemImage("info.circle")

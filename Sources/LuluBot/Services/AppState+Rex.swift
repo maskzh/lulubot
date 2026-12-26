@@ -27,7 +27,7 @@ extension AppState {
     }
 
     /// 为指定话题构造阻塞提示终端接管动作
-    func sessionTerminalAction(for thread: Thread, owner: Bot, connection: MacConnection? = nil) -> SessionTerminalAction {
+    func sessionTerminalAction(for thread: BotThread, owner: Bot, connection: MacConnection? = nil) -> SessionTerminalAction {
         let target = connection ?? localConnection
         switch sessionTerminalEntry(for: target) {
         case .rex:
@@ -71,7 +71,7 @@ extension AppState {
         }
     }
 
-    func openInRex(for thread: Thread, owner: Bot, connection: MacConnection? = nil) {
+    func openInRex(for thread: BotThread, owner: Bot, connection: MacConnection? = nil) {
         openInRex(forThreadId: thread.id, owner: owner, connection: connection)
     }
 
@@ -126,7 +126,7 @@ extension AppState {
         }
     }
 
-    func openAttachInTerminal(for thread: Thread, owner: Bot, connection: MacConnection? = nil) {
+    func openAttachInTerminal(for thread: BotThread, owner: Bot, connection: MacConnection? = nil) {
         openAttachInTerminal(forThreadId: thread.id, owner: owner, connection: connection)
     }
 

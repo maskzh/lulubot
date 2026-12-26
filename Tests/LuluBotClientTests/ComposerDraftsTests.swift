@@ -8,7 +8,7 @@ import Testing
 @Suite("共享输入草稿：引用、胶囊与附件")
 struct ComposerDraftsTests {
     private func target(_ bot: Bot) -> ChatTarget {
-        ChatTarget(bot: bot, thread: Thread(id: bot.id, botId: bot.id, title: bot.name, kind: .default))
+        ChatTarget(bot: bot, thread: BotThread(id: bot.id, botId: bot.id, title: bot.name, kind: .default))
     }
 
     @Test("引用回复插入引用胶囊并记入上下文，重复引用不叠加")

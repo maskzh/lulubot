@@ -8,7 +8,7 @@ import Testing
 @Suite("连接会话的共用操作")
 struct EngineSessionTests {
     private func target(_ bot: Bot) -> ChatTarget {
-        ChatTarget(bot: bot, thread: Thread(id: bot.id, botId: bot.id, title: bot.name, kind: .default))
+        ChatTarget(bot: bot, thread: BotThread(id: bot.id, botId: bot.id, title: bot.name, kind: .default))
     }
 
     @Test("草稿为空时发送只提示，不进入发送中")
@@ -78,7 +78,7 @@ struct EngineSessionTests {
         let cursor = EventCursor(epoch: "epoch-1", seq: 12)
 
         // 1. 旧缓存缺少 isRexInstalled：应先恢复 Bot 列表供秒开，但 client.eventCursor 保持 nil（避免 delta resume 永远漏同步）
-        let thread = Thread(id: bot.id, botId: bot.id, title: bot.name, kind: .default)
+        let thread = BotThread(id: bot.id, botId: bot.id, title: bot.name, kind: .default)
         let legacySnapshot = EngineSnapshot(
             bots: [bot], agents: [], threads: [thread], tasks: [],
             surfaces: [], schedules: [], threadStatuses: [:], sessionTitles: [:],
@@ -146,6 +146,26 @@ struct EngineSessionTests {
         #expect(mirror.sessionTerminalEntry(platform: .iOS) == .rex)
         #expect(mirror.apply(.rexInstalled(false)))
         #expect(mirror.sessionTerminalEntry(platform: .iOS) == nil)
+    }
+
+    @Test("startNewTopic 在当前已是空非默认话题时直接停留，不发起新建请求")
+    func startNewTopicStaysOnEmptyNonDefaultThread() async {
+        let client = EngineClient(endpoint: .webSocket(host: "127.0.0.1", port: 1), kind: .mobile)
+        let session = EngineSession(client: client)
+        defer { client.stop() }
+        let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        session.mirror.apply(.bots([bot]))
+        session.mirror.apply(.threads(ThreadDelta(
+            upserted: [
+                BotThread(id: bot.id, botId: bot.id, title: bot.name, kind: .default),
+                BotThread(id: "a-empty", botId: bot.id, title: "新话题", kind: .user)
+            ],
+            removedIds: []
+        )))
+
+        let targetThreadId = await session.startNewTopic(botId: bot.id, fromThreadId: "a-empty")
+        #expect(targetThreadId == "a-empty")
+        #expect(session.toast == nil)
     }
 }
 

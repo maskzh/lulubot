@@ -6,9 +6,6 @@ import LuluBotKit
 import Foundation
 import Observation
 
-/// 话题模型别名：避免与 Foundation.Thread 在模块内产生类型歧义
-typealias Thread = LuluBotCore.Thread
-
 /// Mac 端单台服务器连接的类型别名
 typealias MacConnection = ServerConnection<ConversationModels>
 
@@ -61,7 +58,7 @@ final class AppState {
     var agents: [ExternalAgent] { mirror.agents }
     /// 已安装的 Agent id：后台探测后写入，界面只读这个集合（判断 alias / 函数要启动登录 shell，不能在主线程做）
     private(set) var installedAgentIds: Set<String> = []
-    var threads: [Thread] { mirror.threads }
+    var threads: [BotThread] { mirror.threads }
     var tasks: [DispatchTask] { mirror.tasks }
     var surfaces: [BotSurface] { mirror.surfaces }
     var schedules: [BotSchedule] { mirror.schedules }
@@ -210,7 +207,7 @@ final class AppState {
     func surfaces(for threadId: String) -> [BotSurface] { mirror.surfaces(for: threadId) }
     func surface(id: String) -> BotSurface? { mirror.surface(id: id) }
     func status(of bot: Bot) -> BotRuntimeStatus { mirror.status(of: bot) }
-    func status(of thread: Thread, bot: Bot? = nil) -> BotRuntimeStatus { mirror.status(of: thread, bot: bot) }
+    func status(of thread: BotThread, bot: Bot? = nil) -> BotRuntimeStatus { mirror.status(of: thread, bot: bot) }
 
     var effectiveFeatures: EffectiveFeatures {
         EffectiveFeatures.evaluate(
@@ -418,7 +415,7 @@ final class AppState {
         }
         guard changed else { return }
         switch event {
-        case .bots, .threads:
+        case .bots, .threads, .threadsSnapshot:
             ensureValidSelection()
             if serverId == ServerIdentifier.local {
                 rebuildSkillCache()
@@ -534,9 +531,9 @@ final class AppState {
     func deleteBot(_ bot: Bot, purgeData: Bool = false, on connection: MacConnection? = nil) {
         send(.deleteBot(bot, purgeData: purgeData), on: connection)
     }
-    /// 开启新话题：新建一条用户话题并切换过去（服务端自动关闭空话题等规则由 server 处理）
-    func resetBotContext(_ bot: Bot, on connection: MacConnection? = nil, from threadId: String? = nil) {
-        startNewTopic(for: bot, from: threadId, on: connection)
+    /// 清空默认话题上下文（轮换会话），仅默认话题菜单的「清空上下文」入口使用
+    func resetBotContext(_ bot: Bot, on connection: MacConnection? = nil) {
+        send(.resetBotContext(bot), on: connection)
     }
     func switchBotAgent(_ bot: Bot, to agent: ExternalAgent, on connection: MacConnection? = nil) {
         send(.switchBotAgent(bot, agent: agent), on: connection)

@@ -166,7 +166,7 @@ struct ChatTopBarPane: View {
     @State private var threadMenuAnchor = NativeMenuAnchorBox()
     @State private var pendingMakeLeadBot: Bot?
     @State private var pendingDeleteBot: Bot?
-    @State private var pendingRenameThread: Thread?
+    @State private var pendingRenameThread: BotThread?
     @State private var renameThreadTitle = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -302,7 +302,6 @@ struct ChatTopBarPane: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(mirror.canStartNewTopic(forThread: target.thread.id) == false)
                 .accessibilityLabel(L("新话题", "New Topic"))
                 .help(L("新话题 (⌥⌘N)", "New Topic (⌥⌘N)"))
                 .padding(.trailing, DS.Spacing.xs)
@@ -364,7 +363,6 @@ struct ChatTopBarPane: View {
         let model = ThreadSwitcherMenu.model(
             items: mirror.switchItems(for: target.bot),
             currentThreadId: target.thread.id,
-            canStartNewTopic: mirror.canStartNewTopic(forThread: target.thread.id),
             onSelect: { thread in
                 state.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
             },
@@ -442,7 +440,6 @@ struct ChatTopBarPane: View {
     private func moreMenuModel(for target: ChatTarget, ref: ConversationRef) -> MenuModel {
         let openModifiers: MenuKeyModifiers = [.command, .option]
         let connection = context.connection
-        let mirror = connection?.session.mirror
         var elements: [MenuElement] = []
         if context.isStandalone {
             elements.append(.action(
@@ -488,12 +485,19 @@ struct ChatTopBarPane: View {
         elements.append(.action(
             title: L("开启新话题", "New Topic"),
             icon: .systemImage("plus.bubble"),
-            isEnabled: mirror?.canStartNewTopic(forThread: target.thread.id) ?? false,
             keyEquivalent: "n",
             keyEquivalentModifiers: openModifiers
         ) {
-            state.resetBotContext(bot, on: connection, from: target.thread.id)
+            state.startNewTopic(for: bot, from: target.thread.id, on: connection)
         })
+        if target.thread.isDefault {
+            elements.append(.action(
+                title: L("清空上下文", "Clear Context"),
+                icon: .systemImage("arrow.counterclockwise")
+            ) {
+                state.resetBotContext(bot, on: connection)
+            })
+        }
         if let connection {
             elements.append(.action(
                 title: L("查看生成内容", "View Generated Content"),

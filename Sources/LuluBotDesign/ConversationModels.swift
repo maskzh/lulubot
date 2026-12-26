@@ -59,7 +59,7 @@ public final class ConversationModels {
     /// 镜像变化后同步到各会话（自动为新会话预编译，每个模型只在自己的数据变化时重算）
     public func apply(_ event: EngineEvent) {
         switch event {
-        case .bots, .threads:
+        case .bots, .threads, .threadsSnapshot:
             // 首次快照中 .bots/.threads 先于 .tasks 到达，此时尚未载入历史任务；
             // 若提前以空任务创建模型，会消耗掉首次加载标记，紧随其后的 .tasks 会把历史最后一条回复误判为新回复到达
             if mirror.hasLoadedSnapshot {

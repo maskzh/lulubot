@@ -440,7 +440,6 @@ struct ConversationDetailView: View {
             Button(L("开启新话题", "New Topic")) {
                 startNewTopic(for: bot)
             }
-            .disabled(!mirror.canStartNewTopic(forThread: conversationId))
         } header: {
             Text(L("话题", "Topics"))
         } footer: {
@@ -450,10 +449,10 @@ struct ConversationDetailView: View {
 
     private func startNewTopic(for bot: Bot) {
         Task {
-            guard let thread = await session.createThread(botId: bot.id) else { return }
+            guard let threadId = await session.startNewTopic(botId: bot.id, fromThreadId: conversationId) else { return }
             if let onOpenThread {
                 dismiss()
-                onOpenThread(thread.id)
+                onOpenThread(threadId)
             }
         }
     }

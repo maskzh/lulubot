@@ -9,8 +9,7 @@ public enum ThreadSwitcherMenu {
     public static func model(
         items: [ThreadSwitchItem],
         currentThreadId: String?,
-        canStartNewTopic: Bool,
-        onSelect: @escaping (LuluBotCore.Thread) -> Void,
+        onSelect: @escaping (BotThread) -> Void,
         onNewTopic: @escaping () -> Void,
         onRenameCurrent: (() -> Void)? = nil,
         onCloseCurrent: (() -> Void)? = nil
@@ -35,13 +34,12 @@ public enum ThreadSwitcherMenu {
         elements.append(.separator)
         elements.append(.action(
             title: L("新话题", "New Topic"),
-            icon: .systemImage("plus.bubble"),
-            isEnabled: canStartNewTopic
+            icon: .systemImage("plus.bubble")
         ) {
             onNewTopic()
         })
         let current = items.first { $0.thread.id == currentThreadId }?.thread
-        if let onRenameCurrent, let current {
+        if let onRenameCurrent, current != nil {
             elements.append(.action(title: L("重命名话题…", "Rename Topic…"), icon: .systemImage("pencil")) {
                 onRenameCurrent()
             })
@@ -64,27 +62,24 @@ public enum ThreadSwitcherMenu {
 public struct ThreadSwitcherList: View {
     let items: [ThreadSwitchItem]
     let currentThreadId: String?
-    let canStartNewTopic: Bool
-    let onSelect: (LuluBotCore.Thread) -> Void
+    let onSelect: (BotThread) -> Void
     let onNewTopic: () -> Void
-    let onRename: (LuluBotCore.Thread, String) -> Void
-    let onClose: (LuluBotCore.Thread) -> Void
+    let onRename: (BotThread, String) -> Void
+    let onClose: (BotThread) -> Void
 
-    @State private var renameTarget: LuluBotCore.Thread?
+    @State private var renameTarget: BotThread?
     @State private var renameText = ""
 
     public init(
         items: [ThreadSwitchItem],
         currentThreadId: String?,
-        canStartNewTopic: Bool,
-        onSelect: @escaping (LuluBotCore.Thread) -> Void,
+        onSelect: @escaping (BotThread) -> Void,
         onNewTopic: @escaping () -> Void,
-        onRename: @escaping (LuluBotCore.Thread, String) -> Void,
-        onClose: @escaping (LuluBotCore.Thread) -> Void
+        onRename: @escaping (BotThread, String) -> Void,
+        onClose: @escaping (BotThread) -> Void
     ) {
         self.items = items
         self.currentThreadId = currentThreadId
-        self.canStartNewTopic = canStartNewTopic
         self.onSelect = onSelect
         self.onNewTopic = onNewTopic
         self.onRename = onRename
@@ -111,7 +106,6 @@ public struct ThreadSwitcherList: View {
                     Label(L("新话题", "New Topic"), systemImage: "plus.bubble")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .disabled(!canStartNewTopic)
             }
         }
         #if os(iOS)
@@ -151,8 +145,9 @@ public struct ThreadSwitcherList: View {
     private func row(for item: ThreadSwitchItem) -> some View {
         HStack(spacing: DS.Spacing.md) {
             Circle()
-                .fill(item.isBusy ? BrandTheme.accent : Color.secondary.opacity(0.35))
-                .frame(width: 8, height: 8)
+                .fill(item.isBusy ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(Color.secondary))
+                .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(item.thread.title)
                     .font(.body)
@@ -185,19 +180,19 @@ public struct ThreadSwitcherSheet: View {
     let mirror: EngineMirror
     let bot: Bot
     let currentThreadId: String?
-    let onSelect: (LuluBotCore.Thread) -> Void
+    let onSelect: (BotThread) -> Void
     let onNewTopic: () -> Void
-    let onRename: (LuluBotCore.Thread, String) -> Void
-    let onClose: (LuluBotCore.Thread) -> Void
+    let onRename: (BotThread, String) -> Void
+    let onClose: (BotThread) -> Void
 
     public init(
         mirror: EngineMirror,
         bot: Bot,
         currentThreadId: String?,
-        onSelect: @escaping (LuluBotCore.Thread) -> Void,
+        onSelect: @escaping (BotThread) -> Void,
         onNewTopic: @escaping () -> Void,
-        onRename: @escaping (LuluBotCore.Thread, String) -> Void,
-        onClose: @escaping (LuluBotCore.Thread) -> Void
+        onRename: @escaping (BotThread, String) -> Void,
+        onClose: @escaping (BotThread) -> Void
     ) {
         self.mirror = mirror
         self.bot = bot
@@ -213,7 +208,6 @@ public struct ThreadSwitcherSheet: View {
             ThreadSwitcherList(
                 items: mirror.switchItems(for: bot),
                 currentThreadId: currentThreadId,
-                canStartNewTopic: mirror.canStartNewTopic(forThread: currentThreadId ?? bot.id),
                 onSelect: onSelect,
                 onNewTopic: onNewTopic,
                 onRename: onRename,

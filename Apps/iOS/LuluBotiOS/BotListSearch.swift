@@ -8,6 +8,8 @@ struct MessageSearchHitRow: View {
     let hit: SearchMessageHit
     let conversationName: String
     let query: String
+    /// 命中话题已关闭（无开放目标），仅可查看历史摘要
+    let isClosed: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
@@ -16,6 +18,12 @@ struct MessageSearchHitRow: View {
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                if isClosed {
+                    Text(L("话题已关闭", "Topic Closed"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: DS.Spacing.xs)
                 Text(ChatTimeFormat.listStamp(hit.createdAt))
                     .font(.caption)

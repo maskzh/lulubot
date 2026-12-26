@@ -156,19 +156,13 @@ struct ProtocolV9Tests {
         #expect(try jsonString(pin) == #"{"id":19,"method":"setConversationPinned","params":{"pinned":true,"threadId":"thread-1"}}"#)
 
         // thread 应答分支往返
-        let thread = Thread(
+        let thread = BotThread(
             id: "thread-1",
             botId: "bot-1",
             title: "调研",
             kind: .user,
-            runDir: "/tmp/threads/thread-1",
-            agentId: "codex",
-            session: ThreadSession(integration: "codex", externalId: "ext-1", state: .bound),
-            generation: 2,
-            run: ThreadRun(generation: 2, terminalName: "th-123-g2", state: .running, startedAt: Self.fixedDate),
-            createdAt: Self.fixedDate,
-            updatedAt: Self.fixedDate,
-            lastActiveAt: Self.fixedDate
+            lastActiveAt: Self.fixedDate,
+            run: ThreadRun(terminalName: "th-123-g2")
         )
         let reply = ServerFrame.reply(id: 20, .thread(thread))
         let encoded = try jsonString(reply)
@@ -178,8 +172,7 @@ struct ProtocolV9Tests {
             return
         }
         #expect(decoded.id == "thread-1" && decoded.botId == "bot-1" && decoded.kind == .user)
-        #expect(decoded.session.state == .bound && decoded.session.externalId == "ext-1")
-        #expect(decoded.run?.terminalName == "th-123-g2" && decoded.run?.state == .running)
+        #expect(decoded.run?.terminalName == "th-123-g2")
     }
 
     @Test("tailnetPeers：无参请求编码与设备列表往返")
@@ -367,7 +360,7 @@ struct ProtocolV9Tests {
     @Test("EngineSnapshot 的 imStatuses 编码为数组且 readCursors 使用 RFC3339")
     func snapshotWireFormat() throws {
         let imKey = IMChannelKey(botId: "bot-1", channelId: "feishu")
-        let thread = Thread(id: "bot-1", botId: "bot-1", title: "Lulu", kind: .default)
+        let thread = BotThread(id: "bot-1", botId: "bot-1", title: "Lulu", kind: .default)
         let snapshot = EngineSnapshot(
             bots: [],
             agents: [],
@@ -434,7 +427,7 @@ struct ProtocolV9Tests {
 
     @Test("话题事件与旧协议兼容字段：threads/threadStatuses/threadActivities/subagents 线格式")
     func threadEventsWireFormat() throws {
-        let thread = Thread(id: "t-1", botId: "bot-1", title: "新话题", kind: .user)
+        let thread = BotThread(id: "t-1", botId: "bot-1", title: "新话题", kind: .user)
         let delta = ThreadDelta(upserted: [thread], removedIds: ["t-2"])
         let encoded = try jsonString(EngineEvent.threads(delta))
         #expect(encoded.contains(#""event":"threads""#))
