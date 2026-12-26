@@ -15,12 +15,20 @@ import (
 func (e *Engine) handleSearchMessages(params protocol.SearchMessagesParams) protocol.EngineReply {
 	messages := e.store.LoadSearchableMessages()
 	names := make(map[string]string)
+	excluded := make(map[string]struct{})
 	e.doSync(func() {
 		bots := make(map[string]protocol.Bot, len(e.bots))
 		for _, bot := range e.bots {
 			bots[bot.ID] = bot
+			// 项目角色默认话题不进入对话页搜索
+			if ptrValue(bot.ProjectID) != "" {
+				excluded[bot.ID] = struct{}{}
+			}
 		}
 		for _, th := range e.threads {
+			if ptrValue(th.ProjectID) != "" {
+				excluded[th.ID] = struct{}{}
+			}
 			if th.Kind == protocol.ThreadKindDefault {
 				if bot, ok := bots[th.BotID]; ok {
 					names[th.ID] = bot.Name
@@ -32,7 +40,7 @@ func (e *Engine) handleSearchMessages(params protocol.SearchMessagesParams) prot
 			}
 		}
 	})
-	return protocol.SearchMessagesReply(searchMessages(messages, names, params))
+	return protocol.SearchMessagesReply(searchMessagesInScope(messages, names, params, excluded))
 }
 
 // searchMessages 纯检索逻辑：空白拆分关键词做归一化子串 AND 匹配，结果按会话聚合、时间倒序并截断。
@@ -40,6 +48,16 @@ func searchMessages(
 	messages []store.SearchableMessage,
 	names map[string]string,
 	params protocol.SearchMessagesParams,
+) protocol.SearchMessagesPage {
+	return searchMessagesInScope(messages, names, params, nil)
+}
+
+// searchMessagesInScope 在分页前按服务端已知归属剔除项目角色与项目话题（excluded 为会话 ID 集合；按话题检索时不剔除）
+func searchMessagesInScope(
+	messages []store.SearchableMessage,
+	names map[string]string,
+	params protocol.SearchMessagesParams,
+	excluded map[string]struct{},
 ) protocol.SearchMessagesPage {
 	empty := protocol.SearchMessagesPage{Conversations: []protocol.SearchConversationGroup{}, TotalHits: 0, HasMore: false}
 	tokens := searchTokens(params.Query)
@@ -58,6 +76,11 @@ func searchMessages(
 	for _, msg := range messages {
 		if params.ThreadID != "" && msg.ConversationID != params.ThreadID {
 			continue
+		}
+		if params.ThreadID == "" {
+			if _, skip := excluded[msg.ConversationID]; skip {
+				continue
+			}
 		}
 		if !matchesSearchTokens(tokens, normalizeSearchText(msg.Text)) {
 			continue

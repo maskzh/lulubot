@@ -350,20 +350,17 @@ final class ConversationStackContainerController: UIViewController {
         )
     }
 
-    /// 当前全部连接展开的开放话题引用：默认话题优先，其余按 Bot 内最近活跃顺序（用于预热与缓存存活）
+    /// 当前全部连接的可运行话题引用：私聊与活跃项目话题，排除归档中 / 已归档项目话题（用于预热与缓存存活）
     private func allOpenRefs() -> [ConversationRef] {
         var defaults: [ConversationRef] = []
         var others: [ConversationRef] = []
         for connection in state.connections {
-            let mirror = connection.session.mirror
-            for bot in mirror.bots {
-                for thread in mirror.openThreads(for: bot.id) {
-                    let ref = ConversationRef(serverId: connection.id, conversationId: thread.id)
-                    if thread.isDefault {
-                        defaults.append(ref)
-                    } else {
-                        others.append(ref)
-                    }
+            for thread in connection.session.mirror.runnableThreads {
+                let ref = ConversationRef(serverId: connection.id, conversationId: thread.id)
+                if thread.isDefault {
+                    defaults.append(ref)
+                } else {
+                    others.append(ref)
                 }
             }
         }

@@ -162,6 +162,7 @@ type Engine struct {
 	agents                     []protocol.ExternalAgent
 	installedAgentIDs          []string
 	threads                    []protocol.Thread
+	projects                   []protocol.Project
 	tasks                      []protocol.DispatchTask
 	surfaces                   []protocol.BotSurface
 	schedules                  []protocol.BotSchedule
@@ -376,6 +377,7 @@ func New(st store.Store, opts Options) *Engine {
 		agents:                     []protocol.ExternalAgent{},
 		installedAgentIDs:          []string{},
 		threads:                    []protocol.Thread{},
+		projects:                   []protocol.Project{},
 		tasks:                      []protocol.DispatchTask{},
 		surfaces:                   []protocol.BotSurface{},
 		schedules:                  []protocol.BotSchedule{},
@@ -450,6 +452,7 @@ func (e *Engine) Start() error {
 		}
 		e.refreshBotStates(e.ctx, "")
 	}
+	e.resumeArchivingProjects()
 	if !e.disableEventFollower && e.runtime != nil && e.runtime.IsAvailable() {
 		e.startFollowingEvents()
 	}

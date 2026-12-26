@@ -97,3 +97,23 @@ func TestSearchMessagesCarriesPostIndex(t *testing.T) {
 		t.Fatalf("过程消息命中应携带 postIndex=%d，实际 %v", postIndex, hit.PostIndex)
 	}
 }
+
+func TestSearchMessagesExcludesProjectConversationsBeforePaging(t *testing.T) {
+	messages := []store.SearchableMessage{
+		{ConversationID: "bot-private", TaskID: "t1", Role: protocol.MessageRoleUser, Kind: protocol.MessageKindPrompt, Text: "共享关键词 私聊", CreatedAt: protocol.NewTimestamp(time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC))},
+		{ConversationID: "bot-role", TaskID: "t2", Role: protocol.MessageRoleUser, Kind: protocol.MessageKindPrompt, Text: "共享关键词 项目角色", CreatedAt: protocol.NewTimestamp(time.Date(2026, 12, 20, 10, 1, 0, 0, time.UTC))},
+		{ConversationID: "t-project", TaskID: "t3", Role: protocol.MessageRoleUser, Kind: protocol.MessageKindPrompt, Text: "共享关键词 项目话题", CreatedAt: protocol.NewTimestamp(time.Date(2026, 12, 20, 10, 2, 0, 0, time.UTC))},
+	}
+	names := map[string]string{"bot-private": "Lulu", "bot-role": "Role", "t-project": "项目话题"}
+	excluded := map[string]struct{}{"bot-role": {}, "t-project": {}}
+
+	page := searchMessagesInScope(messages, names, protocol.SearchMessagesParams{Query: "共享关键词", Limit: 1}, excluded)
+	if page.TotalHits != 1 || page.HasMore || len(page.Conversations) != 1 || page.Conversations[0].ConversationID != "bot-private" {
+		t.Fatalf("对话搜索应先排除项目角色与项目话题再分页: %+v", page)
+	}
+	// 按具体话题检索不受归属排除影响（项目话题内搜索仍可命中）
+	inThread := searchMessagesInScope(messages, names, protocol.SearchMessagesParams{Query: "共享关键词", ThreadID: "t-project"}, excluded)
+	if inThread.TotalHits != 1 || len(inThread.Conversations) != 1 || inThread.Conversations[0].ConversationID != "t-project" {
+		t.Fatalf("按话题检索应保留该话题命中: %+v", inThread)
+	}
+}

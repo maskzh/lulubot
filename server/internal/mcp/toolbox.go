@@ -669,6 +669,51 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		},
 	}
 
+	if cfg.ProjectID != "" {
+		allTools = append(allTools,
+			Tool{
+				Name:        "board_post",
+				Group:       protocol.ToolGroupCollaboration,
+				Description: "项目共享看板唯一写工具：写说明，或带 card 创建/更新任务卡（新卡 rev=1 仅 lead 或用户可建；更新必须 rev=当前 rev+1 且写者为当前负责人/lead/用户，旧负责人迟到更新会被拒绝并降级为 note 保留历史）。",
+				Properties: map[string]map[string]any{
+					"text": {"type": "string"},
+					"card": {
+						"type":        "object",
+						"description": "可选卡片：{id, rev, title, status: todo|doing|blocked|done, ownerBotId, threadId, result, artifacts}",
+					},
+				},
+				Required: []string{"text"},
+				Handler: func(ctx context.Context, args map[string]any) (string, error) {
+					if err := requireBackend(); err != nil {
+						return "", err
+					}
+					body := ""
+					if text := optionalRawTextArg(args, "text"); text != nil {
+						body = *text
+					}
+					card, err := parseBoardCardArg(args["card"])
+					if err != nil {
+						return "", err
+					}
+					return backend.BoardPost(ctx, scope, body, card)
+				},
+			},
+			Tool{
+				Name:        "board_snapshot",
+				Group:       protocol.ToolGroupCollaboration,
+				Description: "读取项目共享看板快照（按调用者裁剪）：成员只看到自己的卡与相关未读，lead 看到所有未完成卡一行摘要与未读。",
+				Properties:  map[string]map[string]any{},
+				Required:    []string{},
+				Handler: func(ctx context.Context, _ map[string]any) (string, error) {
+					if err := requireBackend(); err != nil {
+						return "", err
+					}
+					return backend.BoardSnapshot(ctx, scope)
+				},
+			},
+		)
+	}
+
 	// Apple / macOS 系统能力工具组
 	allTools = append(allTools, buildAppleServiceTools(caller, backend)...)
 
@@ -680,8 +725,8 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		allTools = append(allTools, buildMemoryTools(caller, cfg.Memory)...)
 	}
 
-	// Lead 专属 Bot 管理工具（归属 core 工具组）
-	if caller.IsLead {
+	// Lead 专属 Bot 管理工具（归属 core 工具组）：全局 Lead 或项目 lead
+	if caller.IsLead || cfg.IsProjectLead {
 		agentProp := map[string]any{
 			"type":        "string",
 			"enum":        agentIDs,
@@ -691,14 +736,17 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			Tool{
 				Name:        "bot_create",
 				Group:       protocol.ToolGroupCore,
-				Description: "创建一个新 Bot。instructions 是它的角色设定（会写入它工作目录的指令文件）。",
+				Description: "创建一个新 Bot。persona/instructions 是它的角色设定（会写入它工作目录的指令文件）。传入 project 时创建项目角色（仅该项目 lead 可调用）；template_bot 只复制人设与默认引擎配置快照，不复制记忆、历史、IM 与 Lead 权限。",
 				Properties: map[string]map[string]any{
 					"name":         {"type": "string"},
 					"summary":      strProp("一句话职责"),
+					"persona":      strProp("人设文本（可选，等价于 instructions）"),
 					"agent":        agentProp,
 					"instructions": {"type": "string"},
+					"project":      strProp("可选，项目 ID 或名称；传入时创建项目角色（仅该项目 lead 可调用）"),
+					"template_bot": strProp("可选，模板 Bot 名称或 ID；仅复制人设与默认引擎配置快照"),
 				},
-				Required: []string{"name", "summary", "agent"},
+				Required: []string{"name"},
 				Handler: func(ctx context.Context, args map[string]any) (string, error) {
 					if err := requireBackend(); err != nil {
 						return "", err
@@ -707,15 +755,18 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					if err != nil {
 						return "", err
 					}
-					agentID, err := requiredTextArg(args, "agent")
-					if err != nil {
-						return "", err
+					agentID := ""
+					if a := optionalTextArg(args, "agent"); a != nil {
+						agentID = *a
 					}
 					return backend.CreateBot(ctx, scope, CreateBotParams{
 						Name:         name,
 						Summary:      optionalTextArg(args, "summary"),
+						Persona:      optionalRawTextArg(args, "persona"),
 						AgentID:      agentID,
 						Instructions: optionalRawTextArg(args, "instructions"),
+						ProjectID:    optionalTextArg(args, "project"),
+						TemplateBot:  optionalTextArg(args, "template_bot"),
 					})
 				},
 			},
@@ -863,6 +914,25 @@ func (tb *Toolbox) Call(ctx context.Context, name, argumentsJSON string) (string
 	}
 	args := parseArguments(argumentsJSON)
 	return tool.Handler(ctx, args)
+}
+
+func parseBoardCardArg(raw any) (*protocol.BoardCard, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil, ToolError{Message: "card 必须为 JSON 对象"}
+	}
+	buf, err := json.Marshal(m)
+	if err != nil {
+		return nil, ToolError{Message: "card 无法序列化"}
+	}
+	var card protocol.BoardCard
+	if err := json.Unmarshal(buf, &card); err != nil {
+		return nil, ToolError{Message: "card 字段格式不正确"}
+	}
+	return &card, nil
 }
 
 func parseArguments(argumentsJSON string) map[string]any {

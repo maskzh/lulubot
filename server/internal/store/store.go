@@ -52,6 +52,7 @@ type Store interface {
 	UploadsDir() string
 	AvatarsDir() string
 	ThreadsDir() string
+	ProjectsDir() string
 	Bootstrap() error
 	ResetUploads() error
 	Migrate() error
@@ -68,6 +69,15 @@ type Store interface {
 	LoadThreadsChecked() ([]protocol.Thread, error)
 	SaveThreads(threads []protocol.Thread) error
 	UpsertThread(thread protocol.Thread) error
+
+	LoadProjects() ([]protocol.Project, error)
+	SaveProjects(projects []protocol.Project) error
+	UpsertProject(project protocol.Project) error
+	ProjectDir(projectID string) string
+	ProjectDocsDir(projectID string) string
+	ProjectFilesDir(projectID string) string
+	ProjectBoardPath(projectID string) string
+	EnsureProjectDirs(project protocol.Project) error
 
 	LoadAgents() []protocol.ExternalAgent
 	SaveAgents(agents []protocol.ExternalAgent) error
@@ -106,6 +116,7 @@ type Store interface {
 	AppendSubagentBoardReport(rootTaskID string, entry BoardEntry, mutate func(*BoardState) bool) (bool, bool, error)
 	LoadBoardEntries(rootTaskID string) ([]BoardEntry, error)
 	LoadBoardState(rootTaskID string) (BoardState, error)
+	FindBoardEntryByDedupKey(rootTaskID, dedupKey string) (BoardEntry, bool, error)
 	MarkBoardRead(rootTaskID, threadID string, seq int) error
 	UpdateBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error)
 	UpsertBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error)
@@ -134,6 +145,7 @@ type FileStore struct {
 	botsDir            string
 	botsSharedDir      string
 	threadsDir         string
+	projectsDir        string
 	avatarsDir         string
 	lockFile           string
 	botsFile           string
@@ -142,6 +154,7 @@ type FileStore struct {
 	surfacesFile       string
 	schedulesFile      string
 	threadsFile        string
+	projectsFile       string
 	schemaFile         string
 	readCursorsFile    string
 	serverSettingsFile string
@@ -151,6 +164,8 @@ type FileStore struct {
 	mu           sync.Mutex
 	historyMu    sync.Mutex
 	historyCache map[string]historyCacheEntry
+	// boardsCache 看板内存投影缓存（首次访问按 board.jsonl 顺序重放重建）。
+	boardsCache map[string]*boardCache
 }
 
 // ResolveHomeDir 解析数据目录：优先取 LULUBOT_HOME，否则回退为 ~/.lulubot。
@@ -187,6 +202,7 @@ func NewFileStore(rootDir string) *FileStore {
 		botsDir:            botsDir,
 		botsSharedDir:      filepath.Join(botsDir, BotsSharedDirName),
 		threadsDir:         filepath.Join(rootDir, ThreadsDirName),
+		projectsDir:        filepath.Join(rootDir, ProjectsDirName),
 		avatarsDir:         filepath.Join(rootDir, "avatars"),
 		lockFile:           filepath.Join(runDir, "store.lock"),
 		botsFile:           filepath.Join(stateDir, "bots.json"),
@@ -195,21 +211,24 @@ func NewFileStore(rootDir string) *FileStore {
 		surfacesFile:       filepath.Join(stateDir, "surfaces.json"),
 		schedulesFile:      filepath.Join(stateDir, "schedules.json"),
 		threadsFile:        filepath.Join(stateDir, "threads.json"),
+		projectsFile:       filepath.Join(stateDir, "projects.json"),
 		schemaFile:         filepath.Join(stateDir, "schema.json"),
 		readCursorsFile:    filepath.Join(stateDir, "read-cursors.json"),
 		serverSettingsFile: filepath.Join(configDir, "server.json"),
 		agentSessionsFile:  filepath.Join(stateDir, "agent-sessions.json"),
 		sharedMCPsFile:     filepath.Join(configDir, "mcps.json"),
 		historyCache:       make(map[string]historyCacheEntry),
+		boardsCache:        make(map[string]*boardCache),
 	}
 }
 
-func (s *FileStore) RootDir() string    { return s.rootDir }
-func (s *FileStore) RunDir() string     { return s.runDir }
-func (s *FileStore) LogsDir() string    { return s.logsDir }
-func (s *FileStore) UploadsDir() string { return s.uploadsDir }
-func (s *FileStore) AvatarsDir() string { return s.avatarsDir }
-func (s *FileStore) ThreadsDir() string { return s.threadsDir }
+func (s *FileStore) RootDir() string     { return s.rootDir }
+func (s *FileStore) RunDir() string      { return s.runDir }
+func (s *FileStore) LogsDir() string     { return s.logsDir }
+func (s *FileStore) UploadsDir() string  { return s.uploadsDir }
+func (s *FileStore) AvatarsDir() string  { return s.avatarsDir }
+func (s *FileStore) ThreadsDir() string  { return s.threadsDir }
+func (s *FileStore) ProjectsDir() string { return s.projectsDir }
 
 // GeneratedContentStore 返回同根目录下的统一生成内容存储。
 func (s *FileStore) GeneratedContentStore() *GeneratedContentStore {
@@ -221,7 +240,7 @@ func (s *FileStore) Bootstrap() error {
 	dirs := []string{
 		s.rootDir, s.configDir, s.stateDir, s.runDir, s.logsDir,
 		s.sharedDir, s.sharedSkillsDir, s.botsDir, s.botsSharedDir,
-		s.threadsDir, s.avatarsDir,
+		s.threadsDir, s.projectsDir, s.avatarsDir,
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, dirPerm); err != nil {

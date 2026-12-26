@@ -460,7 +460,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if err := frame.DecodeParams(&params); err != nil || params.BotID == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "createThread 缺少有效 botId")), transport.StopReasonNone
 		}
-		thread, err := e.createThread(params.BotID, params.Title, params.TargetDir)
+		thread, err := e.createThread(params.BotID, params.Title, params.TargetDir, params.ProjectID)
 		if err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
@@ -625,6 +625,61 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
+
+	case protocol.MethodCreateProject:
+		var params createProjectParams
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.Name) == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "createProject 缺少有效 name")), transport.StopReasonNone
+		}
+		result, err := e.createProject(params)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindProject, Project: &result}), transport.StopReasonNone
+
+	case protocol.MethodUpdateProject:
+		var params updateProjectParams
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ProjectID) == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "updateProject 缺少有效 projectId")), transport.StopReasonNone
+		}
+		result, err := e.updateProject(params)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindProject, Project: &result}), transport.StopReasonNone
+
+	case protocol.MethodInviteProjectMember:
+		var params projectMemberParams
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ProjectID) == "" || strings.TrimSpace(params.BotID) == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "inviteProjectMember 缺少有效 projectId 或 botId")), transport.StopReasonNone
+		}
+		result, err := e.inviteProjectMember(params)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindProject, Project: &result}), transport.StopReasonNone
+
+	case protocol.MethodRemoveProjectMember:
+		var params projectMemberParams
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ProjectID) == "" || strings.TrimSpace(params.BotID) == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "removeProjectMember 缺少有效 projectId 或 botId")), transport.StopReasonNone
+		}
+		result, err := e.removeProjectMember(params)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindProject, Project: &result}), transport.StopReasonNone
+
+	case protocol.MethodArchiveProject:
+		var params archiveProjectParams
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ProjectID) == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "archiveProject 缺少有效 projectId")), transport.StopReasonNone
+		}
+		result, err := e.archiveProject(params)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindProject, Project: &result}), transport.StopReasonNone
 
 	case protocol.MethodDeleteGeneratedContent:
 		var params struct {

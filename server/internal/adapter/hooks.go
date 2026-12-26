@@ -120,15 +120,44 @@ exit 0
 	return shellQuoted(scriptPath), nil
 }
 
-// WriteMemoryBootScript 写入（或幂等更新）会话开始记忆召回脚本，任何异常均静默空输出。
-func WriteMemoryBootScript(namespace, memoryBin string, loc memory.Location, workspace string) error {
+func WriteMemoryBootScript(namespaces []string, memoryBin string, loc memory.Location, workspace string) error {
 	if loc.Home != "" {
 		if err := os.MkdirAll(loc.Home, 0o755); err != nil {
 			return err
 		}
 	}
+	ordered := make([]string, 0, len(namespaces)+1)
+	seen := map[string]struct{}{}
+	for _, raw := range append(append([]string(nil), namespaces...), memory.SharedNamespace) {
+		ns := strings.TrimSpace(raw)
+		if ns == "" {
+			continue
+		}
+		if _, ok := seen[ns]; ok {
+			continue
+		}
+		seen[ns] = struct{}{}
+		ordered = append(ordered, ns)
+	}
+	quoted := make([]string, len(ordered))
+	for i, ns := range ordered {
+		quoted[i] = shellQuoted(ns)
+	}
+	recallTail := fmt.Sprintf(`for ns in %s; do
+  part=$(recall "$ns" %d)
+  if [ -n "$part" ]; then
+    if [ -n "$combined" ]; then
+      combined="$combined
+$part"
+    else
+      combined="$part"
+    fi
+  fi
+done
+emit "$combined"
+`, strings.Join(quoted, " "), MemoryRecallLimit)
 	script := fmt.Sprintf(`#!/bin/sh
-# Lulu Bot 自动生成：会话开始时召回本 Bot 的记忆。请勿手动修改，Lulu Bot 启动时会重新生成。
+# Lulu Bot 自动生成：会话开始时召回本 Bot 与项目的记忆。请勿手动修改，Lulu Bot 启动时会重新生成。
 # 任何异常（如 Lulu Bot 已移动或卸载、记忆库缺失）都静默空输出，不影响会话启动。
 mode="$1"
 emit() {
@@ -157,22 +186,12 @@ recall() {
     *) printf '%%s' "$out" ;;
   esac
 }
-own=$(recall %s %d)
-shared=$(recall %s %d)
-if [ -n "$own" ] && [ -n "$shared" ]; then
-  emit "$own
-$shared"
-fi
-emit "$own$shared"
-`,
+%s`,
 		ThreadKindEnvName,
 		shellQuoted(memoryBin),
 		shellQuoted(loc.Database),
 		shellQuoted(loc.Home),
-		shellQuoted(namespace),
-		MemoryRecallLimit,
-		shellQuoted(memory.SharedNamespace),
-		MemoryRecallLimit,
+		recallTail,
 	)
 
 	return writeScriptIfChanged(MemoryBootScriptPath(workspace), script)

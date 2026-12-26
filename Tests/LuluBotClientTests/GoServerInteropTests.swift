@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import LuluBotCore
+import LuluBotClient
 @testable import LuluBotKit
 
 @MainActor
@@ -572,7 +573,97 @@ struct GoServerInteropTests {
         #expect(unknownErr["code"] as? String == RPCError.unknownMethodCode)
         rawConn.close()
 
-        // 13. shutdownServer 真正发出 .shutdown 并优雅退出 Go Server 进程（回归验证 isStopped 不再吞掉 .shutdown）
+        // 13. P2 项目端到端：EngineSession ↔ Go server 创建 / 更新 / 成员 / 项目话题 / 两段式归档与镜像同步
+        let projectClient = EngineClient(endpoint: wsEndpoint, serverURL: nil, kind: .mobile)
+        let projectSession = EngineSession(client: projectClient)
+        projectSession.start()
+        defer { projectClient.stop() }
+        #expect(await projectClient.waitUntilReady(timeout: .seconds(5)))
+        #expect(try await waitUntil { projectSession.mirror.hasLoadedSnapshot })
+
+        let createdProject = try #require(await projectSession.createProject(name: "联调项目"))
+        #expect(createdProject.status == .active)
+        #expect(createdProject.leadBotId == botAlpha.id)
+        #expect(createdProject.memberBotIds.isEmpty)
+        #expect(try await waitUntil { projectSession.mirror.project(id: createdProject.id) != nil })
+        #expect(projectSession.mirror.activeProjects.map(\.id).contains(createdProject.id))
+        #expect(projectSession.mirror.projectBoards[createdProject.id]?.cards.isEmpty == true)
+
+        let updatedProject = try #require(await projectSession.updateProject(projectId: createdProject.id, name: "联调项目·改名"))
+        #expect(updatedProject.name == "联调项目·改名")
+        #expect(try await waitUntil { projectSession.mirror.project(id: createdProject.id)?.name == "联调项目·改名" })
+
+        let projectThread = try #require(await projectSession.createProjectThread(
+            botId: botAlpha.id,
+            projectId: createdProject.id,
+            title: "项目话题"
+        ))
+        #expect(projectThread.projectId == createdProject.id)
+        #expect(projectThread.botId == botAlpha.id)
+        #expect(try await waitUntil { projectSession.mirror.thread(id: projectThread.id)?.projectId == createdProject.id })
+        #expect(await projectSession.openProjectThread(for: createdProject.id) == projectThread.id)
+        let members = projectSession.mirror.members(of: createdProject.id)
+        #expect(members.first?.bot.id == botAlpha.id)
+        #expect(members.first?.threads.map(\.thread.id) == [projectThread.id])
+
+        let invitedProject = try #require(await projectSession.inviteProjectMember(projectId: createdProject.id, botId: botBeta.id))
+        #expect(invitedProject.memberBotIds == [botBeta.id])
+        #expect(try await waitUntil { projectSession.mirror.project(id: createdProject.id)?.memberBotIds == [botBeta.id] })
+        let betaThread = try #require(await projectSession.createProjectThread(botId: botBeta.id, projectId: createdProject.id))
+        let betaThreadId = betaThread.id
+        #expect(try await waitUntil {
+            projectSession.mirror.thread(id: betaThreadId)?.botId == botBeta.id
+        })
+        #expect(projectSession.mirror.thread(id: betaThreadId)?.projectId == createdProject.id)
+        let invitedMembers = projectSession.mirror.members(of: createdProject.id)
+        #expect(invitedMembers.first { $0.bot.id == botBeta.id }?.role == .invited)
+        #expect(invitedMembers.first { $0.bot.id == botBeta.id }?.threads.map(\.thread.id) == [betaThreadId])
+        let removedProject = try #require(await projectSession.removeProjectMember(projectId: createdProject.id, botId: botBeta.id))
+        #expect(removedProject.memberBotIds.isEmpty)
+        #expect(try await waitUntil { projectSession.mirror.project(id: createdProject.id)?.memberBotIds == [] })
+        #expect(try await waitUntil { projectSession.mirror.thread(id: betaThreadId) == nil })
+
+        // 归档预检只返回阻塞项与 needsConfirm，不改项目状态
+        let precheck = try #require(await projectSession.precheckArchiveProject(projectId: createdProject.id))
+        #expect(precheck.needsConfirm)
+        #expect(precheck.archived == false)
+        #expect(precheck.blockers.isEmpty)
+        #expect(projectSession.mirror.project(id: createdProject.id)?.status == .active)
+
+        let archivedProject = try #require(await projectSession.confirmArchiveProject(projectId: createdProject.id))
+        #expect(archivedProject.archived)
+        #expect(archivedProject.project.status == .archived)
+        #expect(archivedProject.project.archivedAt != nil)
+        #expect(try await waitUntil { projectSession.mirror.project(id: createdProject.id)?.status == .archived })
+        // 归档不关闭话题：成员话题保留开放只读可查，写入与新建被拒
+        #expect(projectSession.mirror.thread(id: projectThread.id)?.isOpen == true)
+        #expect(projectSession.mirror.isReadOnlyProjectThread(projectThread.id))
+        #expect(!wsThreadEvents.contains { $0.removedIds.contains(projectThread.id) })
+        #expect(projectSession.mirror.archivedProjects.map(\.id).contains(createdProject.id))
+        #expect(await projectSession.openProjectThread(for: createdProject.id) != nil)
+        for request in [
+            EngineRequest.dispatchUserMessage(threadId: projectThread.id, prompt: "归档后应拒绝", displayPrompt: "归档后应拒绝", segments: nil),
+            EngineRequest.createThread(botId: botAlpha.id, title: "归档后新建", projectId: createdProject.id)
+        ] {
+            do {
+                _ = try await projectSession.request(request)
+                Issue.record("归档后项目话题应拒绝写入与新建：\(request)")
+            } catch {}
+        }
+        // 长期 Bot 私聊不受归档影响
+        let privateThread = try #require(await projectSession.createThread(botId: botBeta.id, title: "长期私聊话题"))
+        #expect(privateThread.projectId == nil)
+        #expect(try await waitUntil { projectSession.mirror.thread(id: privateThread.id) != nil })
+        #expect(projectSession.mirror.threads(for: botBeta.id).map(\.id).contains(privateThread.id))
+
+        // 重复归档幂等且不改变 archivedAt
+        let archivedAgain = try #require(await projectSession.confirmArchiveProject(projectId: createdProject.id))
+        #expect(archivedAgain.archived)
+        let firstArchivedAt = try #require(archivedProject.project.archivedAt)
+        let secondArchivedAt = try #require(archivedAgain.project.archivedAt)
+        #expect(abs(firstArchivedAt.timeIntervalSince(secondArchivedAt)) < 1)
+
+        // 14. shutdownServer 真正发出 .shutdown 并优雅退出 Go Server 进程（回归验证 isStopped 不再吞掉 .shutdown）
         await unixClient.shutdownServer()
         wsClient.stop()
         resumedClient.stop()

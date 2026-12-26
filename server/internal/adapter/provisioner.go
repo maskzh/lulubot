@@ -178,6 +178,8 @@ type PrepareOptions struct {
 	SharedWorkspacePath  string
 	HomeDir              string
 	InstructionsTemplate string
+	Project              *ProjectContext
+	MemoryNamespaces     []string
 }
 
 // PrepareWorkspace 幂等准备 Bot 工作区：MCP 注入、过程与记忆钩子、共享 Skills 软链、指令托管块。
@@ -197,6 +199,8 @@ type ThreadPrepareOptions struct {
 	SharedWorkspacePath  string
 	HomeDir              string
 	InstructionsTemplate string
+	Project              *ProjectContext
+	MemoryNamespaces     []string
 }
 
 // ResolveLaunchMode 按引擎能力与是否有目标目录决定新话题的启动模式。
@@ -244,6 +248,8 @@ func PrepareThreadWorkspace(opts ThreadPrepareOptions) error {
 		SharedWorkspacePath:  opts.SharedWorkspacePath,
 		HomeDir:              opts.HomeDir,
 		InstructionsTemplate: opts.InstructionsTemplate,
+		Project:              opts.Project,
+		MemoryNamespaces:     opts.MemoryNamespaces,
 	}
 	var content *string
 	if filepath.Clean(runDir) != filepath.Clean(opts.Bot.WorkspacePath) {
@@ -301,7 +307,11 @@ func prepareWorkspaceCore(workspace string, bot protocol.Bot, agent protocol.Ext
 	// 会话启动记忆召回钩子：有内置 ai-memory 且记忆工具组开启时写入
 	recallsMemory := false
 	if opts.Helpers.MemoryPath != "" && opts.MemoryLocation != nil && IsBotToolGroupEnabled(bot, protocol.ToolGroupMemory) {
-		if err := WriteMemoryBootScript(bot.MemoryNamespace, opts.Helpers.MemoryPath, *opts.MemoryLocation, workspace); err == nil {
+		memNamespaces := opts.MemoryNamespaces
+		if len(memNamespaces) == 0 {
+			memNamespaces = []string{bot.MemoryNamespace}
+		}
+		if err := WriteMemoryBootScript(memNamespaces, opts.Helpers.MemoryPath, *opts.MemoryLocation, workspace); err == nil {
 			recallsMemory = true
 		}
 	}
@@ -377,6 +387,11 @@ func prepareWorkspaceCore(workspace string, bot protocol.Bot, agent protocol.Ext
 		tmpl = DefaultInstructionsTemplate
 	}
 	body := RenderInstructions(tmpl, bot, opts.SharedWorkspacePath)
+	if opts.Project != nil {
+		if projectBlock := RenderProjectInstructions(*opts.Project); projectBlock != "" {
+			body = strings.TrimSpace(body) + "\n\n" + projectBlock
+		}
+	}
 	if err := UpsertInstructionsFile(filepath.Join(workspace, DefaultInstructionsFileName), body); err != nil {
 		return err
 	}

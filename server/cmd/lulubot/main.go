@@ -67,6 +67,7 @@ const cliUsage = `用法：
   lulubot schedule <list|create|update|run|enable|disable|delete> ...                                                  定时任务管理
   lulubot tailnet <status|peers|logout>                                                                                内嵌 Tailscale 节点管理
   lulubot content <list|delete> ...                                                                                    生成内容管理
+  lulubot project <list|show|create|update|invite|remove-member|archive> ...                                            项目与共享看板管理
   lulubot reload | refresh | stop [--shutdown]                                                                         重载状态、刷新运行状态或停止服务
   lulubot transcribe <音频文件>                                                                                        语音转文字
   lulubot mcp [serve] [--home <dir>] | mcp call <Bot> <工具名> [--args <JSON>]                                          stdio MCP 代理入口或调用内置 MCP 工具
@@ -138,6 +139,8 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runTailnet(rest, stdout, stderr)
 	case "content":
 		return runContent(rest, stdout, stderr)
+	case "project":
+		return runProject(rest, stdout, stderr)
 	case "reload":
 		return runReload(stdout, stderr)
 	case "refresh":

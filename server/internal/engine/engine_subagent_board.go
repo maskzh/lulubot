@@ -60,9 +60,20 @@ func (e *Engine) resolveAsyncSubagentBoardRoot(caller protocol.Bot, callerThread
 		return "", "", fmt.Errorf("无效的 task_id「%s」：未找到属于当前 Bot 的有效任务", parentTaskID)
 	}
 
-	rootID = termName
+	projectThreadID := callerThreadID
 	if parent != nil {
 		parentIDStr = parent.ID
+		projectThreadID = parent.ThreadID
+	}
+	if projectID := e.projectIDForThread(projectThreadID); projectID != "" {
+		if err := store.ValidateBoardRootTaskID(projectID); err != nil {
+			return "", "", fmt.Errorf("项目看板 ID 不合法：%w", err)
+		}
+		return projectID, parentIDStr, nil
+	}
+
+	rootID = termName
+	if parent != nil {
 		if parent.RootTaskID != nil && strings.TrimSpace(*parent.RootTaskID) != "" {
 			rootID = *parent.RootTaskID
 		} else {
@@ -82,6 +93,20 @@ func (e *Engine) resolveAsyncSubagentBoardRoot(caller protocol.Bot, callerThread
 		return "", "", fmt.Errorf("协作板根任务 ID 不合法：%w", err)
 	}
 	return rootID, parentIDStr, nil
+}
+
+func (e *Engine) projectIDForThread(threadID string) string {
+	var projectID string
+	e.doSync(func() {
+		th, _, ok := e.findThreadLocked(threadID)
+		if !ok {
+			return
+		}
+		if project, found := e.projectOfThreadLocked(th); found {
+			projectID = project.ID
+		}
+	})
+	return projectID
 }
 
 // registerAsyncSubagentWatch 在启动终端前于同一把 store 锁内建板/加载、设协调者并持久化 Starting 执行意图。
@@ -431,6 +456,21 @@ func (e *Engine) unregisterAsyncSubagentWatch(subagentID, rootID, launchID strin
 	return nil
 }
 
+func (e *Engine) submitSubagentBoardReport(rootID string, entry store.BoardEntry, mutate func(*store.BoardState) bool) (inserted, updated bool, err error) {
+	submitted := e.doSync(func() {
+		if isProjectBoardKey(rootID) {
+			if project, ok := e.findProjectLocked(rootID); !ok || project.Status != protocol.ProjectStatusActive {
+				return
+			}
+		}
+		inserted, updated, err = e.store.AppendSubagentBoardReport(rootID, entry, mutate)
+	})
+	if !submitted {
+		return false, false, fmt.Errorf("引擎正在停止")
+	}
+	return inserted, updated, err
+}
+
 // reconcileWatchedSubagents 对比当前存活子代理快照与持久化的异步追踪表，在完成本轮、阻塞或意外退出时写入共享板并唤醒父 Bot。
 func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[string][]protocol.SubagentTerminalInfo) {
 	if e.runtime == nil {
@@ -464,11 +504,13 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 	}
 
 	type wakeAction struct {
-		rootID     string
-		ownerBotID string
-		threadID   string
-		subagentID string
-		text       string
+		rootID       string
+		ownerBotID   string
+		threadID     string
+		subagentID   string
+		parentTaskID string
+		text         string
+		dedupKey     string
 	}
 	var actions []wakeAction
 
@@ -558,7 +600,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 						Text:         text,
 						DedupKey:     "subagent-exit:" + subagentID,
 					}
-					_, updated, updateErr := e.store.AppendSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+					_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
 						w, exists := state.Subagents[subagentID]
 						if !exists || w.Completed || w.Stopping || !w.Starting {
 							return false
@@ -581,7 +623,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 						continue
 					}
 					if updated {
-						actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
+						actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text, dedupKey: entry.DedupKey})
 					}
 					lock := e.terminalOpMutex(subagentID)
 					lock.Lock()
@@ -616,7 +658,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					Text:         text,
 					DedupKey:     dedupKey,
 				}
-				_, updated, updateErr := e.store.AppendSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+				_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
 					w, exists := state.Subagents[subagentID]
 					if !exists || w.Completed || w.Starting || w.Stopping || w.LastBlockedNotified {
 						return false
@@ -634,7 +676,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 				if updateErr != nil || !updated {
 					continue
 				}
-				actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
+				actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text, dedupKey: dedupKey})
 				continue
 			}
 
@@ -671,7 +713,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					Text:         text,
 					DedupKey:     dedupKey,
 				}
-				_, updated, updateErr := e.store.AppendSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+				_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
 					w, exists := state.Subagents[subagentID]
 					if !exists || w.Completed || w.Starting || w.Stopping {
 						return false
@@ -695,7 +737,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					continue
 				}
 				if updated {
-					actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
+					actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text, dedupKey: dedupKey})
 				}
 			}
 			continue
@@ -761,7 +803,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			Text:         text,
 			DedupKey:     "subagent-exit:" + subagentID,
 		}
-		_, updated, updateErr := e.store.AppendSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+		_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
 			w, exists := state.Subagents[subagentID]
 			if !exists || w.Completed || w.Starting || w.Stopping || w.LaunchID != watch.LaunchID {
 				return false
@@ -778,7 +820,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			continue
 		}
 		if updated {
-			actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
+			actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text, dedupKey: entry.DedupKey})
 		}
 	}
 
@@ -791,11 +833,25 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			if !ok {
 				continue
 			}
-			// 异步子代理汇报直接唤醒父 Bot（SenderBotID 置为 owner.ID 以在 UI 中呈现为居中胶囊而非用户气泡；走忙时 pendingWake 合并拉取）
-			// 异步汇报同样计入自动唤醒预算并受熔断保护
 			targetThreadID := act.threadID
 			if targetThreadID == "" {
 				targetThreadID = owner.ID
+			}
+			isProjectBoard := isProjectBoardKey(act.rootID)
+			parentTaskID := act.subagentID
+			turnID := ""
+			dedupKey := ""
+			if isProjectBoard {
+				parentTaskID = act.parentTaskID
+				if act.parentTaskID != "" {
+					if parentTask, found := e.findTaskLockedByID(act.parentTaskID); found {
+						turnID = parentTask.TurnID
+					}
+				}
+				if turnID == "" {
+					turnID = e.currentTurnIDForThreadLocked(targetThreadID)
+				}
+				dedupKey = "wake:" + act.dedupKey + ":" + owner.ID
 			}
 			_, _ = e.enqueueOrDeliverBoardWakeLocked(
 				act.rootID,
@@ -803,10 +859,13 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 				targetThreadID,
 				owner.ID,
 				nil,
-				act.subagentID,
+				parentTaskID,
+				turnID,
 				0,
 				act.text,
+				dedupKey,
 				true,
+				"",
 			)
 		}
 	})

@@ -58,12 +58,44 @@ public enum ThreadSwitcherMenu {
     }
 }
 
-/// 话题切换列表（iOS 弹出的共享视图）：切换、新建、长按重命名 / 关闭
-public struct ThreadSwitcherList: View {
+/// 话题切换列表分组（可带自定义成员头、空态与可选新建按钮）
+@MainActor
+public struct ThreadSwitcherGroup: Identifiable {
+    public let id: String
+    let header: AnyView?
     let items: [ThreadSwitchItem]
+    let onNewTopic: (() -> Void)?
+    let emptyText: String?
+
+    public init(id: String = "default", items: [ThreadSwitchItem], onNewTopic: (() -> Void)? = nil, emptyText: String? = nil) {
+        self.id = id
+        self.header = nil
+        self.items = items
+        self.onNewTopic = onNewTopic
+        self.emptyText = emptyText
+    }
+
+    public init<Header: View>(
+        id: String,
+        items: [ThreadSwitchItem],
+        onNewTopic: (() -> Void)? = nil,
+        emptyText: String? = nil,
+        @ViewBuilder header: () -> Header
+    ) {
+        self.id = id
+        self.header = AnyView(header())
+        self.items = items
+        self.onNewTopic = onNewTopic
+        self.emptyText = emptyText
+    }
+}
+
+/// 话题切换列表（Mac 浮层与 iOS 弹层共用）：按分组切换、新建、长按 / 右键重命名与关闭
+public struct ThreadSwitcherList: View {
+    let groups: [ThreadSwitcherGroup]
     let currentThreadId: String?
+    let allowsEditing: Bool
     let onSelect: (BotThread) -> Void
-    let onNewTopic: () -> Void
     let onRename: (BotThread, String) -> Void
     let onClose: (BotThread) -> Void
 
@@ -78,33 +110,56 @@ public struct ThreadSwitcherList: View {
         onRename: @escaping (BotThread, String) -> Void,
         onClose: @escaping (BotThread) -> Void
     ) {
-        self.items = items
+        self.init(
+            groups: [ThreadSwitcherGroup(items: items, onNewTopic: onNewTopic)],
+            currentThreadId: currentThreadId,
+            onSelect: onSelect,
+            onRename: onRename,
+            onClose: onClose
+        )
+    }
+
+    public init(
+        groups: [ThreadSwitcherGroup],
+        currentThreadId: String?,
+        allowsEditing: Bool = true,
+        onSelect: @escaping (BotThread) -> Void,
+        onRename: @escaping (BotThread, String) -> Void,
+        onClose: @escaping (BotThread) -> Void
+    ) {
+        self.groups = groups
         self.currentThreadId = currentThreadId
+        self.allowsEditing = allowsEditing
         self.onSelect = onSelect
-        self.onNewTopic = onNewTopic
         self.onRename = onRename
         self.onClose = onClose
     }
 
     public var body: some View {
         List {
-            Section {
-                ForEach(items) { item in
-                    Button {
-                        onSelect(item.thread)
-                    } label: {
-                        row(for: item)
+            ForEach(groups) { group in
+                Section {
+                    if let header = group.header { header }
+                    if group.items.isEmpty, let emptyText = group.emptyText {
+                        Text(emptyText)
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
                     }
-                    .buttonStyle(.plain)
-                    .nativeContextActions { contextMenu(for: item) }
-                }
-            }
-            Section {
-                Button {
-                    onNewTopic()
-                } label: {
-                    Label(L("新话题", "New Topic"), systemImage: "plus.bubble")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(group.items) { item in
+                        Button {
+                            onSelect(item.thread)
+                        } label: {
+                            row(for: item)
+                        }
+                        .buttonStyle(.plain)
+                        .nativeContextActions { contextMenu(for: item) }
+                    }
+                    if let onNewTopic = group.onNewTopic {
+                        Button(action: onNewTopic) {
+                            Label(L("新话题", "New Topic"), systemImage: "plus.bubble")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
             }
         }
@@ -128,9 +183,9 @@ public struct ThreadSwitcherList: View {
         }
     }
 
-    /// 长按/右键菜单：仅非默认话题提供重命名与关闭
+    /// 长按/右键菜单：可编辑且非默认话题提供重命名与关闭
     private func contextMenu(for item: ThreadSwitchItem) -> MenuModel {
-        guard !item.thread.isDefault else { return MenuModel(elements: []) }
+        guard allowsEditing, !item.thread.isDefault else { return MenuModel(elements: []) }
         return MenuModel(elements: [
             .action(title: L("重命名…", "Rename…"), icon: .systemImage("pencil")) {
                 renameText = item.thread.title

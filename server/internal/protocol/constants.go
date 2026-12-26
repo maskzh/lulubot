@@ -217,6 +217,16 @@ const (
 	MethodTestBarkPush = "testBarkPush"
 	// MethodDeleteGeneratedContent 删除指定生成内容方法。
 	MethodDeleteGeneratedContent = "deleteGeneratedContent"
+	// MethodCreateProject 新建项目方法。
+	MethodCreateProject = "createProject"
+	// MethodUpdateProject 更新项目属性方法。
+	MethodUpdateProject = "updateProject"
+	// MethodInviteProjectMember 邀请长期角色加入项目方法。
+	MethodInviteProjectMember = "inviteProjectMember"
+	// MethodRemoveProjectMember 移除项目受邀成员方法。
+	MethodRemoveProjectMember = "removeProjectMember"
+	// MethodArchiveProject 预检并确认归档项目方法。
+	MethodArchiveProject = "archiveProject"
 )
 
 // 客户端平台标识常量（用于 updateClientPresence 上报与 Bark 智能抑制）。
@@ -281,4 +291,6 @@ const (
 	EventToast = "toast"
 	// EventGeneratedContents 全量生成内容列表替换事件。
 	EventGeneratedContents = "generatedContents"
+	// EventProjects 显式项目列表与看板摘要替换事件。
+	EventProjects = "projects"
 )

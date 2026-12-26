@@ -77,6 +77,14 @@ func (e *Engine) prepareWorkspace(bot protocol.Bot) error {
 		memLoc = &loc
 	}
 	sharedDir := filepath.Join(e.store.RootDir(), "shared")
+	var defaultThread protocol.Thread
+	for _, th := range e.store.LoadThreads() {
+		if th.BotID == bot.ID && (th.Kind == protocol.ThreadKindDefault || th.ID == bot.ID) {
+			defaultThread = th
+			break
+		}
+	}
+	projectCtx, memoryNamespaces := e.projectContextForThread(defaultThread, bot)
 	return adapter.PrepareWorkspace(adapter.PrepareOptions{
 		Bot:                  bot,
 		Agent:                agent,
@@ -87,13 +95,67 @@ func (e *Engine) prepareWorkspace(bot protocol.Bot) error {
 		SharedWorkspacePath:  filepath.Join(e.store.RootDir(), "bots", store.BotsSharedDirName),
 		HomeDir:              e.store.RootDir(),
 		InstructionsTemplate: adapter.LoadInstructionsTemplate(sharedDir),
+		Project:              projectCtx,
+		MemoryNamespaces:     memoryNamespaces,
 	})
+}
+
+type botCreateSpec struct {
+	Name          string
+	Summary       *string
+	AgentID       string
+	Instructions  *string
+	DirectoryName string
+	ProjectID     *string
+	Template      *protocol.Bot
 }
 
 // createBotRecord 创建新 Bot、持久化并准备工作区、默认话题与自定义角色设定。
 func (e *Engine) createBotRecord(name string, summary *string, agentID string, instructions *string, directoryName string) (protocol.Bot, error) {
-	_, ok := e.findAgent(agentID)
-	if !ok {
+	return e.createBotRecordSpec(botCreateSpec{
+		Name:          name,
+		Summary:       summary,
+		AgentID:       agentID,
+		Instructions:  instructions,
+		DirectoryName: directoryName,
+	})
+}
+
+func (e *Engine) createBotRecordSpec(spec botCreateSpec) (protocol.Bot, error) {
+	name := strings.TrimSpace(spec.Name)
+	if name == "" {
+		return protocol.Bot{}, fmt.Errorf("名字不能为空")
+	}
+	agentID := strings.TrimSpace(spec.AgentID)
+	summary := spec.Summary
+	instructions := spec.Instructions
+	var model, effort *string
+	disabledGroups := protocol.DefaultDisabledToolGroups()
+	if spec.Template != nil {
+		tpl := spec.Template
+		if agentID == "" {
+			agentID = tpl.AgentID
+		}
+		if summary == nil && tpl.Summary != nil {
+			cp := *tpl.Summary
+			summary = &cp
+		}
+		if tpl.Model != nil {
+			cp := *tpl.Model
+			model = &cp
+		}
+		if tpl.Effort != nil {
+			cp := *tpl.Effort
+			effort = &cp
+		}
+		if instructions == nil {
+			if custom, err := adapter.ReadCustomInstructions(*tpl); err == nil && strings.TrimSpace(custom) != "" {
+				c := strings.TrimSpace(custom)
+				instructions = &c
+			}
+		}
+	}
+	if _, ok := e.findAgent(agentID); !ok {
 		return protocol.Bot{}, fmt.Errorf("未找到外部 Agent「%s」", agentID)
 	}
 	existing := e.store.LoadBots()
@@ -103,18 +165,19 @@ func (e *Engine) createBotRecord(name string, summary *string, agentID string, i
 			if filepath.Base(b.WorkspacePath) == dir {
 				return true
 			}
+			_, err := os.Stat(filepath.Join(botsDir, dir))
+			return err == nil
 		}
-		_, err := os.Stat(filepath.Join(botsDir, dir))
-		return err == nil
+		return false
 	}
 
 	id := util.NewUUID()
 	var dir string
-	if directoryName != "" {
-		candidate := directoryName
+	if spec.DirectoryName != "" {
+		candidate := spec.DirectoryName
 		suffix := 2
 		for isTaken(candidate) {
-			candidate = fmt.Sprintf("%s-%d", directoryName, suffix)
+			candidate = fmt.Sprintf("%s-%d", spec.DirectoryName, suffix)
 			suffix++
 		}
 		dir = candidate
@@ -132,25 +195,27 @@ func (e *Engine) createBotRecord(name string, summary *string, agentID string, i
 	}
 
 	bot := protocol.Bot{
-		ID:              id,
-		Name:            name,
-		AgentID:         agentID,
-		WorkspacePath:   filepath.Join(botsDir, dir),
-		MemoryNamespace: dir,
-		EnabledMCPs:     []string{},
-		EnabledSkills:   []string{},
-		CreatedAt:       protocol.NewTimestamp(e.clock().UTC()),
-		Summary:         summary,
-		IMChannels:      []protocol.IMChannelConfig{},
-		// 新建 Bot 默认只开启记忆、Bot 协作与交互卡片（启用白名单），其余能力由用户在 Bot 详情中手动开启
-		DisabledToolGroups: protocol.DefaultDisabledToolGroups(),
+		ID:                 id,
+		Name:               name,
+		AgentID:            agentID,
+		WorkspacePath:      filepath.Join(botsDir, dir),
+		MemoryNamespace:    dir,
+		EnabledMCPs:        []string{},
+		EnabledSkills:      []string{},
+		CreatedAt:          protocol.NewTimestamp(e.clock().UTC()),
+		Summary:            summary,
+		IMChannels:         []protocol.IMChannelConfig{},
+		DisabledToolGroups: disabledGroups,
+		Model:              model,
+		Effort:             effort,
+		ProjectID:          spec.ProjectID,
 	}
 	if err := e.store.UpsertBot(bot); err != nil {
 		return protocol.Bot{}, err
 	}
 	var threadErr error
 	if !e.doSync(func() {
-		_, threadErr = e.createThreadRecordLocked(bot, bot.Name, protocol.ThreadKindDefault, nil, nil)
+		_, threadErr = e.createThreadRecordLocked(bot, bot.Name, protocol.ThreadKindDefault, nil, nil, nil)
 	}) {
 		return protocol.Bot{}, fmt.Errorf("引擎正在停止")
 	}

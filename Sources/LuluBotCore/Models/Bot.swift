@@ -326,6 +326,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
     public var model: String?
     /// 指定的思考/推理等级（effort，nil 或空时跟随外部 Agent 默认等级）
     public var effort: String?
+    /// 所属项目 ID：为空表示长期角色；有值表示项目角色（不进入全局侧栏与长期 Bot 列表）
+    public var projectId: String?
 
     public init(
         id: String = UUID().uuidString.lowercased(),
@@ -345,7 +347,8 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         disabledToolGroups: Set<BotToolGroup> = BotToolGroup.defaultDisabledGroups,
         scheduleAgentId: String? = nil,
         model: String? = nil,
-        effort: String? = nil
+        effort: String? = nil,
+        projectId: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -366,6 +369,7 @@ public struct Bot: Codable, Equatable, Sendable, Identifiable {
         self.scheduleAgentId = scheduleAgentId
         self.model = model
         self.effort = effort
+        self.projectId = projectId
     }
 }
 
@@ -411,6 +415,7 @@ extension Bot {
             let legacy = try decoder.container(keyedBy: LegacyEffortCodingKey.self)
             effort = try legacy.decodeIfPresent(String.self, forKey: .thinkingLevel)
         }
+        projectId = try c.decodeIfPresent(String.self, forKey: .projectId)
     }
 
     /// 判断某个内置 MCP 工具组对当前 Bot 是否开启（核心组始终开启）

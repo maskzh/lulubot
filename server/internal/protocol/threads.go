@@ -69,6 +69,7 @@ const (
 type Thread struct {
 	ID           string        `json:"id"`
 	BotID        string        `json:"botId"`
+	ProjectID    *string       `json:"projectId,omitempty"`
 	Title        string        `json:"title"`
 	Kind         string        `json:"kind"`
 	Status       string        `json:"status"`

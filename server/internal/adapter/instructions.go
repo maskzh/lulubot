@@ -234,3 +234,51 @@ func WriteCustomInstructions(text string, bot protocol.Bot) error {
 	}
 	return util.WriteFileAtomic(path, []byte(content), 0o644)
 }
+
+type ProjectContext struct {
+	ID, Name, LeadName, Dir, DocsDir, BoardPath, FilesDir string
+	Members                                               []string
+}
+
+func RenderProjectInstructions(project ProjectContext) string {
+	if strings.TrimSpace(project.ID) == "" {
+		return ""
+	}
+	baseDir := strings.TrimSpace(project.Dir)
+	if baseDir == "" {
+		baseDir = strings.TrimSpace(project.DocsDir)
+	}
+	lines := []string{
+		"## 项目上下文",
+		"- 项目：" + project.Name + "（" + project.ID + "）",
+		"- Lead：" + project.LeadName,
+		"- 开工前请先阅读以下项目约定（如存在；这里只提供指针，不复制内容，避免过期副本）：",
+		"  - " + filepath.Join(baseDir, DefaultInstructionsFileName),
+		"  - " + filepath.Join(baseDir, "CONTEXT.md"),
+	}
+	if len(project.Members) > 0 {
+		lines = append(lines, "- 成员："+strings.Join(project.Members, "、"))
+	}
+	if baseDir != "" {
+		lines = append(lines, "- 项目目录："+baseDir)
+	}
+	if project.BoardPath != "" {
+		lines = append(lines, "- 共享看板："+project.BoardPath+"（用 board_post / board_snapshot 协作，不要手改）")
+	}
+	if project.FilesDir != "" {
+		lines = append(lines, "- 共享文件目录："+project.FilesDir+"（只放共享产物与大文件，禁止写入状态或进度文件）")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func ReadCustomInstructions(bot protocol.Bot) (string, error) {
+	data, err := os.ReadFile(filepath.Join(bot.WorkspacePath, DefaultInstructionsFileName))
+	if err != nil {
+		return "", err
+	}
+	text := string(data)
+	if startIdx, endIdx := strings.Index(text, ManagedBlockStart), strings.Index(text, ManagedBlockEnd); startIdx >= 0 && endIdx >= startIdx {
+		text = text[:startIdx] + text[endIdx+len(ManagedBlockEnd):]
+	}
+	return strings.TrimSpace(text), nil
+}

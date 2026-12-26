@@ -70,8 +70,11 @@ type RenderCardParams struct {
 type CreateBotParams struct {
 	Name         string
 	Summary      *string
+	Persona      *string
 	AgentID      string
 	Instructions *string
+	ProjectID    *string
+	TemplateBot  *string
 }
 
 // UpdateBotParams bot_update 工具参数（仅 Lead）。
@@ -161,6 +164,8 @@ type Backend interface {
 	ListBots(ctx context.Context, caller Caller) (string, error)
 	SendBotMessage(ctx context.Context, caller Caller, targetBot, message, parentTaskID, thread string) (string, error)
 	CancelBotMessage(ctx context.Context, caller Caller, taskID, reason string) (string, error)
+	BoardPost(ctx context.Context, caller Caller, text string, card *protocol.BoardCard) (string, error)
+	BoardSnapshot(ctx context.Context, caller Caller) (string, error)
 
 	CreateBot(ctx context.Context, caller Caller, params CreateBotParams) (string, error)
 	UpdateBot(ctx context.Context, caller Caller, params UpdateBotParams) (string, error)
@@ -199,6 +204,8 @@ type ToolboxConfig struct {
 	TerminalName               string
 	Generation                 int
 	ThreadKind                 string
+	ProjectID                  string
+	IsProjectLead              bool
 	Agents                     []AgentOption
 	Backend                    Backend
 	GeneratedContents          *store.GeneratedContentStore

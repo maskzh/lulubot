@@ -131,7 +131,7 @@ public final class ConversationSearchModel<Models: ServerConversationModels> {
     private func searchGroups(on connection: ServerConnection<Models>, query: String) async -> [MessageSearchGroup] {
         guard let page = await search(connection, query) else { return [] }
         let mirror = connection.session.mirror
-        return page.conversations.map { group in
+        return page.conversations.filter { mirror.isPrivateConversation($0.conversationId) }.map { group in
             let avatar: MessageSearchAvatar
             if let target = mirror.target(for: group.conversationId) {
                 avatar = .bot(target.bot)

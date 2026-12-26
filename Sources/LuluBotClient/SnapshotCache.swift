@@ -4,7 +4,7 @@ import LuluBotKit
 /// 本地缓存：镜像数据与事件位置一起按 server 地址存盘，冷启动先显示上次的数据，再按位置补发（Mac 与 iOS 共用）
 public struct SnapshotCache: Sendable {
     /// 缓存格式版本；版本不一致的旧缓存只用于秒开，不按游标续传，连上后拉全量快照补齐新增字段
-    public static let currentSchemaVersion = 2
+    public static let currentSchemaVersion = 3
 
     public struct Entry: Codable, Sendable {
         public var snapshot: EngineSnapshot

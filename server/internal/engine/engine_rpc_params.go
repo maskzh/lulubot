@@ -79,6 +79,7 @@ type createThreadParams struct {
 	BotID     string  `json:"botId"`
 	Title     string  `json:"title,omitempty"`
 	TargetDir *string `json:"targetDir,omitempty"`
+	ProjectID *string `json:"projectId,omitempty"`
 }
 
 type renameThreadParams struct {

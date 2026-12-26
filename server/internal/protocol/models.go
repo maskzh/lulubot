@@ -157,7 +157,8 @@ type Bot struct {
 	// Model 该 Bot 指定的模型 ID（nil 或空时跟随 Agent 默认模型）。
 	Model *string `json:"model,omitempty"`
 	// Effort 该 Bot 指定的思考/推理等级（nil 或空时跟随 Agent 默认等级）。
-	Effort *string `json:"effort,omitempty"`
+	Effort    *string `json:"effort,omitempty"`
+	ProjectID *string `json:"projectId,omitempty"`
 }
 
 // AgentModelOption 外部 Agent 可选模型条目（供客户端详情页模型选择器展示）。
@@ -439,6 +440,7 @@ type DispatchTask struct {
 	RelayDepth     int                 `json:"relayDepth,omitempty"`
 	ThreadID       string              `json:"threadId"`
 	FromThreadID   *string             `json:"fromThreadId,omitempty"`
+	TurnID         string              `json:"turnId,omitempty"`
 	IMSource       *IMMessageSource    `json:"imSource,omitempty"`
 	Attachments    *MessageAttachments `json:"attachments,omitempty"`
 	CreatedAt      Timestamp           `json:"createdAt"`

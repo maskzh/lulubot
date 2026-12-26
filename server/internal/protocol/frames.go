@@ -187,6 +187,22 @@ type ThreadResult struct {
 	Thread Thread `json:"thread"`
 }
 
+type ProjectResult struct {
+	Project      Project  `json:"project"`
+	Blockers     []string `json:"blockers"`
+	NeedsConfirm bool     `json:"needsConfirm"`
+	Archived     bool     `json:"archived"`
+}
+
+func (r ProjectResult) MarshalJSON() ([]byte, error) {
+	type alias ProjectResult
+	a := alias(r)
+	if a.Blockers == nil {
+		a.Blockers = []string{}
+	}
+	return json.Marshal(a)
+}
+
 // IMTestReplyResult IM 连通性测试成功应答。
 type IMTestReplyResult struct {
 	IMTest IMTestResult `json:"imTest"`
@@ -243,6 +259,8 @@ const (
 	ReplyKindBot ReplyKind = "bot"
 	// ReplyKindThread 话题应答。
 	ReplyKindThread ReplyKind = "thread"
+	// ReplyKindProject 项目操作应答。
+	ReplyKindProject ReplyKind = "project"
 	// ReplyKindIMTest IM 连通性测试应答。
 	ReplyKindIMTest ReplyKind = "imTest"
 	// ReplyKindMCPSession MCP 会话识别应答（可含显式 null）。
@@ -271,6 +289,7 @@ type EngineReply struct {
 	FileChunk      *FileChunkResult
 	Bot            *Bot
 	Thread         *Thread
+	Project        *ProjectResult
 	IMTest         *IMTestResult
 	MCPSession     *MCPSession
 	Text           *string
@@ -352,6 +371,8 @@ func (r EngineReply) marshalResultPayload() (json.RawMessage, error) {
 		payload = BotResult{Bot: *r.Bot}
 	case ReplyKindThread:
 		payload = ThreadResult{Thread: *r.Thread}
+	case ReplyKindProject:
+		payload = *r.Project
 	case ReplyKindIMTest:
 		payload = IMTestReplyResult{IMTest: *r.IMTest}
 	case ReplyKindMCPSession:
@@ -423,6 +444,12 @@ func decodeReplyResult(raw json.RawMessage) (EngineReply, error) {
 			return EngineReply{}, err
 		}
 		return EngineReply{Kind: ReplyKindThread, Thread: &v.Thread}, nil
+	case hasKey(fields, "project"):
+		var v ProjectResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindProject, Project: &v}, nil
 	case hasKey(fields, "imTest"):
 		var v IMTestReplyResult
 		if err := json.Unmarshal(raw, &v); err != nil {
@@ -724,6 +751,23 @@ type SpeechRecognitionAvailableEventData struct {
 	SpeechRecognitionAvailable bool `json:"speechRecognitionAvailable"`
 }
 
+type ProjectsEventData struct {
+	Projects      []Project                      `json:"projects"`
+	ProjectBoards map[string]ProjectBoardSummary `json:"projectBoards"`
+}
+
+func (d ProjectsEventData) MarshalJSON() ([]byte, error) {
+	type alias ProjectsEventData
+	a := alias(d)
+	if a.Projects == nil {
+		a.Projects = []Project{}
+	}
+	if a.ProjectBoards == nil {
+		a.ProjectBoards = map[string]ProjectBoardSummary{}
+	}
+	return json.Marshal(a)
+}
+
 // GeneratedContentsEventData generatedContents 事件载荷（全量生成内容列表替换）。
 type GeneratedContentsEventData struct {
 	GeneratedContents []GeneratedContentMeta `json:"generatedContents"`
@@ -812,7 +856,7 @@ func IsKnownEventName(name string) bool {
 		EventIMStatuses, EventServerSettings, EventSharedSkills,
 		EventReadCursors, EventRexInstalled, EventSpeechRecognitionAvailable, EventBotModels,
 		EventAgentModels, EventBotUsages, EventNotify, EventClearNotifications, EventToast,
-		EventGeneratedContents:
+		EventGeneratedContents, EventProjects:
 		return true
 	default:
 		return false

@@ -315,10 +315,10 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 					if err := e.stopThreadRunLocked(ctx, threadID, gen); err != nil {
 						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", termName, err)
 					} else {
-						// 派单话题在空闲回收成功后顺带关闭，保留任务历史
+						// 派单话题在空闲回收成功后顺带关闭，保留任务历史；非活跃项目话题保持只读可查
 						e.doSync(func() {
 							cur, _, ok := e.findThreadLocked(threadID)
-							if !ok || !cur.IsOpen() || cur.Kind != protocol.ThreadKindDispatch || e.isThreadBusyLocked(threadID) || len(e.subagentsByThread[threadID]) > 0 {
+							if !ok || !cur.IsOpen() || cur.Kind != protocol.ThreadKindDispatch || e.isThreadBusyLocked(threadID) || len(e.subagentsByThread[threadID]) > 0 || !e.projectThreadActiveLocked(cur) {
 								return
 							}
 							if _, stopGen, err := e.closeThreadLocked(threadID); err != nil {
@@ -334,6 +334,37 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 			e.cleanupClosedThreadMutex(threadID)
 			e.refreshBotStates(ctx, termName)
 		})
+	}
+	e.reclaimOrphanDispatchThreadsLocked(now)
+}
+
+func (e *Engine) reclaimOrphanDispatchThreadsLocked(now time.Time) {
+	if e.idleReclaimDuration <= 0 {
+		return
+	}
+	var stale []string
+	for _, th := range e.threads {
+		if !th.IsOpen() || th.Run != nil || th.Kind != protocol.ThreadKindDispatch || !e.projectThreadActiveLocked(th) {
+			continue
+		}
+		if e.hasPendingThreadTaskLocked(th.ID) || len(e.subagentsByThread[th.ID]) > 0 {
+			continue
+		}
+		last := th.LastActiveAt
+		if last.IsZero() {
+			last = th.UpdatedAt
+		}
+		if last.IsZero() || now.Sub(last.Time) < e.idleReclaimDuration {
+			continue
+		}
+		stale = append(stale, th.ID)
+	}
+	for _, thID := range stale {
+		if _, stopGen, err := e.closeThreadLocked(thID); err != nil {
+			log.Printf("[reclaim] 关闭空闲残留派单话题 %s 失败：%v", thID, err)
+		} else if stopGen > 0 {
+			e.spawnStopThreadRun(thID, stopGen)
+		}
 	}
 }
 

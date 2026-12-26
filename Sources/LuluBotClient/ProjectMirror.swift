@@ -1,0 +1,170 @@
+import Foundation
+import LuluBotCore
+
+/// 项目成员身份：Lead 在前，其次项目角色，最后受邀长期角色
+public enum ProjectMemberKind: String, Equatable, Sendable {
+    case lead
+    case projectRole
+    case invited
+}
+
+/// 项目成员及其在本项目内的开放话题
+public struct ProjectMember: Identifiable, Equatable, Sendable {
+    public let bot: Bot
+    public let role: ProjectMemberKind
+    public let threads: [ThreadSwitchItem]
+    public var id: String { bot.id }
+    public init(bot: Bot, role: ProjectMemberKind, threads: [ThreadSwitchItem] = []) {
+        self.bot = bot; self.role = role; self.threads = threads
+    }
+}
+
+/// 项目概览摘要（列表行与侧栏项目项共用）
+public struct ProjectOverview: Identifiable, Equatable, Sendable {
+    public let project: Project
+    public let leadName: String?
+    public let memberCount: Int
+    public let progress: ProjectProgressCounts
+    public let isBusy: Bool
+    public let unreadCount: Int
+    public var id: String { project.id }
+    public init(project: Project, leadName: String?, memberCount: Int, progress: ProjectProgressCounts, isBusy: Bool, unreadCount: Int) {
+        self.project = project; self.leadName = leadName; self.memberCount = memberCount
+        self.progress = progress; self.isBusy = isBusy; self.unreadCount = unreadCount
+    }
+}
+
+/// 项目进展清单各状态计数（仅保留界面用到的受阻 / 进行中）
+public struct ProjectProgressCounts: Equatable, Sendable {
+    public let blocked: Int
+    public let doing: Int
+    /// 受阻与进行中卡片总数
+    public var total: Int { blocked + doing }
+    public init(blocked: Int, doing: Int) { self.blocked = blocked; self.doing = doing }
+}
+
+extension EngineMirror {
+    /// 按项目 ID 查找项目
+    public func project(id: String) -> Project? { projects.first { $0.id == id } }
+
+    /// 话题所属项目
+    public func project(for thread: BotThread) -> Project? { thread.projectId.flatMap(project(id:)) }
+
+    /// 项目区展示项目：活跃与归档中项目（按创建时间升序，保持侧栏稳定顺序）
+    public var activeProjects: [Project] {
+        projects.filter { $0.status != .archived }
+            .sorted { $0.createdAt != $1.createdAt ? $0.createdAt < $1.createdAt : $0.id < $1.id }
+    }
+
+    /// 已归档项目（最近归档在前）
+    public var archivedProjects: [Project] {
+        projects.filter { $0.status == .archived }.sorted { lhs, rhs in
+            let l = lhs.archivedAt ?? lhs.createdAt, r = rhs.archivedAt ?? rhs.createdAt
+            return l != r ? l > r : lhs.id < rhs.id
+        }
+    }
+
+    /// 话题是否处于只读项目（归档中或已归档）的只读态
+    public func isReadOnlyProjectThread(_ threadId: String) -> Bool {
+        guard let thread = thread(id: threadId), let project = project(for: thread) else { return false }
+        return project.status != .active
+    }
+
+    /// 项目成员（Lead → 项目角色 → 受邀长期角色），附带各自在本项目内的开放话题
+    public func members(of projectId: String) -> [ProjectMember] {
+        guard let project = project(id: projectId) else { return [] }
+        var seen: Set<String> = [], result: [ProjectMember] = []
+        func append(_ bot: Bot, _ role: ProjectMemberKind) {
+            guard seen.insert(bot.id).inserted else { return }
+            let items = projectThreads(projectId: projectId, botId: bot.id).map {
+                ThreadSwitchItem(thread: $0, unreadCount: unreadCount(for: $0.id), isBusy: isThreadBusy($0.id))
+            }
+            result.append(ProjectMember(bot: bot, role: role, threads: items))
+        }
+        if let lead = bots.first(where: { $0.id == project.leadBotId }) { append(lead, .lead) }
+        for bot in bots where bot.projectId == project.id { append(bot, .projectRole) }
+        for id in project.memberBotIds {
+            if let bot = bots.first(where: { $0.id == id }), bot.projectId == nil { append(bot, .invited) }
+        }
+        return result
+    }
+
+    /// 可邀请加入项目的长期角色（排除 lead、项目角色与已在受邀列表中的成员）
+    public func inviteCandidates(for projectId: String) -> [Bot] {
+        guard let project = project(id: projectId) else { return [] }
+        return longTermBots.filter { $0.id != project.leadBotId && !project.memberBotIds.contains($0.id) }
+    }
+
+    /// 项目内开放话题（可限定成员），默认话题置顶，其余按最近活跃倒序
+    public func projectThreads(projectId: String, botId: String? = nil) -> [BotThread] {
+        threads.filter { $0.isOpen && $0.projectId == projectId && (botId == nil || $0.botId == botId) }
+            .sorted { lhs, rhs in
+                if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+                return lhs.lastActiveAt != rhs.lastActiveAt ? lhs.lastActiveAt > rhs.lastActiveAt : lhs.id < rhs.id
+            }
+    }
+
+    /// 点击项目时的默认落点：Lead 在本项目内的首选话题
+    public func projectLandingThread(projectId: String) -> BotThread? {
+        guard let project = project(id: projectId) else { return nil }
+        return projectThreads(projectId: projectId, botId: project.leadBotId).first
+    }
+
+    /// 项目是否忙：仅活跃项目计入，任一项目话题有未完成任务或处于工作中 / 待处理
+    public func isProjectBusy(projectId: String) -> Bool {
+        project(id: projectId)?.status == .active && projectThreads(projectId: projectId).contains { isThreadBusy($0.id) }
+    }
+
+    /// 项目未读数：仅活跃项目的开放话题计入
+    public func projectUnreadCount(projectId: String) -> Int {
+        guard project(id: projectId)?.status == .active else { return 0 }
+        return projectThreads(projectId: projectId).reduce(0) { $0 + unreadCount(for: $1.id) }
+    }
+
+    /// 项目概览摘要（Lead 名、成员数、进展计数、忙闲与未读）
+    public func projectOverview(projectId: String) -> ProjectOverview? {
+        guard let project = project(id: projectId) else { return nil }
+        return ProjectOverview(
+            project: project,
+            leadName: bots.first { $0.id == project.leadBotId }?.name,
+            memberCount: members(of: projectId).count,
+            progress: projectProgressCounts(projectId: projectId),
+            isBusy: isProjectBusy(projectId: projectId),
+            unreadCount: projectUnreadCount(projectId: projectId)
+        )
+    }
+
+    /// 项目看板卡片（受阻 → 进行中 → 待办 → 已完成，同状态保持服务端顺序）
+    public func projectCards(projectId: String) -> [BoardCard] {
+        (projectBoards[projectId]?.cards ?? []).enumerated().sorted { lhs, rhs in
+            let l = lhs.element.status.progressRank, r = rhs.element.status.progressRank
+            return l != r ? l < r : lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    /// 项目进展清单各状态计数（仅受阻 / 进行中）
+    public func projectProgressCounts(projectId: String) -> ProjectProgressCounts {
+        let cards = projectBoards[projectId]?.cards ?? []
+        return ProjectProgressCounts(
+            blocked: cards.filter { $0.status == .blocked }.count,
+            doing: cards.filter { $0.status == .doing }.count
+        )
+    }
+
+    /// 卡片对应的负责话题：优先卡片绑定话题，其次负责人当前在该项目内的开放话题
+    public func projectThreadId(for card: BoardCard, projectId: String) -> String? {
+        if let bound = card.threadId?.trimmingCharacters(in: .whitespacesAndNewlines), !bound.isEmpty,
+           let thread = thread(id: bound), thread.isOpen, thread.projectId == projectId { return thread.id }
+        guard card.ownerBotId != BoardCard.userActorId else { return nil }
+        return projectThreads(projectId: projectId, botId: card.ownerBotId).first?.id
+    }
+
+    /// 新建项目可选 Lead 候选（长期角色优先，没有长期角色时退回全部 Bot）
+    public var projectLeadCandidates: [Bot] { longTermBots.isEmpty ? bots : longTermBots }
+
+    /// 新建项目默认 Lead：优先全局 Lead，其次第一位候选
+    public var defaultProjectLeadId: String? {
+        let candidates = projectLeadCandidates
+        return candidates.first { $0.isLead }?.id ?? candidates.first?.id
+    }
+}

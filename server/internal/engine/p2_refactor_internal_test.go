@@ -1,0 +1,426 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/store"
+)
+
+func TestP2FullQueueBoardWriteNoDeadlock(t *testing.T) {
+	e, st := newAuditEngine(t)
+	project := protocol.Project{ID: "prj-queue", Name: "queue", Status: protocol.ProjectStatusActive}
+	if err := st.EnsureProjectDirs(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+	e.doSync(func() { e.reloadProjectsLocked(false) })
+
+	done := make(chan error, 1)
+	go func() {
+		e.doSync(func() {
+			for len(e.cmdCh) < cap(e.cmdCh) {
+				e.doAsync(func() {})
+			}
+			_, _, err := e.appendBoardEntryLocked(project.ID, store.BoardEntry{Kind: store.BoardEntryKindNote, Text: "full-queue"})
+			done <- err
+		})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("满队列写板失败: %v", err)
+		}
+	case <-time.After(time.Second):
+		<-e.cmdCh
+		t.Fatalf("主循环满队列时写板自锁死")
+	}
+	rows, err := st.LoadBoardEntries(project.ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("看板写入条数异常: len=%d err=%v", len(rows), err)
+	}
+}
+
+func TestP2SiblingSubagentReportsWakeIndependently(t *testing.T) {
+	e, st := newAuditEngine(t)
+	lead, err := e.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := protocol.Project{ID: "prj-siblings", Name: "siblings", LeadBotID: lead.ID, Status: protocol.ProjectStatusActive}
+	if err := st.EnsureProjectDirs(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+	var reportErr error
+	e.doSync(func() {
+		e.reloadProjectsLocked(false)
+		_, _, _ = st.UpsertBoardState(project.ID, func(state *store.BoardState) bool {
+			state.CoordinatorBotID = lead.ID
+			return true
+		})
+		th, threadErr := e.createThreadRecordLocked(lead, "项目话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+		if threadErr != nil {
+			reportErr = threadErr
+			return
+		}
+		e.tasks = append(e.tasks, protocol.DispatchTask{ID: "busy-task", BotID: lead.ID, ThreadID: th.ID, Status: protocol.TaskStatusRunning})
+		for _, child := range []string{"child-a", "child-b"} {
+			entry := store.BoardEntry{
+				Kind:         store.BoardEntryKindSubagent,
+				TaskID:       child,
+				ParentTaskID: "parent",
+				FromName:     subagentBoardSenderPrefix + child,
+				TargetBotID:  lead.ID,
+				Text:         child + " 汇报",
+				DedupKey:     "subagent-turn:" + child + ":2",
+			}
+			if _, updated, err := st.AppendSubagentBoardReport(project.ID, entry, func(*store.BoardState) bool { return true }); err != nil || !updated {
+				reportErr = err
+				return
+			}
+			e.enqueueProjectBoardWakeLocked(project, lead, th.ID, lead.ID, nil, "parent", "turn-x", 0, entry.Text, "wake:"+entry.DedupKey+":"+lead.ID, true, "")
+		}
+	})
+	if reportErr != nil {
+		t.Fatalf("子代理汇报登记失败: %v", reportErr)
+	}
+	entries, err := st.LoadBoardEntries(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wakes := 0
+	for _, row := range entries {
+		if row.Kind == store.BoardEntryKindWake {
+			wakes++
+		}
+	}
+	if wakes != 2 {
+		t.Fatalf("同父任务两个独立子代理应产生 2 条 wake 日志，实际 %d: %+v", wakes, entries)
+	}
+	state, err := st.LoadBoardState(project.ID)
+	if err != nil || state.WakeCountByTurn["turn-x"] != 2 {
+		t.Fatalf("同回合同父任务两个子代理都应计预算: state=%+v err=%v", state, err)
+	}
+}
+
+func TestP2ResumeArchivingOnStartup(t *testing.T) {
+	e, st := newAuditEngine(t)
+	lead, err := e.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := protocol.Project{ID: "prj-resume", Name: "resume", LeadBotID: lead.ID, Status: protocol.ProjectStatusArchiving}
+	if err := st.EnsureProjectDirs(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+	var threadID string
+	e.doSync(func() {
+		e.reloadProjectsLocked(false)
+		th, createErr := e.createThreadRecordLocked(lead, "残留项目话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+		if createErr != nil {
+			t.Errorf("创建项目话题失败: %v", createErr)
+			return
+		}
+		threadID = th.ID
+	})
+	if threadID == "" {
+		t.Fatal("未创建项目话题")
+	}
+	e.resumeArchivingProjects()
+	stored := protocol.Project{}
+	projects, err := st.LoadProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range projects {
+		if p.ID == project.ID {
+			stored = p
+		}
+	}
+	if stored.Status != protocol.ProjectStatusArchived || stored.ArchivedAt == nil {
+		t.Fatalf("archiving 项目启动对账后应归档: %+v", stored)
+	}
+	for _, th := range st.LoadThreads() {
+		if th.ID != threadID {
+			continue
+		}
+		if !th.IsOpen() {
+			t.Fatalf("残留项目话题归档后应保留开放只读可查: %+v", th)
+		}
+		if err := e.threadServiceErrLocked(th); err == nil {
+			t.Fatalf("已归档项目话题应冻结写入: %+v", th)
+		}
+	}
+}
+
+func TestP2BusySubagentWakePreservesTurnAndArchivedRejectsReport(t *testing.T) {
+	e, st := newAuditEngine(t)
+	lead, err := e.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := protocol.Project{ID: "prj-sub", Name: "sub", LeadBotID: lead.ID, Status: protocol.ProjectStatusActive}
+	if err := st.EnsureProjectDirs(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+	var th protocol.Thread
+	e.doSync(func() {
+		e.reloadProjectsLocked(false)
+		th, err = e.createThreadRecordLocked(lead, "子代理父话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+		e.tasks = append(e.tasks, protocol.DispatchTask{ID: "parent", Status: protocol.TaskStatusRunning, ThreadID: th.ID, BotID: lead.ID, TurnID: "original-turn"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := "sub-demo-001"
+	if _, _, err := st.UpsertBoardState(project.ID, func(state *store.BoardState) bool {
+		state.CoordinatorBotID = lead.ID
+		state.Subagents[child] = store.SubagentWatch{OwnerBotID: lead.ID, ParentTaskID: "parent", ParentThreadID: th.ID, LaunchID: "launch1", SubagentID: child}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(turn int) {
+		e.reconcileWatchedSubagents(context.Background(), map[string][]protocol.SubagentTerminalInfo{
+			lead.ID: {{Name: child, IsLive: true, Turn: &turn, Status: protocol.BotRuntimeStatus{State: protocol.BotStateIdle}}},
+		})
+	}
+	run(1)
+	state, err := st.LoadBoardState(project.ID)
+	if err != nil || state.WakeCountByTurn["original-turn"] != 1 {
+		t.Fatalf("首轮子代理汇报应计入原回合预算: %+v err=%v", state, err)
+	}
+	pendingTaskID := state.PendingWakeTaskIDByThread[th.ID]
+	e.doSync(func() {
+		e.tasks = nil
+		e.flushPendingBoardWakesLocked(th.ID)
+	})
+	found := false
+	for _, tk := range st.LoadTasks() {
+		if tk.ID == pendingTaskID {
+			found = true
+			if tk.TurnID != "original-turn" {
+				t.Fatalf("忙时挂起唤醒应在原回合投递: got=%s", tk.TurnID)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("挂起唤醒任务应已创建: taskID=%q", pendingTaskID)
+	}
+	if res, err := e.archiveProject(archiveProjectParams{ProjectID: project.ID, Confirm: true}); err != nil || !res.Archived {
+		t.Fatalf("归档失败: %+v err=%v", res, err)
+	}
+	before, _ := st.LoadBoardEntries(project.ID)
+	run(2)
+	after, _ := st.LoadBoardEntries(project.ID)
+	if len(after) > len(before) {
+		t.Fatalf("归档后子代理迟到汇报不得追加冻结看板: before=%d after=%d", len(before), len(after))
+	}
+}
+
+func TestP2ThreadServiceRejectsRemovedProjectMember(t *testing.T) {
+	e, st := newAuditEngine(t)
+	lead, err := e.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := protocol.Project{ID: "prj-member", Name: "member", LeadBotID: "other-lead", MemberBotIDs: []string{}, Status: protocol.ProjectStatusActive}
+	if err := st.EnsureProjectDirs(project); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertProject(project); err != nil {
+		t.Fatal(err)
+	}
+	th := protocol.Thread{ID: "th-removed", BotID: lead.ID, ProjectID: &project.ID, Status: protocol.ThreadStatusOpen}
+	var svcErr error
+	e.doSync(func() {
+		e.reloadProjectsLocked(false)
+		svcErr = e.threadServiceErrLocked(th)
+	})
+	if svcErr == nil {
+		t.Fatalf("已不在项目成员名单中的 Bot 话题应停服: %+v", th)
+	}
+}
+
+func TestP2PendingWakeCircuitUsesOriginalTurn(t *testing.T) {
+	for _, blocked := range []string{"original-turn", "other-turn"} {
+		t.Run(blocked, func(t *testing.T) {
+			e, st := newAuditEngine(t)
+			lead, err := e.createLead(protocol.BuiltinAgents()[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			project := protocol.Project{ID: "prj-circuit", Name: "circuit", LeadBotID: lead.ID, Status: protocol.ProjectStatusActive}
+			if err := st.EnsureProjectDirs(project); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertProject(project); err != nil {
+				t.Fatal(err)
+			}
+			var th protocol.Thread
+			e.doSync(func() {
+				e.reloadProjectsLocked(false)
+				th, err = e.createThreadRecordLocked(lead, "待唤醒话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			taskID := "pending-wake-task"
+			if _, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{
+				Kind: store.BoardEntryKindWake, TurnID: "original-turn", TaskID: taskID,
+				TargetBotID: lead.ID, TargetName: lead.Name, TargetThreadID: th.ID,
+				Text: "子代理汇报唤醒", DedupKey: "wake:subagent-turn:child:1:" + lead.ID,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := st.UpsertBoardState(project.ID, func(state *store.BoardState) bool {
+				state.PendingWakeByThread[th.ID] = true
+				state.PendingWakeTaskIDByThread[th.ID] = taskID
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{
+				Kind: store.BoardEntryKindSystem, TurnID: blocked, FromBotID: protocol.BoardUserActorID,
+				Text: "熔断", DedupKey: protocol.BoardCircuitBreakDedupPrefix + blocked,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{
+				Kind: store.BoardEntryKindNote, TurnID: "other-turn", FromBotID: "other-member", Text: "另一回合更新",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			e.doSync(func() { e.flushPendingBoardWakesLocked(th.ID) })
+			found := false
+			for _, tk := range st.LoadTasks() {
+				if tk.ID == taskID {
+					found = true
+					if tk.TurnID != "original-turn" {
+						t.Fatalf("挂起唤醒应在原回合投递: got=%s", tk.TurnID)
+					}
+				}
+			}
+			if found != (blocked != "original-turn") {
+				t.Fatalf("按原 wake 回合判熔断异常: blocked=%s delivered=%v", blocked, found)
+			}
+		})
+	}
+}
+
+func TestP2ReclaimSkipsArchivedProjectReadOnlyThreads(t *testing.T) {
+	e, st := newAuditEngine(t)
+	lead, err := e.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := protocol.Project{ID: "prj-reclaim-active", Name: "active", LeadBotID: lead.ID, Status: protocol.ProjectStatusActive}
+	archived := protocol.Project{ID: "prj-reclaim-archived", Name: "archived", LeadBotID: lead.ID, Status: protocol.ProjectStatusArchived}
+	for _, p := range []protocol.Project{active, archived} {
+		if err := st.EnsureProjectDirs(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertProject(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staleAt := protocol.NewTimestamp(time.Now().Add(-2 * time.Hour))
+	var activeThreadID, archivedThreadID string
+	e.doSync(func() {
+		e.reloadProjectsLocked(false)
+		thActive, err := e.createThreadRecordLocked(lead, "活跃派单", protocol.ThreadKindDispatch, nil, nil, &active.ID)
+		if err != nil {
+			t.Errorf("创建活跃派单话题失败: %v", err)
+			return
+		}
+		thArchived, err := e.createThreadRecordLocked(lead, "归档派单", protocol.ThreadKindDispatch, nil, nil, &archived.ID)
+		if err != nil {
+			t.Errorf("创建归档派单话题失败: %v", err)
+			return
+		}
+		activeThreadID, archivedThreadID = thActive.ID, thArchived.ID
+		for i := range e.threads {
+			if e.threads[i].ID == activeThreadID || e.threads[i].ID == archivedThreadID {
+				e.threads[i].LastActiveAt = staleAt
+			}
+		}
+		e.idleReclaimDuration = time.Second
+		e.reclaimOrphanDispatchThreadsLocked(time.Now())
+	})
+	for _, th := range st.LoadThreads() {
+		if th.ID == activeThreadID && th.IsOpen() {
+			t.Fatalf("活跃项目的空闲派单话题应被回收关闭: %+v", th)
+		}
+		if th.ID == archivedThreadID && !th.IsOpen() {
+			t.Fatalf("已归档项目的只读话题不应被空闲回收关闭: %+v", th)
+		}
+	}
+}
+
+func TestP2InactiveProjectThreadRejectsRenameAndClose(t *testing.T) {
+	for _, status := range []string{protocol.ProjectStatusArchiving, protocol.ProjectStatusArchived} {
+		t.Run(status, func(t *testing.T) {
+			e, st := newAuditEngine(t)
+			lead, err := e.createLead(protocol.BuiltinAgents()[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			created, err := e.createProject(createProjectParams{Name: "readonly-" + status, LeadBotID: &lead.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			projectID := created.Project.ID
+			var th protocol.Thread
+			e.doSync(func() {
+				th, err = e.createThreadRecordLocked(lead, "before", protocol.ThreadKindUser, nil, nil, &projectID)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.projectSync(func() error {
+				project, ok := e.findProjectLocked(projectID)
+				if !ok {
+					return fmt.Errorf("项目不存在：%s", projectID)
+				}
+				project.Status = status
+				if status == protocol.ProjectStatusArchived {
+					now := protocol.NowTimestamp()
+					project.ArchivedAt = &now
+				}
+				return e.saveProjectLocked(project)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.renameThread(th.ID, "after"); err == nil {
+				t.Fatalf("%s 项目话题不应允许重命名", status)
+			}
+			if _, err := e.closeThread(th.ID); err == nil {
+				t.Fatalf("%s 项目话题不应允许关闭", status)
+			}
+			for _, stored := range st.LoadThreads() {
+				if stored.ID != th.ID {
+					continue
+				}
+				if stored.Title != "before" || !stored.IsOpen() {
+					t.Fatalf("%s 项目话题被改写或关闭: %+v", status, stored)
+				}
+				return
+			}
+			t.Fatal("未找到项目话题")
+		})
+	}
+}

@@ -114,7 +114,6 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	var targetBot protocol.Bot
 	var targetThread protocol.Thread
 	var runningTask *protocol.DispatchTask
-	var stopping bool
 	var resolveErr error
 	e.doSync(func() {
 		if latest, ok := e.findBotLocked(bot.ID); ok {
@@ -132,8 +131,8 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			return
 		}
 		targetThread = th
-		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
-			stopping = true
+		if svcErr := e.threadServiceErrLocked(th); svcErr != nil {
+			resolveErr = svcErr
 			return
 		}
 		if imSource == nil {
@@ -164,14 +163,12 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	if resolveErr != nil {
 		return resolveErr
 	}
-	if stopping {
-		return fmt.Errorf("话题正在停止或重置，请稍后重试")
-	}
 	hasAttachments := attachments != nil && ((attachments.ScreenshotPath != nil && *attachments.ScreenshotPath != "") || len(attachments.Items) > 0)
 	if displayPrompt == "" && !hasAttachments && len(segments) == 0 {
 		displayPrompt = prompt
 	}
 	now := e.clock().UTC()
+	turnID := newTurnID(now)
 
 	quotedRootID, quotedParentID := e.resolveQuotedBoardRoute(targetBot.ID, attachments, segments)
 	canMergeRunning := runningTask != nil
@@ -204,6 +201,7 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			}
 			tk.FollowUps = append(append([]protocol.TaskFollowUp(nil), tk.FollowUps...), fu)
 			tk.AwaitTurnAfter = nil
+			tk.TurnID = turnID
 			return true
 		})
 		if merged {
@@ -246,6 +244,7 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 		RootTaskID:    rootPtr,
 		ParentTaskID:  parentPtr,
 		ThreadID:      targetThread.ID,
+		TurnID:        turnID,
 		IMSource:      imSource,
 		Attachments:   archived,
 		CreatedAt:     protocol.NewTimestamp(now),
@@ -280,13 +279,31 @@ func (e *Engine) submitNewTask(task protocol.DispatchTask, bot protocol.Bot, aft
 			submitErr = fmt.Errorf("话题已关闭：%s", task.ThreadID)
 			return
 		}
-		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
-			submitErr = fmt.Errorf("话题正在停止或重置，请稍后重试")
+		if svcErr := e.threadServiceErrLocked(th); svcErr != nil {
+			submitErr = svcErr
 			return
 		}
 		if err := e.store.UpsertTask(task); err != nil {
 			submitErr = err
 			return
+		}
+		if task.FromBotID == nil && task.SenderBotID == nil && task.Label == nil {
+			if project, ok := e.projectOfThreadLocked(th); ok && project.Status == protocol.ProjectStatusActive {
+				_, _, _ = e.appendBoardEntryLocked(project.ID, store.BoardEntry{
+					Timestamp:      task.CreatedAt,
+					Kind:           store.BoardEntryKindRoot,
+					TurnID:         task.TurnID,
+					TaskID:         task.ID,
+					FromBotID:      protocol.BoardUserActorID,
+					FromName:       boardUserSenderName,
+					FromThreadID:   task.ThreadID,
+					TargetBotID:    bot.ID,
+					TargetName:     bot.Name,
+					TargetThreadID: task.ThreadID,
+					Text:           truncateRunes(strings.TrimSpace(task.UserFacingPrompt()), projectBoardRootEventMaxRunes),
+					DedupKey:       "root-task:" + task.ID,
+				})
+			}
 		}
 		if afterStore != nil {
 			afterStore()
@@ -483,7 +500,7 @@ func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot)
 	if !ok || !th.IsOpen() {
 		return
 	}
-	if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
+	if e.threadServiceErrLocked(th) != nil {
 		return
 	}
 	e.turnState.cancelPostReplyGrace(threadID)
@@ -498,6 +515,9 @@ func (e *Engine) deliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot)
 		tk.CompletedAt = nil
 		tk.AwaitTurnAfter = nil
 		tk.ReplyReminded = false
+		if strings.TrimSpace(tk.TurnID) == "" {
+			tk.TurnID = newTurnID(e.clock().UTC())
+		}
 		return true
 	})
 	if err != nil || !updated {
@@ -608,19 +628,43 @@ func (e *Engine) deliverTaskToRuntime(ctx context.Context, task protocol.Dispatc
 	if threadID == "" {
 		threadID = bot.ID
 	}
-	var threadOwners map[string]string
-	if task.FromBotID == nil && task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
-		threadOwners = e.threadOwnerSnapshot()
+	var boardSection string
+	var maxBoardSeq int
+	var boardKey string
+	var isProject bool
+	var threadOwners, threadProjects map[string]string
+	e.doSync(func() {
+		if th, _, ok := e.findThreadLocked(threadID); ok {
+			if project, found := e.projectOfThreadLocked(th); found {
+				boardKey = project.ID
+				isProject = true
+			}
+		}
+		if boardKey == "" {
+			boardKey = ptrValue(task.RootTaskID)
+		}
+		if boardKey != "" {
+			threadOwners = e.threadOwnerMapLocked()
+			threadProjects = e.threadProjectMapLocked()
+		}
+	})
+	if boardKey != "" {
+		boardSection, maxBoardSeq = e.formatBoardContextForTask(task, bot, threadID, boardKey, threadOwners, threadProjects)
 	}
-	boardSection, maxBoardSeq := e.formatBoardContextForTask(task, bot, threadID, threadOwners)
 	msg := formatDispatchEnvelopeWithBoard(task, e.originAttrsForTask(task), boardSection)
 	if hint := e.sameTargetDirHintForThread(threadID); hint != "" {
 		msg = hint + "\n\n" + msg
 	}
 	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeDispatch, "")
 	_, err := e.sendForTask(ctx, msg, task.ID, threadID, history)
-	if err == nil && maxBoardSeq > 0 && task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
-		_ = e.store.MarkBoardRead(*task.RootTaskID, threadID, maxBoardSeq)
+	if err == nil && maxBoardSeq > 0 {
+		e.doSync(func() {
+			if isProject {
+				e.markProjectBoardReadLocked(threadID, maxBoardSeq, bot)
+			} else if boardKey != "" {
+				_ = e.store.MarkBoardRead(boardKey, threadID, maxBoardSeq)
+			}
+		})
 	}
 	return err
 }
@@ -979,8 +1023,8 @@ func (e *Engine) verifyThreadSendOwnershipForTask(threadID, taskID string) error
 			verifyErr = fmt.Errorf("话题已关闭，取消本次投递")
 			return
 		}
-		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
-			verifyErr = fmt.Errorf("话题正在停止或重置，请稍后重试")
+		if svcErr := e.threadServiceErrLocked(th); svcErr != nil {
+			verifyErr = fmt.Errorf("%s，取消本次投递", svcErr.Error())
 			return
 		}
 		if taskID == "" {

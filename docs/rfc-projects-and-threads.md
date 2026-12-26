@@ -136,8 +136,6 @@ type Project struct {
     LeadBotID    string    // 必填；可为项目角色，默认创建者（长期角色）
     MemberBotIDs []string  // 只存受邀的长期角色；项目角色按 Bot.ProjectID 反查，不重复维护
     Status       string    // "active" | "archiving" | "archived"
-    Implicit     bool      // 隐式项目：主线临时协作自动创建，UI 不展示
-    RootTaskID   *string   // 隐式项目对应的根任务
     CreatedAt    Timestamp
     ArchivedAt   *Timestamp
 }
@@ -170,7 +168,7 @@ type Project struct {
 │  ├─ board-state.json          # 派生状态（可由 board.jsonl 完整重建）
 │  ├─ docs/                     # 无 Dir 的项目在这里放 AGENTS.md / CONTEXT.md
 │  └─ files/                    # 多 Bot 共享资料、评审报告、截图与大文件产物（硬红线：严禁放可写的状态或进度文件）
-└─ bots/shared/<rootTaskId>/    # 旧协作板：P2 起只读保留，新协作写入隐式项目
+└─ bots/shared/<rootTaskId>/    # 非项目协作看板：与项目看板同一引擎，按根任务键寻址
 ```
 
 ---
@@ -268,9 +266,9 @@ direct 的价值：引擎在真实仓库根启动，git 根识别、仓库自身
 
 ## 4. 共享看板、星型协作与 MCP 工具
 
-### 4.1 看板事件 schema（`projects/<id>/board.jsonl`）
+### 4.1 看板事件 schema（`projects/<id>/board.jsonl` 与 `bots/shared/<root>/board.jsonl` 共用 `store.BoardEntry`）
 
-在现有 `store.BoardEntry` 基础上演进（保留 `seq` / `ts` / `kind` / `dedupKey` / `depth`），把「按 Bot」的字段改为「按话题」：
+单一 `store.BoardEntry` 类型按看板键寻址，项目看板落盘 `projects/<id>/`，非项目协作落盘 `bots/shared/<root>/`：
 
 ```json
 {
@@ -278,13 +276,15 @@ direct 的价值：引擎在真实仓库根启动，git 根识别、仓库自身
   "ts": "2026-12-26T09:30:00Z",
   "kind": "root | dispatch | reply | note | card | feedback | subagent | read | wake | system",
   "turnId": "u-20261226-093000-ab12",
-  "from": {"botId": "…", "threadId": "…", "name": "Lumi"},
-  "to":   {"botId": "…", "threadId": "…", "name": "Claude"},
+  "fromBotId": "…", "fromName": "Lumi", "fromThreadId": "…",
+  "targetBotId": "…", "targetName": "Claude", "targetThreadId": "…",
+  "mentions": ["Claude"],
   "taskId": "…", "parentTaskId": "…",
   "text": "…（单条上限沿用 maxBoardEntryRunes 注入截断；落盘不截断但建议 ≤ 2000 字，大内容传路径）",
   "card": {"id": "c-7", "rev": 3, "title": "…", "status": "todo|doing|blocked|done",
            "ownerBotId": "…", "threadId": "…", "result": "…", "artifacts": ["/abs/path"]},
   "depth": 1,
+  "readSeq": 42,
   "dedupKey": "…"
 }
 ```
@@ -292,6 +292,7 @@ direct 的价值：引擎在真实仓库根启动，git 根识别、仓库自身
 - `turnId`：每次**用户发言**生成一个，由该发言引发的派单、回复、唤醒全部继承，用于预算（§4.3）。
 - `kind=card`：唯一的卡片写入方式。
 - `kind=read` / `kind=wake`：可去重记录各话题的**已读水位推进**（`readSeq`）与**实际唤醒扣次**（归属 `turnId`），确保删除 `board-state.json` 后仅靠重放 `board.jsonl` 即可精确恢复已读状态与预算计数，不重复唤醒、不重置预算。
+- 日志唯一真源：首次访问看板时在 store 锁内按 `board.jsonl` 顺序重放构建内存投影，追加成功即推进内存 `lastSeq`；`board-state.json` 仅是可丢弃缓存（保留旧协作板元数据），冷启动不盲信落后于日志的旧投影。读取出错或中间行损坏报错并中止追加，仅容忍并截断末尾无换行的半行。
 
 ### 4.2 卡片投影规则
 
@@ -301,7 +302,7 @@ server 是唯一写者，**在追加前校验**，所以日志里不会出现非
 2. 更新：必须带 `rev = 当前 rev + 1`；写者必须是当前 `ownerBotId` 或 lead 或用户。**旧负责人迟到的更新被拒绝**（以 note 形式保留为历史）。
 3. 改派：lead 修改 `ownerBotId` / `threadId`，旧话题引用保留在历史条目中。
 4. 一轮执行结束不会自动 `done`，由负责人或 lead 显式置位。
-5. 投影结果 + `lastSeq` + 各话题已读水位 + 预算计数存入 `board-state.json`；它是派生物，损坏时可从 `board.jsonl` 重放重建。追加时用内存中的 `lastSeq`，不再每次读整份日志（`store/board.go` 现状）。
+5. 投影结果 + `lastSeq` + 各话题已读水位 + 预算计数由 `board.jsonl` 重放得到；`board-state.json` 只是可丢弃缓存。追加成功先推进内存投影，再尽力写回缓存，缓存写失败不影响日志与内存，不再每次读整份日志。
 6. **砍掉 `tasks.json` 式的独立可写任务文件**；`CONTEXT.md` 只放已拍板决策与契约，且只由 lead 写（单写者），进度一律在卡片上。
 
 ### 4.3 星型拓扑与护栏
@@ -326,11 +327,11 @@ server 是唯一写者，**在追加前校验**，所以日志里不会出现非
 3. 取消：新增 `bot_message_cancel(task_id, reason?)`，只有发起方或用户可调用。排队中 → 直接移除；运行中 → 中断该话题当前执行（只中断这一个话题）并标记取消；均写一条 `system` 条目上板，并照常回传发起方。
 4. 不同话题的消息永不合并。
 
-### 4.5 隐式项目（P2）
+### 4.5 非项目协作（原隐式项目，P2 已取消）
 
-- 非项目话题里的 Bot 首次 `bot_message_send` 给其他 Bot 时，server 自动创建 `Implicit=true` 的项目，lead = 发起方 Bot，`RootTaskID` = 根任务；看板写入 `projects/<id>/board.jsonl`。
-- 根任务完成且无 pending 时自动归档。UI 不展示隐式项目，用户看到的仍是现在的协作胶囊与板记录。
-- 由此全系统只剩一套看板实现；旧 `bots/shared/<rootTaskId>/` 保留只读，不迁移。
+- 全系统只保留一套看板引擎，按 `boardKey` 寻址：显式项目用 `ProjectID` 落盘 `projects/<id>/`，非项目协作沿用 `RootTaskID` 落盘 `bots/shared/<root>/`。
+- 不再创建隐式 `Project` 记录，不镜像双写；非项目协作的协调者/接力/预算/注入仍由既有根任务看板承载，看板键缺省为根任务 ID。
+- 显式项目在同一引擎上只增加卡片写前校验与折叠、`board_post` / `board_snapshot` 工具、星型与成员授权校验。
 
 ### 4.6 MCP 工具规约
 
@@ -374,11 +375,10 @@ server 是唯一写者，**在追加前校验**，所以日志里不会出现非
 ### 5.3 归档（只作用于项目边界）
 
 1. 置 `archiving`：拒绝新派单、清掉延迟唤醒。
-2. 列出阻塞项供用户确认（`render` blocking）：运行中 / 阻塞中的项目话题、`doing` / `blocked` 卡片；可选调用外部预检钩子（如 `yzsc check-clean`），只读、只展示结果。
-3. 停止**属于本项目的话题**（`Thread.ProjectID == 本项目`）并按 §3.6 核实终端已消失；失败可重试，不推进状态。
-4. lead 执行一次经验提炼（可跳过）。
-5. 项目角色：停服（禁止投递、撤销 MCP 工具权限），保留 Bot 记录用于署名与历史只读展示；其非默认话题的 `RunDir` 回收。
-6. 冻结看板（拒绝追加），置 `archived`，移出侧栏。
+2. 列出阻塞项供用户确认：运行中 / 阻塞中的项目话题、`doing` / `blocked` 卡片；外部只读预检（如 `yzsc check-clean`）等真实接入时再加。
+3. 停止**属于本项目的话题**（`Thread.ProjectID == 本项目`）：统一取消存量任务并复用 `stopThreadRun` 停终端，不关闭话题；归档后全部成员话题保留开放只读可查，写入与新建由 `Project.Status` 经唯一 `threadServiceErrLocked` 冻结（空闲回收不关闭只读话题）；失败可重试，启动对账续做 `archiving`。
+4. 项目角色：停服（禁止投递、撤销 MCP 工具权限），保留 Bot 记录用于署名与历史只读展示；只清理非默认话题 `RunDir` 中可再生的托管配置/软链，绝不递归删除目录，保留 `history.jsonl` 与用户文件。
+5. 冻结看板（拒绝追加），置 `archived`，移出侧栏；重复归档幂等返回且不改写 `ArchivedAt`。
 
 **绝不**：删除 / 修改 `Dir` 与任何 worktree；停止长期角色在其他项目或私聊中的话题；删除卡片、看板与对话记录。
 
@@ -397,7 +397,7 @@ server 是唯一写者，**在追加前校验**，所以日志里不会出现非
   - 客户端 `ConversationRef.conversationId` 语义由 botId 变为 threadId（复合键 `serverId|threadId` 结构不变）。
   - 新请求：`createThread(botId, title?, targetDir?)`、`closeThread`、`renameThread`；`send` / 追问 / 取消 / 已读 / 卡片回调 / 历史分页全部按 `threadId` 寻址，`botId` 只作作者与配置引用。
   - `Bot` 移除 `herdrSessionName` / `sessionId` / `hasConversation`。
-  - P2：`projects` 快照与事件、看板**派生摘要**（卡片列表 + 话题运行态）；不向客户端推送 `board.jsonl` 条目流。
+  - P2：`projects` 快照与事件、看板**派生摘要**（卡片列表，运行态复用已有 `threadStatuses`）；不向客户端推送 `board.jsonl` 条目流。
 
 ### 6.2 群聊的处理（已拍板彻底清理）
 
@@ -422,9 +422,16 @@ server 是唯一写者，**在追加前校验**，所以日志里不会出现非
 
 ### 6.5 双端最小 UI（P2）
 
-- 侧栏新增「项目」分区（只显示 active、非隐式）：展开为成员（项目角色 + 受邀长期角色）→ 各自在本项目内的话题。
-- 项目概览页：卡片列表（按状态分组的简单列表，不做多列拖拽）+ 每张卡跳转到负责话题。放 `LuluBotDesign` 共用。
-- 归档入口在项目详情页，走 §5.3 的阻塞确认卡片。
+- **零中转页、不做独立项目概览页**：点项目直接进入现有单聊聊天页（落在项目 Lead 的话题，缺失时为 Lead 自动开一条）；项目角色不进全局侧栏 / 长期 Bot 列表。
+- **Mac**：
+  - 侧栏 `BotRailView` 上方为长期 Bot 圆形头像，轻细分隔线下方为活跃项目（圆角方形图标 + 汇总忙闲 / 未读）；`+` 菜单支持「新建项目 / 新建 Bot」；底部辅助区提供「已归档项目」只读 popover 入口。
+  - 项目聊天页顶栏 3 个轻入口：项目名 +「成员 · 话题 ▾」浮层（复用 `ThreadSwitcherList` 按 Lead / 项目角色 / 受邀长期角色分组，支持切换、新建、重命名与关闭，点头部打开该成员首个话题）；轻量「进展」胶囊（进行中 / 受阻状态点计数，点开紧凑单行清单，点卡片直切负责话题，无卡片时弱化展示）；`⋯` 项目信息 popover（只读绑定目录、邀请 / 移除长期成员、归档预检 / 确认原生弹窗绑定原服务器；归档中显示重试归档）。独立窗口保留置顶按钮，⌘K 保持原有更多菜单语义。
+  - 归档中 / 已归档项目保留在项目区并判为只读：聊天页仅通过共享 `ProjectReadOnlyNotice` 显示只读提示并隐藏输入框（保留「回到底部」查看历史）；项目话题仍可打开只读查看。
+- **iOS**：
+  - 首页底部两个导航入口「对话」（`Chats`）与「项目」（`Projects`）：对话页只展示长期 Bot 列表（沿用「信息」风格与搜索、多服务器筛选，搜索排除项目角色与项目话题）；项目页只展示活跃项目列表与底部唯一的「已归档项目」只读入口；`+` 菜单只支持「新建项目」（对话页同时列新建 Bot）。
+  - 点项目直接推入现有 `ChatViewController`；顶部标题点击拉起底部 sheet「成员与话题」；右上角两个圆形玻璃按钮：进展图标（有受阻带微点，点开底部 sheet 紧凑单行清单，点击直切负责话题）与 `⋯` 项目信息 sheet（含归档入口，归档确认用原生居中 `.alert`）。
+  - 保持 `ConversationNavigationHost` 预挂载边界与开放话题存活判断。
+- 状态、排序、成员反查、进展排序与项目 CRUD / 归档命令统一放在 `LuluBotClient`；共享浮层内容（成员与话题、进展清单、项目信息、新建项目表单、已归档列表）放在 `LuluBotDesign`；两端只做平台导航与弹层适配。
 
 ---
 
@@ -469,11 +476,11 @@ server 是唯一写者，**在追加前校验**，所以日志里不会出现非
 
 ### 7.2 P2：Project 与共享看板（范围）
 
-- `Project` 实体与 `projects.json`；`Bot.ProjectID`；`bot_create(project)`；成员邀请。
+- `Project` 实体与 `projects.json`（缺失视为空库，损坏报错保留原件拒绝覆盖）；`Bot.ProjectID`；`bot_create(project)`；成员邀请；`Dir` 拒绝落入 LuluBot 托管数据目录。
 - 项目层指令（引用）与项目记忆命名空间。
 - 项目看板：`board.jsonl` 事件 schema（§4.1）、卡片投影与写前校验（§4.2）、星型拓扑与按用户回合预算（§4.3）、`board_post` / `board_snapshot`。
-- 隐式项目替代按根任务的协作板（§4.5）。
-- 归档流程（§5.3）与外部预检钩子。
+- 取消隐式项目：非项目协作沿用按根任务看板，与项目看板共用唯一引擎（§4.5）。
+- 归档流程（§5.3，取消存量任务 + `stopThreadRun` 停终端、不关闭话题，启动续做 `archiving`）。
 - 双端：项目分区、项目概览列表、归档确认。
 
 **P2 验收要点**：从 Mac 给项目角色派卡，在 iOS 看结果、追问、归档；同一长期 Bot 在项目内并行两条话题、在项目外另有一条，归档只停前两条；外部目录（含脏 worktree）归档前后完全一致；成员间直接派单被拒；旧负责人迟到的卡片更新被拒；删除 `board-state.json` 仅靠重放 `board.jsonl` 重建后，不重复唤醒且唤醒预算不重置；`projects/<id>/files/` 不包含任何状态或进度文件。
@@ -481,7 +488,7 @@ server 是唯一写者，**在追加前校验**，所以日志里不会出现非
 ### 7.3 P3：收尾（只定边界）
 
 - 依据 P1/P2 运行数据评估：subagent 是否由「给自己开话题」完全吸收；目录写互斥是否升级为强制。
-- 清理旧 `bots/shared/<rootTaskId>/` 只读数据的展示路径。
+- 清理旧 `bots/shared/<rootTaskId>/` 数据的展示路径。
 - 原生多列看板、Lumi 自动路由到项目、模板库：按实际需求再立项。
 
 ---

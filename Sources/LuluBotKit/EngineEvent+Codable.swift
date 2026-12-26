@@ -139,6 +139,8 @@ extension EngineSnapshot: Codable {
         case bots
         case agents
         case threads
+        case projects
+        case projectBoards
         case tasks
         case surfaces
         case schedules
@@ -185,7 +187,9 @@ extension EngineSnapshot: Codable {
             botUsages: try c.decodeIfPresent([String: BotUsage].self, forKey: .botUsages),
             homeDirectory: try c.decodeIfPresent(String.self, forKey: .homeDirectory),
             speechRecognitionAvailable: try c.decodeIfPresent(Bool.self, forKey: .speechRecognitionAvailable),
-            generatedContents: try c.decodeIfPresent([GeneratedContentMeta].self, forKey: .generatedContents)
+            generatedContents: try c.decodeIfPresent([GeneratedContentMeta].self, forKey: .generatedContents),
+            projects: try c.decodeIfPresent([Project].self, forKey: .projects) ?? [],
+            projectBoards: try c.decodeIfPresent([String: ProjectBoardSummary].self, forKey: .projectBoards) ?? [:]
         )
     }
 
@@ -194,6 +198,8 @@ extension EngineSnapshot: Codable {
         try c.encode(bots, forKey: .bots)
         try c.encode(agents, forKey: .agents)
         try c.encode(threads, forKey: .threads)
+        try c.encode(projects, forKey: .projects)
+        try c.encode(projectBoards, forKey: .projectBoards)
         try c.encode(tasks, forKey: .tasks)
         try c.encode(surfaces, forKey: .surfaces)
         try c.encode(schedules, forKey: .schedules)
@@ -230,6 +236,7 @@ extension EngineEvent: Codable {
         case agents
         case installedAgents
         case threads
+        case projects
         case tasks
         case tasksChanged
         case taskSteps
@@ -259,6 +266,8 @@ extension EngineEvent: Codable {
         case agents
         case agentIds
         case threads
+        case projects
+        case projectBoards
         case tasks
         case upserted
         case removedIds
@@ -328,6 +337,11 @@ extension EngineEvent: Codable {
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(threads, forKey: .upserted)
             try d.encode([String](), forKey: .removedIds)
+        case .projects(let projects, let projectBoards):
+            try container.encode(EventName.projects.rawValue, forKey: eventKey)
+            var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
+            try d.encode(projects, forKey: .projects)
+            try d.encode(projectBoards, forKey: .projectBoards)
         case .tasks(let tasks):
             try container.encode(EventName.tasks.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -443,6 +457,11 @@ extension EngineEvent: Codable {
                 upserted: try d.decodeIfPresent([BotThread].self, forKey: .upserted) ?? [],
                 removedIds: try d.decodeIfPresent([String].self, forKey: .removedIds) ?? []
             ))
+        case .projects:
+            return .projects(
+                try d.decodeIfPresent([Project].self, forKey: .projects) ?? [],
+                projectBoards: try d.decodeIfPresent([String: ProjectBoardSummary].self, forKey: .projectBoards) ?? [:]
+            )
         case .tasks:
             return .tasks(try d.decode([DispatchTask].self, forKey: .tasks))
         case .tasksChanged:

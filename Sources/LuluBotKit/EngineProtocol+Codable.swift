@@ -70,6 +70,11 @@ extension EngineRequest: Codable {
         case createThread
         case closeThread
         case renameThread
+        case createProject
+        case updateProject
+        case inviteProjectMember
+        case removeProjectMember
+        case archiveProject
         case runScheduleNow
         case toggleScheduleEnabled
         case deleteSchedule
@@ -121,6 +126,11 @@ extension EngineRequest: Codable {
         case threadId
         case title
         case targetDir
+        case projectId
+        case dir
+        case clearDir
+        case leadBotId
+        case confirm
         case pinned
         case at
         case schedule
@@ -275,11 +285,12 @@ extension EngineRequest: Codable {
         case .stopConversation(let threadId):
             var p = try begin(.stopConversation)
             try p.encode(threadId, forKey: .threadId)
-        case .createThread(let botId, let title, let targetDir):
+        case .createThread(let botId, let title, let targetDir, let projectId):
             var p = try begin(.createThread)
             try p.encode(botId, forKey: .botId)
             try p.encodeIfPresent(title, forKey: .title)
             try p.encodeIfPresent(targetDir, forKey: .targetDir)
+            try p.encodeIfPresent(projectId, forKey: .projectId)
         case .closeThread(let threadId):
             var p = try begin(.closeThread)
             try p.encode(threadId, forKey: .threadId)
@@ -287,6 +298,30 @@ extension EngineRequest: Codable {
             var p = try begin(.renameThread)
             try p.encode(threadId, forKey: .threadId)
             try p.encode(title, forKey: .title)
+        case .createProject(let name, let dir, let leadBotId):
+            var p = try begin(.createProject)
+            try p.encode(name, forKey: .name)
+            try p.encodeIfPresent(dir, forKey: .dir)
+            try p.encodeIfPresent(leadBotId, forKey: .leadBotId)
+        case .updateProject(let projectId, let name, let dir, let clearDir, let leadBotId):
+            var p = try begin(.updateProject)
+            try p.encode(projectId, forKey: .projectId)
+            try p.encodeIfPresent(name, forKey: .name)
+            try p.encodeIfPresent(dir, forKey: .dir)
+            try p.encodeIfPresent(clearDir, forKey: .clearDir)
+            try p.encodeIfPresent(leadBotId, forKey: .leadBotId)
+        case .inviteProjectMember(let projectId, let botId):
+            var p = try begin(.inviteProjectMember)
+            try p.encode(projectId, forKey: .projectId)
+            try p.encode(botId, forKey: .botId)
+        case .removeProjectMember(let projectId, let botId):
+            var p = try begin(.removeProjectMember)
+            try p.encode(projectId, forKey: .projectId)
+            try p.encode(botId, forKey: .botId)
+        case .archiveProject(let projectId, let confirm):
+            var p = try begin(.archiveProject)
+            try p.encode(projectId, forKey: .projectId)
+            try p.encodeIfPresent(confirm, forKey: .confirm)
         case .setConversationPinned(let threadId, let pinned):
             var p = try begin(.setConversationPinned)
             try p.encode(threadId, forKey: .threadId)
@@ -491,7 +526,8 @@ extension EngineRequest: Codable {
             return .createThread(
                 botId: try p.decode(String.self, forKey: .botId),
                 title: try p.decodeIfPresent(String.self, forKey: .title),
-                targetDir: try p.decodeIfPresent(String.self, forKey: .targetDir)
+                targetDir: try p.decodeIfPresent(String.self, forKey: .targetDir),
+                projectId: try p.decodeIfPresent(String.self, forKey: .projectId)
             )
         case .closeThread:
             return .closeThread(threadId: try p.decode(String.self, forKey: .threadId))
@@ -499,6 +535,35 @@ extension EngineRequest: Codable {
             return .renameThread(
                 threadId: try p.decode(String.self, forKey: .threadId),
                 title: try p.decode(String.self, forKey: .title)
+            )
+        case .createProject:
+            return .createProject(
+                name: try p.decode(String.self, forKey: .name),
+                dir: try p.decodeIfPresent(String.self, forKey: .dir),
+                leadBotId: try p.decodeIfPresent(String.self, forKey: .leadBotId)
+            )
+        case .updateProject:
+            return .updateProject(
+                projectId: try p.decode(String.self, forKey: .projectId),
+                name: try p.decodeIfPresent(String.self, forKey: .name),
+                dir: try p.decodeIfPresent(String.self, forKey: .dir),
+                clearDir: try p.decodeIfPresent(Bool.self, forKey: .clearDir),
+                leadBotId: try p.decodeIfPresent(String.self, forKey: .leadBotId)
+            )
+        case .inviteProjectMember:
+            return .inviteProjectMember(
+                projectId: try p.decode(String.self, forKey: .projectId),
+                botId: try p.decode(String.self, forKey: .botId)
+            )
+        case .removeProjectMember:
+            return .removeProjectMember(
+                projectId: try p.decode(String.self, forKey: .projectId),
+                botId: try p.decode(String.self, forKey: .botId)
+            )
+        case .archiveProject:
+            return .archiveProject(
+                projectId: try p.decode(String.self, forKey: .projectId),
+                confirm: try p.decodeIfPresent(Bool.self, forKey: .confirm)
             )
         case .setConversationPinned:
             return .setConversationPinned(
@@ -628,6 +693,10 @@ extension EngineReply: Codable {
         case totalSize
         case bot
         case thread
+        case project
+        case blockers
+        case needsConfirm
+        case archived
         case imTest
         case mcpSession
         case text
@@ -678,6 +747,11 @@ extension EngineReply: Codable {
             try r.encode(bot, forKey: .bot)
         case .thread(let thread):
             try r.encode(thread, forKey: .thread)
+        case .project(let result):
+            try r.encode(result.project, forKey: .project)
+            try r.encode(result.blockers, forKey: .blockers)
+            try r.encode(result.needsConfirm, forKey: .needsConfirm)
+            try r.encode(result.archived, forKey: .archived)
         case .imTest(let result):
             try r.encode(result, forKey: .imTest)
         case .mcpSession(let session):
@@ -745,6 +819,14 @@ extension EngineReply: Codable {
         }
         if r.contains(.thread) {
             return .thread(try r.decode(BotThread.self, forKey: .thread))
+        }
+        if r.contains(.project) {
+            return .project(ProjectResult(
+                project: try r.decode(Project.self, forKey: .project),
+                blockers: try r.decodeIfPresent([String].self, forKey: .blockers) ?? [],
+                needsConfirm: try r.decodeIfPresent(Bool.self, forKey: .needsConfirm) ?? false,
+                archived: try r.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+            ))
         }
         if r.contains(.imTest) {
             return .imTest(try r.decode(IMTestResult.self, forKey: .imTest))

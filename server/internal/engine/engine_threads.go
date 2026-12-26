@@ -144,7 +144,7 @@ func preallocatedSession(integration protocol.AgentIntegration) protocol.ThreadS
 }
 
 // createThreadRecordLocked 构造并持久化一条新话题（不启动终端）。
-func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, targetDir *string, scheduleID *string) (protocol.Thread, error) {
+func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, targetDir *string, scheduleID *string, projectID *string) (protocol.Thread, error) {
 	now := protocol.NowTimestamp()
 	agent, _ := e.findAgentLocked(bot.AgentID)
 	integration := agent.Integration
@@ -167,9 +167,14 @@ func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, 
 			title = defaultUserThreadTitle
 		}
 	}
+	if projectID == nil && bot.ProjectID != nil && strings.TrimSpace(*bot.ProjectID) != "" {
+		pid := strings.TrimSpace(*bot.ProjectID)
+		projectID = &pid
+	}
 	thread := protocol.Thread{
 		ID:           id,
 		BotID:        bot.ID,
+		ProjectID:    projectID,
 		Title:        title,
 		Kind:         kind,
 		Status:       protocol.ThreadStatusOpen,
@@ -282,6 +287,7 @@ func (e *Engine) prepareThreadWorkspace(thread protocol.Thread, bot protocol.Bot
 		memLoc = &loc
 	}
 	sharedDir := filepath.Join(e.store.RootDir(), "shared")
+	projectCtx, memoryNamespaces := e.projectContextForThread(thread, bot)
 	return adapter.PrepareThreadWorkspace(adapter.ThreadPrepareOptions{
 		Thread:               thread,
 		Bot:                  bot,
@@ -293,6 +299,8 @@ func (e *Engine) prepareThreadWorkspace(thread protocol.Thread, bot protocol.Bot
 		SharedWorkspacePath:  filepath.Join(e.store.RootDir(), "bots", store.BotsSharedDirName),
 		HomeDir:              e.store.RootDir(),
 		InstructionsTemplate: adapter.LoadInstructionsTemplate(sharedDir),
+		Project:              projectCtx,
+		MemoryNamespaces:     memoryNamespaces,
 	})
 }
 
@@ -470,7 +478,7 @@ func (e *Engine) spawnStopThreadRun(threadID string, generation int) {
 }
 
 // createThread 创建用户话题：校验目标目录真实路径并按引擎能力固化启动模式。
-func (e *Engine) createThread(botID, title string, targetDir *string) (protocol.Thread, error) {
+func (e *Engine) createThread(botID, title string, targetDir *string, projectID *string) (protocol.Thread, error) {
 	var resolvedTarget *string
 	if targetDir != nil {
 		trimmed := strings.TrimSpace(*targetDir)
@@ -490,6 +498,11 @@ func (e *Engine) createThread(botID, title string, targetDir *string) (protocol.
 			resolvedTarget = &real
 		}
 	}
+	var resolvedProject *string
+	if projectID != nil && strings.TrimSpace(*projectID) != "" {
+		pid := strings.TrimSpace(*projectID)
+		resolvedProject = &pid
+	}
 	var (
 		thread protocol.Thread
 		err    error
@@ -500,7 +513,27 @@ func (e *Engine) createThread(botID, title string, targetDir *string) (protocol.
 			err = fmt.Errorf("Bot 不存在：%s", botID)
 			return
 		}
-		thread, err = e.createThreadRecordLocked(bot, title, protocol.ThreadKindUser, resolvedTarget, nil)
+		effectiveProject := resolvedProject
+		if effectiveProject == nil && bot.ProjectID != nil && strings.TrimSpace(*bot.ProjectID) != "" {
+			pid := strings.TrimSpace(*bot.ProjectID)
+			effectiveProject = &pid
+		}
+		if effectiveProject != nil {
+			project, ok := e.findProjectLocked(*effectiveProject)
+			if !ok {
+				err = fmt.Errorf("项目不存在：%s", *effectiveProject)
+				return
+			}
+			if project.Status != protocol.ProjectStatusActive {
+				err = fmt.Errorf("项目已归档或正在归档：%s", project.Name)
+				return
+			}
+			if !isBotProjectMember(project, bot) {
+				err = fmt.Errorf("Bot「%s」不是项目成员", bot.Name)
+				return
+			}
+		}
+		thread, err = e.createThreadRecordLocked(bot, title, protocol.ThreadKindUser, resolvedTarget, nil, effectiveProject)
 		if err != nil {
 			return
 		}
@@ -509,6 +542,19 @@ func (e *Engine) createThread(botID, title string, targetDir *string) (protocol.
 		return protocol.Thread{}, fmt.Errorf("引擎正在停止")
 	}
 	return thread, err
+}
+
+// cancelThreadTasksLocked 取消话题上所有排队/运行中的未完成任务并回流发起方。
+func (e *Engine) cancelThreadTasksLocked(threadID string) {
+	var pending []protocol.DispatchTask
+	for _, tk := range e.tasks {
+		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
+			pending = append(pending, tk)
+		}
+	}
+	for i, tk := range pending {
+		e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
+	}
 }
 
 // closeThreadLocked 在已持有主循环上下文的条件下关闭话题，返回关闭后的话题与需要回收终端的运行代次。
@@ -534,15 +580,7 @@ func (e *Engine) closeThreadLocked(threadID string) (protocol.Thread, int, error
 		current, _, _ := e.findThreadLocked(threadID)
 		return current, 0, nil
 	}
-	var pending []protocol.DispatchTask
-	for _, tk := range e.tasks {
-		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
-			pending = append(pending, tk)
-		}
-	}
-	for i, tk := range pending {
-		e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
-	}
+	e.cancelThreadTasksLocked(threadID)
 	stopGen := 0
 	if updated.Run != nil && updated.Run.TerminalName != "" {
 		stopGen = updated.Run.Generation
@@ -558,6 +596,10 @@ func (e *Engine) closeThread(threadID string) (protocol.Thread, error) {
 		stopGen int
 	)
 	if !e.doSync(func() {
+		if cur, _, ok := e.findThreadLocked(threadID); ok && !e.projectThreadActiveLocked(cur) {
+			err = fmt.Errorf("话题所属项目已归档或正在归档，只读不可关闭")
+			return
+		}
 		thread, stopGen, err = e.closeThreadLocked(threadID)
 	}) {
 		return protocol.Thread{}, fmt.Errorf("引擎正在停止")
@@ -594,6 +636,10 @@ func (e *Engine) renameThread(threadID, title string) (protocol.Thread, error) {
 		err    error
 	)
 	if !e.doSync(func() {
+		if cur, _, ok := e.findThreadLocked(threadID); ok && !e.projectThreadActiveLocked(cur) {
+			err = fmt.Errorf("话题所属项目已归档或正在归档，只读不可重命名")
+			return
+		}
 		_, _, err = e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
 			if cur.Title == trimmed {
 				return false

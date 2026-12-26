@@ -91,7 +91,7 @@ func TestP1ReconcileMissingTerminalClearsAllRunStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, state := range []string{protocol.ThreadRunStarting, protocol.ThreadRunRunning, protocol.ThreadRunStopping} {
-		th, err := e.createThread(bot.ID, state, nil)
+		th, err := e.createThread(bot.ID, state, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +126,7 @@ func TestP1ReconcileGenericQueryErrorKeepsRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, state := range []string{protocol.ThreadRunStarting, protocol.ThreadRunRunning} {
-		th, err := e.createThread(bot.ID, state, nil)
+		th, err := e.createThread(bot.ID, state, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +156,7 @@ func TestP1CancelBeforeLaunchSkipsTerminalStartAndSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	th, err := e.createThread(bot.ID, "child", nil)
+	th, err := e.createThread(bot.ID, "child", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestP1InteractiveCardCallbackQueuesBehindRunningTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	th, err := e.createThread(bot.ID, "child", nil)
+	th, err := e.createThread(bot.ID, "child", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
