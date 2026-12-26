@@ -21,13 +21,25 @@ struct BotRail: View {
     /// 头像直径（配合 99pt 侧栏，含 4pt 描边外径 58pt，左右各留 20.5pt 与红绿灯 20pt 边距对齐）
     static var avatarSize: CGFloat { WindowLayout.railAvatarSize }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 底部「已归档项目」只读 popover 是否展开
+    @State private var showsArchivedProjects = false
 
     var body: some View {
+        let projectItems = state.activeProjectItems
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: DS.Spacing.lg) {
                     ForEach(state.sortedConversationItems, id: \.ref) { item in
                         railItem(item)
+                    }
+
+                    if !projectItems.isEmpty {
+                        Divider()
+                            .overlay(DS.Stroke.subtleBorder)
+                            .padding(.horizontal, DS.Spacing.lg)
+                        ForEach(projectItems, id: \.id) { item in
+                            projectRailItem(item)
+                        }
                     }
 
                     GlassEffectContainer {
@@ -44,8 +56,8 @@ struct BotRail: View {
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .circle)
                         .nativeMenuAnchor(newBotMenuAnchor)
-                        .accessibilityLabel(isNewBotMenuPresented ? L("关闭新建 Bot 菜单", "Close New Bot Menu") : L("新建 Bot", "New Bot"))
-                        .help(isNewBotMenuPresented ? L("关闭菜单 (Esc)", "Close Menu (Esc)") : L("新建 Bot", "New Bot"))
+                        .accessibilityLabel(isNewBotMenuPresented ? L("关闭新建菜单", "Close New Menu") : L("新建", "New"))
+                        .help(isNewBotMenuPresented ? L("关闭菜单 (Esc)", "Close Menu (Esc)") : L("新建 Bot 或项目", "New Bot or Project"))
                     }
                     .padding(.top, DS.Spacing.xxs)
                 }
@@ -55,8 +67,24 @@ struct BotRail: View {
             .scrollIndicators(.never)
             .scrollEdgeEffectStyle(.soft, for: .all)
 
-            // 侧边栏底部固定辅助入口：快捷键 + 应用设置
+            // 侧边栏底部固定辅助入口：已归档项目 + 快捷键 + 应用设置
             VStack(spacing: DS.Spacing.xs) {
+                RailUtilityButton(
+                    symbol: "archivebox",
+                    accessibilityLabel: L("已归档项目", "Archived Projects"),
+                    help: L("已归档项目", "Archived Projects")
+                ) {
+                    showsArchivedProjects.toggle()
+                }
+                .popover(isPresented: $showsArchivedProjects, arrowEdge: .trailing) {
+                    ArchivedProjectsView(entries: state.archivedProjectEntries) { entry in
+                        showsArchivedProjects = false
+                        state.openArchivedProject(entry)
+                    }
+                    .frame(width: DS.Layout.popoverWidth)
+                .frame(maxHeight: DS.Layout.popoverMaxHeight)
+                }
+
                 RailUtilityButton(
                     symbol: "keyboard",
                     accessibilityLabel: L("快捷键", "Shortcuts"),
@@ -103,6 +131,36 @@ struct BotRail: View {
         .help(shortcutHelp(for: item))
         .environment(\.remoteFiles, connection.session.remoteFiles)
         .nativeContextActions { railMenuModel(for: item) }
+    }
+
+    /// 侧栏项目项：点击直接进入 Lead 在项目内的话题（零中转页）
+    private func projectRailItem(_ item: ServerProjectItem<ConversationModels>) -> some View {
+        let connection = item.connection
+        let isSelected = state.selectedProject(on: connection)?.id == item.project.id
+        return Button {
+            state.openProject(item.project, on: connection)
+        } label: {
+            SidebarProjectItem(
+                project: item.project,
+                isBusy: item.overview.isBusy,
+                unreadCount: item.overview.unreadCount,
+                isSelected: isSelected
+            )
+        }
+        .buttonStyle(.plain)
+        .help(projectRailHelp(for: item))
+        .environment(\.remoteFiles, connection.session.remoteFiles)
+    }
+
+    private func projectRailHelp(for item: ServerProjectItem<ConversationModels>) -> String {
+        var parts = [item.project.name]
+        if let lead = item.overview.leadName {
+            parts.append(L("Lead：\(lead)", "Lead: \(lead)"))
+        }
+        if state.isMultiServer {
+            parts.append(state.serverTitle(for: item.connection.id))
+        }
+        return parts.joined(separator: " · ")
     }
 
     /// 侧栏 Bot 项的右键菜单：新窗口、置顶 / 取消置顶、删除
@@ -212,5 +270,41 @@ struct SidebarBotItem: View {
             .contentShape(Circle())
             // 悬停时选中圈位置露出一圈浅底
             .hoverRow(in: Circle(), isSelected: isSelected)
+    }
+}
+
+/// 头像栏中的项目项：圆角方形图标 + 汇总忙闲 / 未读，选中时外圈强调色描边
+struct SidebarProjectItem: View {
+    let project: Project
+    let isBusy: Bool
+    let unreadCount: Int
+    let isSelected: Bool
+
+    private static let ringWidth: CGFloat = DS.Stroke.selectionRing
+    private static let ringGap: CGFloat = DS.Spacing.xxs
+    /// 图标圆角（与选中环同心）
+    private static let iconRadius: CGFloat = DS.Radius.lg
+    /// 选中环外扩圆角
+    private static var ringRadius: CGFloat { iconRadius + ringWidth + ringGap }
+
+    private var size: CGFloat { BotRail.avatarSize }
+
+    var body: some View {
+        ProjectIcon(project: project, size: size, isBusy: isBusy, cornerRadius: Self.iconRadius)
+            .padding(Self.ringWidth + Self.ringGap)
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: Self.ringRadius, style: .continuous)
+                        .strokeBorder(BrandTheme.accent, lineWidth: Self.ringWidth)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if unreadCount > 0 {
+                    UnreadCountBadge(count: unreadCount)
+                        .offset(x: DS.Spacing.xs, y: -DS.Spacing.xs)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Self.ringRadius, style: .continuous))
+            .hoverRow(in: RoundedRectangle(cornerRadius: Self.ringRadius, style: .continuous), isSelected: isSelected)
     }
 }

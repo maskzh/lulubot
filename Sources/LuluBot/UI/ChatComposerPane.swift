@@ -22,6 +22,17 @@ struct ChatComposerPane: View {
         let _ = state.clientPreferences.language
         if let target = context.target, let connection = context.connection {
             let mirror = connection.session.mirror
+            if mirror.isReadOnlyProjectThread(target.thread.id) {
+                // 已归档项目只读：隐藏输入框
+                EmptyView()
+            } else {
+                composerBody(target: target, connection: connection, mirror: mirror)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func composerBody(target: ChatTarget, connection: MacConnection, mirror: EngineMirror) -> some View {
             let threadId = target.thread.id
             let pendingBot = BotInteractionDock.isNeeded(connection: connection, threadId: threadId) ? target.bot : nil
             let blockingSurfaces = mirror.pendingBlockingSurfaces(forThread: threadId)
@@ -58,7 +69,6 @@ struct ChatComposerPane: View {
             .environment(\.remoteFiles, connection.session.remoteFiles)
             // 按实际宽度定宽，intrinsic 高度才按真实换行计算
             .frame(width: width.value > 0 ? width.value : nil)
-        }
     }
 }
 

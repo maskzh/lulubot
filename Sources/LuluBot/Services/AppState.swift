@@ -55,6 +55,8 @@ final class AppState {
     // MARK: 本机引擎状态镜像（只读转发，写入见 `EngineMirror`）
 
     var bots: [Bot] { mirror.bots }
+    /// 全局长期 Bot 列表（项目角色不进入全局侧栏）
+    var longTermBots: [Bot] { mirror.longTermBots }
     var agents: [ExternalAgent] { mirror.agents }
     /// 已安装的 Agent id：后台探测后写入，界面只读这个集合（判断 alias / 函数要启动登录 shell，不能在主线程做）
     private(set) var installedAgentIds: Set<String> = []
@@ -231,7 +233,7 @@ final class AppState {
            let bot = localConnection.session.mirror.target(for: selected.conversationId)?.bot {
             return bot
         }
-        return bots.first
+        return longTermBots.first ?? bots.first
     }
 
     func agent(for bot: Bot) -> ExternalAgent? { mirror.agent(for: bot) }

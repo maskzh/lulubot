@@ -64,6 +64,15 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var lastTargetExisted = true
     /// 上一次构建右上角菜单时的 Rex 入口显示状态与连接状态（避免重复重建，同时响应两者变化）
     private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool)?
+    /// 上一次项目顶栏按钮状态（项目 ID、受阻卡片数、是否只读）
+    private var lastProjectBarState: (projectId: String, blockedCount: Int, isArchived: Bool)?
+    /// 上一次标题栏所属项目与只读态（变化时重建 titleView）
+    private var lastTitleProjectId: String?
+    private var lastTitleReadOnly = false
+    /// 已归档项目只读提示浮层宿主（仅只读项目存在）
+    private var readOnlyNoticeHost: UIHostingController<AnyView>?
+    /// 当前聊天页是否因已归档项目而只读（隐藏输入框）
+    private var lastReadOnlyProject = false
     /// 当前是否处于导航栈后台预挂载预热阶段（预热绝不可触发自动已读）
     private var isPrewarming = false
     /// 当前页面是否正处于屏幕可见状态（viewDidAppear 至 viewWillDisappear 之间）
@@ -330,7 +339,24 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func makeTitleRootView() -> AnyView {
-        AnyView(
+        if let target = mirror.target(for: conversationId),
+           let project = mirror.project(for: target.thread) {
+            return AnyView(
+                ProjectHeaderCapsuleView(
+                    mirror: mirror,
+                    project: project,
+                    target: target,
+                    onOpenMembers: { [weak self] in
+                        guard let self else { return }
+                        let liveProject = self.mirror.project(id: project.id) ?? project
+                        self.presentProjectMembersSheet(target: target, project: liveProject)
+                    }
+                )
+                .dynamicTypeSize(dynamicTypeSize)
+                .environment(\.remoteFiles, session.remoteFiles)
+            )
+        }
+        return AnyView(
             ChatHeaderCapsuleView(
                 mirror: mirror,
                 conversationId: conversationId,
@@ -462,6 +488,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         withObservationTracking {
             _ = mirror.bots
             _ = mirror.threads
+            _ = mirror.projects
             _ = mirror.threadStatuses
             _ = mirror.subagentsByThread
             _ = mirror.tasks(for: conversationId)
@@ -472,6 +499,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             Task { @MainActor [weak self] in
                 guard let self, self.isObservingTarget else { return }
                 self.syncTargetAvailability()
+                self.refreshTitleIfNeeded()
                 self.refreshPullToNewTopic()
                 self.refreshTrailingMenu()
                 self.observeTargetChange()
@@ -481,20 +509,67 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     private func syncTargetAvailability() {
         let exists = mirror.target(for: conversationId) != nil
-        guard exists != lastTargetExisted || !exists else { return }
+        let readOnly = mirror.isReadOnlyProjectThread(conversationId)
+        guard exists != lastTargetExisted || readOnly != lastReadOnlyProject || !exists else { return }
         lastTargetExisted = exists
+        lastReadOnlyProject = readOnly
         transcriptController.view.isHidden = !exists
-        dockHost.view.isHidden = !exists
-        jumpButtonHost.view.isHidden = !exists
+        dockHost.view.isHidden = !exists || readOnly
+        jumpButtonHost.view.isHidden = !exists || readOnly
+        if readOnly { voice.cancel() }
         mentionOverlayController.updateLayout()
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
         if exists {
             contentUnavailableConfiguration = nil
+            syncReadOnlyNotice()
         } else {
+            syncReadOnlyNotice(nil)
             var config = UIContentUnavailableConfiguration.empty()
             config.text = L("会话已删除", "Conversation Deleted")
             config.image = UIImage(systemName: "person.crop.circle.badge.xmark")
             contentUnavailableConfiguration = config
         }
+    }
+
+    /// 标题栏所属项目 / 只读态变化时重建 titleView（非项目 ↔ 项目切换）
+    private func refreshTitleIfNeeded() {
+        guard titleHost != nil else { return }
+        let projectId = mirror.target(for: conversationId).flatMap { mirror.project(for: $0.thread)?.id }
+        let readOnly = mirror.isReadOnlyProjectThread(conversationId)
+        guard projectId != lastTitleProjectId || readOnly != lastTitleReadOnly else { return }
+        lastTitleProjectId = projectId
+        lastTitleReadOnly = readOnly
+        titleHost.rootView = makeTitleRootView()
+    }
+
+    /// 同步已归档项目的顶部只读提示胶囊
+    private func syncReadOnlyNotice(_ projectOverride: Project? = nil) {
+        let project = projectOverride ?? mirror.target(for: conversationId).flatMap { mirror.project(for: $0.thread) }
+        guard let project, project.status == .archived else {
+            readOnlyNoticeHost?.willMove(toParent: nil)
+            readOnlyNoticeHost?.view.removeFromSuperview()
+            readOnlyNoticeHost?.removeFromParent()
+            readOnlyNoticeHost = nil
+            return
+        }
+        let root = AnyView(ProjectReadOnlyNotice(project: project).dynamicTypeSize(dynamicTypeSize))
+        if let host = readOnlyNoticeHost {
+            host.rootView = root
+            return
+        }
+        let host = UIHostingController(rootView: root)
+        host.view.backgroundColor = .clear
+        host.view.isUserInteractionEnabled = false
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(host)
+        view.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            host.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: DS.Spacing.md),
+        ])
+        host.didMove(toParent: self)
+        readOnlyNoticeHost = host
     }
 
     private func refreshPullToNewTopic() {
@@ -512,8 +587,13 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     /// 在当前 Bot 下新建话题并切换过去（防抖由 EngineSession 统一处理）
     private func startNewTopic() {
         guard let bot = mirror.target(for: conversationId)?.bot else { return }
+        let projectId = mirror.thread(id: conversationId)?.projectId
         Task { [weak self] in
-            guard let self, let threadId = await self.session.startNewTopic(botId: bot.id, fromThreadId: self.conversationId) else { return }
+            guard let self, let threadId = await self.session.startNewTopic(
+                botId: bot.id,
+                fromThreadId: self.conversationId,
+                projectId: projectId
+            ) else { return }
             if threadId != self.conversationId {
                 self.onSelectThread(threadId)
             }
@@ -582,8 +662,19 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private func refreshTrailingMenu() {
         guard let target = mirror.target(for: conversationId) else {
             navigationItem.rightBarButtonItem = nil
+            navigationItem.rightBarButtonItems = nil
+            lastMenuState = nil
+            lastProjectBarState = nil
+            return
+        }
+        if let project = mirror.project(for: target.thread) {
+            refreshProjectBarItems(target: target, project: project)
             lastMenuState = nil
             return
+        }
+        if lastProjectBarState != nil {
+            lastProjectBarState = nil
+            navigationItem.rightBarButtonItems = nil
         }
         let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
         let status = ServerConnectionStatus(session: session)
@@ -639,6 +730,140 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         }
         item.accessibilityLabel = status == .connected ? L("更多", "More") : "\(L("更多", "More"))，\(status.title)"
         navigationItem.rightBarButtonItem = item
+    }
+
+    // MARK: - 项目顶栏与底部 sheet
+
+    private static let progressSymbolName = "chart.bar.doc.horizontal"
+
+    /// 项目话题顶栏右侧两个独立圆形玻璃按钮：进展（有受阻卡片带微点）与项目信息 ⋯
+    private func refreshProjectBarItems(target: ChatTarget, project: Project) {
+        let counts = mirror.projectProgressCounts(for: project)
+        let isArchived = project.status == .archived
+        if let last = lastProjectBarState,
+           last.projectId == project.id,
+           last.blockedCount == counts.blocked,
+           last.isArchived == isArchived {
+            return
+        }
+        lastProjectBarState = (project.id, counts.blocked, isArchived)
+        let progress = UIBarButtonItem(
+            image: Self.projectProgressImage(hasBlocked: counts.blocked > 0),
+            primaryAction: UIAction { [weak self] _ in
+                guard let self else { return }
+                let liveProject = self.mirror.project(id: project.id) ?? project
+                self.presentProjectProgressSheet(liveProject)
+            }
+        )
+        progress.accessibilityLabel = counts.blocked > 0
+            ? L("进展，\(counts.blocked) 项受阻", "Progress, \(counts.blocked) blocked")
+            : L("进展", "Progress")
+        progress.sharesBackground = false
+        let info = UIBarButtonItem(
+            image: UIImage(systemName: "ellipsis"),
+            primaryAction: UIAction { [weak self] _ in
+                guard let self else { return }
+                let liveProject = self.mirror.project(id: project.id) ?? project
+                self.presentProjectInfoSheet(liveProject)
+            }
+        )
+        info.accessibilityLabel = L("项目信息", "Project Info")
+        info.sharesBackground = false
+        navigationItem.rightBarButtonItems = [info, progress]
+    }
+
+    /// 进展图标（有受阻卡片时右上角叠极简橙色微点）
+    private static func projectProgressImage(hasBlocked: Bool) -> UIImage? {
+        let config = UIImage.SymbolConfiguration(pointSize: DS.FontSize.xl, weight: .medium)
+        guard let base = UIImage(systemName: progressSymbolName, withConfiguration: config) else { return nil }
+        let tinted = base.withTintColor(.label, renderingMode: .alwaysOriginal)
+        guard hasBlocked else { return tinted }
+        let dotSize = DS.Bubble.typingDotSize
+        let size = CGSize(width: tinted.size.width + dotSize / 2, height: tinted.size.height + dotSize / 2)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            tinted.draw(in: CGRect(origin: .zero, size: tinted.size))
+            let dotRect = CGRect(
+                x: tinted.size.width - dotSize / 2,
+                y: tinted.size.height / 2 - dotSize / 2,
+                width: dotSize,
+                height: dotSize
+            )
+            UIColor.systemOrange.setFill()
+            UIBezierPath(ovalIn: dotRect).fill()
+        }
+        return image.withRenderingMode(.alwaysOriginal)
+    }
+
+    /// 底部 sheet 通用配置
+    private func presentProjectSheet(_ root: AnyView, detents: [UISheetPresentationController.Detent] = [.medium(), .large()]) {
+        let host = UIHostingController(rootView: root)
+        host.modalPresentationStyle = .pageSheet
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = detents
+        }
+        present(host, animated: true)
+    }
+
+    /// 顶部标题点击：底部 sheet「成员与话题」
+    private func presentProjectMembersSheet(target: ChatTarget, project: Project) {
+        presentProjectSheet(AnyView(
+            ProjectMemberTopicsSheet(
+                mirror: mirror,
+                project: project,
+                currentThreadId: conversationId,
+                onSelectThread: { [weak self] threadId in
+                    self?.dismiss(animated: true) { self?.onSelectThread(threadId) }
+                },
+                onOpenDefault: { [weak self] bot in
+                    self?.openDefaultProjectTopicFromSheet(bot, in: project)
+                },
+                onNewTopic: { [weak self] bot in
+                    self?.createProjectTopicFromSheet(bot, in: project)
+                }
+            )
+            .dynamicTypeSize(dynamicTypeSize)
+            .environment(\.remoteFiles, session.remoteFiles)
+        ))
+    }
+
+    /// 进展按钮：底部 sheet 紧凑单行进展清单，点卡片直切负责话题
+    private func presentProjectProgressSheet(_ project: Project) {
+        presentProjectSheet(AnyView(
+            ProjectProgressSheet(mirror: mirror, project: project) { [weak self] threadId in
+                self?.dismiss(animated: true) { self?.onSelectThread(threadId) }
+            }
+            .dynamicTypeSize(dynamicTypeSize)
+            .environment(\.remoteFiles, session.remoteFiles)
+        ))
+    }
+
+    /// ⋯ 按钮：项目信息 sheet（含归档入口与居中 alert 确认）
+    private func presentProjectInfoSheet(_ project: Project) {
+        presentProjectSheet(AnyView(
+            ProjectInfoSheet(session: session, project: project) { [weak self] in
+                self?.dismiss(animated: true)
+            }
+            .dynamicTypeSize(dynamicTypeSize)
+            .environment(\.remoteFiles, session.remoteFiles)
+        ))
+    }
+
+    private func openDefaultProjectTopicFromSheet(_ bot: Bot, in project: Project) {
+        Task { [weak self] in
+            guard let self, let threadId = await self.session.openDefaultProjectTopic(for: bot, in: project) else { return }
+            if threadId == self.conversationId {
+                self.dismiss(animated: true)
+            } else {
+                self.dismiss(animated: true) { self.onSelectThread(threadId) }
+            }
+        }
+    }
+
+    private func createProjectTopicFromSheet(_ bot: Bot, in project: Project) {
+        Task { [weak self] in
+            guard let self, let thread = await self.session.createProjectThread(botId: bot.id, in: project) else { return }
+            self.dismiss(animated: true) { self.onSelectThread(thread.id) }
+        }
     }
 
     // MARK: - 附件选择与网页预览
