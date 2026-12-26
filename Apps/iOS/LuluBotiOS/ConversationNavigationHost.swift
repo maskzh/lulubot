@@ -5,8 +5,8 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// iOS 端原生导航容器：用 `UINavigationController` 承接原生推入动画与侧滑返回，
-/// 列表页使用系统标准导航栏，并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
+/// iOS 端原生导航容器：原生 `UITabBarController` 承接「对话 / 项目 / 搜索」三个 Tab，每个 Tab 各自持有 `UINavigationController`
+/// 完成原生推入动画与侧滑返回；并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
 struct ConversationNavigationHost: UIViewControllerRepresentable {
     let state: MobileState
     /// 各连接会话列表与快照状态签名（驱动增删改排序会话时同步预热与缓存清理）
@@ -38,6 +38,8 @@ final class ConversationStackContainerController: UIViewController {
     private static let stagingLayoutSettleDelay: Duration = .milliseconds(60)
     /// 预挂载阶段临时占位容器的微弱不透明度（避免被 UIKit 当作完全隐藏而跳过布局）
     private static let stagingAlpha: CGFloat = 0.001
+    /// 首页标题字号（对齐系统 Large Title 下一档 Title 1：28pt 加粗）
+    private static let homeTitleFontSize: CGFloat = 28
 
     private var state: MobileState
     private var dynamicTypeSize: DynamicTypeSize
@@ -50,11 +52,21 @@ final class ConversationStackContainerController: UIViewController {
     /// 空闲预挂载任务
     private var prewarmTask: Task<Void, Never>?
 
-    /// 隐藏在底层的预挂载宿主（独立于 UINavigationController，避免后台预热干扰导航栈与键盘布局）
+    /// 隐藏在底层的预挂载宿主（独立于导航容器，避免后台预热干扰导航栈与键盘布局）
     private let stagingHost = UIViewController()
     private var stagingView: UIView { stagingHost.view }
-    private let navController = UINavigationController()
-    private var rootHostingController: UIHostingController<AnyView>!
+    private let homeTabs = UITabBarController()
+    private let chatsNav = UINavigationController()
+    private let projectsNav = UINavigationController()
+    private let searchNav = UINavigationController()
+    private var chatsHost: UIHostingController<AnyView>!
+    private var projectsHost: UIHostingController<AnyView>!
+    private var searchHost: UIHostingController<AnyView>!
+    private var chatsTab: UITab!
+    private var projectsTab: UITab!
+    private var searchTab: UISearchTab!
+    /// 三个 Tab 共用的服务器筛选状态
+    private let filterState = HomeFilterState()
 
     init(
         state: MobileState,
@@ -82,37 +94,77 @@ final class ConversationStackContainerController: UIViewController {
         view.insertSubview(stagingHost.view, at: 0)
         stagingHost.didMove(toParent: self)
 
-        rootHostingController = UIHostingController(rootView: makeRootView())
-        // 首页使用标准导航栏：标题左对齐且字号加大，右侧为独立「+」按钮与「服务器 + 筛选」按钮组
-        rootHostingController.navigationItem.title = L10n.appName
-        rootHostingController.navigationItem.largeTitleDisplayMode = .never
-        // 浏览器样式：系统原生标题左对齐
-        rootHostingController.navigationItem.style = .browser
-        applyHomeTitleFont(to: rootHostingController.navigationItem)
-        // 聊天页返回按钮只显示图标，不带文字
-        rootHostingController.navigationItem.backButtonDisplayMode = .minimal
-        navController.view.backgroundColor = .systemBackground
-        navController.navigationBar.tintColor = .label
-        navController.viewControllers = [rootHostingController]
-        navController.delegate = self
-        // 底部工具栏右侧为搜索按钮（点击原地展开搜索框）
-        navController.setToolbarHidden(false, animated: false)
-        addChild(navController)
-        navController.view.frame = view.bounds
-        navController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(navController.view)
-        navController.didMove(toParent: self)
-
+        setupTabs()
         startObservingNavigationRequest()
     }
 
-    /// 首页标题字号（对齐系统 Large Title 下一档 Title 1：28pt 加粗）
-    private static let homeTitleFontSize: CGFloat = 28
+    /// 搭建原生 Tab Bar：对话、项目两个内容 Tab 与独立原生搜索角色
+    private func setupTabs() {
+        chatsHost = UIHostingController(rootView: makeRootView(section: .chats))
+        projectsHost = UIHostingController(rootView: makeRootView(section: .projects))
+        searchHost = UIHostingController(rootView: makeSearchRootView())
+        chatsNav.viewControllers = [chatsHost]
+        projectsNav.viewControllers = [projectsHost]
+        searchNav.viewControllers = [searchHost]
+        for nav in allNavigationControllers {
+            nav.view.backgroundColor = .systemBackground
+            nav.navigationBar.tintColor = .label
+            nav.delegate = self
+        }
+        // 首页使用标准导航栏：标题左对齐且字号加大，右侧为独立「+」按钮与「服务器 + 筛选」按钮组
+        configureHomeRoot(chatsHost, title: L10n.appName, navigationBar: chatsNav.navigationBar)
+        configureHomeRoot(projectsHost, title: L("项目", "Projects"), navigationBar: projectsNav.navigationBar)
+        configureHomeRoot(searchHost, title: L("搜索", "Search"), navigationBar: searchNav.navigationBar)
+
+        let chatsNav = self.chatsNav
+        let projectsNav = self.projectsNav
+        let searchNav = self.searchNav
+        chatsTab = UITab(
+            title: L("对话", "Chats"),
+            image: UIImage(systemName: "bubble.left.and.bubble.right"),
+            identifier: "chats"
+        ) { _ in chatsNav }
+        projectsTab = UITab(
+            title: L("项目", "Projects"),
+            image: UIImage(systemName: "folder"),
+            identifier: "projects"
+        ) { _ in projectsNav }
+        searchTab = UISearchTab { _ in searchNav }
+        searchTab.title = L("搜索", "Search")
+        homeTabs.tabs = [chatsTab, projectsTab, searchTab]
+        homeTabs.tabBarMinimizeBehavior = .onScrollDown
+        homeTabs.delegate = self
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["LULUBOT_DEBUG_HOME_SECTION"] {
+        case "projects":
+            homeTabs.selectedTab = projectsTab
+        case "search":
+            homeTabs.selectedTab = searchTab
+        default:
+            break
+        }
+        #endif
+        addChild(homeTabs)
+        homeTabs.view.frame = view.bounds
+        homeTabs.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(homeTabs.view)
+        homeTabs.didMove(toParent: self)
+    }
+
+    /// 首页根页导航项：标题左对齐（browser 样式）、更大标题字号与图标返回
+    private func configureHomeRoot(_ host: UIHostingController<AnyView>, title: String, navigationBar: UINavigationBar) {
+        host.navigationItem.title = title
+        host.navigationItem.largeTitleDisplayMode = .never
+        host.navigationItem.style = .browser
+        applyHomeTitleFont(to: host.navigationItem, navigationBar: navigationBar)
+        host.navigationItem.backButtonDisplayMode = .minimal
+    }
 
     /// 仅给首页导航项设置更大的标题字体（复制当前导航栏外观，避免影响二级页面）
-    private func applyHomeTitleFont(to item: UINavigationItem) {
+    private func applyHomeTitleFont(to item: UINavigationItem, navigationBar: UINavigationBar) {
         let attributes: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: Self.homeTitleFontSize, weight: .bold),
+            .foregroundColor: UIColor.label,
         ]
         /// 复制外观并替换标题字体，原外观为空时返回 nil 沿用默认
         func adjusted(_ base: UINavigationBarAppearance?) -> UINavigationBarAppearance? {
@@ -120,10 +172,21 @@ final class ConversationStackContainerController: UIViewController {
             copied.titleTextAttributes = attributes
             return copied
         }
-        let navigationBar = navController.navigationBar
         item.standardAppearance = adjusted(navigationBar.standardAppearance)
         item.compactAppearance = adjusted(navigationBar.compactAppearance)
         item.scrollEdgeAppearance = adjusted(navigationBar.scrollEdgeAppearance)
+    }
+
+    /// 全部 Tab 的导航栈
+    private var allNavigationControllers: [UINavigationController] {
+        [chatsNav, projectsNav, searchNav]
+    }
+
+    /// 当前选中 Tab 的导航栈：推入聊天页 / 详情页 / 生成内容页都落在当前 Tab 的栈内
+    private var activeNavigationController: UINavigationController {
+        if let selected = homeTabs.selectedTab, selected === projectsTab { return projectsNav }
+        if let selected = homeTabs.selectedTab, selected === searchTab { return searchNav }
+        return chatsNav
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -138,7 +201,7 @@ final class ConversationStackContainerController: UIViewController {
 
     /// 推入页面后导航栏底部位置：导航栏尚未完成布局时按状态栏高度 + 导航栏标准高度估算
     private var pushedNavigationBarBottom: CGFloat {
-        let bar = navController.navigationBar
+        let bar = activeNavigationController.navigationBar
         let statusTop = view.safeAreaInsets.top
         if !bar.isHidden, bar.frame.maxY >= statusTop {
             return bar.frame.maxY
@@ -177,23 +240,29 @@ final class ConversationStackContainerController: UIViewController {
         self.onOpenSettings = onOpenSettings
 
         if typeSizeChanged {
-            rootHostingController?.rootView = makeRootView()
+            chatsHost?.rootView = makeRootView(section: .chats)
+            projectsHost?.rootView = makeRootView(section: .projects)
+            searchHost?.rootView = makeSearchRootView()
             for vc in cachedControllers.values where isInNavigationStack(vc) {
                 vc.updateDynamicTypeSize(dynamicTypeSize)
             }
-            for vc in navController.viewControllers.compactMap({ $0 as? GeneratedContentViewController }) {
-                vc.updateDynamicTypeSize(dynamicTypeSize)
+            for nav in allNavigationControllers {
+                for vc in nav.viewControllers.compactMap({ $0 as? GeneratedContentViewController }) {
+                    vc.updateDynamicTypeSize(dynamicTypeSize)
+                }
             }
             evictInactiveControllers()
         }
 
         // 若当前聊天页所属服务器已移除，关闭其模态页并退回根列表
-        if let chat = navController.viewControllers.compactMap({ $0 as? ChatViewController }).last,
-           state.pool.connection(for: chat.serverId) == nil {
-            if navController.presentedViewController != nil {
-                navController.dismiss(animated: false)
+        for nav in allNavigationControllers {
+            if let chat = nav.viewControllers.compactMap({ $0 as? ChatViewController }).last,
+               state.pool.connection(for: chat.serverId) == nil {
+                if nav.presentedViewController != nil {
+                    nav.dismiss(animated: false)
+                }
+                nav.popToRootViewController(animated: false)
             }
-            navController.popToRootViewController(animated: false)
         }
 
         pruneStaleCachedControllers()
@@ -235,34 +304,37 @@ final class ConversationStackContainerController: UIViewController {
             }
         }
 
+        let nav = activeNavigationController
         let finishJump = { if let jumpTarget { vc.jump(to: jumpTarget) } }
         if resetToRoot {
-            if navController.presentedViewController != nil {
-                navController.dismiss(animated: false)
+            if nav.presentedViewController != nil {
+                nav.dismiss(animated: false)
             }
-            if navController.viewControllers.count == 2, navController.topViewController === vc {
+            if nav.viewControllers.count == 2, nav.topViewController === vc {
                 finishJump()
                 return
             }
-            if navController.viewControllers.contains(vc) {
-                navController.popToViewController(vc, animated: animated)
+            if nav.viewControllers.contains(vc) {
+                nav.popToViewController(vc, animated: animated)
                 finishJump()
                 return
             }
-            navController.setViewControllers([rootHostingController, vc], animated: animated)
+            if let root = nav.viewControllers.first {
+                nav.setViewControllers([root, vc], animated: animated)
+            }
             finishJump()
             return
         }
-        if navController.topViewController === vc {
+        if nav.topViewController === vc {
             finishJump()
             return
         }
-        if navController.viewControllers.contains(vc) {
-            navController.popToViewController(vc, animated: animated)
+        if nav.viewControllers.contains(vc) {
+            nav.popToViewController(vc, animated: animated)
             finishJump()
             return
         }
-        navController.pushViewController(vc, animated: animated)
+        nav.pushViewController(vc, animated: animated)
         finishJump()
     }
 
@@ -309,7 +381,8 @@ final class ConversationStackContainerController: UIViewController {
             .environment(\.remoteFiles, connection.session.remoteFiles)
         let vc = UIHostingController(rootView: AnyView(detail))
         vc.navigationItem.largeTitleDisplayMode = .never
-        navController.pushViewController(vc, animated: true)
+        vc.hidesBottomBarWhenPushed = true
+        activeNavigationController.pushViewController(vc, animated: true)
     }
 
     /// 推入当前会话所属 Bot 的生成内容页（聊天页「更多」菜单入口）
@@ -317,8 +390,9 @@ final class ConversationStackContainerController: UIViewController {
         guard let connection = state.pool.connection(for: ref),
               let bot = connection.session.mirror.target(for: ref.conversationId)?.bot else { return }
         let filter = GeneratedContentBotFilter(serverId: connection.id, botId: bot.id, botName: bot.name)
+        let nav = activeNavigationController
         // 生成内容页顶栏无标题，返回按钮只显示图标（返回按钮样式由栈中上一页的导航项决定）
-        navController.topViewController?.navigationItem.backButtonDisplayMode = .minimal
+        nav.topViewController?.navigationItem.backButtonDisplayMode = .minimal
         let vc = GeneratedContentViewController(
             state: state,
             filter: filter,
@@ -326,13 +400,16 @@ final class ConversationStackContainerController: UIViewController {
             remoteFiles: connection.session.remoteFiles,
             onOpenSettings: { [weak self] in self?.onOpenSettings() }
         )
-        navController.pushViewController(vc, animated: true)
+        vc.hidesBottomBarWhenPushed = true
+        nav.pushViewController(vc, animated: true)
     }
 
-    private func makeRootView() -> AnyView {
+    private func makeRootView(section: HomeSection) -> AnyView {
         AnyView(
             BotListView(
                 state: state,
+                section: section,
+                filter: filterState,
                 onSelectConversation: { [weak self] ref in
                     self?.pushConversation(ref)
                 },
@@ -344,6 +421,22 @@ final class ConversationStackContainerController: UIViewController {
                 },
                 onOpenSettings: { [weak self] in
                     self?.onOpenSettings()
+                }
+            )
+            .dynamicTypeSize(dynamicTypeSize)
+        )
+    }
+
+    private func makeSearchRootView() -> AnyView {
+        AnyView(
+            HomeSearchView(
+                state: state,
+                filter: filterState,
+                onSelectConversation: { [weak self] ref in
+                    self?.pushConversation(ref)
+                },
+                onLocateMessage: { [weak self] ref, target in
+                    self?.pushConversation(ref, jumpTarget: target)
                 }
             )
             .dynamicTypeSize(dynamicTypeSize)
@@ -391,6 +484,8 @@ final class ConversationStackContainerController: UIViewController {
                 )
             }
         )
+        // 进入二级聊天页时按系统标准隐藏底部 Tab Bar
+        vc.hidesBottomBarWhenPushed = true
         cachedControllers[ref] = vc
         return vc
     }
@@ -410,7 +505,7 @@ final class ConversationStackContainerController: UIViewController {
                       let nextKey = self.mountPool.nextPrewarmCandidate(from: keys),
                       let ref = refs.first(where: { $0.compositeKey == nextKey }) else { break }
                 // 用户正在浏览聊天页或宿主视图尚未完成初次布局时不抢主线程
-                if self.navController.viewControllers.count > 1 || self.stagingView.bounds.width <= 0 {
+                if self.allNavigationControllers.contains(where: { $0.viewControllers.count > 1 }) || self.stagingView.bounds.width <= 0 {
                     try? await Task.sleep(for: ConversationMountPool.prewarmStepInterval)
                     continue
                 }
@@ -458,7 +553,7 @@ final class ConversationStackContainerController: UIViewController {
     }
 
     private func isInNavigationStack(_ vc: UIViewController) -> Bool {
-        navController.viewControllers.contains(vc)
+        allNavigationControllers.contains { $0.viewControllers.contains(vc) }
     }
 
     private func evictInactiveControllers() {
@@ -483,22 +578,26 @@ final class ConversationStackContainerController: UIViewController {
         cachedControllers.removeAll()
         mountPool.evictAll()
     }
+
+    /// 同步当前可见聊天页所属会话（用于仅在打开的会话上显示提示与标记已读）
+    private func syncVisibleConversation() {
+        let visible = activeNavigationController.viewControllers.compactMap({ $0 as? ChatViewController }).last?.ref
+        if state.visibleConversation != visible { state.visibleConversation = visible }
+    }
 }
 
 extension ConversationStackContainerController: UINavigationControllerDelegate {
-    /// 首页显示底部搜索工具栏；进入聊天页时隐藏底栏（生成内容页自行控制工具栏显隐）
-    func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
-        if viewController === rootHostingController {
-            navigationController.setToolbarHidden(false, animated: animated)
-        } else if viewController is ChatViewController {
-            navigationController.setToolbarHidden(true, animated: animated)
-        }
-    }
-
     /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话，并清理已退出导航栈的失效缓存控制器
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
-        let visible = navigationController.viewControllers.compactMap { $0 as? ChatViewController }.last?.ref
-        if state.visibleConversation != visible { state.visibleConversation = visible }
+        syncVisibleConversation()
+        pruneStaleCachedControllers()
+    }
+}
+
+extension ConversationStackContainerController: UITabBarControllerDelegate {
+    /// 切换 Tab 后同步当前可见会话与缓存清理
+    func tabBarController(_ tabBarController: UITabBarController, didSelect tab: UITab) {
+        syncVisibleConversation()
         pruneStaleCachedControllers()
     }
 }

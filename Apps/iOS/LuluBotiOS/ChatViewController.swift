@@ -30,6 +30,15 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         #endif
     }
 
+    /// 调试构建：环境变量 LULUBOT_DEBUG_PROJECT_SHEET 指定项目会话打开后直接弹出的 Sheet（截图验收用）
+    private static var debugProjectSheet: String? {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_PROJECT_SHEET"]
+        #else
+        nil
+        #endif
+    }
+
     let session: EngineSession
     let models: ConversationModels
     let serverId: String
@@ -61,6 +70,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var isObservingTarget = false
     private var isObservingReadState = false
     private var hasTriggeredDebugDetail = false
+    /// 调试构建：是否已触发过自动弹出项目 Sheet
+    private var hasTriggeredDebugProjectSheet = false
     private var lastTargetExisted = true
     /// 上一次构建右上角菜单时的 Rex 入口显示状态与连接状态（避免重复重建，同时响应两者变化）
     private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool)?
@@ -143,10 +154,33 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             isAppActive = UIApplication.shared.applicationState == .active
             syncReadState()
             mentionOverlayController.setVisibleOnScreen(true)
+            triggerDebugProjectSheetIfNeeded()
         }
         if Self.debugShowsDetail, !hasTriggeredDebugDetail {
             hasTriggeredDebugDetail = true
             onOpenDetail()
+        }
+    }
+
+    /// 调试构建：按环境变量自动弹出项目信息 / 进展 / 成员与话题 Sheet（截图验收用）
+    private func triggerDebugProjectSheetIfNeeded() {
+        guard !hasTriggeredDebugProjectSheet, let sheet = Self.debugProjectSheet,
+              let target = mirror.target(for: conversationId),
+              let project = mirror.project(for: target.thread) else { return }
+        hasTriggeredDebugProjectSheet = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let liveProject = self.mirror.project(id: project.id) ?? project
+            switch sheet {
+            case "info":
+                self.presentProjectInfoSheet(liveProject)
+            case "progress":
+                self.presentProjectProgressSheet(liveProject)
+            case "members":
+                self.presentProjectMembersSheet(target: target, project: liveProject)
+            default:
+                break
+            }
         }
     }
 
@@ -359,7 +393,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             ChatHeaderCapsuleView(
                 mirror: mirror,
                 conversationId: conversationId,
-                onOpenThreads: { [weak self] in self?.presentThreadSwitcher() }
+                onOpenDetail: { [weak self] in self?.onOpenDetail() }
             )
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, session.remoteFiles)
@@ -728,8 +762,17 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             item.addSymbolEffect(.pulse)
         }
         item.accessibilityLabel = status == .connected ? L("更多", "More") : "\(L("更多", "More"))，\(status.title)"
-        navigationItem.rightBarButtonItem = item
+        let topicsItem = UIBarButtonItem(
+            image: UIImage(systemName: Self.topicSymbolName),
+            primaryAction: UIAction { [weak self] _ in self?.presentThreadSwitcher() }
+        )
+        topicsItem.accessibilityLabel = L("话题", "Topics")
+        // 话题在左、更多在右，两者默认共享同一层玻璃背景组成按钮组
+        navigationItem.rightBarButtonItems = [item, topicsItem]
     }
+
+    /// 聊天页顶栏「话题」按钮图标（位于「更多」左侧，与其组成同一玻璃按钮组）
+    private static let topicSymbolName = "text.bubble"
 
     // MARK: - 项目顶栏与底部 sheet
 

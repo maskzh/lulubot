@@ -102,8 +102,10 @@ public struct ProjectHeaderCapsule: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(project.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
                 Text("\(bot.name) · \(thread.title)").font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             if showsMembersAffordance {
                 HStack(spacing: DS.Spacing.xxs) {

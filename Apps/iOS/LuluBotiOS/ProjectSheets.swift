@@ -38,6 +38,7 @@ struct ProjectMemberTopicsSheet: View {
     let onNewTopic: (Bot) -> Void
     let onRename: (BotThread, String) -> Void
     let onClose: (BotThread) -> Void
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -53,6 +54,12 @@ struct ProjectMemberTopicsSheet: View {
             )
             .navigationTitle(L("成员与话题", "Members & Topics"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L("完成", "Done")) { dismiss() }
+                        .tint(.primary)
+                }
+            }
         }
     }
 }
@@ -62,12 +69,19 @@ struct ProjectProgressSheet: View {
     let mirror: EngineMirror
     let projectId: String
     let onSelectThread: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             ProjectProgressListView(mirror: mirror, projectId: projectId, onSelectThread: onSelectThread)
                 .navigationTitle(L("进展", "Progress"))
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(L("完成", "Done")) { dismiss() }
+                            .tint(.primary)
+                    }
+                }
         }
     }
 }
@@ -121,6 +135,7 @@ struct ArchivedProjectsSheet: View {
                 onClose()
                 onSelect(item)
             }
+            .navigationTitle(L("已归档项目", "Archived Projects"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

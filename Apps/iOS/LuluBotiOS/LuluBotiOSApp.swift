@@ -60,7 +60,7 @@ private struct OneStepSmallerType: ViewModifier {
     }
 }
 
-/// 原生导航容器（对话列表 + 推入聊天页，无底部 TabBar）；未配置服务器时停在空列表并弹出「设置」
+/// 原生导航容器（原生 Tab Bar：对话 / 项目 / 搜索 + 各 Tab 推入聊天页）；未配置服务器时停在空列表并弹出「设置」
 struct RootView: View {
     @Bindable var state: MobileState
     @State private var isShowingServer = false

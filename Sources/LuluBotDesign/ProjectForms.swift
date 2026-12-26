@@ -1,6 +1,7 @@
 import LuluBotClient
 import LuluBotCore
 import SwiftUI
+
 /// 新建项目表单（共享）：名称、可选目录与 Lead 选择，Lead 候选与默认项取自镜像
 public struct ProjectCreateForm: View {
     let session: EngineSession
@@ -10,47 +11,115 @@ public struct ProjectCreateForm: View {
     @State private var dir = ""
     @State private var selectedLeadId: String?
     @State private var isSubmitting = false
+
     public init(session: EngineSession, onSubmit: @escaping (String, String?, String?) async -> Bool, onCancel: @escaping () -> Void) {
-        self.session = session; self.onSubmit = onSubmit; self.onCancel = onCancel
+        self.session = session
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
         _selectedLeadId = State(initialValue: session.mirror.defaultProjectLeadId)
     }
+
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var canSubmit: Bool { !trimmedName.isEmpty && selectedLeadId != nil && !isSubmitting }
+
     public var body: some View {
-        let candidates = session.mirror.projectLeadCandidates
-        VStack(alignment: .leading, spacing: DS.Spacing.xxl) {
-            field(L("项目名称", "Project Name")) {
-                TextField(L("项目名称", "Project Name"), text: $name).textFieldStyle(.roundedBorder).onSubmit { submit() }
+        #if os(iOS)
+        iOSForm
+        #else
+        macOSForm
+        #endif
+    }
+
+    #if os(iOS)
+    /// iOS：原生分组表单，取消 / 创建按钮放在顶部导航栏
+    private var iOSForm: some View {
+        Form {
+            Section {
+                TextField(L("项目名称", "Project Name"), text: $name)
+                    .submitLabel(.done)
+                    .onSubmit { submit() }
             }
-            field(L("项目目录（可选）", "Directory (Optional)")) {
-                TextField(L("如 ~/Workspaces/project", "e.g. ~/Workspaces/project"), text: $dir).textFieldStyle(.roundedBorder)
-                Text(L("仅作为项目目录引用，不会写入或删除其中的文件。", "Referenced only; files inside are never written or deleted."))
-                    .font(.caption).foregroundStyle(.secondary)
+            directorySection
+            leadSection
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(L("取消", "Cancel")) { onCancel() }
+                    .tint(.primary)
+                    .disabled(isSubmitting)
             }
-            field("Lead") {
-                if candidates.isEmpty {
-                    Text(L("没有可用的 Bot 作为 Lead", "No bots available as Lead")).font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Picker("Lead", selection: $selectedLeadId) {
-                        ForEach(candidates) { bot in Text(bot.name).tag(Optional(bot.id)) }
-                    }.pickerStyle(.menu)
-                }
-            }
-            HStack(spacing: DS.Spacing.md) {
-                Spacer(minLength: 0)
-                Button(L("取消", "Cancel")) { onCancel() }.disabled(isSubmitting)
+            ToolbarItem(placement: .confirmationAction) {
                 Button(L("创建", "Create")) { submit() }
-                    .disabled(trimmedName.isEmpty || selectedLeadId == nil || isSubmitting)
+                    .disabled(!canSubmit)
             }
         }
-        .padding(DS.Spacing.section)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .interactiveDismissDisabled(isSubmitting)
     }
-    private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-            Text(title).font(DS.Typography.sectionHeader).foregroundStyle(.secondary)
-            content()
+    #else
+    /// macOS：系统分组表单 + 底部标准 bordered / borderedProminent 按钮
+    private var macOSForm: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section(L("项目名称", "Project Name")) {
+                    TextField(L("项目名称", "Project Name"), text: $name)
+                        .onSubmit { submit() }
+                }
+                directorySection
+                leadSection
+            }
+            .formStyle(.grouped)
+            Divider()
+            HStack(spacing: DS.Spacing.sm) {
+                Spacer(minLength: 0)
+                Button(L("取消", "Cancel")) { onCancel() }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isSubmitting)
+                Button(L("创建", "Create")) { submit() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSubmit)
+            }
+            .padding(DS.Spacing.lg)
         }
     }
+    #endif
+
+    private var directorySection: some View {
+        Section {
+            TextField(L("如 ~/Workspaces/project", "e.g. ~/Workspaces/project"), text: $dir)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+        } header: {
+            Text(L("项目目录（可选）", "Directory (Optional)"))
+        } footer: {
+            Text(L("仅作为项目目录引用，不会写入或删除其中的文件。", "Referenced only; files inside are never written or deleted."))
+        }
+    }
+
+    @ViewBuilder
+    private var leadSection: some View {
+        let candidates = session.mirror.projectLeadCandidates
+        Section {
+            if candidates.isEmpty {
+                Text(L("没有可用的 Bot 作为 Lead", "No bots available as Lead"))
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("Lead", selection: $selectedLeadId) {
+                    ForEach(candidates) { bot in
+                        Text(bot.name).tag(Optional(bot.id))
+                    }
+                }
+                #if os(iOS)
+                .pickerStyle(.navigationLink)
+                #endif
+            }
+        }
+    }
+
     private func submit() {
         guard !trimmedName.isEmpty, let leadId = selectedLeadId, !isSubmitting else { return }
         isSubmitting = true
