@@ -511,6 +511,45 @@ func (e *Engine) createThread(botID, title string, targetDir *string) (protocol.
 	return thread, err
 }
 
+// closeThreadLocked 在已持有主循环上下文的条件下关闭话题，返回关闭后的话题与需要回收终端的运行代次。
+func (e *Engine) closeThreadLocked(threadID string) (protocol.Thread, int, error) {
+	th, _, ok := e.findThreadLocked(threadID)
+	if !ok {
+		return protocol.Thread{}, 0, fmt.Errorf("话题不存在：%s", threadID)
+	}
+	if th.Kind == protocol.ThreadKindDefault {
+		return protocol.Thread{}, 0, fmt.Errorf("默认话题不可关闭")
+	}
+	if !th.IsOpen() {
+		return th, 0, nil
+	}
+	updated, changed, writeErr := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+		cur.Status = protocol.ThreadStatusClosed
+		return true
+	})
+	if writeErr != nil {
+		return protocol.Thread{}, 0, writeErr
+	}
+	if !changed {
+		current, _, _ := e.findThreadLocked(threadID)
+		return current, 0, nil
+	}
+	var pending []protocol.DispatchTask
+	for _, tk := range e.tasks {
+		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
+			pending = append(pending, tk)
+		}
+	}
+	for i, tk := range pending {
+		e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
+	}
+	stopGen := 0
+	if updated.Run != nil && updated.Run.TerminalName != "" {
+		stopGen = updated.Run.Generation
+	}
+	return updated, stopGen, nil
+}
+
 // closeThread 关闭话题：默认话题不可关闭；先写盘成功再取消未完成任务并回收终端。
 func (e *Engine) closeThread(threadID string) (protocol.Thread, error) {
 	var (
@@ -519,44 +558,7 @@ func (e *Engine) closeThread(threadID string) (protocol.Thread, error) {
 		stopGen int
 	)
 	if !e.doSync(func() {
-		th, _, ok := e.findThreadLocked(threadID)
-		if !ok {
-			err = fmt.Errorf("话题不存在：%s", threadID)
-			return
-		}
-		if th.Kind == protocol.ThreadKindDefault {
-			err = fmt.Errorf("默认话题不可关闭")
-			return
-		}
-		if !th.IsOpen() {
-			thread = th
-			return
-		}
-		updated, changed, writeErr := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
-			cur.Status = protocol.ThreadStatusClosed
-			return true
-		})
-		if writeErr != nil {
-			err = writeErr
-			return
-		}
-		if !changed {
-			thread, _, _ = e.findThreadLocked(threadID)
-			return
-		}
-		var pending []protocol.DispatchTask
-		for _, tk := range e.tasks {
-			if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
-				pending = append(pending, tk)
-			}
-		}
-		for i, tk := range pending {
-			e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
-		}
-		if updated.Run != nil && updated.Run.TerminalName != "" {
-			stopGen = updated.Run.Generation
-		}
-		thread = updated
+		thread, stopGen, err = e.closeThreadLocked(threadID)
 	}) {
 		return protocol.Thread{}, fmt.Errorf("引擎正在停止")
 	}
@@ -569,6 +571,32 @@ func (e *Engine) closeThread(threadID string) (protocol.Thread, error) {
 		e.removeThreadOpMutex(threadID)
 	}
 	return thread, nil
+}
+
+// maybeAutoCloseDispatchThreadLocked 派单话题在派单任务进入终态且无其他运行中或排队任务时自动关闭，历史记录保留。
+func (e *Engine) maybeAutoCloseDispatchThreadLocked(threadID string) {
+	if strings.TrimSpace(threadID) == "" {
+		return
+	}
+	th, _, ok := e.findThreadLocked(threadID)
+	if !ok || !th.IsOpen() || th.Kind != protocol.ThreadKindDispatch {
+		return
+	}
+	for _, tk := range e.tasks {
+		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
+			return
+		}
+	}
+	_, stopGen, err := e.closeThreadLocked(threadID)
+	if err != nil {
+		log.Printf("[thread] 自动关闭派单话题 %s 失败：%v", threadID, err)
+		return
+	}
+	if stopGen > 0 {
+		e.spawnStopThreadRun(threadID, stopGen)
+	} else {
+		e.removeThreadOpMutex(threadID)
+	}
 }
 
 // hasAnyTaskOnThreadLocked 判断指定话题是否存在任意任务记录（含历史终态）。
