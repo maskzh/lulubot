@@ -4,14 +4,12 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// 会话详情（同「信息」App 点顶部头像进入的详情页）：Bot 资料、Agent、Lead、话题、定时任务与删除。
+/// 会话详情（同「信息」App 点顶部头像进入的详情页）：Bot 资料、Agent、Lead、定时任务与删除。
 /// 数据与判断全部来自共享的 `EngineMirror`，操作即 server 请求，与 Mac 一致
 struct ConversationDetailView: View {
     let session: EngineSession
     let serverName: String
     let conversationId: String
-    /// 新建话题成功后回调，用于把聊天页切换到新话题（nil 时仅创建不导航）
-    var onOpenThread: ((String) -> Void)? = nil
 
     /// Bot 详情页可编辑文本字段（用于统一焦点追踪与失焦保存）
     private enum EditableField: Hashable {
@@ -195,7 +193,6 @@ struct ConversationDetailView: View {
             } footer: {
                 Text(L("调整后在下次新话题生效。", "Changes take effect in the next new topic."))
             }
-            topicSection(for: bot)
             if !schedules.isEmpty {
                 scheduleSection(for: bot, schedules: schedules)
             }
@@ -423,38 +420,6 @@ struct ConversationDetailView: View {
         var updated = current
         updated.model = normalized
         session.perform(.updateBot(updated))
-    }
-
-    // MARK: - 话题
-
-    @ViewBuilder
-    private func topicSection(for bot: Bot) -> some View {
-        Section {
-            if let current = mirror.thread(id: conversationId) {
-                LabeledContent(L("当前话题", "Current Topic")) {
-                    Text(current.title)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            Button(L("开启新话题", "New Topic")) {
-                startNewTopic(for: bot)
-            }
-        } header: {
-            Text(L("话题", "Topics"))
-        } footer: {
-            Text(L("开启新话题会新建一条独立话题，原话题与历史记录保留可随时切回。", "Starting a new topic creates a separate topic; the previous topic and history remain available."))
-        }
-    }
-
-    private func startNewTopic(for bot: Bot) {
-        Task {
-            guard let threadId = await session.startNewTopic(botId: bot.id, fromThreadId: conversationId) else { return }
-            if let onOpenThread {
-                dismiss()
-                onOpenThread(threadId)
-            }
-        }
     }
 
 }

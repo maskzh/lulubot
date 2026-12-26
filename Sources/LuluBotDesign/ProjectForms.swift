@@ -39,6 +39,8 @@ public struct ProjectCreateForm: View {
                 TextField(L("项目名称", "Project Name"), text: $name)
                     .submitLabel(.done)
                     .onSubmit { submit() }
+            } header: {
+                Text(L("项目名称", "Project Name"))
             }
             directorySection
             leadSection

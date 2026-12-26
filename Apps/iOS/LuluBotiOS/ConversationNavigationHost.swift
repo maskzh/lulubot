@@ -138,6 +138,8 @@ final class ConversationStackContainerController: UIViewController {
         // 点击独立搜索按钮自动展开并聚焦搜索框，取消搜索自动回到之前选中的 Tab
         searchTab.automaticallyActivatesSearch = true
         homeTabs.tabs = [chatsTab, projectsTab, searchTab]
+        // 固定为底部 Tab Bar 模式，避免 iPad 上自动切换成侧栏
+        homeTabs.mode = .tabBar
         homeTabs.tabBarMinimizeBehavior = .onScrollDown
         homeTabs.delegate = self
         #if DEBUG
@@ -311,6 +313,7 @@ final class ConversationStackContainerController: UIViewController {
     func pushConversation(_ ref: ConversationRef, jumpTarget: TranscriptJumpTarget? = nil, resetToRoot: Bool = false, animated: Bool = true) {
         guard let vc = dequeueController(for: ref) else { return }
         let nav = activeNavigationController
+        detachFromOtherNavigationStackIfNeeded(vc, target: nav)
         let finishJump = { if let jumpTarget { vc.jump(to: jumpTarget) } }
         if resetToRoot {
             if nav.presentedViewController != nil {
@@ -375,13 +378,7 @@ final class ConversationStackContainerController: UIViewController {
         let detail = ConversationDetailView(
             session: connection.session,
             serverName: state.serverTitle(for: connection.id),
-            conversationId: ref.conversationId,
-            onOpenThread: { [weak self] threadId in
-                self?.pushConversation(
-                    ConversationRef(serverId: connection.id, conversationId: threadId),
-                    resetToRoot: true
-                )
-            }
+            conversationId: ref.conversationId
         )
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, connection.session.remoteFiles)
@@ -532,10 +529,20 @@ final class ConversationStackContainerController: UIViewController {
         return vc
     }
 
+    /// 复用的 ChatViewController 若仍挂在另一个 Tab 的导航栈中，先让旧栈回根，避免同一实例跨栈推入引发 UIKit 崩溃
+    private func detachFromOtherNavigationStackIfNeeded(_ vc: ChatViewController, target nav: UINavigationController) {
+        guard let current = vc.navigationController, current !== nav else { return }
+        if current.presentedViewController != nil {
+            current.dismiss(animated: false)
+        }
+        current.popToRootViewController(animated: false)
+    }
+
     /// 就地替换栈顶聊天页为目标话题：不播放横向 push 动画，保持侧滑返回直接回首页
     func replaceTopConversation(with ref: ConversationRef) {
         guard let vc = dequeueController(for: ref) else { return }
         let nav = activeNavigationController
+        detachFromOtherNavigationStackIfNeeded(vc, target: nav)
         if nav.topViewController === vc {
             syncVisibleConversation()
             return
