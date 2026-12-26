@@ -207,9 +207,12 @@ public struct ProjectInfoView: View {
         switch project.status {
         case .active:
             Section {
-                Button(role: .destructive) { requestArchive() } label: {
+                Button { requestArchive() } label: {
                     Label(L("归档项目", "Archive Project"), systemImage: "archivebox")
+                        .foregroundStyle(.orange)
                 }
+                .buttonStyle(.plain)
+                .tint(.orange)
                 .disabled(isPrechecking)
             } footer: {
                 Text(L("归档前会先预检运行中的话题与卡片，确认后才执行。", "Archiving first checks running topics and cards, then asks you to confirm."))
@@ -220,7 +223,10 @@ public struct ProjectInfoView: View {
                     .foregroundStyle(.secondary)
                 Button { requestArchive() } label: {
                     Label(L("重试归档", "Retry Archive"), systemImage: "arrow.clockwise")
+                        .foregroundStyle(.orange)
                 }
+                .buttonStyle(.plain)
+                .tint(.orange)
                 .disabled(isPrechecking)
             }
         case .archived:

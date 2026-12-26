@@ -65,6 +65,10 @@ final class ConversationStackContainerController: UIViewController {
     private var chatsTab: UITab!
     private var projectsTab: UITab!
     private var searchTab: UISearchTab!
+    /// 搜索 Tab 的查询状态（UISearchController 与 SwiftUI 结果列表双向绑定）
+    private let searchState = HomeSearchState()
+    /// 搜索 Tab 的原生搜索控制器（在 setupTabs 阶段就挂到 searchHost，首次点搜索即可激活）
+    private var searchController: UISearchController?
     /// 三个 Tab 共用的服务器筛选状态
     private let filterState = HomeFilterState()
 
@@ -115,6 +119,7 @@ final class ConversationStackContainerController: UIViewController {
         configureHomeRoot(chatsHost, title: L10n.appName, navigationBar: chatsNav.navigationBar)
         configureHomeRoot(projectsHost, title: L("项目", "Projects"), navigationBar: projectsNav.navigationBar)
         configureHomeRoot(searchHost, title: L("搜索", "Search"), navigationBar: searchNav.navigationBar)
+        configureSearchController()
 
         let chatsNav = self.chatsNav
         let projectsNav = self.projectsNav
@@ -130,7 +135,8 @@ final class ConversationStackContainerController: UIViewController {
             identifier: "projects"
         ) { _ in projectsNav }
         searchTab = UISearchTab { _ in searchNav }
-        searchTab.title = L("搜索", "Search")
+        // 点击独立搜索按钮自动展开并聚焦搜索框，取消搜索自动回到之前选中的 Tab
+        searchTab.automaticallyActivatesSearch = true
         homeTabs.tabs = [chatsTab, projectsTab, searchTab]
         homeTabs.tabBarMinimizeBehavior = .onScrollDown
         homeTabs.delegate = self
@@ -158,6 +164,21 @@ final class ConversationStackContainerController: UIViewController {
         host.navigationItem.style = .browser
         applyHomeTitleFont(to: host.navigationItem, navigationBar: navigationBar)
         host.navigationItem.backButtonDisplayMode = .minimal
+    }
+
+    /// 在 setupTabs 阶段就把搜索控制器挂到搜索 Tab 根页导航项，保证首次点击独立搜索按钮即可激活搜索框
+    private func configureSearchController() {
+        let controller = UISearchController(searchResultsController: nil)
+        controller.searchResultsUpdater = self
+        controller.delegate = self
+        controller.obscuresBackgroundDuringPresentation = false
+        controller.searchBar.autocapitalizationType = .none
+        controller.searchBar.autocorrectionType = .no
+        controller.searchBar.placeholder = HomeSearchView.placeholder
+        controller.searchBar.text = searchState.query
+        searchHost.navigationItem.searchController = controller
+        searchHost.navigationItem.hidesSearchBarWhenScrolling = false
+        searchController = controller
     }
 
     /// 仅给首页导航项设置更大的标题字体（复制当前导航栏外观，避免影响二级页面）
@@ -238,6 +259,9 @@ final class ConversationStackContainerController: UIViewController {
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenSettings = onOpenSettings
+        if let searchController, searchController.searchBar.text != searchState.query {
+            searchController.searchBar.text = searchState.query
+        }
 
         if typeSizeChanged {
             chatsHost?.rootView = makeRootView(section: .chats)
@@ -285,25 +309,7 @@ final class ConversationStackContainerController: UIViewController {
     /// 推入指定跨服会话：命中预热池时直接复用已排版好的控制器，零重建开销；
     /// 传入 `jumpTarget` 时在会话打开后定位并闪烁该消息（搜索结果跳转）
     func pushConversation(_ ref: ConversationRef, jumpTarget: TranscriptJumpTarget? = nil, resetToRoot: Bool = false, animated: Bool = true) {
-        guard let connection = state.pool.connection(for: ref) else { return }
-        let normalized = ConversationRef(serverId: connection.id, conversationId: ref.conversationId)
-        guard let vc = controller(for: normalized) else { return }
-        detachFromStaging(vc)
-        if stagingView.subviews.isEmpty {
-            stagingView.isHidden = true
-        }
-        vc.setPrewarming(false)
-
-        let key = normalized.compositeKey
-        let evicted = mountPool.touch(key)
-        for oldKey in evicted where oldKey != key {
-            if let oldRef = cachedControllers.keys.first(where: { $0.compositeKey == oldKey }),
-               let oldVC = cachedControllers[oldRef], !isInNavigationStack(oldVC) {
-                detachFromStaging(oldVC)
-                cachedControllers.removeValue(forKey: oldRef)
-            }
-        }
-
+        guard let vc = dequeueController(for: ref) else { return }
         let nav = activeNavigationController
         let finishJump = { if let jumpTarget { vc.jump(to: jumpTarget) } }
         if resetToRoot {
@@ -443,6 +449,7 @@ final class ConversationStackContainerController: UIViewController {
         AnyView(
             HomeSearchView(
                 state: state,
+                searchState: searchState,
                 filter: filterState,
                 onSelectConversation: { [weak self] ref in
                     self?.pushConversation(ref)
@@ -491,9 +498,8 @@ final class ConversationStackContainerController: UIViewController {
             onOpenGeneratedContent: { [weak self] in self?.pushGeneratedContent(for: ref) },
             onOpenProjectInfo: { [weak self] projectId in self?.pushProjectInfo(for: ref, projectId: projectId) },
             onSelectThread: { [weak self] threadId in
-                self?.pushConversation(
-                    ConversationRef(serverId: connection.id, conversationId: threadId),
-                    resetToRoot: true
+                self?.replaceTopConversation(
+                    with: ConversationRef(serverId: connection.id, conversationId: threadId)
                 )
             }
         )
@@ -501,6 +507,46 @@ final class ConversationStackContainerController: UIViewController {
         vc.hidesBottomBarWhenPushed = true
         cachedControllers[ref] = vc
         return vc
+    }
+
+    /// 取得会话控制器并同步保活池（命中缓存复用；清理被 LRU 淘汰的栈外控制器）
+    private func dequeueController(for ref: ConversationRef) -> ChatViewController? {
+        guard let connection = state.pool.connection(for: ref) else { return nil }
+        let normalized = ConversationRef(serverId: connection.id, conversationId: ref.conversationId)
+        guard let vc = controller(for: normalized) else { return nil }
+        detachFromStaging(vc)
+        if stagingView.subviews.isEmpty {
+            stagingView.isHidden = true
+        }
+        vc.setPrewarming(false)
+
+        let key = normalized.compositeKey
+        let evicted = mountPool.touch(key)
+        for oldKey in evicted where oldKey != key {
+            if let oldRef = cachedControllers.keys.first(where: { $0.compositeKey == oldKey }),
+               let oldVC = cachedControllers[oldRef], !isInNavigationStack(oldVC) {
+                detachFromStaging(oldVC)
+                cachedControllers.removeValue(forKey: oldRef)
+            }
+        }
+        return vc
+    }
+
+    /// 就地替换栈顶聊天页为目标话题：不播放横向 push 动画，保持侧滑返回直接回首页
+    func replaceTopConversation(with ref: ConversationRef) {
+        guard let vc = dequeueController(for: ref) else { return }
+        let nav = activeNavigationController
+        if nav.topViewController === vc {
+            syncVisibleConversation()
+            return
+        }
+        if let root = nav.viewControllers.first, root !== vc {
+            nav.setViewControllers([root, vc], animated: false)
+        } else {
+            nav.setViewControllers([vc], animated: false)
+        }
+        syncVisibleConversation()
+        pruneStaleCachedControllers()
     }
 
     /// 快照就绪后按连接与侧栏顺序空闲预挂载未挂载的顶部会话，与 Mac 端共用 `ConversationMountPool` 节拍
@@ -612,5 +658,20 @@ extension ConversationStackContainerController: UITabBarControllerDelegate {
     func tabBarController(_ tabBarController: UITabBarController, didSelect tab: UITab) {
         syncVisibleConversation()
         pruneStaleCachedControllers()
+    }
+}
+
+extension ConversationStackContainerController: UISearchResultsUpdating, UISearchControllerDelegate {
+    /// 搜索框文字变化同步到共享查询状态
+    func updateSearchResults(for searchController: UISearchController) {
+        let text = searchController.searchBar.text ?? ""
+        guard searchState.query != text else { return }
+        searchState.query = text
+    }
+
+    /// 取消搜索时清空查询词，回到未搜索的空态
+    func didDismissSearchController(_ searchController: UISearchController) {
+        guard !searchState.query.isEmpty else { return }
+        searchState.query = ""
     }
 }

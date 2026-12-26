@@ -43,6 +43,7 @@ public struct ProjectCreateForm: View {
             directorySection
             leadSection
         }
+        .environment(\.remoteFiles, session.remoteFiles)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button(L("取消", "Cancel")) { onCancel() }
@@ -108,13 +109,27 @@ public struct ProjectCreateForm: View {
                 Text(L("没有可用的 Bot 作为 Lead", "No bots available as Lead"))
                     .foregroundStyle(.secondary)
             } else {
+                #if os(iOS)
+                NavigationLink {
+                    ProjectLeadPicker(selectedLeadId: $selectedLeadId, candidates: candidates)
+                } label: {
+                    HStack(spacing: DS.Spacing.sm) {
+                        Text("Lead")
+                        Spacer(minLength: DS.Spacing.sm)
+                        if let selected = candidates.first(where: { $0.id == selectedLeadId }) {
+                            BotAvatar(bot: selected, size: DS.Avatar.xs)
+                            Text(selected.name)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                #else
                 Picker("Lead", selection: $selectedLeadId) {
                     ForEach(candidates) { bot in
                         Text(bot.name).tag(Optional(bot.id))
                     }
                 }
-                #if os(iOS)
-                .pickerStyle(.navigationLink)
                 #endif
             }
         }
@@ -130,3 +145,41 @@ public struct ProjectCreateForm: View {
         }
     }
 }
+
+#if os(iOS)
+/// iOS Lead 选择页：标准分组列表，行带头像与当前选中勾选
+private struct ProjectLeadPicker: View {
+    @Binding var selectedLeadId: String?
+    let candidates: [Bot]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            ForEach(candidates) { bot in
+                Button {
+                    selectedLeadId = bot.id
+                    dismiss()
+                } label: {
+                    HStack(spacing: DS.Spacing.md) {
+                        BotAvatar(bot: bot, size: DS.Avatar.sm)
+                        Text(bot.name)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: DS.Spacing.sm)
+                        if bot.id == selectedLeadId {
+                            Image(systemName: "checkmark")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(BrandTheme.accent)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Lead")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+#endif

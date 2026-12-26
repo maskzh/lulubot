@@ -133,6 +133,10 @@ struct BotListView: View {
                 showsFilter: isMultiServer,
                 isFilterActive: activeServerFilterId != nil,
                 onOpenSettings: onOpenSettings,
+                createAction: projectCreateAction,
+                createAccessibilityLabel: section == .projects
+                    ? L("新建项目", "New Project")
+                    : L("新建 Bot", "New Bot"),
                 createMenu: toolbarCreateMenu,
                 filterMenu: toolbarFilterMenu,
                 showsMore: section == .projects,
@@ -356,21 +360,26 @@ struct BotListView: View {
         ])
     }
 
-    /// 顶栏「+」新建菜单：对话分区列新建 Bot + 新建项目；项目分区仅列新建项目（已归档入口在项目页顶栏「⋯」菜单）
+    /// 顶栏「+」菜单：对话分区只列新建 Bot（多服按服务器分组）；项目分区只列各服务器的「新建项目」
     private func toolbarCreateMenu() -> MenuModel {
         let isProjects = section == .projects
         let servers = connections.map { connection -> ServerCreateMenuServer in
-            let agents = isProjects ? [] : connection.session.mirror.creatableAgents
-            return ServerCreateMenuServer(
+            ServerCreateMenuServer(
                 id: connection.id,
                 title: state.serverTitle(for: connection.id),
-                agents: agents,
+                agents: isProjects ? [] : connection.session.mirror.creatableAgents,
                 isConnected: isProjects || connection.isConnected,
                 onSelectAgent: { agent in create(agent: agent, connection: connection) },
-                onCreateProject: { newProjectConnection = connection }
+                onCreateProject: isProjects ? { newProjectConnection = connection } : nil
             )
         }
         return ServerCreateMenu.model(servers: servers)
+    }
+
+    /// 项目分区单选服务器（单服或已按某台服务器筛选）时「+」直接弹出新建项目表单，多服未筛选时走菜单选服务器
+    private var projectCreateAction: (@MainActor () -> Void)? {
+        guard section == .projects, filteredConnections.count == 1, let connection = filteredConnections.first else { return nil }
+        return { newProjectConnection = connection }
     }
 
     private func create(agent: ExternalAgent, connection: ServerConnection<ConversationModels>) {
@@ -428,8 +437,8 @@ struct BotListView: View {
     }
 
     private var canCreate: Bool {
-        if section == .projects { return !connections.isEmpty }
-        return connections.contains(where: \.isConnected)
+        if section == .projects { return !filteredConnections.isEmpty }
+        return filteredConnections.contains(where: \.isConnected)
     }
 
     private func openDebugInitialBotIfNeeded() {

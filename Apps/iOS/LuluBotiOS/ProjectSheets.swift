@@ -105,6 +105,7 @@ struct ProjectCreateSheet: View {
     var body: some View {
         NavigationStack {
             ProjectCreateForm(session: session, onSubmit: onSubmit, onCancel: onCancel)
+                .environment(\.remoteFiles, session.remoteFiles)
                 .navigationTitle(L("新建项目", "New Project"))
                 .navigationBarTitleDisplayMode(.inline)
         }

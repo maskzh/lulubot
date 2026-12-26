@@ -23,6 +23,10 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
     /// 是否已按具体服务器筛选（非「全部」），用于筛选按钮激活色
     let isFilterActive: Bool
     let onOpenSettings: () -> Void
+    /// 「+」直接执行的动作（项目页单选服务器时为新建项目）；nil 表示展开菜单
+    let createAction: (@MainActor () -> Void)?
+    /// 「+」按钮的无障碍标签（对话页「新建 Bot」/ 项目页「新建项目」）
+    let createAccessibilityLabel: String
     let createMenu: @MainActor () -> MenuModel
     let filterMenu: @MainActor () -> MenuModel
     /// 项目分区是否显示最右侧「更多」按钮（对话分区不显示）
@@ -42,6 +46,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             showsFilter: showsFilter,
             isFilterActive: isFilterActive,
             onOpenSettings: onOpenSettings,
+            createAction: createAction,
+            createAccessibilityLabel: createAccessibilityLabel,
             createMenu: createMenu,
             filterMenu: filterMenu,
             showsMore: showsMore,
@@ -61,6 +67,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var showsFilter = false
         private var isFilterActive = false
         private var onOpenSettings: () -> Void = {}
+        private var createAction: (@MainActor () -> Void)?
+        private var createAccessibilityLabel = L("新建", "New")
         private var createMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var filterMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var showsMore = false
@@ -69,6 +77,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var lastShownStatus: ServerConnectionStatus?
         private var lastShownIcon: ServerIcon?
         private var createItem: UIBarButtonItem?
+        /// 「+」按钮当前形态：true 为直接动作，false 为菜单，nil 为尚未创建
+        private var lastCreateIsAction: Bool?
         private var filterItem: UIBarButtonItem?
         private var moreItem: UIBarButtonItem?
 
@@ -108,6 +118,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             showsFilter: Bool,
             isFilterActive: Bool,
             onOpenSettings: @escaping () -> Void,
+            createAction: (@MainActor () -> Void)?,
+            createAccessibilityLabel: String,
             createMenu: @escaping @MainActor () -> MenuModel,
             filterMenu: @escaping @MainActor () -> MenuModel,
             showsMore: Bool,
@@ -120,6 +132,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             self.showsFilter = showsFilter
             self.isFilterActive = isFilterActive
             self.onOpenSettings = onOpenSettings
+            self.createAction = createAction
+            self.createAccessibilityLabel = createAccessibilityLabel
             self.createMenu = createMenu
             self.filterMenu = filterMenu
             self.showsMore = showsMore
@@ -159,22 +173,33 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             return statusItem ?? UIBarButtonItem()
         }
 
-        /// 「新建」独立按钮（顶栏右侧，位于「服务器 + 筛选」按钮组左侧，菜单延迟构建）
+        /// 「+」独立按钮（顶栏右侧，位于「服务器 + 筛选」按钮组左侧）：直接动作与菜单两种形态按需重建
         private func makeCreateItem() -> UIBarButtonItem? {
             guard showsCreate else {
                 createItem = nil
+                lastCreateIsAction = nil
                 return nil
             }
-            if createItem == nil {
-                let item = UIBarButtonItem(
-                    image: UIImage(systemName: "plus"),
-                    menu: deferredMenu { [weak self] in self?.createMenu() ?? MenuModel(elements: []) }
-                )
-                item.accessibilityLabel = L("新建", "New")
+            let isAction = createAction != nil
+            if createItem == nil || lastCreateIsAction != isAction {
+                lastCreateIsAction = isAction
+                let item: UIBarButtonItem
+                if isAction {
+                    item = UIBarButtonItem(
+                        image: UIImage(systemName: "plus"),
+                        primaryAction: UIAction { [weak self] _ in self?.createAction?() }
+                    )
+                } else {
+                    item = UIBarButtonItem(
+                        image: UIImage(systemName: "plus"),
+                        menu: deferredMenu { [weak self] in self?.createMenu() ?? MenuModel(elements: []) }
+                    )
+                }
                 // 不与右侧按钮组共享玻璃背景，保持独立圆形按钮
                 item.sharesBackground = false
                 createItem = item
             }
+            createItem?.accessibilityLabel = createAccessibilityLabel
             createItem?.isEnabled = canCreate
             return createItem
         }

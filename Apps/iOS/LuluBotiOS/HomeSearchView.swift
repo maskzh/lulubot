@@ -2,20 +2,16 @@ import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
 import SwiftUI
-import UIKit
 
-/// 首页搜索 Tab：对活跃项目与会话消息统一搜索，点击结果直接进入项目或定位消息
-struct HomeSearchView: View {
-    @Bindable var state: MobileState
-    @Bindable var filter: HomeFilterState
-    let onSelectConversation: (ConversationRef) -> Void
-    let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
+/// 搜索 Tab 共享查询状态：原生 UISearchController 与 SwiftUI 结果列表双向绑定
+@MainActor
+@Observable
+final class HomeSearchState {
+    var query: String
 
-    @State private var query = Self.debugInitialQuery
-    @State private var messageSearch = ConversationSearchModel<ConversationModels>()
-
-    /// 搜索框占位文案
-    private static let placeholder = L("搜索会话与项目", "Search Conversations & Projects")
+    init() {
+        self.query = Self.debugInitialQuery
+    }
 
     /// 调试构建：环境变量 LULUBOT_DEBUG_SEARCH_QUERY 指定初始搜索词（截图验收用）
     private static var debugInitialQuery: String {
@@ -25,6 +21,20 @@ struct HomeSearchView: View {
         ""
         #endif
     }
+}
+
+/// 首页搜索 Tab：对活跃项目与会话消息统一搜索，点击结果直接进入项目或定位消息
+struct HomeSearchView: View {
+    @Bindable var state: MobileState
+    let searchState: HomeSearchState
+    @Bindable var filter: HomeFilterState
+    let onSelectConversation: (ConversationRef) -> Void
+    let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
+
+    @State private var messageSearch = ConversationSearchModel<ConversationModels>()
+
+    /// 搜索框占位文案
+    static let placeholder = L("搜索会话与项目", "Search Conversations & Projects")
 
     private var connections: [ServerConnection<ConversationModels>] { state.connections }
 
@@ -37,6 +47,7 @@ struct HomeSearchView: View {
     }
 
     var body: some View {
+        let query = searchState.query
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let isSearchActive = !trimmedQuery.isEmpty
         let projects = isSearchActive ? matchedProjects(trimmedQuery) : []
@@ -85,10 +96,6 @@ struct HomeSearchView: View {
                 }
             }
         }
-        .background(
-            SearchControllerBridge(query: $query, placeholder: Self.placeholder)
-                .allowsHitTesting(false)
-        )
         .task(id: searchTaskKey(query: trimmedQuery)) {
             await messageSearch.update(query: query, connections: filteredConnections)
         }
@@ -142,82 +149,5 @@ struct HomeSearchView: View {
             guard let threadId = await connection.session.openProjectThread(for: projectId) else { return }
             onSelectConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
         }
-    }
-}
-
-/// 搜索 Tab 原生搜索栏桥接：UISearchTab 要求搜索控制器挂在宿主导航项的 searchController 上
-private struct SearchControllerBridge: UIViewControllerRepresentable {
-    @Binding var query: String
-    let placeholder: String
-
-    func makeUIViewController(context: Context) -> SearchControllerHost {
-        SearchControllerHost()
-    }
-
-    func updateUIViewController(_ controller: SearchControllerHost, context: Context) {
-        controller.sync(query: $query, placeholder: placeholder)
-    }
-}
-
-@MainActor
-private final class SearchControllerHost: UIViewController, UISearchResultsUpdating, UISearchControllerDelegate {
-    private var searchController: UISearchController?
-    private var query: Binding<String>?
-    private var placeholder = ""
-
-    override func didMove(toParent parent: UIViewController?) {
-        super.didMove(toParent: parent)
-        attachIfNeeded()
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        attachIfNeeded()
-    }
-
-    func sync(query: Binding<String>, placeholder: String) {
-        self.query = query
-        self.placeholder = placeholder
-        attachIfNeeded()
-    }
-
-    /// 首次挂载时创建搜索控制器并挂到宿主导航项（不重复替换）
-    private func attachIfNeeded() {
-        guard let parent else { return }
-        let controller: UISearchController
-        if let existing = searchController {
-            controller = existing
-        } else {
-            controller = UISearchController(searchResultsController: nil)
-            controller.searchResultsUpdater = self
-            controller.delegate = self
-            controller.obscuresBackgroundDuringPresentation = false
-            controller.searchBar.autocapitalizationType = .none
-            controller.searchBar.autocorrectionType = .no
-            searchController = controller
-        }
-        if controller.searchBar.placeholder != placeholder {
-            controller.searchBar.placeholder = placeholder
-        }
-        let currentQuery = query?.wrappedValue ?? ""
-        if controller.searchBar.text != currentQuery {
-            controller.searchBar.text = currentQuery
-        }
-        let navItem = parent.navigationItem
-        if navItem.searchController !== controller {
-            navItem.searchController = controller
-            navItem.hidesSearchBarWhenScrolling = false
-        }
-    }
-
-    func updateSearchResults(for searchController: UISearchController) {
-        let text = searchController.searchBar.text ?? ""
-        guard query?.wrappedValue != text else { return }
-        query?.wrappedValue = text
-    }
-
-    func didDismissSearchController(_ searchController: UISearchController) {
-        guard query?.wrappedValue.isEmpty == false else { return }
-        query?.wrappedValue = ""
     }
 }
