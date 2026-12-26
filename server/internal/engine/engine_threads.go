@@ -596,6 +596,10 @@ func (e *Engine) closeThread(threadID string) (protocol.Thread, error) {
 		stopGen int
 	)
 	if !e.doSync(func() {
+		if cur, _, ok := e.findThreadLocked(threadID); ok && !e.projectThreadActiveLocked(cur) {
+			err = fmt.Errorf("话题所属项目已归档或正在归档，只读不可关闭")
+			return
+		}
 		thread, stopGen, err = e.closeThreadLocked(threadID)
 	}) {
 		return protocol.Thread{}, fmt.Errorf("引擎正在停止")
@@ -632,6 +636,10 @@ func (e *Engine) renameThread(threadID, title string) (protocol.Thread, error) {
 		err    error
 	)
 	if !e.doSync(func() {
+		if cur, _, ok := e.findThreadLocked(threadID); ok && !e.projectThreadActiveLocked(cur) {
+			err = fmt.Errorf("话题所属项目已归档或正在归档，只读不可重命名")
+			return
+		}
 		_, _, err = e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
 			if cur.Title == trimmed {
 				return false

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -367,5 +368,59 @@ func TestP2ReclaimSkipsArchivedProjectReadOnlyThreads(t *testing.T) {
 		if th.ID == archivedThreadID && !th.IsOpen() {
 			t.Fatalf("已归档项目的只读话题不应被空闲回收关闭: %+v", th)
 		}
+	}
+}
+
+func TestP2InactiveProjectThreadRejectsRenameAndClose(t *testing.T) {
+	for _, status := range []string{protocol.ProjectStatusArchiving, protocol.ProjectStatusArchived} {
+		t.Run(status, func(t *testing.T) {
+			e, st := newAuditEngine(t)
+			lead, err := e.createLead(protocol.BuiltinAgents()[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			created, err := e.createProject(createProjectParams{Name: "readonly-" + status, LeadBotID: &lead.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			projectID := created.Project.ID
+			var th protocol.Thread
+			e.doSync(func() {
+				th, err = e.createThreadRecordLocked(lead, "before", protocol.ThreadKindUser, nil, nil, &projectID)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := e.projectSync(func() error {
+				project, ok := e.findProjectLocked(projectID)
+				if !ok {
+					return fmt.Errorf("项目不存在：%s", projectID)
+				}
+				project.Status = status
+				if status == protocol.ProjectStatusArchived {
+					now := protocol.NowTimestamp()
+					project.ArchivedAt = &now
+				}
+				return e.saveProjectLocked(project)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.renameThread(th.ID, "after"); err == nil {
+				t.Fatalf("%s 项目话题不应允许重命名", status)
+			}
+			if _, err := e.closeThread(th.ID); err == nil {
+				t.Fatalf("%s 项目话题不应允许关闭", status)
+			}
+			for _, stored := range st.LoadThreads() {
+				if stored.ID != th.ID {
+					continue
+				}
+				if stored.Title != "before" || !stored.IsOpen() {
+					t.Fatalf("%s 项目话题被改写或关闭: %+v", status, stored)
+				}
+				return
+			}
+			t.Fatal("未找到项目话题")
+		})
 	}
 }
