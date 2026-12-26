@@ -1072,6 +1072,16 @@ func (e *Engine) enqueueProjectBoardWakeLocked(project protocol.Project, target 
 		return false, false
 	}
 	now := e.clock().UTC()
+	if strings.TrimSpace(turnID) == "" && strings.TrimSpace(taskIDOverride) != "" {
+		if entries, loadErr := e.store.LoadBoardEntries(project.ID); loadErr == nil {
+			for _, entry := range entries {
+				if entry.Kind == store.BoardEntryKindWake && entry.TaskID == taskIDOverride && entry.TurnID != "" {
+					turnID = entry.TurnID
+					break
+				}
+			}
+		}
+	}
 	if strings.TrimSpace(turnID) == "" {
 		turnID = newTurnID(now)
 	}
@@ -1353,11 +1363,21 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 		}
 		var prompt string
 		parentTaskID := latest.TaskID
+		turnID, dedupKey, relayDepth := latest.TurnID, "", latest.Depth+1
 		if len(unread) == 1 {
 			prompt = latest.Text
 		} else {
 			prompt = fmt.Sprintf(boardMergedWakePromptFmt, len(unread))
 			parentTaskID = ""
+		}
+		if isProjectBoardKey(rootID) && pendingTaskID != "" {
+			for _, entry := range entries {
+				if entry.Kind == store.BoardEntryKindWake && entry.TaskID == pendingTaskID {
+					prompt, parentTaskID = entry.Text, entry.ParentTaskID
+					turnID, dedupKey, relayDepth = entry.TurnID, entry.DedupKey, entry.Depth
+					break
+				}
+			}
 		}
 		var fromPtr *string
 		reqID := pendingRequester
@@ -1383,10 +1403,10 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 			senderID,
 			fromPtr,
 			parentTaskID,
-			latest.TurnID,
-			latest.Depth+1,
+			turnID,
+			relayDepth,
 			prompt,
-			"",
+			dedupKey,
 			false,
 			pendingTaskID,
 		)

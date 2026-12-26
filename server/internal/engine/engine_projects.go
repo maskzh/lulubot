@@ -63,13 +63,17 @@ func (e *Engine) threadServiceErrLocked(th protocol.Thread) error {
 		return fmt.Errorf("话题正在停止或重置，请稍后重试")
 	}
 	if projectID := ptrValue(th.ProjectID); projectID != "" {
-		if project, ok := e.findProjectLocked(projectID); !ok || project.Status != protocol.ProjectStatusActive {
+		project, ok := e.findProjectLocked(projectID)
+		if !ok || project.Status != protocol.ProjectStatusActive {
 			return fmt.Errorf("话题所属项目已归档或正在归档，已停服")
+		}
+		bot, ok := e.findBotLocked(th.BotID)
+		if !ok || !isBotProjectMember(project, bot) {
+			return fmt.Errorf("话题成员已不在项目中，已停服")
 		}
 	}
 	return nil
 }
-
 func (e *Engine) findProjectLocked(projectID string) (protocol.Project, bool) {
 	for _, p := range e.projects {
 		if p.ID == projectID {
@@ -79,18 +83,17 @@ func (e *Engine) findProjectLocked(projectID string) (protocol.Project, bool) {
 	return protocol.Project{}, false
 }
 
-func clonePtr[T any](p *T) *T {
-	if p == nil {
-		return nil
-	}
-	v := *p
-	return &v
-}
-
 func cloneProject(p protocol.Project) protocol.Project {
 	cp := p
 	cp.MemberBotIDs = append([]string(nil), p.MemberBotIDs...)
-	cp.Dir, cp.ArchivedAt = clonePtr(p.Dir), clonePtr(p.ArchivedAt)
+	if p.Dir != nil {
+		dir := *p.Dir
+		cp.Dir = &dir
+	}
+	if p.ArchivedAt != nil {
+		ts := *p.ArchivedAt
+		cp.ArchivedAt = &ts
+	}
 	return cp
 }
 
@@ -119,10 +122,10 @@ func projectsEqual(a, b protocol.Project) bool {
 }
 
 func (e *Engine) projectSnapshotLocked() ([]protocol.Project, map[string]protocol.ProjectBoardSummary) {
-	projects := make([]protocol.Project, 0, len(e.projects))
+	projects := make([]protocol.Project, len(e.projects))
 	boards := make(map[string]protocol.ProjectBoardSummary, len(e.projects))
-	for _, p := range e.projects {
-		projects = append(projects, cloneProject(p))
+	for i, p := range e.projects {
+		projects[i] = cloneProject(p)
 		summary := protocol.ProjectBoardSummary{ProjectID: p.ID, Cards: []protocol.BoardCard{}}
 		if state, err := e.store.LoadBoardState(p.ID); err == nil {
 			for _, id := range slices.Sorted(maps.Keys(state.Cards)) {
@@ -147,33 +150,23 @@ func isBotProjectMember(project protocol.Project, bot protocol.Bot) bool {
 }
 
 func (e *Engine) isProjectLeadBotLocked(botID string) bool {
-	for _, p := range e.projects {
-		if p.LeadBotID == botID && p.Status == protocol.ProjectStatusActive {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(e.projects, func(p protocol.Project) bool {
+		return p.LeadBotID == botID && p.Status == protocol.ProjectStatusActive
+	})
 }
 
 func (e *Engine) loadStoredProject(projectID string) (protocol.Project, bool) {
 	projects, err := e.store.LoadProjects()
-	if err != nil {
+	idx := slices.IndexFunc(projects, func(p protocol.Project) bool { return p.ID == projectID })
+	if err != nil || idx < 0 {
 		return protocol.Project{}, false
 	}
-	for _, p := range projects {
-		if p.ID == projectID {
-			return p, true
-		}
-	}
-	return protocol.Project{}, false
+	return projects[idx], true
 }
 
 func (e *Engine) projectContextForThread(thread protocol.Thread, bot protocol.Bot) (*adapter.ProjectContext, []string) {
-	if ptrValue(thread.ProjectID) == "" {
-		return nil, nil
-	}
 	project, ok := e.loadStoredProject(ptrValue(thread.ProjectID))
-	if !ok {
+	if ptrValue(thread.ProjectID) == "" || !ok {
 		return nil, nil
 	}
 	leadName := project.LeadBotID
@@ -225,16 +218,16 @@ func (e *Engine) validateProjectDir(raw *string) (*string, error) {
 	}
 	return &real, nil
 }
-
 func newProjectID() string {
 	return protocol.ProjectIDPrefix + strings.ReplaceAll(util.NewUUID(), "-", "")[:projectIDShortLength]
 }
 
 func (e *Engine) botStoppedErrLocked(bot protocol.Bot) error {
-	if th, ok := e.defaultThreadForBotLocked(bot.ID); ok {
-		return e.threadServiceErrLocked(th)
+	th, ok := e.defaultThreadForBotLocked(bot.ID)
+	if !ok {
+		return nil
 	}
-	return nil
+	return e.threadServiceErrLocked(th)
 }
 
 func (e *Engine) saveProjectLocked(project protocol.Project) error {
@@ -245,16 +238,15 @@ func (e *Engine) saveProjectLocked(project protocol.Project) error {
 	e.broadcastProjectsLocked()
 	return nil
 }
-
-func emptyProjectResult(project protocol.Project) protocol.ProjectResult {
-	return protocol.ProjectResult{Project: cloneProject(project), Blockers: []string{}}
+func emptyProjectResult(p protocol.Project) protocol.ProjectResult {
+	return protocol.ProjectResult{Project: cloneProject(p), Blockers: []string{}}
 }
-
-func (e *Engine) projectSync(fn func()) error {
-	if !e.doSync(fn) {
-		return errEngineStopped
+func (e *Engine) projectSync(fn func() error) error {
+	var err error
+	if e.doSync(func() { err = fn() }) {
+		return err
 	}
-	return nil
+	return errEngineStopped
 }
 
 func (e *Engine) createProject(params createProjectParams) (result protocol.ProjectResult, err error) {
@@ -266,7 +258,7 @@ func (e *Engine) createProject(params createProjectParams) (result protocol.Proj
 	if err != nil {
 		return result, err
 	}
-	err = e.projectSync(func() {
+	err = e.projectSync(func() error {
 		leadID := strings.TrimSpace(ptrValue(params.LeadBotID))
 		if leadID == "" {
 			for _, b := range e.bots {
@@ -278,20 +270,18 @@ func (e *Engine) createProject(params createProjectParams) (result protocol.Proj
 		}
 		lead, ok := e.findBotLocked(leadID)
 		if leadID == "" || !ok {
-			err = fmt.Errorf("Lead Bot 不存在或未指定：%s", leadID)
-			return
+			return fmt.Errorf("Lead Bot 不存在或未指定：%s", leadID)
 		}
 		if svcErr := e.botStoppedErrLocked(lead); svcErr != nil {
-			err = fmt.Errorf("Lead Bot「%s」已停服：%s", lead.Name, svcErr)
-			return
+			return fmt.Errorf("Lead Bot「%s」已停服：%s", lead.Name, svcErr)
 		}
 		id := newProjectID()
 		for slices.ContainsFunc(e.projects, func(p protocol.Project) bool { return p.ID == id }) {
 			id = newProjectID()
 		}
 		project := protocol.Project{ID: id, Name: name, Dir: dir, LeadBotID: leadID, Status: protocol.ProjectStatusActive, CreatedAt: protocol.NowTimestamp()}
-		if err = e.store.EnsureProjectDirs(project); err != nil {
-			return
+		if err := e.store.EnsureProjectDirs(project); err != nil {
+			return err
 		}
 		_, _, _ = e.store.UpsertBoardState(project.ID, func(st *store.BoardState) bool {
 			if st.CoordinatorBotID == "" {
@@ -300,9 +290,11 @@ func (e *Engine) createProject(params createProjectParams) (result protocol.Proj
 			}
 			return false
 		})
-		if err = e.saveProjectLocked(project); err == nil {
-			result = emptyProjectResult(project)
+		if err := e.saveProjectLocked(project); err != nil {
+			return err
 		}
+		result = emptyProjectResult(project)
+		return nil
 	})
 	return result, err
 }
@@ -322,35 +314,29 @@ func (e *Engine) updateProject(params updateProjectParams) (result protocol.Proj
 			return result, err
 		}
 	}
-	err = e.projectSync(func() {
+	err = e.projectSync(func() error {
 		project, ok := e.findProjectLocked(projectID)
 		if !ok {
-			err = fmt.Errorf("项目不存在：%s", projectID)
-			return
+			return fmt.Errorf("项目不存在：%s", projectID)
 		}
 		if project.Status == protocol.ProjectStatusArchived {
-			err = fmt.Errorf("项目已归档，不能修改")
-			return
+			return fmt.Errorf("项目已归档，不能修改")
 		}
 		if params.Name != nil {
 			if project.Name = strings.TrimSpace(*params.Name); project.Name == "" {
-				err = fmt.Errorf("项目名称不能为空")
-				return
+				return fmt.Errorf("项目名称不能为空")
 			}
 		}
 		if params.LeadBotID != nil {
 			lead, exists := e.findBotLocked(strings.TrimSpace(*params.LeadBotID))
 			if !exists {
-				err = fmt.Errorf("Lead Bot 不存在：%s", *params.LeadBotID)
-				return
+				return fmt.Errorf("Lead Bot 不存在：%s", *params.LeadBotID)
 			}
 			if svcErr := e.botStoppedErrLocked(lead); svcErr != nil {
-				err = fmt.Errorf("Lead Bot「%s」已停服：%s", lead.Name, svcErr)
-				return
+				return fmt.Errorf("Lead Bot「%s」已停服：%s", lead.Name, svcErr)
 			}
 			if !isBotProjectMember(project, lead) {
-				err = fmt.Errorf("Lead Bot「%s」不是项目成员", lead.Name)
-				return
+				return fmt.Errorf("Lead Bot「%s」不是项目成员", lead.Name)
 			}
 			project.LeadBotID = lead.ID
 		}
@@ -359,9 +345,11 @@ func (e *Engine) updateProject(params updateProjectParams) (result protocol.Proj
 				project.Dir = nil
 			}
 		}
-		if err = e.saveProjectLocked(project); err == nil {
-			result = emptyProjectResult(project)
+		if err := e.saveProjectLocked(project); err != nil {
+			return err
 		}
+		result = emptyProjectResult(project)
+		return nil
 	})
 	if err == nil {
 		e.refreshProjectWorkspaces(projectID)
@@ -382,46 +370,55 @@ func (e *Engine) mutateProjectMember(params projectMemberParams, remove bool) (r
 	if projectID == "" || botID == "" {
 		return result, fmt.Errorf("缺少 projectId 或 botId")
 	}
-	err = e.projectSync(func() {
+	var stops []projectThreadStop
+	err = e.projectSync(func() error {
 		project, ok := e.findProjectLocked(projectID)
 		if !ok {
-			err = fmt.Errorf("项目不存在：%s", projectID)
-			return
+			return fmt.Errorf("项目不存在：%s", projectID)
 		}
 		if project.Status != protocol.ProjectStatusActive {
-			err = fmt.Errorf("项目已归档或正在归档，不能更新成员")
-			return
+			return fmt.Errorf("项目已归档或正在归档，不能更新成员")
 		}
-		changed := !remove
+		changed := false
 		if !remove {
 			bot, exists := e.findBotLocked(botID)
 			if !exists {
-				err = fmt.Errorf("Bot 不存在：%s", botID)
-				return
+				return fmt.Errorf("Bot 不存在：%s", botID)
 			}
 			if ptrValue(bot.ProjectID) != "" {
-				err = fmt.Errorf("「%s」是项目角色，不能作为受邀长期成员加入", bot.Name)
-				return
+				return fmt.Errorf("「%s」是项目角色，不能作为受邀长期成员加入", bot.Name)
 			}
 			if bot.ID != project.LeadBotID && !slices.Contains(project.MemberBotIDs, bot.ID) {
 				project.MemberBotIDs = append(project.MemberBotIDs, bot.ID)
 				changed = true
 			}
 		} else if botID == project.LeadBotID {
-			err = fmt.Errorf("不能移除项目 lead")
-			return
+			return fmt.Errorf("不能移除项目 lead")
 		} else if slices.Contains(project.MemberBotIDs, botID) {
 			project.MemberBotIDs = slices.DeleteFunc(project.MemberBotIDs, func(id string) bool { return id == botID })
 			changed = true
 		}
 		if changed {
-			if err = e.saveProjectLocked(project); err != nil {
-				return
+			if err := e.saveProjectLocked(project); err != nil {
+				return err
+			}
+		}
+		if remove {
+			if bot, exists := e.findBotLocked(botID); exists && ptrValue(bot.ProjectID) == "" {
+				var stopErr error
+				stops, stopErr = e.stopProjectThreadsLocked(projectID, botID)
+				if stopErr != nil {
+					return stopErr
+				}
 			}
 		}
 		result = emptyProjectResult(project)
+		return nil
 	})
 	if err == nil {
+		if stopErr := e.stopThreadRunsAndVerify(stops); stopErr != nil {
+			return result, stopErr
+		}
 		e.refreshProjectWorkspaces(projectID)
 	}
 	return result, err
@@ -470,8 +467,8 @@ func (e *Engine) projectArchiveBlockersLocked(project protocol.Project) (blocker
 	if err != nil {
 		return blockers
 	}
-	for _, id := range slices.Sorted(maps.Keys(state.Cards)) {
-		if card := state.Cards[id]; card.Status == protocol.BoardCardDoing || card.Status == protocol.BoardCardBlocked {
+	for _, card := range state.Cards {
+		if card.Status == protocol.BoardCardDoing || card.Status == protocol.BoardCardBlocked {
 			blockers = append(blockers, fmt.Sprintf("卡片 %s「%s」处于 %s", card.ID, card.Title, card.Status))
 		}
 	}
@@ -489,56 +486,37 @@ func (e *Engine) archiveProject(params archiveProjectParams) (result protocol.Pr
 		return result, fmt.Errorf("缺少 projectId")
 	}
 	if !params.Confirm {
-		err = e.projectSync(func() {
+		err = e.projectSync(func() error {
 			project, ok := e.findProjectLocked(projectID)
 			if !ok {
-				err = fmt.Errorf("项目不存在：%s", projectID)
-				return
+				return fmt.Errorf("项目不存在：%s", projectID)
 			}
 			result = protocol.ProjectResult{Project: cloneProject(project), Blockers: e.projectArchiveBlockersLocked(project), NeedsConfirm: true, Archived: project.Status == protocol.ProjectStatusArchived}
+			return nil
 		})
 		return result, err
 	}
 	var blockers []string
 	var stops []projectThreadStop
-	err = e.projectSync(func() {
+	err = e.projectSync(func() error {
 		project, ok := e.findProjectLocked(projectID)
 		if !ok {
-			err = fmt.Errorf("项目不存在：%s", projectID)
-			return
+			return fmt.Errorf("项目不存在：%s", projectID)
 		}
 		if project.Status == protocol.ProjectStatusArchived {
-			return
+			return nil
 		}
 		blockers = e.projectArchiveBlockersLocked(project)
 		if project.Status != protocol.ProjectStatusArchiving {
 			project.Status = protocol.ProjectStatusArchiving
-			if err = e.saveProjectLocked(project); err != nil {
-				return
+			if err := e.saveProjectLocked(project); err != nil {
+				return err
 			}
 		}
-		for _, th := range e.threads {
-			if ptrValue(th.ProjectID) != projectID {
-				continue
-			}
-			if th.Kind == protocol.ThreadKindDefault || !th.IsOpen() {
-				if th.Run != nil && th.Run.Generation > 0 {
-					stops = append(stops, projectThreadStop{th.ID, th.Run.Generation})
-				}
-				continue
-			}
-			updated, stopGen, closeErr := e.closeThreadLocked(th.ID)
-			if closeErr != nil {
-				err = closeErr
-				return
-			}
-			if stopGen == 0 && updated.Run != nil {
-				stopGen = updated.Run.Generation
-			}
-			if stopGen > 0 {
-				stops = append(stops, projectThreadStop{updated.ID, stopGen})
-			}
-		}
+		e.clearBoardPendingWakesLocked(project.ID)
+		var stopErr error
+		stops, stopErr = e.stopProjectThreadsLocked(projectID, "")
+		return stopErr
 	})
 	if err != nil {
 		return result, err
@@ -549,38 +527,81 @@ func (e *Engine) archiveProject(params archiveProjectParams) (result protocol.Pr
 	if found && cur.Status == protocol.ProjectStatusArchived {
 		return protocol.ProjectResult{Project: cloneProject(cur), Blockers: blockers, Archived: true}, nil
 	}
+	if err = e.stopThreadRunsAndVerify(stops); err != nil {
+		return result, err
+	}
+	e.cleanupProjectRoleThreadConfig(projectID)
+	err = e.projectSync(func() error {
+		project, exists := e.findProjectLocked(projectID)
+		if !exists {
+			return fmt.Errorf("项目不存在：%s", projectID)
+		}
+		if project.Status != protocol.ProjectStatusArchived {
+			now := protocol.NowTimestamp()
+			project.Status, project.ArchivedAt = protocol.ProjectStatusArchived, &now
+			if err := e.saveProjectLocked(project); err != nil {
+				return err
+			}
+		}
+		result = protocol.ProjectResult{Project: cloneProject(project), Blockers: blockers, Archived: true}
+		return nil
+	})
+	return result, err
+}
+
+func (e *Engine) stopProjectThreadsLocked(projectID, botID string) (stops []projectThreadStop, err error) {
+	for _, th := range e.threads {
+		if ptrValue(th.ProjectID) != projectID || (botID != "" && th.BotID != botID) {
+			continue
+		}
+		if th.Kind == protocol.ThreadKindDefault || !th.IsOpen() {
+			e.cancelThreadTasksLocked(th.ID)
+			if th.Run != nil && th.Run.Generation > 0 {
+				stops = append(stops, projectThreadStop{th.ID, th.Run.Generation})
+			}
+			continue
+		}
+		updated, stopGen, closeErr := e.closeThreadLocked(th.ID)
+		if closeErr != nil {
+			return stops, closeErr
+		}
+		if stopGen == 0 && updated.Run != nil {
+			stopGen = updated.Run.Generation
+		}
+		if stopGen > 0 {
+			stops = append(stops, projectThreadStop{updated.ID, stopGen})
+		}
+	}
+	return stops, nil
+}
+
+func (e *Engine) stopThreadRunsAndVerify(stops []projectThreadStop) error {
 	for _, st := range stops {
 		if stopErr := e.stopThreadRun(context.Background(), st.threadID, st.generation); stopErr != nil {
-			return result, fmt.Errorf("停止项目话题 %s 失败：%w", st.threadID, stopErr)
+			return fmt.Errorf("停止项目话题 %s 失败：%w", st.threadID, stopErr)
 		}
 		var cleared bool
 		if !e.doSync(func() {
 			th, _, exists := e.findThreadLocked(st.threadID)
 			cleared = !exists || th.Run == nil || th.Run.Generation != st.generation
 		}) {
-			return result, errEngineStopped
+			return errEngineStopped
 		}
 		if !cleared {
-			return result, fmt.Errorf("话题 %s 终端停止后 Run 尚未清空", st.threadID)
+			return fmt.Errorf("话题 %s 终端停止后 Run 尚未清空", st.threadID)
 		}
 	}
-	e.cleanupProjectRoleThreadConfig(projectID)
-	err = e.projectSync(func() {
-		project, exists := e.findProjectLocked(projectID)
-		if !exists {
-			err = fmt.Errorf("项目不存在：%s", projectID)
-			return
+	return nil
+}
+
+func (e *Engine) clearBoardPendingWakesLocked(boardKey string) {
+	_, _, _ = e.store.UpdateBoardState(boardKey, func(st *store.BoardState) bool {
+		if len(st.PendingWakeByThread)+len(st.PendingWakeRequesterByThread)+len(st.PendingWakeTaskIDByThread) == 0 {
+			return false
 		}
-		if project.Status != protocol.ProjectStatusArchived {
-			now := protocol.NowTimestamp()
-			project.Status, project.ArchivedAt = protocol.ProjectStatusArchived, &now
-			if err = e.saveProjectLocked(project); err != nil {
-				return
-			}
-		}
-		result = protocol.ProjectResult{Project: cloneProject(project), Blockers: blockers, Archived: true}
+		st.PendingWakeByThread, st.PendingWakeRequesterByThread, st.PendingWakeTaskIDByThread = map[string]bool{}, map[string]string{}, map[string]string{}
+		return true
 	})
-	return result, err
 }
 
 func (e *Engine) cleanupProjectRoleThreadConfig(projectID string) {
@@ -606,12 +627,18 @@ func (e *Engine) cleanupProjectRoleThreadConfig(projectID string) {
 		if info, err := os.Lstat(clean); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			continue
 		}
-		for _, rel := range managed {
-			target := filepath.Join(clean, rel)
-			if info, err := os.Lstat(target); err == nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
-				_ = os.Remove(target)
-			}
+		root, err := os.OpenRoot(clean)
+		if err != nil {
+			continue
 		}
+		for _, rel := range managed {
+			info, lstatErr := root.Lstat(rel)
+			if lstatErr != nil || (info.IsDir() && info.Mode()&os.ModeSymlink == 0) {
+				continue
+			}
+			_ = root.Remove(rel)
+		}
+		_ = root.Close()
 	}
 }
 

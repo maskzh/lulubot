@@ -187,7 +187,6 @@ type ThreadResult struct {
 	Thread Thread `json:"thread"`
 }
 
-// ProjectResult 返回项目操作的成功应答（归档预检同时携带阻塞项与确认标记）。
 type ProjectResult struct {
 	Project      Project  `json:"project"`
 	Blockers     []string `json:"blockers"`
@@ -195,7 +194,6 @@ type ProjectResult struct {
 	Archived     bool     `json:"archived"`
 }
 
-// MarshalJSON 保证 blockers 编码为 []。
 func (r ProjectResult) MarshalJSON() ([]byte, error) {
 	type alias ProjectResult
 	a := alias(r)
@@ -753,13 +751,11 @@ type SpeechRecognitionAvailableEventData struct {
 	SpeechRecognitionAvailable bool `json:"speechRecognitionAvailable"`
 }
 
-// ProjectsEventData projects 事件载荷（显式项目全量列表与看板摘要替换）。
 type ProjectsEventData struct {
 	Projects      []Project                      `json:"projects"`
 	ProjectBoards map[string]ProjectBoardSummary `json:"projectBoards"`
 }
 
-// MarshalJSON 保证 projects 与 projectBoards 非 null。
 func (d ProjectsEventData) MarshalJSON() ([]byte, error) {
 	type alias ProjectsEventData
 	a := alias(d)

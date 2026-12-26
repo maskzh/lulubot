@@ -87,14 +87,10 @@ func (b *engineMCPBackend) BoardSnapshot(_ context.Context, caller mcp.Caller) (
 			actionErr = err
 			return
 		}
-		state, err := b.eng.store.LoadBoardState(project.ID)
-		if err != nil {
-			actionErr = mcp.ToolError{Message: fmt.Sprintf("读取项目看板失败：%v", err)}
-			return
-		}
-		entries, err := b.eng.store.LoadBoardEntries(project.ID)
-		if err != nil {
-			actionErr = mcp.ToolError{Message: fmt.Sprintf("读取项目看板失败：%v", err)}
+		state, stateErr := b.eng.store.LoadBoardState(project.ID)
+		entries, entriesErr := b.eng.store.LoadBoardEntries(project.ID)
+		if stateErr != nil || entriesErr != nil {
+			actionErr = mcp.ToolError{Message: fmt.Sprintf("读取项目看板失败：%v %v", stateErr, entriesErr)}
 			return
 		}
 		isLead := caller.Bot.ID == project.LeadBotID

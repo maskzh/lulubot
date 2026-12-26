@@ -67,9 +67,8 @@ const (
 
 // Thread 单个话题元数据（state/threads.json）。
 type Thread struct {
-	ID    string `json:"id"`
-	BotID string `json:"botId"`
-	// ProjectID 话题所属项目 ID；为空表示不属于任何项目。
+	ID           string        `json:"id"`
+	BotID        string        `json:"botId"`
 	ProjectID    *string       `json:"projectId,omitempty"`
 	Title        string        `json:"title"`
 	Kind         string        `json:"kind"`

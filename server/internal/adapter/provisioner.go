@@ -178,10 +178,8 @@ type PrepareOptions struct {
 	SharedWorkspacePath  string
 	HomeDir              string
 	InstructionsTemplate string
-	// Project 项目层指令与项目记忆命名空间上下文（nil 表示非项目）。
-	Project *ProjectContext
-	// MemoryNamespaces 完整召回顺序（第一项为主命名空间）。
-	MemoryNamespaces []string
+	Project              *ProjectContext
+	MemoryNamespaces     []string
 }
 
 // PrepareWorkspace 幂等准备 Bot 工作区：MCP 注入、过程与记忆钩子、共享 Skills 软链、指令托管块。
@@ -201,10 +199,8 @@ type ThreadPrepareOptions struct {
 	SharedWorkspacePath  string
 	HomeDir              string
 	InstructionsTemplate string
-	// Project 项目层指令与项目记忆命名空间上下文（nil 表示非项目）。
-	Project *ProjectContext
-	// MemoryNamespaces 完整召回顺序（第一项为主命名空间）。
-	MemoryNamespaces []string
+	Project              *ProjectContext
+	MemoryNamespaces     []string
 }
 
 // ResolveLaunchMode 按引擎能力与是否有目标目录决定新话题的启动模式。

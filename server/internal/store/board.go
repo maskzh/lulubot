@@ -308,7 +308,10 @@ func readBoardEntriesStrict(path string) ([]BoardEntry, error) {
 		return []BoardEntry{}, nil
 	}
 	lines := bytes.Split(data, []byte{'\n'})
+	tailUnterminated := len(data) > 0 && data[len(data)-1] != '\n'
 	entries := make([]BoardEntry, 0, len(lines))
+	cut := -1
+	lastValid := false
 	for i, raw := range lines {
 		trimmed := bytes.TrimSpace(raw)
 		if len(trimmed) == 0 {
@@ -316,13 +319,34 @@ func readBoardEntriesStrict(path string) ([]BoardEntry, error) {
 		}
 		var entry BoardEntry
 		if err := json.Unmarshal(trimmed, &entry); err != nil || entry.Seq <= 0 {
-			isTruncatedTail := i == len(lines)-1 && data[len(data)-1] != '\n'
-			if isTruncatedTail {
+			if tailUnterminated && i == len(lines)-1 {
+				cut = len(data) - len(raw)
 				break
 			}
 			return nil, fmt.Errorf("看板日志损坏：%s 第 %d 行无法解析", path, i+1)
 		}
 		entries = append(entries, entry)
+		lastValid = tailUnterminated && i == len(lines)-1
+	}
+	if tailUnterminated && (cut >= 0 || lastValid) {
+		if cut < 0 {
+			cut = len(data)
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY, filePerm)
+		if err != nil {
+			return nil, err
+		}
+		if cut < len(data) {
+			err = f.Truncate(int64(cut))
+		} else {
+			_, err = f.WriteAt([]byte{'\n'}, int64(cut))
+		}
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	return entries, nil
 }
@@ -620,7 +644,6 @@ func (s *FileStore) UpdateBoardState(rootTaskID string, mutate func(*BoardState)
 	return s.mutateBoardState(rootTaskID, false, mutate)
 }
 
-// UpsertBoardState 在 store 锁内加载或创建协作板状态并原子写盘；板文件尚不存在时会先建目录再写入。
 func (s *FileStore) UpsertBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error) {
 	return s.mutateBoardState(rootTaskID, true, mutate)
 }
@@ -750,13 +773,6 @@ func (s *FileStore) ListWatchedSubagents() (map[string]WatchedSubagentRef, error
 }
 
 func appendJSONLLine(path string, line []byte) error {
-	// 若文件末尾存在崩溃写入的半行（无换行），先截断该残片再追加，避免损坏行落入日志中部
-	if existing, readErr := os.ReadFile(path); readErr == nil && len(existing) > 0 && existing[len(existing)-1] != '\n' {
-		cut := bytes.LastIndexByte(existing, '\n') + 1
-		if truncErr := os.Truncate(path, int64(cut)); truncErr != nil {
-			return truncErr
-		}
-	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, filePerm)
 	if err != nil {
 		return err

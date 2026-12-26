@@ -669,7 +669,6 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		},
 	}
 
-	// 项目共享看板工具（仅在项目话题上下文暴露）
 	if cfg.ProjectID != "" {
 		allTools = append(allTools,
 			Tool{

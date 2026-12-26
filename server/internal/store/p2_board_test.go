@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -133,5 +134,36 @@ func TestP2ProjectsIndexCorruptionPreserved(t *testing.T) {
 	data, _ := os.ReadFile(indexPath)
 	if string(data) != "[{" {
 		t.Fatalf("损坏原件应保持不变: %q", string(data))
+	}
+}
+
+func TestP2BoardCompleteTailWithoutNewlineKeepsBudget(t *testing.T) {
+	dir := t.TempDir()
+	st := NewFileStore(dir)
+	if err := st.Bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.AppendBoardEntry("prj-tail", BoardEntry{Kind: BoardEntryKindWake, TurnID: "turn", DedupKey: "wake-1"}); err != nil {
+		t.Fatal(err)
+	}
+	path := st.BoardFilePath("prj-tail")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bytes.TrimSuffix(data, []byte("\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reopened := NewFileStore(dir)
+	before, err := reopened.LoadBoardState("prj-tail")
+	if err != nil || before.WakeCountByTurn["turn"] != 1 {
+		t.Fatalf("完整尾行缺换行应仍计入预算: %+v err=%v", before, err)
+	}
+	if _, _, err := reopened.AppendBoardEntry("prj-tail", BoardEntry{Kind: BoardEntryKindNote, Text: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := NewFileStore(dir).LoadBoardState("prj-tail")
+	if err != nil || after.WakeCountByTurn["turn"] != 1 {
+		t.Fatalf("追加后完整尾行预算不得丢失: %+v err=%v", after, err)
 	}
 }

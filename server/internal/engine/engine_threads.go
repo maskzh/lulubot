@@ -544,6 +544,19 @@ func (e *Engine) createThread(botID, title string, targetDir *string, projectID 
 	return thread, err
 }
 
+// cancelThreadTasksLocked 取消话题上所有排队/运行中的未完成任务并回流发起方。
+func (e *Engine) cancelThreadTasksLocked(threadID string) {
+	var pending []protocol.DispatchTask
+	for _, tk := range e.tasks {
+		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
+			pending = append(pending, tk)
+		}
+	}
+	for i, tk := range pending {
+		e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
+	}
+}
+
 // closeThreadLocked 在已持有主循环上下文的条件下关闭话题，返回关闭后的话题与需要回收终端的运行代次。
 func (e *Engine) closeThreadLocked(threadID string) (protocol.Thread, int, error) {
 	th, _, ok := e.findThreadLocked(threadID)
@@ -567,15 +580,7 @@ func (e *Engine) closeThreadLocked(threadID string) (protocol.Thread, int, error
 		current, _, _ := e.findThreadLocked(threadID)
 		return current, 0, nil
 	}
-	var pending []protocol.DispatchTask
-	for _, tk := range e.tasks {
-		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
-			pending = append(pending, tk)
-		}
-	}
-	for i, tk := range pending {
-		e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
-	}
+	e.cancelThreadTasksLocked(threadID)
 	stopGen := 0
 	if updated.Run != nil && updated.Run.TerminalName != "" {
 		stopGen = updated.Run.Generation

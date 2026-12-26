@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +48,18 @@ func TestP2ArchiveIdempotentPreservesHistoryAndRejectsManagedDir(t *testing.T) {
 	if err := os.Symlink(extTarget, filepath.Join(extra.RunDir, "target")); err != nil {
 		t.Fatal(err)
 	}
+	codexConfig := filepath.Join(t.TempDir(), ".codex")
+	if err := os.MkdirAll(codexConfig, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codexMarker := filepath.Join(codexConfig, "hooks.json")
+	if err := os.WriteFile(codexMarker, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(codexConfig, filepath.Join(extra.RunDir, ".codex")); err != nil {
+		t.Fatal(err)
+	}
+	roleDefaultTask := startThreadTask(t, h, c, role.ID, "项目角色默认话题任务")
 
 	// Dir 不得落入 LuluBot 托管数据目录（包括 RunDir 与其子目录）
 	insideDir := filepath.Join(extra.RunDir, "dir")
@@ -91,8 +102,61 @@ func TestP2ArchiveIdempotentPreservesHistoryAndRejectsManagedDir(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(extra.RunDir, "target")); !os.IsNotExist(err) {
 		t.Fatalf("可再生的托管软链 target 应被清理: %v", err)
 	}
+	if _, err := os.Stat(codexMarker); err != nil {
+		t.Fatalf("中间目录软链指向的外部 hooks.json 绝不能被误删: %v", err)
+	}
 	if info, err := os.Lstat(extra.RunDir); err != nil || !info.IsDir() {
 		t.Fatalf("绝不应递归删除项目角色 RunDir: %v", err)
+	}
+	for _, tk := range h.store.LoadTasks() {
+		if tk.ID == roleDefaultTask.ID && protocol.IsPendingTaskStatus(tk.Status) {
+			t.Fatalf("归档必须取消项目角色默认话题存量任务: status=%s", tk.Status)
+		}
+	}
+}
+
+func TestP2ProjectRPCErrorsAndArchiveAbort(t *testing.T) {
+	h := newShortTestHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	project := createProjectRPC(t, c, "错误传播项目", nil, lead.ID)
+	if r := c.call(protocol.MethodRemoveProjectMember, map[string]any{"projectId": project.ID, "botId": lead.ID}); r.Error == nil {
+		t.Fatalf("移除 lead 应返回错误: %+v", r)
+	}
+	if r := c.call(protocol.MethodArchiveProject, map[string]any{"projectId": "prj-missing", "confirm": true}); r.Error == nil {
+		t.Fatalf("归档不存在项目应返回错误: %+v", r)
+	}
+	// 归档首段保存失败时不得继续清理托管文件
+	second := createProjectRPC(t, c, "失败中止项目", nil, lead.ID)
+	roleRes := mcpCallJSON(c, lead.ID, "bot_create", map[string]any{"name": "AbortRole", "project": second.ID, "template_bot": lead.Name})
+	if roleRes.Error != nil {
+		t.Fatalf("创建项目角色失败: %+v", roleRes.Error)
+	}
+	var role protocol.Bot
+	for _, b := range h.store.LoadBots() {
+		if b.Name == "AbortRole" {
+			role = b
+		}
+	}
+	extra := createProjectThread(t, c, role.ID, "待清理话题", nil, nil)
+	if err := os.MkdirAll(extra.RunDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	managed := filepath.Join(extra.RunDir, "AGENTS.md")
+	if err := os.WriteFile(managed, []byte("managed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.root, "state", "projects.json"), []byte("[{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.call(protocol.MethodUpdateProject, map[string]any{"projectId": project.ID, "name": "updated"}); r.Error == nil {
+		t.Fatalf("损坏 projects.json 时更新项目应返回错误: %+v", r)
+	}
+	if r := c.call(protocol.MethodArchiveProject, map[string]any{"projectId": second.ID, "confirm": true}); r.Error == nil {
+		t.Fatalf("损坏 projects.json 时归档首段应返回错误: %+v", r)
+	}
+	if _, err := os.Stat(managed); err != nil {
+		t.Fatalf("归档首段失败不得继续执行清理: %v", err)
 	}
 }
 
@@ -166,25 +230,33 @@ func TestP2PrivateThreadIndependentAndDispatchAuth(t *testing.T) {
 		}
 	}
 
-	// 被移除长期成员的旧终端写板/读板/派单/回复全部拒绝
+	// 被移除长期成员的项目话题被停止，旧终端写板/读板/派单/回复全部拒绝
+	oldSessionKey := loadThread(t, h, memberThread.ID).Run.TerminalName
 	if r := c.call(protocol.MethodRemoveProjectMember, map[string]any{"projectId": project.ID, "botId": member.ID}); r.Error != nil {
 		t.Fatalf("移除成员失败: %+v", r.Error)
 	}
-	for _, tool := range []string{"board_post", "board_snapshot"} {
+	if th := loadThread(t, h, memberThread.ID); th.IsOpen() {
+		t.Fatalf("移除成员后其项目话题应停止: %+v", th)
+	}
+	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": memberThread.ID, "prompt": "移除后新任务", "displayPrompt": "移除后新任务"}); r.Error == nil {
+		t.Fatalf("被移除成员原项目话题应拒收新用户任务: %+v", r)
+	}
+	for _, tool := range []string{"board_post", "board_snapshot", "bot_message_send", "reply"} {
 		args := map[string]any{}
-		if tool == "board_post" {
+		switch tool {
+		case "board_post":
 			args["text"] = "移除后仍写板"
+		case "bot_message_send":
+			args["bot"], args["message"], args["task_id"] = lead.Name, "移除后派单", memberTask.ID
+		case "reply":
+			args["task_id"], args["text"] = memberTask.ID, "移除后回复"
 		}
-		if r := mcpCallInThread(t, h, c, member.ID, memberThread.ID, tool, args); r.Error == nil || !strings.Contains(r.Error.Message, "成员") {
+		raw, _ := json.Marshal(args)
+		r := c.call(protocol.MethodMCPCall, map[string]any{
+			"botId": member.ID, "sessionKey": oldSessionKey, "tool": tool, "arguments": string(raw),
+		})
+		if r.Error == nil {
 			t.Fatalf("被移除成员旧终端调用 %s 应被拒绝: %+v", tool, r)
 		}
-	}
-	if r := mcpCallInThread(t, h, c, member.ID, memberThread.ID, "bot_message_send", map[string]any{
-		"bot": lead.Name, "message": "移除后派单", "task_id": memberTask.ID,
-	}); r.Error == nil {
-		t.Fatalf("被移除成员旧终端派单应被拒绝: %+v", r)
-	}
-	if r := mcpCallInThread(t, h, c, member.ID, memberThread.ID, "reply", map[string]any{"task_id": memberTask.ID, "text": "移除后回复"}); r.Error == nil {
-		t.Fatalf("被移除成员旧终端回复应被拒绝: %+v", r)
 	}
 }

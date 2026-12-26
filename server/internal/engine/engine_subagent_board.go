@@ -456,6 +456,21 @@ func (e *Engine) unregisterAsyncSubagentWatch(subagentID, rootID, launchID strin
 	return nil
 }
 
+func (e *Engine) submitSubagentBoardReport(rootID string, entry store.BoardEntry, mutate func(*store.BoardState) bool) (inserted, updated bool, err error) {
+	submitted := e.doSync(func() {
+		if isProjectBoardKey(rootID) {
+			if project, ok := e.findProjectLocked(rootID); !ok || project.Status != protocol.ProjectStatusActive {
+				return
+			}
+		}
+		inserted, updated, err = e.store.AppendSubagentBoardReport(rootID, entry, mutate)
+	})
+	if !submitted {
+		return false, false, fmt.Errorf("引擎正在停止")
+	}
+	return inserted, updated, err
+}
+
 // reconcileWatchedSubagents 对比当前存活子代理快照与持久化的异步追踪表，在完成本轮、阻塞或意外退出时写入共享板并唤醒父 Bot。
 func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[string][]protocol.SubagentTerminalInfo) {
 	if e.runtime == nil {
@@ -585,7 +600,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 						Text:         text,
 						DedupKey:     "subagent-exit:" + subagentID,
 					}
-					_, updated, updateErr := e.store.AppendSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+					_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
 						w, exists := state.Subagents[subagentID]
 						if !exists || w.Completed || w.Stopping || !w.Starting {
 							return false
@@ -643,7 +658,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					Text:         text,
 					DedupKey:     dedupKey,
 				}
-				_, updated, updateErr := e.store.AppendSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+				_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
 					w, exists := state.Subagents[subagentID]
 					if !exists || w.Completed || w.Starting || w.Stopping || w.LastBlockedNotified {
 						return false
@@ -698,7 +713,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					Text:         text,
 					DedupKey:     dedupKey,
 				}
-				_, updated, updateErr := e.store.AppendSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+				_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
 					w, exists := state.Subagents[subagentID]
 					if !exists || w.Completed || w.Starting || w.Stopping {
 						return false
@@ -788,7 +803,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			Text:         text,
 			DedupKey:     "subagent-exit:" + subagentID,
 		}
-		_, updated, updateErr := e.store.AppendSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+		_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
 			w, exists := state.Subagents[subagentID]
 			if !exists || w.Completed || w.Starting || w.Stopping || w.LaunchID != watch.LaunchID {
 				return false
@@ -838,8 +853,6 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 				}
 				dedupKey = "wake:" + act.dedupKey + ":" + owner.ID
 			}
-			// 异步子代理汇报直接唤醒父 Bot（SenderBotID 置为 owner.ID 以在 UI 中呈现为居中胶囊而非用户气泡；走忙时 pendingWake 合并拉取）
-			// 异步汇报同样计入自动唤醒预算并受熔断保护，项目看板按稳定汇报事件去重
 			_, _ = e.enqueueOrDeliverBoardWakeLocked(
 				act.rootID,
 				owner,

@@ -338,7 +338,6 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 	e.reclaimOrphanDispatchThreadsLocked(now)
 }
 
-// reclaimOrphanDispatchThreadsLocked 关闭 Run 已清空但仍开放且空闲超时的派单话题，避免异常退出残留。
 func (e *Engine) reclaimOrphanDispatchThreadsLocked(now time.Time) {
 	if e.idleReclaimDuration <= 0 {
 		return

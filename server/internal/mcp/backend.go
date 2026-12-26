@@ -199,14 +199,12 @@ type MemoryBackend interface {
 
 // ToolboxConfig 构造 MCPToolbox 所需的全部依赖配置。
 type ToolboxConfig struct {
-	Caller       protocol.Bot
-	ThreadID     string
-	TerminalName string
-	Generation   int
-	ThreadKind   string
-	// ProjectID 当前话题所属项目 ID（非空时暴露 board_post / board_snapshot）。
-	ProjectID string
-	// IsProjectLead 调用方是否为某活跃项目 lead（用于暴露 bot_create）。
+	Caller                     protocol.Bot
+	ThreadID                   string
+	TerminalName               string
+	Generation                 int
+	ThreadKind                 string
+	ProjectID                  string
 	IsProjectLead              bool
 	Agents                     []AgentOption
 	Backend                    Backend

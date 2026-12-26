@@ -9,13 +9,10 @@ import (
 )
 
 const projectCmdUsage = `用法：
-  lulubot project list                                                   列出项目与看板卡片
-  lulubot project show <项目>                                            查看项目详情与看板摘要
-  lulubot project create --name <名> [--dir <目录>] [--lead <Bot>]         新建项目（默认全局 Lead）
+  lulubot project list | show <项目>
+  lulubot project create --name <名> [--dir <目录>] [--lead <Bot>]
   lulubot project update <项目> [--name <名>] [--dir <目录>] [--clear-dir] [--lead <Bot>]
-  lulubot project invite <项目> <Bot>                                     邀请长期角色加入项目
-  lulubot project remove-member <项目> <Bot>                              移除项目受邀成员
-  lulubot project archive <项目> [--yes]                                  预检阻塞项并确认归档
+  lulubot project invite <项目> <Bot> | remove-member <项目> <Bot> | archive <项目> [--yes]
 `
 
 func failCLI(w io.Writer, format string, args ...any) int {
@@ -54,26 +51,27 @@ func runProject(args []string, stdout, stderr io.Writer) int {
 		_, _ = io.WriteString(stdout, projectCmdUsage)
 		return exitCodeOK
 	}
-	var code int
-	switch cmd, rest := args[0], args[1:]; {
-	case cmd == "list":
-		code = runProjectView("", stdout, stderr, false)
-	case cmd == "show" && len(rest) == 1:
-		code = runProjectView(rest[0], stdout, stderr, true)
-	case cmd == "create" || cmd == "update":
-		code = runProjectCreateOrUpdate(rest, cmd == "update", stdout, stderr)
-	case (cmd == "invite" || cmd == "remove-member") && len(rest) == 2:
-		code = runProjectMember(rest, cmd == "invite", stdout, stderr)
-	case cmd == "archive":
-		code = runProjectArchive(rest, stdout, stderr)
-	default:
-		if cmd != "list" && cmd != "show" && cmd != "create" && cmd != "update" && cmd != "invite" && cmd != "remove-member" && cmd != "archive" {
-			return failCLI(stderr, "未知 project 子命令：%s\n%s", cmd, projectCmdUsage)
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "list":
+		return runProjectView("", stdout, stderr, false)
+	case "show":
+		if len(rest) == 1 {
+			return runProjectView(rest[0], stdout, stderr, true)
 		}
-		_, _ = io.WriteString(stderr, projectCmdUsage)
-		return exitCodeErr
+	case "create", "update":
+		return runProjectCreateOrUpdate(rest, cmd == "update", stdout, stderr)
+	case "invite", "remove-member":
+		if len(rest) == 2 {
+			return runProjectMember(rest, cmd == "invite", stdout, stderr)
+		}
+	case "archive":
+		return runProjectArchive(rest, stdout, stderr)
+	default:
+		return failCLI(stderr, "未知 project 子命令：%s\n%s", cmd, projectCmdUsage)
 	}
-	return code
+	_, _ = io.WriteString(stderr, projectCmdUsage)
+	return exitCodeErr
 }
 
 func projectSummaryLine(p protocol.Project) string {
@@ -111,7 +109,7 @@ func resolveProjectForCLI(target string, stderr io.Writer) (protocol.Project, pr
 	return protocol.Project{}, snap, false
 }
 
-func runProjectView(target string, stdout, stderr io.Writer, detail bool) int {
+func runProjectView(target string, stdout, stderr io.Writer, _ bool) int {
 	var p protocol.Project
 	var snap protocol.EngineSnapshot
 	var ok bool
@@ -133,11 +131,7 @@ func runProjectView(target string, stdout, stderr io.Writer, detail bool) int {
 	for _, item := range projects {
 		_, _ = fmt.Fprintln(stdout, projectSummaryLine(item))
 		for _, card := range snap.ProjectBoards[item.ID].Cards {
-			rev := ""
-			if detail {
-				rev = fmt.Sprintf(" rev=%d", card.Rev)
-			}
-			_, _ = fmt.Fprintf(stdout, "  - %s [%s]%s %s (owner=%s)\n", card.ID, card.Status, rev, card.Title, card.OwnerBotID)
+			_, _ = fmt.Fprintf(stdout, "  - %s [%s] %s (owner=%s) rev=%d\n", card.ID, card.Status, card.Title, card.OwnerBotID, card.Rev)
 		}
 	}
 	return exitCodeOK
