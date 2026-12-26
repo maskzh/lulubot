@@ -191,3 +191,25 @@ func TestP1LoadThreadsStrictRejectsMissingOrCorrupt(t *testing.T) {
 		t.Fatalf("v2 缺失 threads.json 必须报错: %v", err)
 	}
 }
+
+func TestP1PruneEmptyThreadsIndexKeepsTasksAndCursors(t *testing.T) {
+	s := newP1LegacyStore(t)
+	writeLegacyFile(t, s.readCursorsFile, `{"bot1":1766707200.5}`)
+	if err := s.Migrate(); err != nil {
+		t.Fatalf("Migrate 失败: %v", err)
+	}
+	writeLegacyFile(t, s.threadsFile, "[]")
+	if err := s.PruneOrphanedState(); err != nil {
+		t.Fatalf("空话题索引 Prune 不应报错: %v", err)
+	}
+	if got := len(s.LoadTasks()); got != 1 {
+		t.Fatalf("已有 Bot 但话题索引为空时不得删除任务，实际 %d 条", got)
+	}
+	cursors, ok := s.LoadReadCursors()
+	if !ok {
+		t.Fatalf("已读游标不应被删除")
+	}
+	if _, exists := cursors["bot1"]; !exists {
+		t.Fatalf("空话题索引不得删除已读游标: %+v", cursors)
+	}
+}

@@ -175,7 +175,7 @@
   - 存量单聊任务补齐 `threadId = botId`，任一行解码失败直接返回错误并保留原件；旧群聊任务（存在 `groupId`）丢弃；旧卡片补齐 `threadId = botId`。
   - 主会话定时任务 `threadId = botId`；独立会话定时任务创建 `kind = "schedule"` 话题，`id = thread-<scheduleId>`，已知旧终端名保留在 `run` 中参与启动对账，有 Hook 记录时才写会话绑定。
   - `read-cursors.json`、`history.jsonl` 等以 Bot ID 为键的历史/未读数据因默认话题沿用 `botId` 而直接归属默认话题；`Bot.isPinned` 等 Bot 配置保持不变。
-- 启动清理不再按「未出现在索引中」反向差集删除历史文件，保留已关闭话题历史；删除操作仅作用于 `bots/` 或 `threads/` 下托管的实体目录，严禁穿越软链。
+- 启动清理不再按「未出现在索引中」反向差集删除历史文件、任务或已读游标，保留已关闭话题历史；删除操作仅作用于 `bots/` 或 `threads/` 下托管的实体目录，严禁穿越软链。
 - `PruneOrphanedState` 同时识别旧终端命名与新 `th-` 命名空间，保留仍有归属的终端记录。
 
 ---

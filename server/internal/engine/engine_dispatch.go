@@ -645,7 +645,7 @@ func (e *Engine) deliverDirectMessage(ctx context.Context, message, threadID str
 	if strings.TrimSpace(threadID) == "" {
 		threadID = target.ID
 	}
-	if _, err := e.dispatchMessageToRuntime(ctx, message, threadID, coldStartHistoryInput{}); err != nil {
+	if _, err := e.dispatchMessageToRuntime(ctx, message, "", threadID, coldStartHistoryInput{}); err != nil {
 		return err
 	}
 	return nil
@@ -730,7 +730,7 @@ type deliveredMessage struct {
 }
 
 func (e *Engine) sendForTask(ctx context.Context, message, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
-	sent, err := e.dispatchMessageToRuntime(ctx, message, threadID, history)
+	sent, err := e.dispatchMessageToRuntime(ctx, message, taskID, threadID, history)
 	if err != nil {
 		return deliveredMessage{}, err
 	}
@@ -752,26 +752,26 @@ func (e *Engine) sendForTask(ctx context.Context, message, taskID, threadID stri
 	return sent, nil
 }
 
-func (e *Engine) dispatchMessageToRuntime(ctx context.Context, message, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
-	sent, err := e.dispatchOnceToRuntime(ctx, message, threadID, history)
+func (e *Engine) dispatchMessageToRuntime(ctx context.Context, message, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
+	sent, err := e.dispatchOnceToRuntime(ctx, message, taskID, threadID, history)
 	if err != nil && rt.IsFinishedError(err) {
-		return e.dispatchOnceToRuntime(ctx, message, threadID, history)
+		return e.dispatchOnceToRuntime(ctx, message, taskID, threadID, history)
 	}
 	return sent, err
 }
 
-func (e *Engine) dispatchOnceToRuntime(ctx context.Context, message, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
+func (e *Engine) dispatchOnceToRuntime(ctx context.Context, message, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
 	lock := e.threadOpMutex(threadID)
 	lock.Lock()
 	defer lock.Unlock()
-	if err := e.verifyThreadSendOwnership(threadID); err != nil {
+	if err := e.verifyThreadSendOwnershipForTask(threadID, taskID); err != nil {
 		return deliveredMessage{}, err
 	}
-	thread, bot, agent, outcome, err := e.ensureThreadAgentSession(ctx, threadID)
+	thread, bot, agent, outcome, err := e.ensureThreadAgentSession(ctx, taskID, threadID)
 	if err != nil {
 		return deliveredMessage{}, err
 	}
-	if err := e.verifyThreadSendOwnership(threadID); err != nil {
+	if err := e.verifyThreadSendOwnershipForTask(threadID, taskID); err != nil {
 		return deliveredMessage{}, err
 	}
 	if thread.Run == nil || thread.Run.TerminalName == "" {
@@ -934,6 +934,11 @@ func truncateRunesToBudget(text string, limit int) string {
 
 // verifyThreadSendOwnership 在真正启动/投递前复核目标话题仍开放且未处于停止中。
 func (e *Engine) verifyThreadSendOwnership(threadID string) error {
+	return e.verifyThreadSendOwnershipForTask(threadID, "")
+}
+
+// verifyThreadSendOwnershipForTask 额外核对任务仍是本话题当前的 running 任务，已取消或已结束则跳过投递。
+func (e *Engine) verifyThreadSendOwnershipForTask(threadID, taskID string) error {
 	var verifyErr error
 	if !e.doSync(func() {
 		th, _, ok := e.findThreadLocked(threadID)
@@ -947,7 +952,21 @@ func (e *Engine) verifyThreadSendOwnership(threadID string) error {
 		}
 		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
 			verifyErr = fmt.Errorf("话题正在停止或重置，请稍后重试")
+			return
 		}
+		if taskID == "" {
+			return
+		}
+		for _, tk := range e.tasks {
+			if tk.ID != taskID {
+				continue
+			}
+			if tk.Status != protocol.TaskStatusRunning || tk.ConversationID() != threadID {
+				verifyErr = fmt.Errorf("任务已取消或结束，跳过本次投递")
+			}
+			return
+		}
+		verifyErr = fmt.Errorf("任务已取消或结束，跳过本次投递")
 	}) {
 		return fmt.Errorf("引擎正在停止")
 	}
@@ -956,7 +975,7 @@ func (e *Engine) verifyThreadSendOwnership(threadID string) error {
 
 // ensureThreadAgentSession 确保话题终端运行（调用方必须持有该话题锁）：
 // 仅开放且 Run 为空的话题启动新一代；启动后按代次 CAS 推进 running，失败立即回收新终端；仅确认外部会话恢复失败才清空绑定冷启动。
-func (e *Engine) ensureThreadAgentSession(ctx context.Context, threadID string) (protocol.Thread, protocol.Bot, protocol.ExternalAgent, ensureSessionResult, error) {
+func (e *Engine) ensureThreadAgentSession(ctx context.Context, taskID, threadID string) (protocol.Thread, protocol.Bot, protocol.ExternalAgent, ensureSessionResult, error) {
 	if e.runtime == nil {
 		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("未配置 herdr 运行时")
 	}
@@ -1037,6 +1056,9 @@ func (e *Engine) ensureThreadAgentSession(ctx context.Context, threadID string) 
 	trustPrompt := adapter.StartupTrustPromptFor(integration)
 
 	launch := func(isNew bool) (protocol.Thread, error) {
+		if err := e.verifyThreadSendOwnershipForTask(threadID, taskID); err != nil {
+			return protocol.Thread{}, err
+		}
 		var started protocol.Thread
 		var beginErr error
 		if !e.doSync(func() {

@@ -158,9 +158,14 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller mcp.Caller, pa
 	}
 	var surface protocol.BotSurface
 	if existing != nil {
-		if existing.BotID != caller.Bot.ID || (existing.ThreadID != "" && existing.ThreadID != caller.ThreadID) {
+		existingThreadID := b.eng.surfaceThreadID(*existing)
+		if existing.BotID != caller.Bot.ID || existingThreadID != caller.ThreadID {
 			b.eng.surfaceStoreMu.Unlock()
 			return "", mcp.ToolError{Message: fmt.Sprintf("卡片 %s 不属于当前话题", surfaceID)}
+		}
+		if existing.Generation != 0 && existing.Generation != caller.Generation {
+			b.eng.surfaceStoreMu.Unlock()
+			return "", mcp.ToolError{Message: fmt.Sprintf("卡片 %s 属于旧代次，不能跨代次更新", surfaceID)}
 		}
 		var targetIMSource *protocol.IMMessageSource
 		if linkedTask != nil {

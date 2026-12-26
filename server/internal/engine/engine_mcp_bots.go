@@ -432,8 +432,13 @@ func (b *engineMCPBackend) CancelBotMessage(_ context.Context, caller mcp.Caller
 			return
 		}
 		wasRunning := task.Status == protocol.TaskStatusRunning
+		targetThreadID := task.ConversationID()
+		hasRun := false
+		if th, _, ok := b.eng.findThreadLocked(targetThreadID); ok && th.Run != nil && th.Run.TerminalName != "" {
+			hasRun = true
+		}
 		b.eng.cancelTaskInternalLocked(*task, true, reasonTrim)
-		if wasRunning {
+		if wasRunning && hasRun {
 			if reasonTrim != "" {
 				result = fmt.Sprintf("已中断目标话题并取消派单（原因：%s）。", reasonTrim)
 			} else {
@@ -441,7 +446,19 @@ func (b *engineMCPBackend) CancelBotMessage(_ context.Context, caller mcp.Caller
 			}
 			return
 		}
-		result = "已取消排队中的派单。"
+		if wasRunning {
+			if reasonTrim != "" {
+				result = fmt.Sprintf("已取消派单（原因：%s）。", reasonTrim)
+			} else {
+				result = "已取消派单。"
+			}
+			return
+		}
+		if reasonTrim != "" {
+			result = fmt.Sprintf("已取消排队中的派单（原因：%s）。", reasonTrim)
+		} else {
+			result = "已取消排队中的派单。"
+		}
 	}) {
 		return "", mcp.ToolError{Message: "引擎正在停止"}
 	}

@@ -228,20 +228,8 @@ func (e *Engine) reconcileThreadRun(ctx context.Context, threadID string) {
 	}
 	switch run.State {
 	case protocol.ThreadRunStopping:
-		if _, queryErr := e.runtime.QueryTerminalStatusChecked(ctx, run.TerminalName); queryErr != nil {
-			log.Printf("[engine] 对账查询 stopping 话题 %s 终端状态失败：%v", threadID, queryErr)
-			return
-		}
-		if err := e.runtime.StopTerminal(ctx, run.TerminalName); err != nil {
+		if err := e.stopThreadRunLocked(ctx, threadID, run.Generation); err != nil {
 			log.Printf("[engine] 对账续停话题 %s 终端 %s 失败：%v", threadID, run.TerminalName, err)
-			return
-		}
-		var clearErr error
-		e.doSync(func() {
-			_, clearErr = e.clearThreadRunLocked(threadID, run.Generation)
-		})
-		if clearErr != nil {
-			log.Printf("[engine] 对账清空话题 %s stripping Run 失败：%v", threadID, clearErr)
 		}
 	case protocol.ThreadRunStarting, protocol.ThreadRunRunning:
 		if closed {

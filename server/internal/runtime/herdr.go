@@ -824,6 +824,9 @@ func (h *HerdrRuntime) QueryTerminalStatusChecked(ctx context.Context, name stri
 		ExtraEnv:   map[string]string{"HC_SESSION": h.sessionName},
 	})
 	if err != nil {
+		if isHerdrNotFoundError(err) {
+			return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, nil
+		}
 		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, err
 	}
 	var record map[string]any
@@ -831,6 +834,24 @@ func (h *HerdrRuntime) QueryTerminalStatusChecked(ctx context.Context, name stri
 		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, fmt.Errorf("解析终端 %s 状态失败：%w", name, err)
 	}
 	return parseTerminalStatus(record), nil
+}
+
+// isHerdrNotFoundError 判断终端查询错误是否为 herdr-core 明确报告的 not_found（退出码 3 或 kind=not_found）。
+func isHerdrNotFoundError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var execErr *ExecutionError
+	if errors.As(err, &execErr) && execErr.Kind == ErrKindCommandFailed {
+		if execErr.ExitCode == 3 {
+			return true
+		}
+		if obj := parseHerdrErrorObject(execErr.Detail); obj != nil && obj["kind"] == "not_found" {
+			return true
+		}
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "not_found") || strings.Contains(lower, "terminal not found")
 }
 
 // GetSubagentInfo 查询单个编码子代理的完整终端快照。

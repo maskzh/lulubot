@@ -724,7 +724,7 @@ func (s *FileStore) DeleteSchedule(id string) (bool, error) {
 	return deleted, err
 }
 
-// PruneOrphanedState 启动时清理对不上现有 Bot 或话题的孤儿记录与孤儿 history.jsonl。
+// PruneOrphanedState 启动时清理对不上现有 Bot 的孤儿卡片与历史终端会话记录；任务与已读游标不再按反向差集删除，由显式删除操作负责。
 // 若 bots.json 或 threads.json 读取/解码失败，立即中止清理以免误删有效任务与历史记录。
 func (s *FileStore) PruneOrphanedState() error {
 	if err := s.withLock(func() error {
@@ -749,19 +749,6 @@ func (s *FileStore) PruneOrphanedState() error {
 			}
 		}
 
-		tasks := s.LoadTasks()
-		keptTasks := make([]protocol.DispatchTask, 0, len(tasks))
-		for _, tk := range tasks {
-			if _, ok := threadIDs[tk.ConversationID()]; ok {
-				keptTasks = append(keptTasks, tk)
-			}
-		}
-		if len(keptTasks) != len(tasks) {
-			if err := writeJSONAtomic(s.tasksFile, keptTasks, true); err != nil {
-				return err
-			}
-		}
-
 		surfaces := s.LoadSurfaces()
 		keptSurfaces := make([]protocol.BotSurface, 0, len(surfaces))
 		for _, sf := range surfaces {
@@ -772,20 +759,6 @@ func (s *FileStore) PruneOrphanedState() error {
 		if len(keptSurfaces) != len(surfaces) {
 			if err := writeJSONAtomic(s.surfacesFile, keptSurfaces, true); err != nil {
 				return err
-			}
-		}
-
-		if cursors, ok := s.readReadCursorsUnlocked(); ok {
-			keptCursors := make(map[string]time.Time, len(cursors))
-			for k, v := range cursors {
-				if _, exists := threadIDs[k]; exists {
-					keptCursors[k] = v
-				}
-			}
-			if len(keptCursors) != len(cursors) {
-				if err := s.writeReadCursorsUnlocked(keptCursors); err != nil {
-					return err
-				}
 			}
 		}
 

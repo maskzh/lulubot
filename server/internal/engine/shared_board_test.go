@@ -652,15 +652,19 @@ func TestBoardBusyMergeWake(t *testing.T) {
 	sendB, _ := json.Marshal(map[string]any{"bot": workerB.Name, "message": "调研模块 B", "task_id": rootTask.ID})
 	_, _ = parseBotSendReply(t, c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendB)}))
 
-	// WorkerA 同一话题正忙时再派一单，应排队且不并发投递第 2 条
+	waitUntil(t, 2*time.Second, "WorkerA 与 WorkerB 收到首条派单", func() bool {
+		return len(botMessages(h, h.runner, workerA.ID)) == 1 && len(botMessages(h, h.runner, workerB.ID)) == 1
+	})
+
+	// WorkerA 同一话题正忙且同一回合纠偏：作为追问立即投递，不新建并发任务
 	sendA2, _ := json.Marshal(map[string]any{"bot": workerA.Name, "message": "顺便补充检查 A2", "task_id": rootTask.ID, "thread": workerAThread})
 	_, _ = parseBotSendReply(t, c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendA2)}))
-	waitUntil(t, 2*time.Second, "WorkerA 收到首条派单", func() bool { return len(botMessages(h, h.runner, workerA.ID)) == 1 })
-	if len(botMessages(h, h.runner, workerA.ID)) != 1 {
-		t.Fatalf("WorkerA 同话题忙时不应并发投递第二条消息")
+	waitUntil(t, 2*time.Second, "WorkerA 运行中收到同回合追问", func() bool { return len(botMessages(h, h.runner, workerA.ID)) == 2 })
+	if !strings.Contains(botMessages(h, h.runner, workerA.ID)[1], "顺便补充检查 A2") {
+		t.Fatalf("WorkerA 追问内容不符:\n%s", botMessages(h, h.runner, workerA.ID)[1])
 	}
 
-	// WorkerA 和 WorkerB 先后回复：此时 Lead 仍在 running，不应并发打断 Lead；同时 WorkerA 结单后应自动拉取挂起的 A2
+	// WorkerA 和 WorkerB 先后回复：此时 Lead 仍在 running，不应并发打断 Lead
 	var taskA, taskB protocol.DispatchTask
 	for _, tk := range h.store.LoadTasks() {
 		if tk.BotID == workerA.ID && tk.Status == protocol.TaskStatusRunning {
@@ -675,11 +679,8 @@ func TestBoardBusyMergeWake(t *testing.T) {
 	replyB, _ := json.Marshal(map[string]any{"task_id": taskB.ID, "text": "模块 B 结论完成"})
 	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": workerB.ID, "tool": "reply", "arguments": string(replyB)})
 
-	waitUntil(t, 2*time.Second, "WorkerA 空闲后自动拉取挂起任务 A2", func() bool {
-		return len(botMessages(h, h.runner, workerA.ID)) == 2
-	})
-	if !strings.Contains(botMessages(h, h.runner, workerA.ID)[1], "顺便补充检查 A2") {
-		t.Fatalf("WorkerA 空闲拉取内容应包含 A2:\n%s", botMessages(h, h.runner, workerA.ID)[1])
+	if len(botMessages(h, h.runner, workerA.ID)) != 2 {
+		t.Fatalf("WorkerA 应只收到首条派单与同回合追问两条消息: %d", len(botMessages(h, h.runner, workerA.ID)))
 	}
 	if len(botMessages(h, h.runner, lead.ID)) != 1 {
 		t.Fatalf("Lead 仍在 running 时不应被并发打断: leadMsgs=%d", len(botMessages(h, h.runner, lead.ID)))

@@ -29,6 +29,49 @@ func (e *Engine) mutateSurface(surfaceID string, mutate func(sf *protocol.BotSur
 	return protocol.BotSurface{}, false
 }
 
+// mutateSurfaceValidated 在主循环与卡片写锁内同时核对请求参数、当前卡片及所属话题代次，通过后才写盘。
+func (e *Engine) mutateSurfaceValidated(request protocol.BotSurface, mutate func(sf *protocol.BotSurface)) (updated protocol.BotSurface, thread protocol.Thread, bot protocol.Bot, ok bool, found bool) {
+	if !e.doSync(func() {
+		e.surfaceStoreMu.Lock()
+		defer e.surfaceStoreMu.Unlock()
+
+		surfaces := e.store.LoadSurfaces()
+		for i := range surfaces {
+			if surfaces[i].ID != request.ID {
+				continue
+			}
+			found = true
+			cur := surfaces[i]
+			if request.BotID != "" && request.BotID != cur.BotID {
+				return
+			}
+			if request.ThreadID != "" && request.ThreadID != e.surfaceThreadID(cur) {
+				return
+			}
+			if request.Generation != 0 && request.Generation != cur.Generation {
+				return
+			}
+			th, valid := e.surfaceCallbackThreadLocked(cur)
+			if !valid {
+				return
+			}
+			b, exists := e.findBotLocked(cur.BotID)
+			if !exists {
+				return
+			}
+			mutate(&cur)
+			if err := e.store.UpsertSurface(cur); err != nil {
+				return
+			}
+			updated, thread, bot, ok = cur, th, b, true
+			return
+		}
+	}) {
+		return
+	}
+	return
+}
+
 func (e *Engine) registerBlockingSurfaceWaiter(surfaceID string) chan struct{} {
 	return e.surfaceWaiters.register(surfaceID)
 }
@@ -112,31 +155,6 @@ func (e *Engine) submitSurfaceAction(
 	actionCtx map[string]protocol.A2UIValue,
 	data map[string]protocol.A2UIValue,
 ) {
-	var target *protocol.BotSurface
-	for _, sf := range e.store.LoadSurfaces() {
-		if sf.ID == surface.ID {
-			cp := sf
-			target = &cp
-			break
-		}
-	}
-	if target == nil {
-		e.toastLocked("提交失败：未找到目标卡片", surface.BotID)
-		return
-	}
-	var (
-		callbackThread protocol.Thread
-		callbackBot    protocol.Bot
-		valid          bool
-	)
-	if !e.doSync(func() {
-		callbackThread, valid = e.surfaceCallbackThreadLocked(*target)
-		if valid {
-			callbackBot, valid = e.findBotLocked(target.BotID)
-		}
-	}) || !valid {
-		return
-	}
 	now := protocol.NewTimestamp(e.clock().UTC())
 	record := protocol.SurfaceActionRecord{
 		Name:      actionName,
@@ -144,8 +162,7 @@ func (e *Engine) submitSurfaceAction(
 		Data:      data,
 		Timestamp: now,
 	}
-
-	updated, ok := e.mutateSurface(target.ID, func(cur *protocol.BotSurface) {
+	updated, callbackThread, callbackBot, ok, found := e.mutateSurfaceValidated(surface, func(cur *protocol.BotSurface) {
 		cur.LastAction = &record
 		if data != nil {
 			cur.Data = data
@@ -156,9 +173,11 @@ func (e *Engine) submitSurfaceAction(
 		cur.UpdatedAt = now
 	})
 	if !ok {
-		e.doSync(func() {
-			e.toastLocked("提交失败：未找到目标卡片", target.BotID)
-		})
+		if !found {
+			e.doSync(func() {
+				e.toastLocked("提交失败：未找到目标卡片", surface.BotID)
+			})
+		}
 		return
 	}
 
@@ -179,7 +198,7 @@ func (e *Engine) submitSurfaceAction(
 
 func (e *Engine) dismissSurface(surface protocol.BotSurface) {
 	now := protocol.NewTimestamp(e.clock().UTC())
-	updated, ok := e.mutateSurface(surface.ID, func(cur *protocol.BotSurface) {
+	updated, _, _, ok, _ := e.mutateSurfaceValidated(surface, func(cur *protocol.BotSurface) {
 		cur.Status = protocol.SurfaceStatusDismissed
 		cur.UpdatedAt = now
 	})
@@ -272,6 +291,6 @@ func (e *Engine) dispatchInteractiveSurfaceCallbackWithIMSource(
 	}
 	e.doSync(func() {
 		e.reloadTasksLocked(true)
-		e.deliverTaskLocked(task, bot)
+		e.enqueueOrDeliverTaskLocked(task, bot)
 	})
 }
