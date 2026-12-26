@@ -68,7 +68,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var lastProjectBarState: (projectId: String, blockedCount: Int, isArchived: Bool)?
     /// 上一次标题栏所属项目与只读态（变化时重建 titleView）
     private var lastTitleProjectId: String?
-    private var lastTitleReadOnly = false
     /// 已归档项目只读提示浮层宿主（仅只读项目存在）
     private var readOnlyNoticeHost: UIHostingController<AnyView>?
     /// 当前聊天页是否因已归档项目而只读（隐藏输入框）
@@ -489,6 +488,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             _ = mirror.bots
             _ = mirror.threads
             _ = mirror.projects
+            _ = mirror.projectBoards
             _ = mirror.threadStatuses
             _ = mirror.subagentsByThread
             _ = mirror.tasks(for: conversationId)
@@ -510,12 +510,13 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private func syncTargetAvailability() {
         let exists = mirror.target(for: conversationId) != nil
         let readOnly = mirror.isReadOnlyProjectThread(conversationId)
-        guard exists != lastTargetExisted || readOnly != lastReadOnlyProject || !exists else { return }
+        guard exists != lastTargetExisted || readOnly != lastReadOnlyProject else { return }
         lastTargetExisted = exists
         lastReadOnlyProject = readOnly
         transcriptController.view.isHidden = !exists
         dockHost.view.isHidden = !exists || readOnly
-        jumpButtonHost.view.isHidden = !exists || readOnly
+        // 只读页仍保留「回到底部」用于查看历史
+        jumpButtonHost.view.isHidden = !exists
         if readOnly { voice.cancel() }
         mentionOverlayController.updateLayout()
         view.setNeedsLayout()
@@ -532,21 +533,19 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         }
     }
 
-    /// 标题栏所属项目 / 只读态变化时重建 titleView（非项目 ↔ 项目切换）
+    /// 标题栏所属项目变化时重建 titleView（非项目 ↔ 项目切换）
     private func refreshTitleIfNeeded() {
         guard titleHost != nil else { return }
         let projectId = mirror.target(for: conversationId).flatMap { mirror.project(for: $0.thread)?.id }
-        let readOnly = mirror.isReadOnlyProjectThread(conversationId)
-        guard projectId != lastTitleProjectId || readOnly != lastTitleReadOnly else { return }
+        guard projectId != lastTitleProjectId else { return }
         lastTitleProjectId = projectId
-        lastTitleReadOnly = readOnly
         titleHost.rootView = makeTitleRootView()
     }
 
-    /// 同步已归档项目的顶部只读提示胶囊
+    /// 同步只读项目（归档中 / 已归档）的顶部只读提示胶囊
     private func syncReadOnlyNotice(_ projectOverride: Project? = nil) {
         let project = projectOverride ?? mirror.target(for: conversationId).flatMap { mirror.project(for: $0.thread) }
-        guard let project, project.status == .archived else {
+        guard let project, project.status != .active else {
             readOnlyNoticeHost?.willMove(toParent: nil)
             readOnlyNoticeHost?.view.removeFromSuperview()
             readOnlyNoticeHost?.removeFromParent()
@@ -738,8 +737,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     /// 项目话题顶栏右侧两个独立圆形玻璃按钮：进展（有受阻卡片带微点）与项目信息 ⋯
     private func refreshProjectBarItems(target: ChatTarget, project: Project) {
-        let counts = mirror.projectProgressCounts(for: project)
-        let isArchived = project.status == .archived
+        let counts = mirror.projectProgressCounts(projectId: project.id)
+        let isArchived = project.status != .active
         if let last = lastProjectBarState,
            last.projectId == project.id,
            last.blockedCount == counts.blocked,
@@ -809,16 +808,26 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         presentProjectSheet(AnyView(
             ProjectMemberTopicsSheet(
                 mirror: mirror,
-                project: project,
+                projectId: project.id,
                 currentThreadId: conversationId,
                 onSelectThread: { [weak self] threadId in
                     self?.dismiss(animated: true) { self?.onSelectThread(threadId) }
                 },
-                onOpenDefault: { [weak self] bot in
-                    self?.openDefaultProjectTopicFromSheet(bot, in: project)
-                },
                 onNewTopic: { [weak self] bot in
                     self?.createProjectTopicFromSheet(bot, in: project)
+                },
+                onRename: { [weak self] thread, title in
+                    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    self?.session.perform(.renameThread(threadId: thread.id, title: trimmed))
+                },
+                onClose: { [weak self] thread in
+                    Task { [weak self] in
+                        guard let self, await self.session.closeThread(threadId: thread.id) != nil else { return }
+                        if thread.id == self.conversationId {
+                            self.dismiss(animated: true) { self.onSelectThread(thread.botId) }
+                        }
+                    }
                 }
             )
             .dynamicTypeSize(dynamicTypeSize)
@@ -829,7 +838,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     /// 进展按钮：底部 sheet 紧凑单行进展清单，点卡片直切负责话题
     private func presentProjectProgressSheet(_ project: Project) {
         presentProjectSheet(AnyView(
-            ProjectProgressSheet(mirror: mirror, project: project) { [weak self] threadId in
+            ProjectProgressSheet(mirror: mirror, projectId: project.id) { [weak self] threadId in
                 self?.dismiss(animated: true) { self?.onSelectThread(threadId) }
             }
             .dynamicTypeSize(dynamicTypeSize)
@@ -837,10 +846,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         ))
     }
 
-    /// ⋯ 按钮：项目信息 sheet（含归档入口与居中 alert 确认）
+    /// ⋯ 按钮：项目信息 sheet（共享视图自带归档预检与居中 alert 确认）
     private func presentProjectInfoSheet(_ project: Project) {
         presentProjectSheet(AnyView(
-            ProjectInfoSheet(session: session, project: project) { [weak self] in
+            ProjectInfoSheet(session: session, projectId: project.id) { [weak self] in
                 self?.dismiss(animated: true)
             }
             .dynamicTypeSize(dynamicTypeSize)
@@ -848,20 +857,9 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         ))
     }
 
-    private func openDefaultProjectTopicFromSheet(_ bot: Bot, in project: Project) {
-        Task { [weak self] in
-            guard let self, let threadId = await self.session.openDefaultProjectTopic(for: bot, in: project) else { return }
-            if threadId == self.conversationId {
-                self.dismiss(animated: true)
-            } else {
-                self.dismiss(animated: true) { self.onSelectThread(threadId) }
-            }
-        }
-    }
-
     private func createProjectTopicFromSheet(_ bot: Bot, in project: Project) {
         Task { [weak self] in
-            guard let self, let thread = await self.session.createProjectThread(botId: bot.id, in: project) else { return }
+            guard let self, let thread = await self.session.createProjectThread(botId: bot.id, projectId: project.id) else { return }
             self.dismiss(animated: true) { self.onSelectThread(thread.id) }
         }
     }

@@ -74,9 +74,8 @@ struct BotListView: View {
         let resultGroups = messageSearch.resultsQuery == trimmedQuery ? messageSearch.groups : []
         let isAwaitingResults = isSearchActive
             && (messageSearch.isSearching || messageSearch.resultsQuery != trimmedQuery)
-        let activeProjects = filteredProjectItems(trimmedQuery: trimmedQuery, archived: false)
-        let archivedProjects = filteredProjectItems(trimmedQuery: trimmedQuery, archived: true)
-        let visibleArchivedEntries = archivedEntries(matching: trimmedQuery)
+        let activeProjects = filteredProjectItems(trimmedQuery: trimmedQuery)
+        let archivedItems = filteredArchivedItems()
         List {
             if selectedTab == .chats {
                 if !isSearchActive {
@@ -104,7 +103,7 @@ struct BotListView: View {
                     }
                 }
             } else {
-                projectTabSections(active: activeProjects, archived: archivedProjects, isSearchActive: isSearchActive)
+                projectTabSections(active: activeProjects, isSearchActive: isSearchActive)
             }
         }
         .listStyle(.plain)
@@ -121,7 +120,7 @@ struct BotListView: View {
                         ContentUnavailableView.search(text: trimmedQuery)
                     }
                 }
-            } else if activeProjects.isEmpty && archivedProjects.isEmpty {
+            } else if activeProjects.isEmpty && archivedItems.isEmpty {
                 if isSearchActive {
                     ContentUnavailableView.search(text: trimmedQuery)
                 } else {
@@ -160,14 +159,16 @@ struct BotListView: View {
         )) {
             if let connection = newProjectConnection {
                 ProjectCreateSheet(
-                    leadCandidates: projectLeadCandidates(on: connection),
-                    defaultLeadId: defaultProjectLeadId(on: connection),
+                    session: connection.session,
                     onSubmit: { name, dir, leadId in
-                        await connection.session.createProject(name: name, dir: dir, leadBotId: leadId)
-                    },
-                    onCreated: { project in
+                        guard let result = await connection.session.createProjectAndOpenThread(
+                            name: name, dir: dir, leadBotId: leadId
+                        ) else { return false }
                         newProjectConnection = nil
-                        openFreshProject(project, on: connection)
+                        if let threadId = result.threadId {
+                            onSelectConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
+                        }
+                        return true
                     },
                     onCancel: { newProjectConnection = nil }
                 )
@@ -175,10 +176,11 @@ struct BotListView: View {
         }
         .sheet(isPresented: $isArchivedSheetPresented) {
             ArchivedProjectsSheet(
-                entries: visibleArchivedEntries,
-                onSelect: { entry in
+                items: archivedItems,
+                serverName: { state.serverTitle(for: $0.connection.id) },
+                onSelect: { item in
                     isArchivedSheetPresented = false
-                    openArchivedProject(entry)
+                    openProject(item.project.id, on: item.connection)
                 },
                 onClose: { isArchivedSheetPresented = false }
             )
@@ -192,11 +194,7 @@ struct BotListView: View {
     // MARK: - 项目页签
 
     @ViewBuilder
-    private func projectTabSections(
-        active: [ServerProjectItem<ConversationModels>],
-        archived: [ServerProjectItem<ConversationModels>],
-        isSearchActive: Bool
-    ) -> some View {
+    private func projectTabSections(active: [ServerProjectItem<ConversationModels>], isSearchActive: Bool) -> some View {
         if !active.isEmpty {
             Section {
                 ForEach(active, id: \.id) { item in
@@ -204,16 +202,6 @@ struct BotListView: View {
                 }
             } header: {
                 Text(L("活跃项目", "Active Projects"))
-                    .textCase(nil)
-            }
-        }
-        if !archived.isEmpty {
-            Section {
-                ForEach(archived, id: \.id) { item in
-                    archivedProjectRow(item, isFirst: item.id == archived.first?.id)
-                }
-            } header: {
-                Text(L("已归档", "Archived"))
                     .textCase(nil)
             }
         }
@@ -231,34 +219,22 @@ struct BotListView: View {
         }
     }
 
-    private func filteredProjectItems(trimmedQuery: String, archived: Bool) -> [ServerProjectItem<ConversationModels>] {
+    private func filteredProjectItems(trimmedQuery: String) -> [ServerProjectItem<ConversationModels>] {
         let visibleIds = Set(filteredConnections.map(\.id))
-        let items = archived ? state.pool.archivedProjectItems() : state.pool.activeProjectItems()
-        return items.filter { item in
+        return state.pool.activeProjectItems().filter { item in
             guard visibleIds.contains(item.connection.id) else { return false }
-            guard !trimmedQuery.isEmpty else { return true }
-            return item.project.name.localizedCaseInsensitiveContains(trimmedQuery)
+            return trimmedQuery.isEmpty || item.project.name.localizedCaseInsensitiveContains(trimmedQuery)
         }
     }
 
-    private func archivedEntries(matching trimmedQuery: String) -> [ArchivedProjectEntry] {
-        archivedEntries(from: filteredProjectItems(trimmedQuery: trimmedQuery, archived: true))
-    }
-
-    private func archivedEntries(from items: [ServerProjectItem<ConversationModels>]) -> [ArchivedProjectEntry] {
-        items.map { item in
-            ArchivedProjectEntry(
-                project: item.project,
-                serverId: item.connection.id,
-                serverName: state.serverTitle(for: item.connection.id),
-                leadName: item.overview.leadName
-            )
-        }
+    private func filteredArchivedItems() -> [ServerProjectItem<ConversationModels>] {
+        let visibleIds = Set(filteredConnections.map(\.id))
+        return state.pool.archivedProjectItems().filter { visibleIds.contains($0.connection.id) }
     }
 
     private func projectRow(_ item: ServerProjectItem<ConversationModels>, isFirst: Bool) -> some View {
         Button {
-            openProject(item.project, on: item.connection)
+            openProject(item.project.id, on: item.connection)
         } label: {
             ProjectListRow(
                 project: item.project,
@@ -272,60 +248,12 @@ struct BotListView: View {
         .listRowSeparator(.hidden, edges: isFirst ? .top : [])
     }
 
-    private func archivedProjectRow(_ item: ServerProjectItem<ConversationModels>, isFirst: Bool) -> some View {
-        Button {
-            openProject(item.project, on: item.connection, createIfMissing: false)
-        } label: {
-            ProjectListRow(
-                project: item.project,
-                subtitle: ProjectSubtitle.forArchived(ArchivedProjectEntry(
-                    project: item.project,
-                    serverId: item.connection.id,
-                    serverName: nil,
-                    leadName: item.overview.leadName
-                )),
-                date: item.project.archivedAt,
-                isArchived: true
-            )
-        }
-        .tint(.primary)
-        .listRowInsets(Self.rowInsets)
-        .listRowSeparator(.hidden, edges: isFirst ? .top : [])
-    }
-
-    /// 打开项目落点话题并推入聊天页（活跃项目可自动为 Lead 新建话题；已归档项目只打开已有话题）
-    private func openProject(_ project: Project, on connection: ServerConnection<ConversationModels>, createIfMissing: Bool = true) {
+    /// 打开项目落点话题并推入聊天页（落点、自动新建与只读回退由共享引擎会话处理）
+    private func openProject(_ projectId: String, on connection: ServerConnection<ConversationModels>) {
         Task { @MainActor in
-            guard let threadId = await connection.session.openProjectThread(for: project, createIfMissing: createIfMissing) else {
-                connection.session.toast = L("没有可查看的话题", "No topic to open")
-                return
-            }
+            guard let threadId = await connection.session.openProjectThread(for: projectId) else { return }
             onSelectConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
         }
-    }
-
-    private func openArchivedProject(_ entry: ArchivedProjectEntry) {
-        guard let connection = state.pool.connection(for: entry.serverId) else { return }
-        openProject(entry.project, on: connection, createIfMissing: false)
-    }
-
-    /// 新建项目成功后打开其 Lead 话题并推入聊天页
-    private func openFreshProject(_ project: Project, on connection: ServerConnection<ConversationModels>) {
-        Task { @MainActor in
-            if let threadId = await connection.session.openProjectThread(for: project) {
-                onSelectConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
-            }
-        }
-    }
-
-    private func projectLeadCandidates(on connection: ServerConnection<ConversationModels>) -> [Bot] {
-        let mirror = connection.session.mirror
-        return mirror.longTermBots.isEmpty ? mirror.bots : mirror.longTermBots
-    }
-
-    private func defaultProjectLeadId(on connection: ServerConnection<ConversationModels>) -> String? {
-        let candidates = projectLeadCandidates(on: connection)
-        return candidates.first { $0.isLead }?.id ?? candidates.first?.id
     }
 
     @ViewBuilder
@@ -478,56 +406,20 @@ struct BotListView: View {
         return MenuModel(elements: elements)
     }
 
-    /// 顶栏「+」新建菜单：对话页签为「新建 Bot」+「新建项目 / 已归档项目」；项目页签为「新建项目 / 已归档项目」
+    /// 顶栏「+」新建菜单：对话页签列新建 Bot + 新建项目；项目页签仅列新建项目（已归档入口只在项目页底部）
     private func toolbarCreateMenu() -> MenuModel {
-        let archiveAction = MenuElement.action(
-            title: L("已归档项目", "Archived Projects"),
-            icon: .systemImage("archivebox")
-        ) {
-            isArchivedSheetPresented = true
-        }
-        var projectElements: [MenuElement] = []
-        if connections.count > 1 {
-            projectElements.append(.submenu(
-                title: L("新建项目", "New Project"),
-                icon: .systemImage("folder.badge.plus"),
-                elements: connections.map { connection in
-                    .action(title: state.serverTitle(for: connection.id), icon: .systemImage(state.icon(for: connection.address).symbolName)) {
-                        newProjectConnection = connection
-                    }
-                }
-            ))
-        } else if let connection = connections.first {
-            projectElements.append(.action(title: L("新建项目", "New Project"), icon: .systemImage("folder.badge.plus")) {
-                newProjectConnection = connection
-            })
-        }
-        if selectedTab == .projects {
-            var elements = projectElements
-            if !elements.isEmpty { elements.append(.separator) }
-            elements.append(archiveAction)
-            return MenuModel(elements: elements)
-        }
-        let servers = connections.map { connection in
-            let mirror = connection.session.mirror
+        let servers = connections.map { connection -> ServerCreateMenuServer in
+            let agents = selectedTab == .projects ? [] : connection.session.mirror.creatableAgents
             return ServerCreateMenuServer(
                 id: connection.id,
                 title: state.serverTitle(for: connection.id),
-                agents: mirror.creatableAgents,
-                isConnected: connection.isConnected,
-                onSelectAgent: { agent in
-                    create(agent: agent, connection: connection)
-                }
+                agents: agents,
+                isConnected: selectedTab == .projects || connection.isConnected,
+                onSelectAgent: { agent in create(agent: agent, connection: connection) },
+                onCreateProject: { newProjectConnection = connection }
             )
         }
-        var elements = ServerCreateMenu.model(servers: servers).elements
-        if !projectElements.isEmpty {
-            if !elements.isEmpty { elements.append(.separator) }
-            elements.append(.group(title: L("项目", "Project"), projectElements))
-        }
-        elements.append(.separator)
-        elements.append(archiveAction)
-        return MenuModel(elements: elements)
+        return ServerCreateMenu.model(servers: servers)
     }
 
     private func create(agent: ExternalAgent, connection: ServerConnection<ConversationModels>) {
@@ -585,13 +477,8 @@ struct BotListView: View {
     }
 
     private var canCreate: Bool {
-        if selectedTab == .projects {
-            return !connections.isEmpty
-        }
-        return connections.contains {
-            let mirror = $0.session.mirror
-            return ServerCreateMenu.canCreate(isConnected: $0.isConnected, agents: mirror.creatableAgents)
-        }
+        if selectedTab == .projects { return !connections.isEmpty }
+        return connections.contains(where: \.isConnected)
     }
 
     private func openDebugInitialBotIfNeeded() {

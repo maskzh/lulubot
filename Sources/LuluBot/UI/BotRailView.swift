@@ -77,12 +77,15 @@ struct BotRail: View {
                     showsArchivedProjects.toggle()
                 }
                 .popover(isPresented: $showsArchivedProjects, arrowEdge: .trailing) {
-                    ArchivedProjectsView(entries: state.archivedProjectEntries) { entry in
+                    ArchivedProjectsView(
+                        items: state.archivedProjectItems,
+                        serverName: { state.serverTitle(for: $0.connection.id) }
+                    ) { item in
                         showsArchivedProjects = false
-                        state.openArchivedProject(entry)
+                        state.openArchivedProject(item)
                     }
                     .frame(width: DS.Layout.popoverWidth)
-                .frame(maxHeight: DS.Layout.popoverMaxHeight)
+                    .frame(maxHeight: DS.Layout.popoverMaxHeight)
                 }
 
                 RailUtilityButton(
@@ -138,10 +141,9 @@ struct BotRail: View {
         let connection = item.connection
         let isSelected = state.selectedProject(on: connection)?.id == item.project.id
         return Button {
-            state.openProject(item.project, on: connection)
+            state.openProject(item.project.id, on: connection)
         } label: {
             SidebarProjectItem(
-                project: item.project,
                 isBusy: item.overview.isBusy,
                 unreadCount: item.overview.unreadCount,
                 isSelected: isSelected
@@ -168,9 +170,12 @@ struct BotRail: View {
         let bot = item.target.bot
         let mirror = item.connection.session.mirror
         let pinned = mirror.isPinned(bot.id)
+        // 私聊入口只承接同 Bot 的私聊话题，不把项目话题带入新话题
         let currentThreadId: String? = if let ref = state.selectedConversationRef,
                                          ref.serverId == item.connection.id,
-                                         mirror.target(for: ref.conversationId)?.bot.id == bot.id {
+                                         let target = mirror.target(for: ref.conversationId),
+                                         target.bot.id == bot.id,
+                                         target.thread.projectId == nil {
             ref.conversationId
         } else {
             nil
@@ -275,7 +280,6 @@ struct SidebarBotItem: View {
 
 /// 头像栏中的项目项：圆角方形图标 + 汇总忙闲 / 未读，选中时外圈强调色描边
 struct SidebarProjectItem: View {
-    let project: Project
     let isBusy: Bool
     let unreadCount: Int
     let isSelected: Bool
@@ -290,7 +294,7 @@ struct SidebarProjectItem: View {
     private var size: CGFloat { BotRail.avatarSize }
 
     var body: some View {
-        ProjectIcon(project: project, size: size, isBusy: isBusy, cornerRadius: Self.iconRadius)
+        ProjectIcon(size: size, isBusy: isBusy, cornerRadius: Self.iconRadius)
             .padding(Self.ringWidth + Self.ringGap)
             .overlay {
                 if isSelected {

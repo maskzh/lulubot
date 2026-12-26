@@ -427,7 +427,7 @@ struct ChatToastPane: View {
         let download = remoteFiles.activeDownload
         let toast = context.connection?.session.toast(visibleIn: context.target?.id)
         let archivedProject = context.target.flatMap { target in
-            context.connection?.session.mirror.project(for: target.thread).flatMap { $0.status == .archived ? $0 : nil }
+            context.connection?.session.mirror.project(for: target.thread).flatMap { $0.status != .active ? $0 : nil }
         }
         VStack(spacing: DS.Spacing.md) {
             if let archivedProject {

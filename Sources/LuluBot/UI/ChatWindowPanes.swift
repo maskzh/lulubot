@@ -130,12 +130,17 @@ struct ChatRailPane: View {
                         .padding(.horizontal, DS.Spacing.section)
                         .padding(.top, DS.Spacing.section)
                     ProjectCreateForm(
-                        leadCandidates: state.projectLeadCandidates(on: connection),
-                        defaultLeadId: state.defaultProjectLeadId(on: connection),
+                        session: connection.session,
                         onSubmit: { name, dir, leadId in
-                            await state.createProjectAndOpen(name: name, dir: dir, leadBotId: leadId, on: connection)
+                            guard let result = await connection.session.createProjectAndOpenThread(
+                                name: name, dir: dir, leadBotId: leadId
+                            ) else { return false }
+                            if let threadId = result.threadId {
+                                state.selectConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
+                            }
+                            newProjectConnection = nil
+                            return true
                         },
-                        onCreated: { _ in newProjectConnection = nil },
                         onCancel: { newProjectConnection = nil }
                     )
                 }
@@ -160,43 +165,19 @@ struct ChatRailPane: View {
         return connection.session.mirror.creatableAgents
     }
 
-    /// 新建菜单：新建项目 + 新建 Bot（单服直接列 Agent；多服按服务器分组展示，与 iOS 共用构造逻辑）
+    /// 新建菜单：新建项目 + 新建 Bot（单服直接列出，多服按服务器分组，与 iOS 共用构造逻辑）
     private func newBotMenuModel() -> MenuModel {
-        let connections = state.sortedConnections
-        let projectElements: [MenuElement]
-        if connections.count > 1 {
-            let items = connections.map { connection in
-                MenuElement.action(title: state.serverTitle(for: connection.id), icon: .systemImage(state.serverIcon(for: connection.id).symbolName)) {
-                    newProjectConnection = connection
-                }
-            }
-            projectElements = [.submenu(title: L("新建项目", "New Project"), icon: .systemImage("folder.badge.plus"), elements: items)]
-        } else if let connection = connections.first {
-            projectElements = [.action(title: L("新建项目", "New Project"), icon: .systemImage("folder.badge.plus")) {
-                newProjectConnection = connection
-            }]
-        } else {
-            projectElements = []
-        }
-        let servers = connections.map { connection in
+        let servers = state.sortedConnections.map { connection in
             ServerCreateMenuServer(
                 id: connection.id,
                 title: state.serverTitle(for: connection.id),
                 agents: creatableAgents(on: connection),
                 isConnected: connection.isConnected,
-                onSelectAgent: { agent in
-                    state.createBot(agent: agent, on: connection)
-                }
+                onSelectAgent: { agent in state.createBot(agent: agent, on: connection) },
+                onCreateProject: { newProjectConnection = connection }
             )
         }
-        let botMenu = ServerCreateMenu.model(servers: servers, showsEmptyAgentHintInSingleServer: true)
-        var elements: [MenuElement] = []
-        if !projectElements.isEmpty {
-            elements.append(.group(title: L("项目", "Project"), projectElements))
-            if !botMenu.elements.isEmpty { elements.append(.separator) }
-        }
-        elements.append(contentsOf: botMenu.elements)
-        return MenuModel(elements: elements)
+        return ServerCreateMenu.model(servers: servers, showsEmptyAgentHintInSingleServer: true)
     }
 }
 
@@ -222,8 +203,6 @@ struct ChatTopBarPane: View {
     @State private var isProjectProgressPresented = false
     /// 项目聊天顶栏的项目信息浮层
     @State private var isProjectInfoPresented = false
-    /// 归档预检结果（非空时弹出两段式确认弹窗）
-    @State private var pendingProjectArchive: ProjectArchivePrecheck?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 独立窗口顶栏玻璃胶囊里「置顶」「更多」两个按钮的宽度
@@ -266,25 +245,6 @@ struct ChatTopBarPane: View {
                     }
                     pendingRenameThread = nil
                 }
-            }
-            .alert(
-                pendingProjectArchive.map { ProjectArchivePrompt.title(for: $0.project) } ?? L("归档项目？", "Archive Project?"),
-                isPresented: Binding(
-                    get: { pendingProjectArchive != nil },
-                    set: { if !$0 { pendingProjectArchive = nil } }
-                ),
-                presenting: pendingProjectArchive
-            ) { precheck in
-                Button(ProjectArchivePrompt.confirmTitle, role: .destructive) {
-                    pendingProjectArchive = nil
-                    guard let connection = context.connection else { return }
-                    Task { @MainActor in
-                        _ = await connection.session.confirmArchiveProject(projectId: precheck.project.id)
-                    }
-                }
-                Button(L("取消", "Cancel"), role: .cancel) { pendingProjectArchive = nil }
-            } message: { precheck in
-                Text(ProjectArchivePrompt.message(for: precheck))
             }
             .task { await state.refreshBotStates(on: context.connection) }
     }
@@ -338,17 +298,11 @@ struct ChatTopBarPane: View {
     @ViewBuilder
     private func projectCenterControls(target: ChatTarget, project: Project, connection: MacConnection) -> some View {
         let mirror = connection.session.mirror
-        let isReadOnly = project.status == .archived
         HStack(spacing: DS.Spacing.md) {
             Button {
                 isProjectMembersPresented.toggle()
             } label: {
-                ProjectHeaderCapsule(
-                    project: project,
-                    bot: target.bot,
-                    thread: target.thread,
-                    isReadOnly: isReadOnly
-                )
+                ProjectHeaderCapsule(project: project, bot: target.bot, thread: target.thread)
                 .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
                 .padding(.trailing, DS.Control.sessionHeaderLeadingPadding)
                 .frame(height: WindowLayout.controlHeight)
@@ -359,21 +313,19 @@ struct ChatTopBarPane: View {
             .popover(isPresented: $isProjectMembersPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                 ProjectMemberTopicsView(
                     mirror: mirror,
-                    project: project,
+                    projectId: project.id,
                     currentThreadId: target.thread.id,
-                    isReadOnly: isReadOnly,
+                    isReadOnly: project.status != .active,
                     onSelectThread: { threadId in
                         isProjectMembersPresented = false
                         state.selectConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
                     },
-                    onOpenDefault: { bot in
-                        isProjectMembersPresented = false
-                        state.openMemberDefaultTopic(for: bot, in: project, on: connection)
-                    },
                     onNewTopic: { bot in
                         isProjectMembersPresented = false
                         state.startProjectTopic(for: bot, in: project, on: connection)
-                    }
+                    },
+                    onRename: { thread, title in state.renameThread(thread, to: title, on: connection) },
+                    onClose: { thread in state.closeThread(thread, on: connection) }
                 )
                 .frame(width: DS.Layout.popoverWidth)
                 .frame(maxHeight: DS.Layout.popoverMaxHeight)
@@ -383,7 +335,7 @@ struct ChatTopBarPane: View {
             Button {
                 isProjectProgressPresented.toggle()
             } label: {
-                ProjectProgressBadge(counts: mirror.projectProgressCounts(for: project))
+                ProjectProgressBadge(counts: mirror.projectProgressCounts(projectId: project.id))
                     .padding(.horizontal, DS.Spacing.xl)
                     .frame(height: WindowLayout.controlHeight)
                     .contentShape(Capsule())
@@ -391,7 +343,7 @@ struct ChatTopBarPane: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
             .popover(isPresented: $isProjectProgressPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                ProjectProgressListView(mirror: mirror, project: project) { threadId in
+                ProjectProgressListView(mirror: mirror, projectId: project.id) { threadId in
                     isProjectProgressPresented = false
                     state.selectConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
                 }
@@ -418,24 +370,12 @@ struct ChatTopBarPane: View {
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
         .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-            ProjectInfoView(session: connection.session, project: project) {
-                isProjectInfoPresented = false
-                requestProjectArchive(project, connection: connection)
-            }
-            .frame(width: DS.Layout.popoverWidth)
+            ProjectInfoView(session: connection.session, projectId: project.id)
+                .frame(width: DS.Layout.popoverWidth)
                 .frame(maxHeight: DS.Layout.popoverMaxHeight)
         }
         .accessibilityLabel(L("项目信息", "Project Info"))
         .help(L("项目信息", "Project Info"))
-    }
-
-    /// 先做归档预检，拿到阻塞项与确认标记后再弹确认框
-    private func requestProjectArchive(_ project: Project, connection: MacConnection) {
-        Task { @MainActor in
-            guard let precheck = await connection.session.precheckArchiveProject(projectId: project.id) else { return }
-            guard !precheck.archived else { return }
-            pendingProjectArchive = precheck
-        }
     }
 
     private func sessionCapsule(_ target: ChatTarget) -> some View {
@@ -568,43 +508,53 @@ struct ChatTopBarPane: View {
         NativeMenuPresenter.present(model, from: threadMenuAnchor, placement: .belowTrailing)
     }
 
+    /// 项目话题顶栏的项目信息 ⋯ 入口（独立窗口保留原置顶与更多按钮）
+    private var projectTarget: (project: Project, connection: MacConnection)? {
+        guard let target = context.target, let connection = context.connection,
+              let project = connection.session.mirror.project(for: target.thread) else { return nil }
+        return (project, connection)
+    }
+
     @ViewBuilder
     private var trailingControls: some View {
-        if let target = context.target,
-           let connection = context.connection,
-           let project = connection.session.mirror.project(for: target.thread) {
-            projectInfoButton(project: project, connection: connection)
-        } else if context.isStandalone, let onTogglePin = actions.onTogglePin {
+        if context.isStandalone, let onTogglePin = actions.onTogglePin {
             let isPinned = context.isPinned
-            HStack(spacing: DS.Spacing.xxs) {
-                Button(action: onTogglePin) {
-                    Image(systemName: isPinned ? "pin.fill" : "pin")
-                        .font(.callout.weight(.medium))
-                        .rotationEffect(.degrees(45))
-                        .foregroundStyle(isPinned ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.primary))
-                        .animation(DS.Motion.resolve(DS.Motion.quick, reduceMotion: reduceMotion), value: isPinned)
-                        .frame(width: Self.pillButtonWidth, height: WindowLayout.controlHeight)
-                        .contentShape(Rectangle())
+            HStack(spacing: DS.Spacing.md) {
+                if let projectTarget {
+                    projectInfoButton(project: projectTarget.project, connection: projectTarget.connection)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isPinned ? L("取消置顶", "Unpin Window") : L("置于最前", "Pin on Top"))
-                .help(isPinned ? L("取消置顶 (⌥⌘P)", "Unpin Window (⌥⌘P)") : L("置于最前 (⌥⌘P)", "Pin on Top (⌥⌘P)"))
+                HStack(spacing: DS.Spacing.xxs) {
+                    Button(action: onTogglePin) {
+                        Image(systemName: isPinned ? "pin.fill" : "pin")
+                            .font(.callout.weight(.medium))
+                            .rotationEffect(.degrees(45))
+                            .foregroundStyle(isPinned ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.primary))
+                            .animation(DS.Motion.resolve(DS.Motion.quick, reduceMotion: reduceMotion), value: isPinned)
+                            .frame(width: Self.pillButtonWidth, height: WindowLayout.controlHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isPinned ? L("取消置顶", "Unpin Window") : L("置于最前", "Pin on Top"))
+                    .help(isPinned ? L("取消置顶 (⌥⌘P)", "Unpin Window (⌥⌘P)") : L("置于最前 (⌥⌘P)", "Pin on Top (⌥⌘P)"))
 
-                Button { presentMoreMenu() } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: Self.pillButtonWidth, height: WindowLayout.controlHeight)
-                        .contentShape(Rectangle())
+                    Button { presentMoreMenu() } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: Self.pillButtonWidth, height: WindowLayout.controlHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .nativeMenuAnchor(moreMenuAnchor)
+                    .accessibilityLabel(L("更多", "More"))
+                    .help(L("更多 (⌘K)", "More (⌘K)"))
                 }
-                .buttonStyle(.plain)
-                .nativeMenuAnchor(moreMenuAnchor)
-                .accessibilityLabel(L("更多", "More"))
-                .help(L("更多 (⌘K)", "More (⌘K)"))
+                .padding(.horizontal, DS.Spacing.xs)
+                .frame(height: WindowLayout.controlHeight)
+                .glassEffect(.regular.interactive(), in: .capsule)
             }
-            .padding(.horizontal, DS.Spacing.xs)
-            .frame(height: WindowLayout.controlHeight)
-            .glassEffect(.regular.interactive(), in: .capsule)
+        } else if let projectTarget {
+            projectInfoButton(project: projectTarget.project, connection: projectTarget.connection)
         } else {
             Button { presentMoreMenu() } label: {
                 Image(systemName: "ellipsis")
@@ -621,13 +571,9 @@ struct ChatTopBarPane: View {
         }
     }
 
-    /// 在「更多」按钮处弹出原生菜单（⌘K 与点按共用）；项目话题下改为打开项目信息 popover
+    /// 在「更多」按钮处弹出原生菜单（⌘K 与点按共用，项目话题不改变原有语义）
     private func presentMoreMenu() {
         guard let target = context.target, let ref = context.ref else { return }
-        if let connection = context.connection, connection.session.mirror.project(for: target.thread) != nil {
-            isProjectInfoPresented.toggle()
-            return
-        }
         NativeMenuPresenter.present(moreMenuModel(for: target, ref: ref), from: moreMenuAnchor, placement: .belowTrailing)
     }
 
