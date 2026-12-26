@@ -464,11 +464,12 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 	}
 
 	type wakeAction struct {
-		rootID     string
-		ownerBotID string
-		threadID   string
-		subagentID string
-		text       string
+		rootID       string
+		ownerBotID   string
+		threadID     string
+		subagentID   string
+		parentTaskID string
+		text         string
 	}
 	var actions []wakeAction
 
@@ -581,7 +582,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 						continue
 					}
 					if updated {
-						actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
+						actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text})
 					}
 					lock := e.terminalOpMutex(subagentID)
 					lock.Lock()
@@ -634,7 +635,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 				if updateErr != nil || !updated {
 					continue
 				}
-				actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
+				actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text})
 				continue
 			}
 
@@ -695,7 +696,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					continue
 				}
 				if updated {
-					actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
+					actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text})
 				}
 			}
 			continue
@@ -778,7 +779,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			continue
 		}
 		if updated {
-			actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, text: text})
+			actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text})
 		}
 	}
 
@@ -791,12 +792,35 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			if !ok {
 				continue
 			}
-			// 异步子代理汇报直接唤醒父 Bot（SenderBotID 置为 owner.ID 以在 UI 中呈现为居中胶囊而非用户气泡；走忙时 pendingWake 合并拉取）
-			// 异步汇报同样计入自动唤醒预算并受熔断保护
 			targetThreadID := act.threadID
 			if targetThreadID == "" {
 				targetThreadID = owner.ID
 			}
+			if project, explicit := e.explicitProjectForThreadIDLocked(targetThreadID); explicit {
+				turnID := ""
+				if act.parentTaskID != "" {
+					if parentTask, ok := e.findTaskLockedByID(act.parentTaskID); ok && parentTask.TurnID != "" {
+						turnID = parentTask.TurnID
+					}
+				}
+				if turnID == "" {
+					turnID = e.currentTurnIDForThreadLocked(targetThreadID)
+				}
+				_, _, _ = e.appendProjectBoardRawLocked(project, protocol.BoardEntry{
+					Kind:         protocol.BoardEntryKindSubagent,
+					TurnID:       turnID,
+					From:         &protocol.BoardActor{BotID: owner.ID, Name: subagentBoardSenderPrefix + act.subagentID},
+					To:           &protocol.BoardActor{BotID: owner.ID, ThreadID: targetThreadID, Name: owner.Name},
+					TaskID:       act.subagentID,
+					ParentTaskID: act.parentTaskID,
+					Text:         truncateRunes(act.text, maxBoardEntryRunes),
+					DedupKey:     fmt.Sprintf("subagent-report:%s:%d", act.subagentID, e.clock().UnixNano()),
+				})
+				_, _ = e.enqueueOrDeliverProjectWakeLocked(project, owner, targetThreadID, owner.ID, nil, act.parentTaskID, turnID, 0, act.text)
+				continue
+			}
+			// 异步子代理汇报直接唤醒父 Bot（SenderBotID 置为 owner.ID 以在 UI 中呈现为居中胶囊而非用户气泡；走忙时 pendingWake 合并拉取）
+			// 异步汇报同样计入自动唤醒预算并受熔断保护
 			_, _ = e.enqueueOrDeliverBoardWakeLocked(
 				act.rootID,
 				owner,

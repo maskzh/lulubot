@@ -120,15 +120,53 @@ exit 0
 	return shellQuoted(scriptPath), nil
 }
 
-// WriteMemoryBootScript 写入（或幂等更新）会话开始记忆召回脚本，任何异常均静默空输出。
-func WriteMemoryBootScript(namespace, memoryBin string, loc memory.Location, workspace string) error {
+// WriteMemoryBootScript 写入（或幂等更新）会话开始记忆召回脚本，支持按顺序召回多个命名空间，任何异常均静默空输出。
+func WriteMemoryBootScript(namespace, memoryBin string, loc memory.Location, workspace string, extraNamespaces ...string) error {
 	if loc.Home != "" {
 		if err := os.MkdirAll(loc.Home, 0o755); err != nil {
 			return err
 		}
 	}
+	namespaces := make([]string, 0, 1+len(extraNamespaces))
+	seen := map[string]struct{}{}
+	for _, raw := range append([]string{namespace}, extraNamespaces...) {
+		ns := strings.TrimSpace(raw)
+		if ns == "" || ns == memory.SharedNamespace {
+			continue
+		}
+		if _, ok := seen[ns]; ok {
+			continue
+		}
+		seen[ns] = struct{}{}
+		namespaces = append(namespaces, ns)
+	}
+	var recallTail strings.Builder
+	recallTail.WriteString(`combined=""` + "\n")
+	for i, ns := range namespaces {
+		varName := fmt.Sprintf("recall_%d", i)
+		recallTail.WriteString(fmt.Sprintf(`%s=$(recall %s %d)
+if [ -n "$%s" ]; then
+  if [ -n "$combined" ]; then
+    combined="$combined
+$%s"
+  else
+    combined="$%s"
+  fi
+fi`, varName, shellQuoted(ns), MemoryRecallLimit, varName, varName, varName) + "\n")
+	}
+	recallTail.WriteString(`shared=$(recall ` + shellQuoted(memory.SharedNamespace) + fmt.Sprintf(` %d)
+if [ -n "$shared" ]; then
+  if [ -n "$combined" ]; then
+    combined="$combined
+$shared"
+  else
+    combined="$shared"
+  fi
+fi
+emit "$combined"
+`, MemoryRecallLimit))
 	script := fmt.Sprintf(`#!/bin/sh
-# Lulu Bot 自动生成：会话开始时召回本 Bot 的记忆。请勿手动修改，Lulu Bot 启动时会重新生成。
+# Lulu Bot 自动生成：会话开始时召回本 Bot 与项目的记忆。请勿手动修改，Lulu Bot 启动时会重新生成。
 # 任何异常（如 Lulu Bot 已移动或卸载、记忆库缺失）都静默空输出，不影响会话启动。
 mode="$1"
 emit() {
@@ -157,28 +195,17 @@ recall() {
     *) printf '%%s' "$out" ;;
   esac
 }
-own=$(recall %s %d)
-shared=$(recall %s %d)
-if [ -n "$own" ] && [ -n "$shared" ]; then
-  emit "$own
-$shared"
-fi
-emit "$own$shared"
-`,
+%s`,
 		ThreadKindEnvName,
 		shellQuoted(memoryBin),
 		shellQuoted(loc.Database),
 		shellQuoted(loc.Home),
-		shellQuoted(namespace),
-		MemoryRecallLimit,
-		shellQuoted(memory.SharedNamespace),
-		MemoryRecallLimit,
+		recallTail.String(),
 	)
 
 	return writeScriptIfChanged(MemoryBootScriptPath(workspace), script)
 }
 
-// WritePiExtension 写入（或幂等更新）Pi 工作区过程扩展脚本。
 func WritePiExtension(workspace string) error {
 	quotedScript, err := json.Marshal(ProgressHookScriptPath(workspace))
 	if err != nil {

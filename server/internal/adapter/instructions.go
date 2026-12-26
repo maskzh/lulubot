@@ -234,3 +234,67 @@ func WriteCustomInstructions(text string, bot protocol.Bot) error {
 	}
 	return util.WriteFileAtomic(path, []byte(content), 0o644)
 }
+
+// ProjectContext 项目层指令注入所需的元数据引用（只提供路径引用，不复制目录内文件内容）。
+type ProjectContext struct {
+	ID        string
+	Name      string
+	LeadName  string
+	Members   []string
+	Dir       string
+	DocsDir   string
+	BoardPath string
+	FilesDir  string
+}
+
+// RenderProjectInstructions 生成项目层指令段：仅元数据与 AGENTS.md / CONTEXT.md 路径引用。
+func RenderProjectInstructions(project ProjectContext) string {
+	if strings.TrimSpace(project.ID) == "" {
+		return ""
+	}
+	baseDir := strings.TrimSpace(project.Dir)
+	if baseDir == "" {
+		baseDir = strings.TrimSpace(project.DocsDir)
+	}
+	agentsPath := filepath.Join(baseDir, DefaultInstructionsFileName)
+	contextPath := filepath.Join(baseDir, "CONTEXT.md")
+	lines := []string{
+		"## 项目上下文",
+		"- 项目：" + project.Name + "（" + project.ID + "）",
+		"- Lead：" + project.LeadName,
+	}
+	if len(project.Members) > 0 {
+		lines = append(lines, "- 成员："+strings.Join(project.Members, "、"))
+	}
+	if baseDir != "" {
+		lines = append(lines, "- 项目目录："+baseDir)
+	}
+	if project.BoardPath != "" {
+		lines = append(lines, "- 共享看板："+project.BoardPath+"（用 board_post / board_snapshot 协作，不要手改）")
+	}
+	if project.FilesDir != "" {
+		lines = append(lines, "- 共享文件目录："+project.FilesDir+"（只放共享产物与大文件，禁止写入状态或进度文件）")
+	}
+	lines = append(lines,
+		"- 开工前请先阅读以下项目约定（如存在；这里只提供指针，不复制内容，避免过期副本）：",
+		"  - "+agentsPath,
+		"  - "+contextPath,
+	)
+	return strings.Join(lines, "\n")
+}
+
+// ReadCustomInstructions 读取 Bot 工作区 AGENTS.md 托管块以外的自定义角色设定。
+func ReadCustomInstructions(bot protocol.Bot) (string, error) {
+	path := filepath.Join(bot.WorkspacePath, DefaultInstructionsFileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	text := string(data)
+	startIdx := strings.Index(text, ManagedBlockStart)
+	endIdx := strings.Index(text, ManagedBlockEnd)
+	if startIdx >= 0 && endIdx >= startIdx {
+		text = text[:startIdx] + text[endIdx+len(ManagedBlockEnd):]
+	}
+	return strings.TrimSpace(text), nil
+}

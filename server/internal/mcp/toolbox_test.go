@@ -65,6 +65,15 @@ func (b *stubBackend) SendBotMessage(_ context.Context, _ Caller, targetBot, mes
 func (b *stubBackend) CancelBotMessage(_ context.Context, _ Caller, taskID, reason string) (string, error) {
 	return "cancelled:" + taskID + ":" + reason, nil
 }
+func (b *stubBackend) BoardPost(_ context.Context, _ Caller, text string, card *protocol.BoardCard) (string, error) {
+	if card != nil {
+		return "board-posted:" + card.ID + ":" + text, nil
+	}
+	return "board-posted:" + text, nil
+}
+func (b *stubBackend) BoardSnapshot(_ context.Context, _ Caller) (string, error) {
+	return "board-snapshot", nil
+}
 func (b *stubBackend) CreateBot(_ context.Context, _ Caller, p CreateBotParams) (string, error) {
 	b.lastCreatedBot = p
 	return "created:" + p.Name, nil

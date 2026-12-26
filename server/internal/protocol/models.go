@@ -158,6 +158,8 @@ type Bot struct {
 	Model *string `json:"model,omitempty"`
 	// Effort 该 Bot 指定的思考/推理等级（nil 或空时跟随 Agent 默认等级）。
 	Effort *string `json:"effort,omitempty"`
+	// ProjectID 所属项目 ID；为空表示长期角色，有值表示项目角色（项目归档后停服但保留记录）。
+	ProjectID *string `json:"projectId,omitempty"`
 }
 
 // AgentModelOption 外部 Agent 可选模型条目（供客户端详情页模型选择器展示）。
@@ -426,19 +428,21 @@ type TaskStep struct {
 
 // DispatchTask 投递给 Bot 的任务记录（state/tasks.json 与 history.jsonl）。
 type DispatchTask struct {
-	ID             string              `json:"id"`
-	BotID          string              `json:"botId"`
-	BotName        string              `json:"botName"`
-	Prompt         string              `json:"prompt"`
-	DisplayPrompt  *string             `json:"displayPrompt,omitempty"`
-	Segments       []MessageSegment    `json:"segments,omitempty"`
-	FromBotID      *string             `json:"fromBotId,omitempty"`
-	SenderBotID    *string             `json:"senderBotId,omitempty"`
-	RootTaskID     *string             `json:"rootTaskId,omitempty"`
-	ParentTaskID   *string             `json:"parentTaskId,omitempty"`
-	RelayDepth     int                 `json:"relayDepth,omitempty"`
-	ThreadID       string              `json:"threadId"`
-	FromThreadID   *string             `json:"fromThreadId,omitempty"`
+	ID            string           `json:"id"`
+	BotID         string           `json:"botId"`
+	BotName       string           `json:"botName"`
+	Prompt        string           `json:"prompt"`
+	DisplayPrompt *string          `json:"displayPrompt,omitempty"`
+	Segments      []MessageSegment `json:"segments,omitempty"`
+	FromBotID     *string          `json:"fromBotId,omitempty"`
+	SenderBotID   *string          `json:"senderBotId,omitempty"`
+	RootTaskID    *string          `json:"rootTaskId,omitempty"`
+	ParentTaskID  *string          `json:"parentTaskId,omitempty"`
+	RelayDepth    int              `json:"relayDepth,omitempty"`
+	ThreadID      string           `json:"threadId"`
+	FromThreadID  *string          `json:"fromThreadId,omitempty"`
+	// TurnID 用户一次发言生成的回合 ID，派单与自动唤醒继承用于按 (projectId, turnId) 统计预算。
+	TurnID         string              `json:"turnId,omitempty"`
 	IMSource       *IMMessageSource    `json:"imSource,omitempty"`
 	Attachments    *MessageAttachments `json:"attachments,omitempty"`
 	CreatedAt      Timestamp           `json:"createdAt"`

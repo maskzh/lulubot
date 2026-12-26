@@ -144,7 +144,7 @@ func preallocatedSession(integration protocol.AgentIntegration) protocol.ThreadS
 }
 
 // createThreadRecordLocked 构造并持久化一条新话题（不启动终端）。
-func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, targetDir *string, scheduleID *string) (protocol.Thread, error) {
+func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, targetDir *string, scheduleID *string, projectID *string) (protocol.Thread, error) {
 	now := protocol.NowTimestamp()
 	agent, _ := e.findAgentLocked(bot.AgentID)
 	integration := agent.Integration
@@ -167,9 +167,14 @@ func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, 
 			title = defaultUserThreadTitle
 		}
 	}
+	if projectID == nil && bot.ProjectID != nil && strings.TrimSpace(*bot.ProjectID) != "" {
+		pid := strings.TrimSpace(*bot.ProjectID)
+		projectID = &pid
+	}
 	thread := protocol.Thread{
 		ID:           id,
 		BotID:        bot.ID,
+		ProjectID:    projectID,
 		Title:        title,
 		Kind:         kind,
 		Status:       protocol.ThreadStatusOpen,
@@ -282,6 +287,7 @@ func (e *Engine) prepareThreadWorkspace(thread protocol.Thread, bot protocol.Bot
 		memLoc = &loc
 	}
 	sharedDir := filepath.Join(e.store.RootDir(), "shared")
+	projectCtx, extraNamespaces := e.projectAdapterContextForThread(thread, bot)
 	return adapter.PrepareThreadWorkspace(adapter.ThreadPrepareOptions{
 		Thread:               thread,
 		Bot:                  bot,
@@ -293,6 +299,8 @@ func (e *Engine) prepareThreadWorkspace(thread protocol.Thread, bot protocol.Bot
 		SharedWorkspacePath:  filepath.Join(e.store.RootDir(), "bots", store.BotsSharedDirName),
 		HomeDir:              e.store.RootDir(),
 		InstructionsTemplate: adapter.LoadInstructionsTemplate(sharedDir),
+		Project:              projectCtx,
+		MemoryNamespaces:     extraNamespaces,
 	})
 }
 
@@ -470,7 +478,11 @@ func (e *Engine) spawnStopThreadRun(threadID string, generation int) {
 }
 
 // createThread 创建用户话题：校验目标目录真实路径并按引擎能力固化启动模式。
-func (e *Engine) createThread(botID, title string, targetDir *string) (protocol.Thread, error) {
+func (e *Engine) createThread(botID, title string, targetDir *string, projectID ...*string) (protocol.Thread, error) {
+	var projectIDPtr *string
+	if len(projectID) > 0 {
+		projectIDPtr = projectID[0]
+	}
 	var resolvedTarget *string
 	if targetDir != nil {
 		trimmed := strings.TrimSpace(*targetDir)
@@ -490,6 +502,11 @@ func (e *Engine) createThread(botID, title string, targetDir *string) (protocol.
 			resolvedTarget = &real
 		}
 	}
+	var resolvedProject *string
+	if projectIDPtr != nil && strings.TrimSpace(*projectIDPtr) != "" {
+		pid := strings.TrimSpace(*projectIDPtr)
+		resolvedProject = &pid
+	}
 	var (
 		thread protocol.Thread
 		err    error
@@ -500,7 +517,26 @@ func (e *Engine) createThread(botID, title string, targetDir *string) (protocol.
 			err = fmt.Errorf("Bot 不存在：%s", botID)
 			return
 		}
-		thread, err = e.createThreadRecordLocked(bot, title, protocol.ThreadKindUser, resolvedTarget, nil)
+		if resolvedProject != nil {
+			project, ok := e.findProjectLocked(*resolvedProject)
+			if !ok {
+				err = fmt.Errorf("项目不存在：%s", *resolvedProject)
+				return
+			}
+			if project.Status != protocol.ProjectStatusActive {
+				err = fmt.Errorf("项目已归档或正在归档：%s", project.Name)
+				return
+			}
+			if !e.isBotProjectMember(project, bot.ID) {
+				err = fmt.Errorf("Bot「%s」不是项目成员", bot.Name)
+				return
+			}
+		}
+		if e.isBotArchivedLocked(bot) {
+			err = fmt.Errorf("Bot「%s」所属项目已归档或正在归档", bot.Name)
+			return
+		}
+		thread, err = e.createThreadRecordLocked(bot, title, protocol.ThreadKindUser, resolvedTarget, nil, resolvedProject)
 		if err != nil {
 			return
 		}

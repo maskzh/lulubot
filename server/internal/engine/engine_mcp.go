@@ -125,12 +125,19 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, thread protocol.Thread)
 	if thread.Run != nil {
 		terminalName = thread.Run.TerminalName
 	}
+	projectID := ""
+	if project, ok := e.resolveProjectForMCPCallerLocked(caller, thread); ok {
+		projectID = project.ID
+	}
+	isProjectLead := e.isProjectLeadBotLocked(caller.ID)
 	return mcp.NewToolbox(mcp.ToolboxConfig{
 		Caller:                     caller,
 		ThreadID:                   thread.ID,
 		TerminalName:               terminalName,
 		Generation:                 thread.Generation,
 		ThreadKind:                 thread.Kind,
+		ProjectID:                  projectID,
+		IsProjectLead:              isProjectLead,
 		Agents:                     agentOpts,
 		Backend:                    &engineMCPBackend{eng: e},
 		GeneratedContents:          e.store.GeneratedContentStore(),
@@ -171,12 +178,12 @@ func (e *Engine) callerThreadCurrentLocked(caller mcp.Caller) bool {
 // resolveMCPCallerThreadLocked 解析 MCP 调用话题：显式 sessionKey 必须精确匹配当前 Run；
 // 空 sessionKey 仅用于本机 CLI 用户命令，回退到 Bot 默认话题。
 func (e *Engine) resolveMCPCallerThreadLocked(botID, sessionKey string) (protocol.Thread, int, bool) {
+	bot, ok := e.findBotLocked(botID)
+	if !ok || e.isBotArchivedLocked(bot) {
+		return protocol.Thread{}, 0, false
+	}
 	if strings.TrimSpace(sessionKey) != "" {
 		return e.resolveCallerThreadLocked(botID, sessionKey)
-	}
-	bot, ok := e.findBotLocked(botID)
-	if !ok {
-		return protocol.Thread{}, 0, false
 	}
 	th, ok := e.defaultThreadForBotLocked(bot.ID)
 	if !ok || !th.IsOpen() {
@@ -190,6 +197,14 @@ func (e *Engine) resolveMCPCallerThreadLocked(botID, sessionKey string) (protoco
 func (b *engineMCPBackend) validateCaller(caller mcp.Caller) error {
 	valid := false
 	if !b.eng.doSync(func() {
+		if bot, ok := b.eng.findBotLocked(caller.Bot.ID); ok && b.eng.isBotArchivedLocked(bot) {
+			return
+		}
+		if th, _, ok := b.eng.findThreadLocked(caller.ThreadID); ok {
+			if project, found := b.eng.projectForThreadLocked(th.ID); found && project.Status != protocol.ProjectStatusActive {
+				return
+			}
+		}
 		if caller.TerminalName == "" {
 			if th, _, ok := b.eng.findThreadLocked(caller.ThreadID); ok && th.IsOpen() && th.BotID == caller.Bot.ID && th.Kind == protocol.ThreadKindDefault {
 				valid = true

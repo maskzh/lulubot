@@ -179,7 +179,25 @@ func (e *Engine) appendBoardReply(task protocol.DispatchTask, caller protocol.Bo
 			mentionNames = append(mentionNames, m.Name)
 		}
 	}
-	_, _, _ = e.store.AppendBoardEntry(rootID, store.BoardEntry{
+	var (
+		project     protocol.Project
+		explicit    bool
+		implicit    protocol.Project
+		hasImplicit bool
+	)
+	if !e.doSync(func() {
+		project, explicit = e.explicitProjectForTaskLocked(task)
+		if !explicit {
+			implicit, hasImplicit = e.findActiveImplicitProjectByRootLocked(rootID)
+		}
+	}) {
+		return
+	}
+	if explicit {
+		e.appendProjectBoardReplyLocked(project, task, caller, trimmed, dedupKey)
+		return
+	}
+	legacyEntry := store.BoardEntry{
 		Timestamp:    protocol.NewTimestamp(e.clock().UTC()),
 		Kind:         store.BoardEntryKindReply,
 		TaskID:       task.ID,
@@ -192,7 +210,22 @@ func (e *Engine) appendBoardReply(task protocol.DispatchTask, caller protocol.Bo
 		Text:         trimmed,
 		Depth:        task.RelayDepth,
 		DedupKey:     dedupKey,
-	})
+	}
+	_, _, _ = e.store.AppendBoardEntry(rootID, legacyEntry)
+	if hasImplicit {
+		_, _, _ = e.store.AppendProjectBoardEntry(implicit.ID, protocol.BoardEntry{
+			Timestamp:    legacyEntry.Timestamp,
+			Kind:         protocol.BoardEntryKindReply,
+			TurnID:       task.TurnID,
+			From:         &protocol.BoardActor{BotID: caller.ID, ThreadID: task.ThreadID, Name: caller.Name},
+			To:           nonEmptyActor(targetBotID, targetName),
+			TaskID:       task.ID,
+			ParentTaskID: parentID,
+			Text:         trimmed,
+			Depth:        task.RelayDepth,
+			DedupKey:     dedupKey,
+		})
+	}
 }
 
 // parseBoardMentions 从正文中精确解析 @Bot名（跳过 Markdown 代码块与行内代码、按名称长度降序、校验前后词边界、排除自己并尊重协作开关）。
@@ -482,6 +515,10 @@ func (e *Engine) resolveUpstreamRequesterLocked(task protocol.DispatchTask, targ
 // 在共享板记录 system 条目，并将异常结果回流唤醒给真实上游 requester（不计入熔断唤醒额度，确保协作链不静默中断）。
 func (e *Engine) routeFailedOrCancelledTaskLocked(task protocol.DispatchTask, isCancel bool, reason string) {
 	notice := formatBoardFailureNotice(task.BotName, isCancel, reason)
+	if project, ok := e.explicitProjectForTaskLocked(task); ok {
+		e.routeProjectFailedTaskLocked(project, task, isCancel, notice)
+		return
+	}
 	statusTag := "failed"
 	if isCancel {
 		statusTag = "cancelled"
@@ -600,6 +637,10 @@ func (e *Engine) routeFailedOrCancelledTaskLocked(task protocol.DispatchTask, is
 // - 若未 @ 任何人，则默认回传给 FromBotID；
 // - Coordinator 收到汇总后的最终 reply（FromBotID == nil）只给用户，不触发 @ 唤醒。
 func (e *Engine) routeCompletedTaskLocked(task protocol.DispatchTask) {
+	if project, ok := e.explicitProjectForTaskLocked(task); ok {
+		e.routeProjectCompletedTaskLocked(project, task)
+		return
+	}
 	if task.RootTaskID == nil || strings.TrimSpace(*task.RootTaskID) == "" {
 		e.forwardReplyIfNeededLocked(task)
 		return

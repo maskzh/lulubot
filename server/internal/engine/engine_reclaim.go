@@ -335,6 +335,38 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 			e.refreshBotStates(ctx, termName)
 		})
 	}
+	e.reclaimOrphanDispatchThreadsLocked(now)
+}
+
+// reclaimOrphanDispatchThreadsLocked 关闭 Run 已清空但仍开放且空闲超时的派单话题，避免异常退出残留。
+func (e *Engine) reclaimOrphanDispatchThreadsLocked(now time.Time) {
+	if e.idleReclaimDuration <= 0 {
+		return
+	}
+	var stale []string
+	for _, th := range e.threads {
+		if !th.IsOpen() || th.Run != nil || th.Kind != protocol.ThreadKindDispatch {
+			continue
+		}
+		if e.hasPendingThreadTaskLocked(th.ID) || len(e.subagentsByThread[th.ID]) > 0 {
+			continue
+		}
+		last := th.LastActiveAt
+		if last.IsZero() {
+			last = th.UpdatedAt
+		}
+		if last.IsZero() || now.Sub(last.Time) < e.idleReclaimDuration {
+			continue
+		}
+		stale = append(stale, th.ID)
+	}
+	for _, thID := range stale {
+		if _, stopGen, err := e.closeThreadLocked(thID); err != nil {
+			log.Printf("[reclaim] 关闭空闲残留派单话题 %s 失败：%v", thID, err)
+		} else if stopGen > 0 {
+			e.spawnStopThreadRun(thID, stopGen)
+		}
+	}
 }
 
 func (e *Engine) canReclaimThreadLocked(thread protocol.Thread, status protocol.BotRuntimeStatus, now time.Time) bool {

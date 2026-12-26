@@ -91,6 +91,10 @@ type Options struct {
 	MaxActiveThreadsPerBot int
 	// MaxActiveThreadsPerServer 每服务器允许同时活跃的话题终端数上限（<=0 表示不限制）。
 	MaxActiveThreadsPerServer int
+	// ProjectPrecheckHook 可选的只读项目归档外部预检钩子（返回阻塞项文本行）。
+	ProjectPrecheckHook func(project protocol.Project) []string
+	// ProjectRefineHook 可选的归档前 lead 经验提炼钩子（默认跳过）。
+	ProjectRefineHook func(project protocol.Project)
 }
 
 // clientPresence 单个在线客户端上报的前后台活跃状态与当前聚焦会话（由 runLoop 单协程独占访问）。
@@ -142,6 +146,8 @@ type Engine struct {
 	maxBoardWakes             int
 	maxActiveThreadsPerBot    int
 	maxActiveThreadsPerServer int
+	projectPrecheckHook       func(project protocol.Project) []string
+	projectRefineHook         func(project protocol.Project)
 
 	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / GeneratedContentBaseURL / Helpers）
 	metaMu                  sync.RWMutex
@@ -162,6 +168,7 @@ type Engine struct {
 	agents                     []protocol.ExternalAgent
 	installedAgentIDs          []string
 	threads                    []protocol.Thread
+	projects                   []protocol.Project
 	tasks                      []protocol.DispatchTask
 	surfaces                   []protocol.BotSurface
 	schedules                  []protocol.BotSchedule
@@ -376,6 +383,7 @@ func New(st store.Store, opts Options) *Engine {
 		agents:                     []protocol.ExternalAgent{},
 		installedAgentIDs:          []string{},
 		threads:                    []protocol.Thread{},
+		projects:                   []protocol.Project{},
 		tasks:                      []protocol.DispatchTask{},
 		surfaces:                   []protocol.BotSurface{},
 		schedules:                  []protocol.BotSchedule{},
@@ -395,6 +403,8 @@ func New(st store.Store, opts Options) *Engine {
 		turnState:                  newTurnLifecycleState(),
 		maxActiveThreadsPerBot:     opts.MaxActiveThreadsPerBot,
 		maxActiveThreadsPerServer:  opts.MaxActiveThreadsPerServer,
+		projectPrecheckHook:        opts.ProjectPrecheckHook,
+		projectRefineHook:          opts.ProjectRefineHook,
 		activeMainScheduleIDs:      make(map[string]string),
 		terminalOpLocks:            make(map[string]*sync.Mutex),
 		blockedAlerts:              newBlockedAlertTracker(),
