@@ -118,12 +118,23 @@ public enum EngineRequest: Sendable {
     case cancelTask(DispatchTask)
     case stopConversation(threadId: String)
 
-    /// 在指定 Bot 下新建话题，应答 `.thread`（首次应答类型 thread）
-    case createThread(botId: String, title: String? = nil, targetDir: String? = nil)
+    /// 在指定 Bot 下新建话题，应答 `.thread`（首次应答类型 thread）；`projectId` 不为空时在项目内新建
+    case createThread(botId: String, title: String? = nil, targetDir: String? = nil, projectId: String? = nil)
     /// 关闭指定话题，应答 `.thread`（默认话题不可关闭）
     case closeThread(threadId: String)
     /// 重命名指定话题，应答 `.thread`
     case renameThread(threadId: String, title: String)
+
+    /// 新建项目，应答 `.project`
+    case createProject(name: String, dir: String? = nil, leadBotId: String? = nil)
+    /// 更新项目元数据，应答 `.project`
+    case updateProject(projectId: String, name: String? = nil, dir: String? = nil, clearDir: Bool? = nil, leadBotId: String? = nil)
+    /// 邀请长期角色加入项目，应答 `.project`
+    case inviteProjectMember(projectId: String, botId: String)
+    /// 移除项目受邀成员，应答 `.project`
+    case removeProjectMember(projectId: String, botId: String)
+    /// 归档项目：`confirm` 为空 / false 时只返回阻塞项与 `needsConfirm`，true 时执行安全归档，应答 `.project`
+    case archiveProject(projectId: String, confirm: Bool? = nil)
 
     /// 设置话题的置顶状态（置顶状态仍落盘在 Bot 上，协议按话题寻址）
     case setConversationPinned(threadId: String, pinned: Bool)
@@ -183,6 +194,8 @@ public enum EngineReply: Sendable {
     case fileChunk(Data, totalSize: Int)
     case bot(Bot)
     case thread(BotThread)
+    /// 项目管理操作应答（含归档预检阻塞项与归档结果）
+    case project(ProjectArchivePrecheck)
     case imTest(IMTestResult)
     /// 未识别出调用方时为 nil（如用户在 Bot 工作区之外自己运行 Agent）
     case mcpSession(MCPSession?)

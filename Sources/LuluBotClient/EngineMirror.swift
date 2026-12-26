@@ -16,6 +16,10 @@ public final class EngineMirror {
     public private(set) var installedAgentIds: Set<String>?
     /// 全部开放话题（快照按 Bot、默认话题优先、最近活跃排序）
     public private(set) var threads: [BotThread] = []
+    /// 项目列表（快照整表，在线事件按 ID 增量合并）
+    public private(set) var projects: [Project] = []
+    /// 各项目看板派生摘要（projectId → 卡片列表）
+    public private(set) var projectBoards: [String: ProjectBoardSummary] = [:]
     /// 全部任务（新的在前）
     public private(set) var tasks: [DispatchTask] = []
     /// Bot 通过 render 创建的 A2UI 交互卡片
@@ -94,7 +98,9 @@ public final class EngineMirror {
             agentModels: agentModels,
             botUsages: botUsages,
             speechRecognitionAvailable: speechRecognitionAvailable,
-            generatedContents: generatedContents
+            generatedContents: generatedContents,
+            projects: projects,
+            projectBoards: projectBoards
         )
     }
 
@@ -121,6 +127,29 @@ public final class EngineMirror {
             let open = next.filter(\.isOpen)
             guard threads != open else { return false }
             threads = open
+            recomputeUnreadCounts()
+        case .projects(let incoming, let boards):
+            // 在线事件按项目 ID 增量合并，未提及的项目与看板保持不动
+            var nextProjects = projects
+            for project in incoming {
+                if let index = nextProjects.firstIndex(where: { $0.id == project.id }) {
+                    nextProjects[index] = project
+                } else {
+                    nextProjects.append(project)
+                }
+            }
+            var nextBoards = projectBoards
+            for (id, summary) in boards {
+                nextBoards[id] = summary
+            }
+            guard projects != nextProjects || projectBoards != nextBoards else { return false }
+            projects = nextProjects
+            projectBoards = nextBoards
+            recomputeUnreadCounts()
+        case .projectsSnapshot(let nextProjects, let nextBoards):
+            guard projects != nextProjects || projectBoards != nextBoards else { return false }
+            projects = nextProjects
+            projectBoards = nextBoards
             recomputeUnreadCounts()
         case .tasks(let next):
             guard tasks != next else { return false }
@@ -271,15 +300,27 @@ public final class EngineMirror {
         tasks.filter { $0.status.isPending }.count
     }
 
-    /// 侧栏 Bot id 的基础顺序（展示排序见 `sortedRailIds`）
-    public var railIds: [String] {
-        bots.map(\.id)
+    /// 全局长期 Bot 列表：项目角色（`projectId` 非空）不进入全局侧栏与长期 Bot 列表
+    public var longTermBots: [Bot] {
+        bots.filter { $0.projectId == nil }
     }
 
-    /// 未读统计使用的话题 ID：只统计开放话题，并补现有 Bot 的默认话题 ID 作为缓存加载期回退
+    /// 侧栏 Bot id 的基础顺序（展示排序见 `sortedRailIds`），只含长期 Bot
+    public var railIds: [String] {
+        longTermBots.map(\.id)
+    }
+
+    /// 未读统计使用的话题 ID：只统计开放且未归档项目的话题；话题列表尚未到达时回退现有长期 Bot 默认话题
     private var unreadThreadIds: [String] {
-        var ids = Set(threads.map(\.id))
-        for bot in bots { ids.insert(bot.id) }
+        var ids = Set(threads.compactMap { thread -> String? in
+            guard let projectId = thread.projectId, let project = project(id: projectId), project.status == .archived else {
+                return thread.id
+            }
+            return nil
+        })
+        if threads.isEmpty {
+            for bot in longTermBots { ids.insert(bot.id) }
+        }
         return Array(ids)
     }
 
@@ -492,7 +533,8 @@ extension EngineSnapshot {
     /// 按事件拆开，与增量事件走同一写入路径（线程按快照整表替换）
     public var events: [EngineEvent] {
         [
-            .serverSettings(serverSettings), .agents(agents), .threadsSnapshot(threads), .bots(bots),
+            .serverSettings(serverSettings), .agents(agents), .threadsSnapshot(threads),
+            .projectsSnapshot(projects, projectBoards: projectBoards), .bots(bots),
             .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .threadStatuses(threadStatuses),
             .sessionTitles(sessionTitles), .threadActivities(threadActivities), .subagents(subagentsByThread),
             .imStatuses(imStatuses), .sharedSkills(sharedSkills)

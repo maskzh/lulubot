@@ -159,17 +159,17 @@ public final class EngineSession {
     }
 
     /// 新建话题并返回应选中的话题 ID；当前已是没有消息的非默认话题时停留当前并返回它，不重复新建
-    public func startNewTopic(botId: String, fromThreadId: String?) async -> String? {
+    public func startNewTopic(botId: String, fromThreadId: String?, projectId: String? = nil) async -> String? {
         if let fromThreadId, !mirror.shouldStartNewTopic(from: fromThreadId) {
             return fromThreadId
         }
-        return await createThread(botId: botId)?.id
+        return await createThread(botId: botId, projectId: projectId)?.id
     }
 
     /// 新建话题，成功时返回它，失败时提示
-    public func createThread(botId: String, title: String? = nil, targetDir: String? = nil) async -> BotThread? {
+    public func createThread(botId: String, title: String? = nil, targetDir: String? = nil, projectId: String? = nil) async -> BotThread? {
         do {
-            if case .thread(let thread) = try await request(.createThread(botId: botId, title: title, targetDir: targetDir)) {
+            if case .thread(let thread) = try await request(.createThread(botId: botId, title: title, targetDir: targetDir, projectId: projectId)) {
                 return thread
             }
         } catch {

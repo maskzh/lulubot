@@ -17,6 +17,22 @@ public struct ServerConversationItem<Models: ServerConversationModels> {
     }
 }
 
+/// 跨服项目条目：所属服务器连接、项目与其概览摘要
+@MainActor
+public struct ServerProjectItem<Models: ServerConversationModels> {
+    public let connection: ServerConnection<Models>
+    public let project: Project
+    public let overview: ProjectOverview
+
+    public var id: String { "\(connection.id)|\(project.id)" }
+
+    public init(connection: ServerConnection<Models>, project: Project, overview: ProjectOverview) {
+        self.connection = connection
+        self.project = project
+        self.overview = overview
+    }
+}
+
 /// 有序的多服务器连接池（Mac 与 iOS 共用）：增量同步地址列表，未变动的连接保持不断开
 @MainActor
 @Observable
@@ -157,6 +173,26 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
     /// 进入后台：全部连接落盘缓存并挂起
     public func pauseAll() {
         for connection in connections { connection.pause() }
+    }
+
+    /// 跨服活跃项目（按连接顺序；单连接内保持创建时间升序）
+    public func activeProjectItems() -> [ServerProjectItem<Models>] {
+        connections.flatMap { connection -> [ServerProjectItem<Models>] in
+            let mirror = connection.session.mirror
+            return mirror.activeProjects.map { project in
+                ServerProjectItem(connection: connection, project: project, overview: mirror.projectOverview(for: project))
+            }
+        }
+    }
+
+    /// 跨服已归档项目（按连接顺序；单连接内最近归档在前）
+    public func archivedProjectItems() -> [ServerProjectItem<Models>] {
+        connections.flatMap { connection -> [ServerProjectItem<Models>] in
+            let mirror = connection.session.mirror
+            return mirror.archivedProjects.map { project in
+                ServerProjectItem(connection: connection, project: project, overview: mirror.projectOverview(for: project))
+            }
+        }
     }
 
     /// 跨服会话列表（Mac 与 iOS 共用）：置顶优先，组内按最近更新时间倒序，无消息或同时间保持原顺序

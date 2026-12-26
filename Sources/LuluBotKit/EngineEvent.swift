@@ -33,6 +33,10 @@ public struct EngineSnapshot: Sendable {
     public var agents: [ExternalAgent]
     /// 仅包含开放话题（按 Bot、默认话题优先、最近活跃排序）
     public var threads: [BotThread]
+    /// 项目列表（快照整表）
+    public var projects: [Project]
+    /// 各项目看板派生摘要（projectId → 摘要）
+    public var projectBoards: [String: ProjectBoardSummary]
     public var tasks: [DispatchTask]
     public var surfaces: [BotSurface]
     public var schedules: [BotSchedule]
@@ -79,11 +83,15 @@ public struct EngineSnapshot: Sendable {
         botUsages: [String: BotUsage]? = nil,
         homeDirectory: String? = nil,
         speechRecognitionAvailable: Bool? = nil,
-        generatedContents: [GeneratedContentMeta]? = nil
+        generatedContents: [GeneratedContentMeta]? = nil,
+        projects: [Project] = [],
+        projectBoards: [String: ProjectBoardSummary] = [:]
     ) {
         self.bots = bots
         self.agents = agents
         self.threads = threads
+        self.projects = projects
+        self.projectBoards = projectBoards
         self.tasks = tasks
         self.surfaces = surfaces
         self.schedules = schedules
@@ -121,6 +129,10 @@ public enum EngineEvent: Sendable {
     case threads(ThreadDelta)
     /// 全量快照中的开放话题整表替换（快照回放本地使用，不走线协议）
     case threadsSnapshot([BotThread])
+    /// 在线项目增量事件：按 ID 合并项目并更新看板摘要
+    case projects([Project], projectBoards: [String: ProjectBoardSummary])
+    /// 全量快照中的项目与看板摘要整表替换（快照回放本地使用，不走线协议）
+    case projectsSnapshot([Project], projectBoards: [String: ProjectBoardSummary])
     case tasks([DispatchTask])
     /// 只带变化的任务（免整表推送，表达不了时 server 退回 `.tasks`）
     case tasksChanged(TaskDelta)

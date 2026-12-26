@@ -31,6 +31,8 @@ public struct ThreadRun: Codable, Equatable, Sendable {
 public struct BotThread: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let botId: String
+    /// 话题所属项目 ID；为空表示不属于任何项目
+    public var projectId: String?
     public var title: String
     public var kind: ThreadKind
     public var status: ThreadStatus
@@ -49,6 +51,7 @@ public struct BotThread: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: String,
         botId: String,
+        projectId: String? = nil,
         title: String,
         kind: ThreadKind = .user,
         status: ThreadStatus = .open,
@@ -58,6 +61,7 @@ public struct BotThread: Codable, Equatable, Sendable, Identifiable {
     ) {
         self.id = id
         self.botId = botId
+        self.projectId = projectId
         self.title = title
         self.kind = kind
         self.status = status
