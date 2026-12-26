@@ -100,6 +100,7 @@ type Thread struct {
     LaunchMode  string     // "hosted" | "direct"，见 §3.3
     AgentID     string     // 创建时从 Bot 固化；Bot 换引擎不影响已有话题
     Session     ThreadSession
+    Generation  int        // 单调递增运行代次，持久化在 Thread 上（清空 Run 后不重置），用于拒绝旧进程迟到回调
     Run         *ThreadRun // 当前执行意图，见 §3.6
     ScheduleID  *string    // Kind=schedule 时
     CreatedAt, UpdatedAt, LastActiveAt Timestamp
@@ -112,8 +113,8 @@ type ThreadSession struct {
 }
 
 type ThreadRun struct {
-    Generation   int    // 每次启动终端 +1，用于拒绝旧进程迟到回调
-    TerminalName string // th-<threadId>-<generation>
+    Generation   int    // 本次启动绑定的代次（取自 Thread.Generation 递增后的值）
+    TerminalName string // 满足 herdr ≤ 32 字符上限的短且唯一终端名（如 th-<8位短键>-g<gen>），通过持久化绑定表映射到完整 (threadId, generation)
     State        string // "starting" | "running" | "stopping"
     StartedAt    Timestamp
 }
@@ -165,9 +166,9 @@ type Project struct {
 │  └─ sessions/                 # pi --session-dir 等引擎私有会话目录
 ├─ projects/<project-id>/       # P2
 │  ├─ board.jsonl               # 唯一写日志
-│  ├─ board-state.json          # 派生状态（可由 board.jsonl 重建）
+│  ├─ board-state.json          # 派生状态（可由 board.jsonl 完整重建）
 │  ├─ docs/                     # 无 Dir 的项目在这里放 AGENTS.md / CONTEXT.md
-│  └─ files/                    # 多 Bot 共享资料、评审报告、截图与大文件产物
+│  └─ files/                    # 多 Bot 共享资料、评审报告、截图与大文件产物（硬红线：严禁放可写的状态或进度文件）
 └─ bots/shared/<rootTaskId>/    # 旧协作板：P2 起只读保留，新协作写入隐式项目
 ```
 
@@ -248,12 +249,13 @@ direct 的价值：引擎在真实仓库根启动，git 根识别、仓库自身
 - `runtime/herdr.go:590-593` `StopTerminal` 吞掉 `hc kill` / `hc rm` 错误，调用方无法判断是否真的停掉。
 
 规则：
-1. **先写意图再动进程**：启动前把 `Thread.Run = {Generation+1, TerminalName, State: starting}` 原子写入 `threads.json`，再 `hc` 启动；成功后置 `running`。停止前置 `stopping`，确认终端消失后清空 `Run`。
+1. **先写意图再动进程**：启动前将 `Thread.Generation` 单调递增并持久写入，同时写入 `Thread.Run = {Generation, TerminalName, State: starting}`（原子写入 `threads.json`，其中 `TerminalName` 为校验唯一且 ≤ 32 字符的短名以符合 `runtime/herdr.go:70-71` herdr 上限），再 `hc` 启动；成功后置 `running`。停止前置 `stopping`，确认终端消失后仅清空 `Run`（**保留 `Thread.Generation` 绝不归零**）。
 2. `StopTerminal` 返回 `error`；`kill` 失败时以 `hc ls` 复核，仍存在则保留 `stopping` 并由回收循环重试。
 3. **启动对账**（`BotEngine.start()` 与事件流重连时，与现有 `refreshBotStates()` 一起）：
-   - 终端存在、Thread `Run` 匹配 → 恢复跟随。
-   - Thread 记录 `starting/running`、终端不存在 → 清空 `Run`，话题回到离线（下次投递按 §3.4 恢复）。
-   - 终端名形如 `th-<id>-<gen>` 但 Thread 已关闭 / 不存在 / 代次落后 → 停掉。
+   - 终端存在、Thread `Run` 为 `starting/running` 且代次匹配 → 恢复跟随。
+   - Thread `Run` 为 `stopping` 且终端仍存在 → **继续执行停止并复核消失**，完成后清空 `Run`。
+   - Thread 记录 `starting/running/stopping`、终端不存在 → 清空 `Run`，话题回到离线（下次投递按 §3.4 恢复）。
+   - 终端名属于新短命名空间（如 `th-` 前缀）但绑定表无匹配 / Thread 已关闭 / 代次落后 → 停掉。
    - 无法判定归属的终端 → 保留并在日志与 Lead Bot 通知中报告，不擅自删除。
 4. **代次校验**：Hook、MCP 调用（已带 `sessionKey`，`engine_mcp.go`）、`reply`、阻塞卡片回调都先按终端名解析 `(threadId, generation)`；代次不是当前代次的一律丢弃（只记日志）。`engine_hooks.go` 中「非主会话直接 return」的过滤改为按绑定表分派到对应 Thread。
 
@@ -273,7 +275,7 @@ direct 的价值：引擎在真实仓库根启动，git 根识别、仓库自身
 {
   "seq": 42,
   "ts": "2026-12-26T09:30:00Z",
-  "kind": "root | dispatch | reply | note | card | feedback | subagent | system",
+  "kind": "root | dispatch | reply | note | card | feedback | subagent | read | wake | system",
   "turnId": "u-20261226-093000-ab12",
   "from": {"botId": "…", "threadId": "…", "name": "Lumi"},
   "to":   {"botId": "…", "threadId": "…", "name": "Claude"},
@@ -288,6 +290,7 @@ direct 的价值：引擎在真实仓库根启动，git 根识别、仓库自身
 
 - `turnId`：每次**用户发言**生成一个，由该发言引发的派单、回复、唤醒全部继承，用于预算（§4.3）。
 - `kind=card`：唯一的卡片写入方式。
+- `kind=read` / `kind=wake`：可去重记录各话题的**已读水位推进**（`readSeq`）与**实际唤醒扣次**（归属 `turnId`），确保删除 `board-state.json` 后仅靠重放 `board.jsonl` 即可精确恢复已读状态与预算计数，不重复唤醒、不重置预算。
 
 ### 4.2 卡片投影规则
 
@@ -405,7 +408,7 @@ server 是唯一写者，**在追加前校验**，所以日志里不会出现非
 2. 每个 Bot 生成默认话题：`Thread.ID = bot.id`（**会话键不变**，`tasks.json` 里的单聊任务、`read-cursors.json`、`surfaces.json`、`topics/` 全部无需改写）；`RunDir = bot.WorkspacePath`；`Session` 取自 `bot.sessionId` / `hasConversation` / `agent-sessions.json`（以 Hook 记录的真实 ID 为准；Codex / AGY 没有记录则置 `none`，下次冷启动 + 注入最近问答，不再 `--last` / `--continue`）。
 3. 所有单聊 `DispatchTask` 补 `threadId = botId`。
 4. 独立定时任务会话（终端名含 `-sched-`）迁为 `Kind=schedule` 的话题，`schedules.json` 中的会话引用改为 `threadId`。
-5. 现有终端按旧名继续跟随到自然结束；新启动一律用 `th-<threadId>-<gen>` 命名。`PruneOrphanedState` 同步识别新旧两种命名，避免重启误删活跃映射。
+5. 现有终端按旧名继续跟随到自然结束；新启动一律使用校验唯一且 ≤ 32 字符的短终端名（如 `th-<8位短键>-g<gen>`，严禁直接拼接 36 位 UUID 超过 herdr 32 字符上限），并通过持久化绑定表映射完整 `(threadId, generation)`。`PruneOrphanedState` 同步识别新旧两种命名，避免重启误删活跃映射。
 6. 写入新 `schema.json`。迁移幂等：重复执行不产生重复话题。
 
 ### 6.4 双端最小 UI（P1）
@@ -455,12 +458,13 @@ server 是唯一写者，**在追加前校验**，所以日志里不会出现非
 1. 同一个 Bot 同时开话题 A、B：A 处于等待审批阻塞时 B 正常推进；追问 A、取消 A 不影响 B。
 2. 同一 Bot 两个话题指向同一目标目录时都能运行，后到者收到 worktree 建议提示。
 3. 重启 server 后 A、B 各自恢复到自己的外部会话；Codex / AGY 未绑定会话的话题冷启动并带入本话题最近问答，生成的命令中不出现 `--last` / `--continue`。
-4. 构造旧代次的 Hook、`reply`、卡片回调，全部被丢弃，不写入当前执行。
-5. 迁移后：每个 Bot 的历史对话、未读位置、置顶、草稿完整出现在默认话题；定时任务照常触发。
-6. 子代理汇报超过唤醒上限时熔断（P0.1 回归）。
-7. 任意话题运行前后，对目标目录做文件树快照比对，LuluBot 未写入任何文件（覆盖 4 引擎）。
-8. v11 客户端连接 v12 server 收到 `protocol_mismatch` 与升级提示，不会以降级模式连上。
-9. Bot 给自己 `bot_message_send(thread="new")` 能开出并行话题，结果回传到发起话题。
+4. 构造旧代次（含终端回收或重启再启动后）的 Hook、`reply`、卡片回调，全部被丢弃不写入当前执行；构造处于 `stopping` 状态的重启对账场景，server 启动后继续停完该终端并清空 `Run`。
+5. 默认话题（36 位 UUID）与新建话题的终端名均 ≤ 32 字符且唯一，可经持久化绑定表准确反查完整 `(threadId, generation)`。
+6. 迁移后：每个 Bot 的历史对话、未读位置、置顶、草稿完整出现在默认话题；定时任务照常触发。
+7. 子代理汇报超过唤醒上限时熔断（P0.1 回归）。
+8. 任意话题运行前后，对目标目录做文件树快照比对，LuluBot 未写入任何文件（覆盖 4 引擎）。
+9. v11 客户端连接 v12 server 收到 `protocol_mismatch` 与升级提示，不会以降级模式连上。
+10. Bot 给自己 `bot_message_send(thread="new")` 能开出并行话题，结果回传到发起话题。
 
 ### 7.2 P2：Project 与共享看板（范围）
 
@@ -471,7 +475,7 @@ server 是唯一写者，**在追加前校验**，所以日志里不会出现非
 - 归档流程（§5.3）与外部预检钩子。
 - 双端：项目分区、项目概览列表、归档确认。
 
-**P2 验收要点**：从 Mac 给项目角色派卡，在 iOS 看结果、追问、归档；同一长期 Bot 在项目内并行两条话题、在项目外另有一条，归档只停前两条；外部目录（含脏 worktree）归档前后完全一致；成员间直接派单被拒；旧负责人迟到的卡片更新被拒。
+**P2 验收要点**：从 Mac 给项目角色派卡，在 iOS 看结果、追问、归档；同一长期 Bot 在项目内并行两条话题、在项目外另有一条，归档只停前两条；外部目录（含脏 worktree）归档前后完全一致；成员间直接派单被拒；旧负责人迟到的卡片更新被拒；删除 `board-state.json` 仅靠重放 `board.jsonl` 重建后，不重复唤醒且唤醒预算不重置；`projects/<id>/files/` 不包含任何状态或进度文件。
 
 ### 7.3 P3：收尾（只定边界）
 
