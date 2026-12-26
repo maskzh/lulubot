@@ -75,6 +75,10 @@ type SubagentWatch struct {
 	Starting bool `json:"starting,omitempty"`
 	// StartedAt 登记启动意图的时间，用于判定启动中途崩溃后的残留登记。
 	StartedAt *protocol.Timestamp `json:"startedAt,omitempty"`
+	// LaunchID 本次启动的唯一标识，用于回滚与转正时防止旧快照误删或误改新登记。
+	LaunchID string `json:"launchId,omitempty"`
+	// Stopping 表示已记录停止意图，后台扫描不再发自然退出通知，等待确认终端停止后注销。
+	Stopping bool `json:"stopping,omitempty"`
 }
 
 // WatchedSubagentRef 聚合扫描得到的活跃异步子代理及其所属协作板 ID。
@@ -284,6 +288,40 @@ func (s *FileStore) UpdateBoardState(rootTaskID string, mutate func(*BoardState)
 		state.RootTaskID = rootTaskID
 		if state.ReadSeqByBot == nil {
 			state.ReadSeqByBot = map[string]int{}
+		}
+		if err := writeJSONAtomic(statePath, state, true); err != nil {
+			return err
+		}
+		result = state
+		updated = true
+		return nil
+	})
+	return result, updated, err
+}
+
+// UpsertBoardState 在 store 锁内加载或创建协作板状态并原子写盘；板文件尚不存在时会先建目录再写入。
+func (s *FileStore) UpsertBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error) {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return BoardState{}, false, err
+	}
+	var result BoardState
+	var updated bool
+	err := s.withLock(func() error {
+		statePath := s.boardStatePath(rootTaskID)
+		state := readBoardStateUnlocked(statePath, rootTaskID)
+		if state.ReadSeqByBot == nil {
+			state.ReadSeqByBot = map[string]int{}
+		}
+		if mutate != nil && !mutate(&state) {
+			result = state
+			return nil
+		}
+		state.RootTaskID = rootTaskID
+		if state.ReadSeqByBot == nil {
+			state.ReadSeqByBot = map[string]int{}
+		}
+		if err := os.MkdirAll(s.boardDir(rootTaskID), dirPerm); err != nil {
+			return err
 		}
 		if err := writeJSONAtomic(statePath, state, true); err != nil {
 			return err

@@ -46,6 +46,10 @@ type subagentMockRunner struct {
 	failKillPrefix string
 	failSendPrefix string
 	failRunPrefix  string
+	// failLs 模拟 hc ls 查询失败
+	failLs bool
+	// lsHook 在 ls 查询执行前回调（不持有 runner 锁，可用于构造并发栅栏）
+	lsHook func(args []string)
 }
 
 func newSubagentMockRunner() *subagentMockRunner {
@@ -59,6 +63,14 @@ func newSubagentMockRunner() *subagentMockRunner {
 func (m *subagentMockRunner) Run(_ context.Context, spec rt.CommandSpec) (string, error) {
 	if len(spec.Args) == 0 {
 		return "", nil
+	}
+	if spec.Args[0] == "ls" {
+		m.mu.Lock()
+		hook := m.lsHook
+		m.mu.Unlock()
+		if hook != nil {
+			hook(spec.Args)
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -101,6 +113,9 @@ func (m *subagentMockRunner) Run(_ context.Context, spec rt.CommandSpec) (string
 		}
 		return "", nil
 	case "ls":
+		if m.failLs {
+			return "", errors.New("ls failed")
+		}
 		parentFilter := ""
 		includeDead := false
 		for i := 0; i < len(spec.Args); i++ {

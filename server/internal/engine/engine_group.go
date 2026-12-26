@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/group"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
@@ -90,20 +91,35 @@ func (e *Engine) stopGroupSessionsLocked(bot protocol.Bot, matches func(groupID 
 	if len(sessions) == 0 {
 		return
 	}
-	_ = e.store.RemoveAgentSessions(func(name string) bool {
-		_, ok := names[name]
-		return ok
-	})
-	if e.runtime != nil && e.runtime.IsAvailable() {
-		targets := sessions
-		e.spawn(func(ctx context.Context) {
-			for _, s := range targets {
-				if err := e.runtime.StopTerminal(ctx, s.HerdrSessionName); err != nil {
-					log.Printf("[group] 停止群会话终端 %s 失败：%v", s.HerdrSessionName, err)
-				}
-			}
+	if e.runtime == nil || !e.runtime.IsAvailable() {
+		_ = e.store.RemoveAgentSessions(func(name string) bool {
+			_, ok := names[name]
+			return ok
 		})
+		return
 	}
+	targets := sessions
+	e.spawn(func(ctx context.Context) {
+		stopped := make(map[string]struct{}, len(targets))
+		for _, s := range targets {
+			if err := e.runtime.StopTerminal(ctx, s.HerdrSessionName); err != nil {
+				log.Printf("[group] 停止群会话终端 %s 失败，保留会话映射待重试：%v", s.HerdrSessionName, err)
+				e.recordFailedTerminalCleanup(ctx, s.HerdrSessionName, pendingTerminalCleanup{
+					OwnerBotID:        bot.ID,
+					ExpectedSessionID: adapter.EffectiveSessionID(s),
+				})
+				continue
+			}
+			e.clearPendingTerminalCleanup(s.HerdrSessionName)
+			stopped[s.HerdrSessionName] = struct{}{}
+		}
+		if len(stopped) > 0 {
+			_ = e.store.RemoveAgentSessions(func(name string) bool {
+				_, ok := stopped[name]
+				return ok
+			})
+		}
+	})
 }
 
 func (e *Engine) postGroupMessage(groupID, prompt string, segments []protocol.MessageSegment, attachments *protocol.MessageAttachments) error {

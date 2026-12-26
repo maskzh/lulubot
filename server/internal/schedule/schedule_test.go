@@ -528,8 +528,11 @@ func TestSchedulerCheckDueOverlapRotationFiringAndGenerationCancel(t *testing.T)
 	if !strings.Contains(firstReq.Message, "巡检 B") {
 		t.Fatalf("换代首轮应包含完整指令: %s", firstReq.Message)
 	}
-	if _, exists := st.LoadAgentSessions()[rotTerm]; exists {
-		t.Fatalf("换代时应清除旧 agent-sessions 记录")
+	if _, exists := st.LoadAgentSessions()[rotTerm]; !exists {
+		t.Fatalf("换代时不应在确认旧终端停止前清除 agent-sessions 记录")
+	}
+	if firstReq.PreviousEpoch != 0 {
+		t.Fatalf("换代请求应携带旧代次，实际: %d", firstReq.PreviousEpoch)
 	}
 	// 验证 busySched 未累加 fireCount 且已顺延到 09:01
 	var gotBusy protocol.BotSchedule

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"reflect"
 	"time"
@@ -70,10 +71,22 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 			})
 		},
 		Deliver: func(ctx context.Context, req schedule.DeliveryRequest) error {
-			if req.Rotated && req.PreviousSession != nil && e.runtime != nil && e.runtime.IsAvailable() {
-				if err := e.runtime.StopTerminal(ctx, req.PreviousSession.HerdrSessionName); err != nil {
-					log.Printf("[schedule] 停止轮换前会话终端 %s 失败：%v", req.PreviousSession.HerdrSessionName, err)
+			if req.Rotated && req.PreviousSession != nil {
+				termName := req.PreviousSession.HerdrSessionName
+				if e.runtime != nil && e.runtime.IsAvailable() {
+					if err := e.runtime.StopTerminal(ctx, termName); err != nil {
+						e.recordFailedTerminalCleanup(ctx, termName, pendingTerminalCleanup{
+							OwnerBotID:        req.Bot.ID,
+							ExpectedSessionID: adapter.EffectiveSessionID(*req.PreviousSession),
+							ScheduleID:        req.Schedule.ID,
+							ScheduleEpoch:     req.PreviousEpoch,
+						})
+						return fmt.Errorf("停止轮换前定时会话终端 %s 失败：%w", termName, err)
+					}
+					e.clearPendingTerminalCleanup(termName)
 				}
+				// 确认旧终端已停止后再清除会话映射，避免新任务复用旧活终端
+				_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
 			}
 			return e.deliverDirectMessage(ctx, req.Message, req.TargetSession)
 		},
@@ -255,26 +268,36 @@ func (e *Engine) stopScheduleSessionLocked(sched protocol.BotSchedule, bot proto
 			ScheduleSessionStatuses: copyMap(e.scheduleSessionStatuses),
 		})
 	}
-	if forgetConversation {
-		termName := sess.HerdrSessionName
-		_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
-	}
 	if _, stopping := e.stoppingScheduleIDs[sched.ID]; stopping {
 		return
 	}
 	e.stoppingScheduleIDs[sched.ID] = struct{}{}
 	schedID := sched.ID
 	termName := sess.HerdrSessionName
+	schedEpoch := sched.SessionEpoch
+	botID := bot.ID
+	sessionID := adapter.EffectiveSessionID(sess)
 	e.spawn(func(ctx context.Context) {
 		var stopErr error
 		if e.runtime != nil && e.runtime.IsAvailable() {
 			stopErr = e.runtime.StopTerminal(ctx, termName)
 			if stopErr != nil {
 				log.Printf("[schedule] 停止独立定时会话终端 %s 失败，将在下次回收检查重试：%v", termName, stopErr)
+				e.recordFailedTerminalCleanup(ctx, termName, pendingTerminalCleanup{
+					OwnerBotID:        botID,
+					ExpectedSessionID: sessionID,
+					ScheduleID:        schedID,
+					ScheduleEpoch:     schedEpoch,
+				})
+			} else {
+				e.clearPendingTerminalCleanup(termName)
 			}
 		}
+		if stopErr == nil && forgetConversation {
+			_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
+		}
 		e.doAsync(func() {
-			if stopErr != nil && hadStatus && !forgetConversation {
+			if stopErr != nil && hadStatus && !forgetConversation && e.isScheduleStopTargetCurrentLocked(schedID, botID, schedEpoch) {
 				if _, exists := e.scheduleSessionStatuses[schedID]; !exists {
 					e.scheduleSessionStatuses[schedID] = prevStatus
 					e.broadcastLocked(protocol.EventScheduleSessionStatuses, protocol.ScheduleSessionStatusesEventData{
@@ -287,15 +310,26 @@ func (e *Engine) stopScheduleSessionLocked(sched protocol.BotSchedule, bot proto
 	})
 }
 
+// isScheduleStopTargetCurrentLocked 核对失败回填前的计划与 Bot 归属、模式、代次是否与停止时一致。
+func (e *Engine) isScheduleStopTargetCurrentLocked(schedID, botID string, epoch int) bool {
+	if _, ok := e.findBotLocked(botID); !ok {
+		return false
+	}
+	for _, sc := range e.schedules {
+		if sc.ID != schedID {
+			continue
+		}
+		return sc.BotID == botID && sc.SessionMode == protocol.ScheduleSessionIsolated && sc.SessionEpoch == epoch
+	}
+	return false
+}
+
 func (e *Engine) stopScheduleSessionsLocked(bot protocol.Bot) {
 	for _, sc := range e.schedules {
 		if sc.BotID == bot.ID && sc.SessionMode == protocol.ScheduleSessionIsolated {
 			e.stopScheduleSessionLocked(sc, bot, true)
 		}
 	}
-	_ = e.store.RemoveAgentSessions(func(name string) bool {
-		return adapter.IsScheduleSessionName(name, bot.HerdrSessionName)
-	})
 }
 
 func (e *Engine) interruptMainScheduleSessionLocked(sched protocol.BotSchedule, bot protocol.Bot) {

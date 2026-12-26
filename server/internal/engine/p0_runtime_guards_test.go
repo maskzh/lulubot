@@ -189,3 +189,93 @@ func TestColdStartHistory(t *testing.T) {
 		})
 	}
 }
+
+func prepareColdStartHistory(t *testing.T, h *testHarness, c *unixRPCClient, agent protocol.ExternalAgent, prompt, reply string) protocol.Bot {
+	t.Helper()
+	bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateBot, map[string]any{"agent": agent}).Bot)
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": prompt, "displayPrompt": prompt})
+	waitUntil(t, 2*time.Second, "首条消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 1 })
+	var taskID string
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == bot.ID {
+			taskID = tk.ID
+		}
+	}
+	replyArgs, _ := json.Marshal(map[string]any{"task_id": taskID, "text": reply})
+	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": bot.ID, "tool": "reply", "arguments": string(replyArgs)}); r.Kind != protocol.ReplyKindText {
+		t.Fatalf("reply 失败: %+v", r)
+	}
+	waitUntil(t, 2*time.Second, "Bot 记录已有对话", func() bool {
+		for _, b := range h.store.LoadBots() {
+			if b.ID == bot.ID && b.HasConversation {
+				return true
+			}
+		}
+		return false
+	})
+	return bot
+}
+
+func TestColdStartHookRace(t *testing.T) {
+	h := newTestHarness(t, false)
+	c := h.dialUnix(protocol.ClientKindTool)
+	bot := prepareColdStartHistory(t, h, c, protocol.BuiltinAgents()[1], "首轮提问", "首轮答复")
+
+	h.runner.mu.Lock()
+	delete(h.runner.liveTerms, bot.HerdrSessionName)
+	h.runner.runCalls = nil
+	h.runner.mu.Unlock()
+	// 模拟启动期 SessionStart Hook 在终端就绪前抢先回报新会话 ID
+	h.runner.onRun = func(term string) {
+		if term == bot.HerdrSessionName {
+			_ = h.store.RecordAgentSession(term, "hook-new-session-id")
+		}
+	}
+	defer func() { h.runner.onRun = nil }()
+
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "第二轮问题", "displayPrompt": "第二轮问题"})
+	waitUntil(t, 2*time.Second, "第二轮消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 2 })
+	second := h.runner.messagesFor(bot.HerdrSessionName)[1]
+	for _, want := range []string{"首轮提问", "首轮答复", "第二轮问题"} {
+		if !strings.Contains(second, want) {
+			t.Fatalf("启动期 Hook 抢先写会话 ID 后仍应补注历史 %q:\n%s", want, second)
+		}
+	}
+}
+
+func TestColdStartRecoveryFresh(t *testing.T) {
+	for _, agent := range []protocol.ExternalAgent{protocol.BuiltinAgents()[1], protocol.BuiltinAgents()[2]} {
+		t.Run(string(agent.Integration), func(t *testing.T) {
+			h := newTestHarness(t, false)
+			c := h.dialUnix(protocol.ClientKindTool)
+			bot := prepareColdStartHistory(t, h, c, agent, "恢复前提问", "恢复前答复")
+			if err := h.store.RecordAgentSession(bot.HerdrSessionName, "stale-conversation-id"); err != nil {
+				t.Fatalf("写入旧会话映射失败: %v", err)
+			}
+			h.runner.mu.Lock()
+			delete(h.runner.liveTerms, bot.HerdrSessionName)
+			h.runner.runCalls = nil
+			h.runner.runLeaveOfflineRemaining = 1 // 旧会话恢复启动后立即退出，触发 fresh 兜底
+			h.runner.mu.Unlock()
+
+			_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "恢复失败后追问", "displayPrompt": "恢复失败后追问"})
+			waitUntil(t, 2*time.Second, "恢复失败转 fresh 后消息送达", func() bool { return len(h.runner.messagesFor(bot.HerdrSessionName)) == 2 })
+			second := h.runner.messagesFor(bot.HerdrSessionName)[1]
+			for _, want := range []string{"恢复前提问", "恢复前答复", "恢复失败后追问"} {
+				if !strings.Contains(second, want) {
+					t.Fatalf("恢复失败转 fresh 应补注历史 %q:\n%s", want, second)
+				}
+			}
+			h.runner.mu.Lock()
+			runs := append([][]string(nil), h.runner.runCalls...)
+			h.runner.mu.Unlock()
+			if len(runs) != 2 {
+				t.Fatalf("恢复失败应包含恢复启动与 fresh 启动两次 run，实际 %d 次: %v", len(runs), runs)
+			}
+			lastLaunch := strings.Join(runs[len(runs)-1], " ")
+			if strings.Contains(lastLaunch, "stale-conversation-id") {
+				t.Fatalf("fresh 启动命令不应继续携带旧会话 ID: %s", lastLaunch)
+			}
+		})
+	}
+}

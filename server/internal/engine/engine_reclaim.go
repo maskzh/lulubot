@@ -2,12 +2,14 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"reflect"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
@@ -217,16 +219,18 @@ func computeSubagentElapsed(cur protocol.SubagentTerminalInfo, prev *protocol.Su
 	}
 }
 
-func (e *Engine) stopSubagent(name string) {
+// stopSubagent 客户端停止子代理入口：与 MCP subagent_stop 共用主动停止流程，失败向调用方返回并保留重试状态。
+func (e *Engine) stopSubagent(ctx context.Context, name string) error {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
-		return
+		return fmt.Errorf("未配置可用的 herdr 运行时")
+	}
+	if err := e.stopSubagentTerminal(ctx, name); err != nil {
+		return err
 	}
 	e.spawn(func(ctx context.Context) {
-		if err := e.runtime.StopTerminal(ctx, name); err != nil {
-			log.Printf("[subagent] 停止子代理终端 %s 失败：%v", name, err)
-		}
 		e.refreshSubagents(ctx)
 	})
+	return nil
 }
 
 // --- 空闲会话回收 ---
@@ -243,6 +247,8 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 	if !e.hasLoadedInitialRuntimeStates || e.runtime == nil || !e.runtime.IsAvailable() {
 		return
 	}
+	// 0. 重试此前停止失败的终端清理（含 kill 成功但 rm 失败留下的 finished 记录）
+	e.retryPendingTerminalCleanupsLocked()
 	// 1. 回收空闲的独立定时任务后台会话
 	for _, item := range e.isolatedScheduleSessionsLocked() {
 		st, ok := e.scheduleSessionStatuses[item.sched.ID]
@@ -278,8 +284,14 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 					hasPending = e.hasPendingMainTaskLocked(target.ID)
 				}) && !hasPending {
 					if err := e.runtime.StopTerminal(ctx, target.HerdrSessionName); err != nil {
-						// 停止失败时保留状态，下一次回收检查会再次尝试
+						// 停止失败时保留状态并登记待清理，下一次回收检查会再次尝试（含 finished 残留记录）
 						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", target.HerdrSessionName, err)
+						e.recordFailedTerminalCleanup(ctx, target.HerdrSessionName, pendingTerminalCleanup{
+							OwnerBotID:        target.ID,
+							ExpectedSessionID: adapter.EffectiveSessionID(target),
+						})
+					} else {
+						e.clearPendingTerminalCleanup(target.HerdrSessionName)
 					}
 				}
 			}

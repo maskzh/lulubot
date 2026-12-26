@@ -29,6 +29,7 @@ import (
 type mockHerdrRunner struct {
 	mu                sync.Mutex
 	liveTerms         map[string]bool
+	finishedTerms     map[string]bool
 	turns             map[string]int
 	sentMessages      []sentMessageRecord
 	killedTerms       []string
@@ -37,6 +38,13 @@ type mockHerdrRunner struct {
 	killAttempts      int
 	killFailures      int
 	killFailRemaining int
+	rmAttempts        int
+	rmFailures        int
+	rmFailRemaining   int
+	// onRun 在终端启动成功后回调（用于模拟 SessionStart Hook 抢写会话 ID 等启动期行为）
+	onRun func(term string)
+	// runLeaveOfflineRemaining 模拟恢复启动后终端立即退出的次数，用于覆盖恢复失败转 fresh
+	runLeaveOfflineRemaining int
 }
 
 type sentMessageRecord struct {
@@ -47,6 +55,7 @@ type sentMessageRecord struct {
 func newMockHerdrRunner() *mockHerdrRunner {
 	return &mockHerdrRunner{
 		liveTerms:     make(map[string]bool),
+		finishedTerms: make(map[string]bool),
 		turns:         make(map[string]int),
 		statusSinceMS: make(map[string]int64),
 	}
@@ -70,7 +79,15 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 		}
 		m.runCalls = append(m.runCalls, append([]string(nil), spec.Args...))
 		if term != "" {
-			m.liveTerms[term] = true
+			if m.runLeaveOfflineRemaining > 0 {
+				m.runLeaveOfflineRemaining--
+			} else {
+				m.liveTerms[term] = true
+				delete(m.finishedTerms, term)
+			}
+			if m.onRun != nil {
+				m.onRun(term)
+			}
 		}
 		return "", nil
 	case "get":
@@ -105,7 +122,21 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 				return "", errors.New("kill failed")
 			}
 			delete(m.liveTerms, term)
+			m.finishedTerms[term] = true
 			m.killedTerms = append(m.killedTerms, term)
+		}
+		return "", nil
+	case "rm":
+		m.rmAttempts++
+		if len(spec.Args) > 1 && m.rmFailRemaining > 0 {
+			m.rmFailRemaining--
+			m.rmFailures++
+			return "", errors.New("rm failed")
+		}
+		if len(spec.Args) > 1 {
+			term := spec.Args[1]
+			delete(m.liveTerms, term)
+			delete(m.finishedTerms, term)
 		}
 		return "", nil
 	case "ls":
@@ -114,12 +145,20 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 				return `{"terminals":[]}`, nil
 			}
 		}
-		list := make([]map[string]any, 0, len(m.liveTerms))
+		list := make([]map[string]any, 0, len(m.liveTerms)+len(m.finishedTerms))
+		seen := make(map[string]bool)
 		for term, live := range m.liveTerms {
 			if !live {
 				continue
 			}
+			seen[term] = true
 			list = append(list, map[string]any{"name": term, "state": "live"})
+		}
+		for term := range m.finishedTerms {
+			if seen[term] {
+				continue
+			}
+			list = append(list, map[string]any{"name": term, "state": "finished"})
 		}
 		raw, _ := json.Marshal(map[string]any{"terminals": list})
 		return string(raw), nil
