@@ -271,23 +271,25 @@ func TestP1ThreadTerminalNamesBinding(t *testing.T) {
 				t.Fatalf("终端名冲突: %q 同时用于 %s 与 %s", name, prev, id)
 			}
 			seen[name] = id
-			th := protocol.Thread{
-				ID:         id,
-				BotID:      bot.ID,
-				Title:      "话题",
-				Kind:       protocol.ThreadKindUser,
-				Status:     protocol.ThreadStatusOpen,
-				RunDir:     filepath.Join(h.root, "threads", id),
-				Generation: gen,
-				Run:        &protocol.ThreadRun{Generation: gen, TerminalName: name, State: protocol.ThreadRunRunning},
-			}
-			if i == 0 {
-				th.Kind = protocol.ThreadKindDefault
-			}
-			persisted = append(persisted, th)
-			if err := h.store.UpsertThread(th); err != nil {
-				t.Fatalf("持久化话题失败: %v", err)
-			}
+		}
+		gen := 1 + i%2
+		name := protocol.ThreadTerminalName(id, gen)
+		th := protocol.Thread{
+			ID:         id,
+			BotID:      bot.ID,
+			Title:      "话题",
+			Kind:       protocol.ThreadKindUser,
+			Status:     protocol.ThreadStatusOpen,
+			RunDir:     filepath.Join(h.root, "threads", id),
+			Generation: gen,
+			Run:        &protocol.ThreadRun{Generation: gen, TerminalName: name, State: protocol.ThreadRunRunning},
+		}
+		if i == 0 {
+			th.Kind = protocol.ThreadKindDefault
+		}
+		persisted = append(persisted, th)
+		if err := h.store.UpsertThread(th); err != nil {
+			t.Fatalf("持久化话题失败: %v", err)
 		}
 	}
 	stored := h.store.LoadThreads()

@@ -74,7 +74,7 @@ func TestMigrateLegacyState(t *testing.T) {
 		switch threads[i].ID {
 		case botID:
 			defaultThread = &threads[i]
-		case scheduleThreadIDPrefix + "sched-iso":
+		case protocol.ScheduleThreadIDPrefix + "sched-iso":
 			scheduleThread = &threads[i]
 		}
 	}
@@ -185,7 +185,7 @@ func TestMigrateLegacyIsolatedScheduleSession(t *testing.T) {
 		t.Fatalf("Migrate 失败: %v", err)
 	}
 	for _, th := range s.LoadThreads() {
-		if th.ID != scheduleThreadIDPrefix+"sched-iso" {
+		if th.ID != protocol.ScheduleThreadIDPrefix+"sched-iso" {
 			continue
 		}
 		if th.Session.State != protocol.ThreadSessionBound || th.Session.ExternalID != "sess-schedule" || th.Session.Integration != string(protocol.IntegrationCodex) {

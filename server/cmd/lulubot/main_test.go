@@ -162,7 +162,19 @@ func TestCLI(t *testing.T) {
 	}
 
 	// 4. hook 与 statusline 上报到本机 server（隔离宿主 Bot 终端环境变量）
-	t.Setenv(mcp.SessionKeyEnvName, "")
+	botTerminal := protocol.ThreadTerminalName(bot.ID, 1)
+	if err := st.UpsertThread(protocol.Thread{
+		ID: bot.ID, BotID: bot.ID, Title: bot.Name, Kind: protocol.ThreadKindDefault,
+		Status: protocol.ThreadStatusOpen, RunDir: bot.WorkspacePath, Generation: 1,
+		Run:       &protocol.ThreadRun{Generation: 1, TerminalName: botTerminal, State: protocol.ThreadRunRunning},
+		CreatedAt: protocol.NewTimestamp(now), UpdatedAt: protocol.NewTimestamp(now), LastActiveAt: protocol.NewTimestamp(now),
+	}); err != nil {
+		t.Fatalf("UpsertThread 失败: %v", err)
+	}
+	if _, err := callRPC(protocol.MethodReload, nil); err != nil {
+		t.Fatalf("重载话题失败: %v", err)
+	}
+	t.Setenv(mcp.SessionKeyEnvName, botTerminal)
 	t.Setenv(mcp.BotIDEnvName, "")
 	hookPayload := `{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/demo.go"},"model":"claude-sonnet-4-6","session_id":"sess-abc"}`
 	if code := runWithIO([]string{"hook", "--bot-id", "bot-1", "--home", root}, strings.NewReader(hookPayload), &out, &errBuf); code != exitCodeOK {

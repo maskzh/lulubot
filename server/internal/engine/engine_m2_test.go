@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/engine"
+	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/secrets"
@@ -307,7 +308,7 @@ func (h *testHarness) dialUnix(kind protocol.ClientKind) *unixRPCClient {
 
 func (c *unixRPCClient) call(method string, params any) protocol.EngineReply {
 	c.t.Helper()
-	if method == protocol.MethodMCPCall {
+	if method == protocol.MethodMCPCall || method == protocol.MethodHook || method == protocol.MethodStatusLine {
 		params = c.withMCPThreadSession(params)
 	}
 	id := c.nextID
@@ -358,28 +359,71 @@ func (c *unixRPCClient) withMCPThreadSession(params any) any {
 			}
 		}
 	}
-	if taskID == "" {
-		return cp
-	}
+	targetThreadID := ""
 	for _, tk := range c.h.store.LoadTasks() {
-		if tk.ID != taskID {
-			continue
+		if tk.ID == taskID {
+			targetThreadID = tk.ThreadID
+			break
 		}
-		deadline := time.Now().Add(2 * time.Second)
-		for {
-			for _, th := range c.h.store.LoadThreads() {
-				if th.ID == tk.ThreadID && th.Run != nil && th.Run.TerminalName != "" {
-					cp["sessionKey"] = th.Run.TerminalName
-					return cp
-				}
+	}
+	botID, _ := src["botId"].(string)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		for _, th := range c.h.store.LoadThreads() {
+			if targetThreadID != "" && th.ID != targetThreadID {
+				continue
 			}
-			if time.Now().After(deadline) {
+			if targetThreadID == "" && (botID == "" || th.BotID != botID || th.ID != botID) {
+				continue
+			}
+			if th.Run != nil && th.Run.TerminalName != "" {
+				cp["sessionKey"] = th.Run.TerminalName
 				return cp
 			}
-			time.Sleep(10 * time.Millisecond)
+		}
+		if time.Now().After(deadline) {
+			return cp
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// installThreadRunForTest 为测试话题写入一代运行中的执行意图并触发热重载，模拟 Agent 终端已在运行。
+func installThreadRunForTest(t *testing.T, h *testHarness, c *unixRPCClient, botID string) protocol.Thread {
+	t.Helper()
+	var th protocol.Thread
+	found := false
+	for _, item := range h.store.LoadThreads() {
+		if item.ID == botID {
+			th = item
+			found = true
+			break
 		}
 	}
-	return cp
+	if !found {
+		t.Fatalf("未找到测试话题 %s", botID)
+	}
+	if th.Generation <= 0 {
+		th.Generation = 1
+	}
+	th.Run = &protocol.ThreadRun{
+		Generation:   th.Generation,
+		TerminalName: protocol.ThreadTerminalName(th.ID, th.Generation),
+		State:        protocol.ThreadRunRunning,
+	}
+	if err := h.store.UpsertThread(th); err != nil {
+		t.Fatalf("写入测试执行意图失败: %v", err)
+	}
+	for _, b := range h.store.LoadBots() {
+		if b.ID != botID {
+			continue
+		}
+		if r := c.call(protocol.MethodUpdateBot, map[string]any{"bot": b}); r.Kind != protocol.ReplyKindOK {
+			t.Fatalf("触发热重载失败: %+v", r)
+		}
+		break
+	}
+	return th
 }
 
 // messageSource 统一的测试消息查询接口（普通 mock 与子代理 mock 均实现）。
@@ -620,6 +664,7 @@ func TestM2SingleChat(t *testing.T) {
 	}
 
 	// 6. 验证 Engine 托管的本机 Streamable HTTP MCP 入口
+	installThreadRunForTest(t, h, c, lead.ID)
 	access := h.eng.MCPHTTPAccess()
 	if access == nil || access.Port <= 0 || access.Token == "" {
 		t.Fatalf("Engine 托管 MCP HTTP 未启动")
@@ -627,6 +672,17 @@ func TestM2SingleChat(t *testing.T) {
 	reqBody := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bot_list","arguments":{}}}`
 	httpReq, _ := http.NewRequest(http.MethodPost, access.URL(lead.ID), strings.NewReader(reqBody))
 	httpReq.Header.Set("Authorization", access.Authorization())
+	var leadTerminal string
+	for _, th := range h.store.LoadThreads() {
+		if th.ID == lead.ID && th.Run != nil {
+			leadTerminal = th.Run.TerminalName
+			break
+		}
+	}
+	if leadTerminal == "" {
+		t.Fatalf("未找到 Lead 默认话题终端")
+	}
+	httpReq.Header.Set(mcp.SessionHeaderName, leadTerminal)
 	httpResp, err := http.DefaultClient.Do(httpReq)
 	if err != nil {
 		t.Fatalf("HTTP MCP 请求失败: %v", err)
@@ -644,6 +700,7 @@ func TestM2ScheduleAndMacInvoke(t *testing.T) {
 
 	claude := protocol.BuiltinAgents()[0]
 	bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
+	installThreadRunForTest(t, h, c, bot.ID)
 
 	// 1. 通过 MCP schedule_create 创建独立后台周期定时任务
 	createArgs, _ := json.Marshal(map[string]any{

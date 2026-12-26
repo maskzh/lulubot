@@ -11,6 +11,7 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/schedule"
 )
 
@@ -140,7 +141,7 @@ func (e *Engine) runtimeAvailable() bool {
 	return e.runtime != nil && e.runtime.IsAvailable()
 }
 
-// reconcileThreadRuns 启动/重连对账：恢复跟随存活终端、续停 stopping 话题、清孤儿与旧代次 th- 终端。
+// reconcileThreadRuns 启动/重连对账：对每个话题走同一串行入口，区分 live / finished / 查询失败，续停 stopping、回收旧代次 th- 终端。
 func (e *Engine) reconcileThreadRuns(ctx context.Context) error {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
 		return nil
@@ -149,86 +150,134 @@ func (e *Engine) reconcileThreadRuns(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var snapshot []protocol.Thread
-	e.doSync(func() {
-		snapshot = append([]protocol.Thread(nil), e.threads...)
-	})
-	liveNames := make(map[string]struct{}, len(snapshot))
-	for _, th := range snapshot {
-		if th.Run == nil || th.Run.TerminalName == "" {
-			continue
+	var threadIDs []string
+	if !e.doSync(func() {
+		for _, th := range e.threads {
+			threadIDs = append(threadIDs, th.ID)
 		}
-		name := th.Run.TerminalName
-		liveNames[name] = struct{}{}
-		_, exists := states[name]
-		switch th.Run.State {
-		case protocol.ThreadRunStopping:
-			if exists {
-				if err := e.runtime.StopTerminal(ctx, name); err != nil {
-					log.Printf("[engine] 对账续停话题 %s 终端 %s 失败：%v", th.ID, name, err)
-					continue
-				}
-			}
-			e.doSync(func() {
-				e.clearThreadRunLocked(th.ID, th.Run.Generation)
-			})
-		case protocol.ThreadRunStarting, protocol.ThreadRunRunning:
-			if exists {
-				if th.Run.State == protocol.ThreadRunStarting {
-					e.doSync(func() {
-						e.markThreadRunStateLocked(th.ID, th.Run.Generation, protocol.ThreadRunRunning)
-					})
-				}
-				continue
-			}
-			e.doSync(func() {
-				e.clearThreadRunLocked(th.ID, th.Run.Generation)
-			})
-		}
+	}) {
+		return fmt.Errorf("引擎正在停止")
 	}
-	// 清理新命名空间（th-）中无归属、已关闭或代次落后的终端；未知归属旧终端保留并报告
+	for _, threadID := range threadIDs {
+		e.reconcileThreadRun(ctx, threadID)
+	}
+	var owned map[string]struct{}
+	if !e.doSync(func() {
+		owned = make(map[string]struct{}, len(e.threads))
+		for _, th := range e.threads {
+			if th.Run != nil && th.Run.TerminalName != "" {
+				owned[th.Run.TerminalName] = struct{}{}
+			} else if th.Run == nil {
+				// 话题已无当前 Run，其旧终端进入孤儿清理
+			}
+		}
+	}) {
+		return fmt.Errorf("引擎正在停止")
+	}
 	prefix := protocol.ThreadTerminalPrefix()
-	for name := range states {
-		if !strings.HasPrefix(name, prefix) {
-			if _, known := liveNames[name]; known {
-				continue
-			}
-			if strings.HasPrefix(name, subagentTerminalPrefix) {
-				continue
-			}
-			log.Printf("[engine] 启动对账发现无法判定归属的终端，予以保留：%s", name)
-			e.doSync(func() {
-				if lead, ok := e.leadBotLocked(); ok {
-					reason := fmt.Sprintf("发现无法判定归属的终端：%s", name)
-					e.notifyLocked(lead, protocol.BotNotificationKind{
-						Kind:   protocol.NotifyKindTaskFailed,
-						Reason: &reason,
-					}, nil)
+	for name, state := range states {
+		if _, ok := owned[name]; ok {
+			continue
+		}
+		if strings.HasPrefix(name, prefix) {
+			if state == rt.TerminalStateLive {
+				if err := e.runtime.StopTerminal(ctx, name); err != nil {
+					log.Printf("[engine] 回收旧代次或已关闭话题终端 %s 失败：%v", name, err)
 				}
-			})
-			continue
-		}
-		owned := false
-		for _, th := range snapshot {
-			if th.Run != nil && th.Run.TerminalName == name {
-				owned = true
-				break
 			}
-		}
-		if owned {
 			continue
 		}
-		th, gen, ok := protocol.FindThreadByTerminalName(snapshot, name)
-		if ok {
-			log.Printf("[engine] 回收旧代次或已关闭话题 %s 的终端 %s（代次 %d）", th.ID, name, gen)
-		} else {
-			log.Printf("[engine] 回收无归属话题终端 %s", name)
+		if strings.HasPrefix(name, subagentTerminalPrefix) {
+			continue
 		}
-		if err := e.runtime.StopTerminal(ctx, name); err != nil {
-			log.Printf("[engine] 回收终端 %s 失败：%v", name, err)
-		}
+		log.Printf("[engine] 启动对账发现无法判定归属的终端，予以保留：%s", name)
+		e.doSync(func() {
+			if lead, ok := e.leadBotLocked(); ok {
+				reason := fmt.Sprintf("发现无法判定归属的终端：%s", name)
+				e.notifyLocked(lead, protocol.BotNotificationKind{
+					Kind:   protocol.NotifyKindTaskFailed,
+					Reason: &reason,
+				}, nil)
+			}
+		})
 	}
 	return nil
+}
+
+// reconcileThreadRun 在话题串行锁内对账单个话题的执行意图。
+func (e *Engine) reconcileThreadRun(ctx context.Context, threadID string) {
+	lock := e.threadOpMutex(threadID)
+	lock.Lock()
+	defer lock.Unlock()
+	var (
+		run    *protocol.ThreadRun
+		closed bool
+		found  bool
+	)
+	if !e.doSync(func() {
+		th, _, ok := e.findThreadLocked(threadID)
+		if !ok || th.Run == nil {
+			return
+		}
+		cp := *th.Run
+		run = &cp
+		closed = !th.IsOpen()
+		found = true
+	}) || !found || run == nil {
+		return
+	}
+	switch run.State {
+	case protocol.ThreadRunStopping:
+		if _, queryErr := e.runtime.QueryTerminalStatusChecked(ctx, run.TerminalName); queryErr != nil {
+			log.Printf("[engine] 对账查询 stopping 话题 %s 终端状态失败：%v", threadID, queryErr)
+			return
+		}
+		if err := e.runtime.StopTerminal(ctx, run.TerminalName); err != nil {
+			log.Printf("[engine] 对账续停话题 %s 终端 %s 失败：%v", threadID, run.TerminalName, err)
+			return
+		}
+		var clearErr error
+		e.doSync(func() {
+			_, clearErr = e.clearThreadRunLocked(threadID, run.Generation)
+		})
+		if clearErr != nil {
+			log.Printf("[engine] 对账清空话题 %s stripping Run 失败：%v", threadID, clearErr)
+		}
+	case protocol.ThreadRunStarting, protocol.ThreadRunRunning:
+		if closed {
+			if err := e.stopThreadRunLocked(ctx, threadID, run.Generation); err != nil {
+				log.Printf("[engine] 对账停止已关闭话题 %s 失败：%v", threadID, err)
+			}
+			return
+		}
+		st, queryErr := e.runtime.QueryTerminalStatusChecked(ctx, run.TerminalName)
+		if queryErr != nil {
+			log.Printf("[engine] 对账查询话题 %s 终端状态失败，保留原状：%v", threadID, queryErr)
+			return
+		}
+		if st.State != protocol.BotStateOffline {
+			if run.State == protocol.ThreadRunStarting {
+				var marked bool
+				var markErr error
+				e.doSync(func() {
+					_, marked, markErr = e.markThreadRunRunningLocked(threadID, run.Generation)
+				})
+				if markErr != nil {
+					log.Printf("[engine] 对账推进话题 %s running 失败：%v", threadID, markErr)
+				} else if !marked {
+					log.Printf("[engine] 对账发现话题 %s 第 %d 代状态已变化，跳过推进", threadID, run.Generation)
+				}
+			}
+			return
+		}
+		var clearErr error
+		e.doSync(func() {
+			_, clearErr = e.clearThreadRunLocked(threadID, run.Generation)
+		})
+		if clearErr != nil {
+			log.Printf("[engine] 对账清理失联话题 %s Run 失败：%v", threadID, clearErr)
+		}
+	}
 }
 
 func (e *Engine) leadBotLocked() (protocol.Bot, bool) {
@@ -321,7 +370,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 		if terminalName == "" {
 			for _, th := range e.threads {
 				if th.IsOpen() {
-					targets = append(targets, th)
+					targets = append(targets, cloneThread(th))
 				}
 			}
 			shouldRefreshSubagents = true
@@ -334,14 +383,14 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 			st := e.threadStatuses[th.ID]
 			addrMatch := st.Address != nil && *st.Address == terminalName
 			if (th.Run != nil && th.Run.TerminalName == terminalName) || addrMatch {
-				targets = append(targets, th)
+				targets = append(targets, cloneThread(th))
 			}
 		}
 		if len(targets) == 0 {
 			// 未知终端：刷新子代理与全量话题状态
 			for _, th := range e.threads {
 				if th.IsOpen() {
-					targets = append(targets, th)
+					targets = append(targets, cloneThread(th))
 				}
 			}
 			shouldRefreshSubagents = true

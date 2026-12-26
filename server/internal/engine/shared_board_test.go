@@ -80,25 +80,20 @@ func newBoardTestHarness(t *testing.T, maxDepth, maxWakes int) *testHarness {
 	return &testHarness{t: t, root: root, sock: sock, store: st, runner: runner, eng: eng, srv: srv}
 }
 
-func createNamedBot(t *testing.T, h *testHarness, c *unixRPCClient, lead protocol.Bot, name string) protocol.Bot {
+func createNamedBot(t *testing.T, h *testHarness, c *unixRPCClient, _ protocol.Bot, name string) protocol.Bot {
 	t.Helper()
-	args, _ := json.Marshal(map[string]any{
-		"name":    name,
-		"summary": name + " 职责",
-		"agent":   protocol.BuiltinAgents()[0].ID,
-	})
-	if r := c.call(protocol.MethodMCPCall, map[string]any{
-		"botId": lead.ID, "tool": "bot_create", "arguments": string(args),
-	}); r.Kind != protocol.ReplyKindText {
+	r := c.call(protocol.MethodCreateBot, map[string]any{"agent": protocol.BuiltinAgents()[0]})
+	if r.Kind != protocol.ReplyKindBot || r.Bot == nil {
 		t.Fatalf("创建 Bot %s 失败: %+v", name, r)
 	}
-	for _, b := range h.store.LoadBots() {
-		if b.Name == name {
-			return enableAllToolGroups(c, b)
-		}
+	bot := *r.Bot
+	bot.Name = name
+	summary := name + " 职责"
+	bot.Summary = &summary
+	if ur := c.call(protocol.MethodUpdateBot, map[string]any{"bot": bot}); ur.Kind != protocol.ReplyKindOK {
+		t.Fatalf("更新 Bot %s 失败: %+v", name, ur)
 	}
-	t.Fatalf("未找到新创建的 Bot %s", name)
-	return protocol.Bot{}
+	return enableAllToolGroups(c, bot)
 }
 
 func TestBoardSkipPlainSingleChat(t *testing.T) {
@@ -343,6 +338,7 @@ func TestBoardAmbiguousParent(t *testing.T) {
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
 	worker := createNamedBot(t, h, c, lead, "WorkerA")
+	installThreadRunForTest(t, h, c, lead.ID)
 
 	// 手动制造 Lead 名下两条并行的 running 单聊任务，模拟并发转发歧义
 	now := protocol.NowTimestamp()
@@ -385,6 +381,7 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
 	worker := createNamedBot(t, h, c, lead, "WorkerA")
+	installThreadRunForTest(t, h, c, lead.ID)
 
 	rootID := "20261223-125500-root01"
 	// 先写入 12 条超长记录到板中，验证最近 10 条 + 总预算截断 + <omitted>

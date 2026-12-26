@@ -65,6 +65,7 @@ type Store interface {
 	SetLead(botID string) error
 
 	LoadThreads() []protocol.Thread
+	LoadThreadsChecked() ([]protocol.Thread, error)
 	SaveThreads(threads []protocol.Thread) error
 	UpsertThread(thread protocol.Thread) error
 
@@ -367,13 +368,16 @@ func (s *FileStore) DeleteBot(id string) error {
 			}
 			keptBots = append(keptBots, bots[i])
 		}
+		threads, err := s.loadThreadsStrict()
+		if err != nil {
+			return err
+		}
 		if target != nil {
 			s.removeAvatarFile(target.Avatar)
 		}
 		if err := writeJSONAtomic(s.botsFile, keptBots, false); err != nil {
 			return err
 		}
-		threads := s.LoadThreads()
 		removedThreads := make(map[string]struct{})
 		keptThreads := make([]protocol.Thread, 0, len(threads))
 		for _, th := range threads {
@@ -444,7 +448,7 @@ func (s *FileStore) DeleteBot(id string) error {
 		}
 		for _, th := range threads {
 			if th.BotID == id && th.RunDir != "" {
-				_ = os.Remove(filepath.Join(th.RunDir, HistoryFileName))
+				s.removeManagedHistoryFile(th.RunDir)
 			}
 		}
 		return nil
@@ -723,15 +727,12 @@ func (s *FileStore) DeleteSchedule(id string) (bool, error) {
 // PruneOrphanedState 启动时清理对不上现有 Bot 或话题的孤儿记录与孤儿 history.jsonl。
 // 若 bots.json 或 threads.json 读取/解码失败，立即中止清理以免误删有效任务与历史记录。
 func (s *FileStore) PruneOrphanedState() error {
-	var (
-		threads []protocol.Thread
-	)
 	if err := s.withLock(func() error {
 		bots, err := readJSONStrict[[]protocol.Bot](s.botsFile, []protocol.Bot{})
 		if err != nil {
 			return err
 		}
-		threads, err = readJSONStrict[[]protocol.Thread](s.threadsFile, []protocol.Thread{})
+		threads, err := s.loadThreadsStrict()
 		if err != nil {
 			return err
 		}
@@ -804,8 +805,6 @@ func (s *FileStore) PruneOrphanedState() error {
 	}); err != nil {
 		return err
 	}
-
-	s.pruneOrphanedHistoryFiles(threads)
 	return nil
 }
 
@@ -827,38 +826,26 @@ func isLiveAgentSession(key string, sessionNames map[string]struct{}) bool {
 	return false
 }
 
-func (s *FileStore) pruneOrphanedHistoryFiles(threads []protocol.Thread) {
-	botDirs := map[string]struct{}{BotsSharedDirName: {}}
-	threadDirs := make(map[string]struct{}, len(threads))
-	for _, th := range threads {
-		if th.RunDir == "" {
-			continue
-		}
-		parent := filepath.Dir(filepath.Clean(th.RunDir))
-		if filepath.Clean(parent) == filepath.Clean(s.threadsDir) {
-			threadDirs[filepath.Base(th.RunDir)] = struct{}{}
-		} else if filepath.Clean(parent) == filepath.Clean(s.botsDir) {
-			botDirs[filepath.Base(th.RunDir)] = struct{}{}
-		}
+// removeManagedHistoryFile 仅删除托管实体目录内的历史文件，跳过软链与非托管路径，避免穿越软链误删。
+func (s *FileStore) removeManagedHistoryFile(runDir string) {
+	clean := filepath.Clean(strings.TrimSpace(runDir))
+	if clean == "" {
+		return
 	}
-	targets := []struct {
-		dir   string
-		known map[string]struct{}
-	}{
-		{s.botsDir, botDirs},
-		{s.threadsDir, threadDirs},
+	parent := filepath.Dir(clean)
+	if parent != filepath.Clean(s.botsDir) && parent != filepath.Clean(s.threadsDir) {
+		return
 	}
-	for _, t := range targets {
-		entries, err := os.ReadDir(t.dir)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if _, ok := t.known[entry.Name()]; !ok {
-				_ = os.Remove(filepath.Join(t.dir, entry.Name(), HistoryFileName))
-			}
-		}
+	info, err := os.Lstat(clean)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return
 	}
+	historyPath := filepath.Join(clean, HistoryFileName)
+	historyInfo, err := os.Lstat(historyPath)
+	if err != nil || historyInfo.IsDir() || historyInfo.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	_ = os.Remove(historyPath)
 }
 
 func fileExists(path string) bool {

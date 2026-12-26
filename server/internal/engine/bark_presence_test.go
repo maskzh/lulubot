@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/notify"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/secrets"
@@ -172,7 +171,8 @@ func TestProactivePostNotifiesOnceAndTestBarkPushRPC(t *testing.T) {
 
 	// 1. 主动 Post（不带 taskID）应只触发一次 proactivePost 通知（不会同时触发 reply）
 	backend := &engineMCPBackend{eng: eng}
-	if _, err := backend.Post(context.Background(), mcp.Caller{Bot: bot, ThreadID: bot.ID}, "", "今日早报内容", "定时任务 · 早报"); err != nil {
+	caller := installTestThreadCaller(t, eng, bot.ID)
+	if _, err := backend.Post(context.Background(), caller, "", "今日早报内容", "定时任务 · 早报"); err != nil {
 		t.Fatalf("主动 Post 失败: %v", err)
 	}
 

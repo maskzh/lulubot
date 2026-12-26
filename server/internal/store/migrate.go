@@ -16,9 +16,6 @@ import (
 // legacyScheduleHashBytes 旧版独立定时会话终端名中任务 ID 哈希截取字节数。
 const legacyScheduleHashBytes = 4
 
-// scheduleThreadIDPrefix 迁移存量定时任务话题的 ID 前缀。
-const scheduleThreadIDPrefix = "thread-"
-
 // legacyBot 兼容读取迁移前 bots.json 中已移除的会话字段。
 type legacyBot struct {
 	protocol.Bot
@@ -89,7 +86,10 @@ func (s *FileStore) Migrate() error {
 	if err != nil {
 		return err
 	}
-	existingThreads := s.LoadThreads()
+	existingThreads, err := s.loadThreadsStrict()
+	if err != nil {
+		return err
+	}
 	agentSessions := s.loadAgentSessionsUnlocked()
 	agents := s.LoadAgents()
 	agentIntegrations := make(map[string]string, len(agents))
@@ -113,10 +113,7 @@ func (s *FileStore) Migrate() error {
 		if _, exists := threadByID[lb.ID]; exists {
 			continue
 		}
-		session, generation, run := legacyDefaultThreadState(lb, agentSessions)
-		if integ := agentIntegrations[lb.AgentID]; integ != "" {
-			session.Integration = integ
-		}
+		session, generation, run := legacyDefaultThreadState(lb, agentSessions, agentIntegrations[lb.AgentID])
 		threadByID[lb.ID] = protocol.Thread{
 			ID:           lb.ID,
 			BotID:        lb.ID,
@@ -145,7 +142,7 @@ func (s *FileStore) Migrate() error {
 		if sc.ThreadID == "" {
 			schedulesChanged = true
 			if sc.SessionMode == protocol.ScheduleSessionIsolated {
-				sc.ThreadID = scheduleThreadIDPrefix + sc.ID
+				sc.ThreadID = protocol.ScheduleThreadIDPrefix + sc.ID
 			} else {
 				sc.ThreadID = sc.BotID
 			}
@@ -156,20 +153,20 @@ func (s *FileStore) Migrate() error {
 		if _, exists := threadByID[sc.ThreadID]; exists {
 			continue
 		}
-		th := s.buildLegacyScheduleThread(*sc, lb, agentSessions, now)
-		if integ := agentIntegrations[th.AgentID]; integ != "" {
-			th.Session.Integration = integ
+		agentID := lb.AgentID
+		if lb.ScheduleAgentID != nil && *lb.ScheduleAgentID != "" {
+			agentID = *lb.ScheduleAgentID
 		}
-		threadByID[sc.ThreadID] = th
+		threadByID[sc.ThreadID] = s.buildLegacyScheduleThread(*sc, lb, agentSessions, agentIntegrations[agentID], now)
 	}
 
 	// 旧群聊任务已随群聊功能下线，不再进入单聊默认话题
 	tasks := make([]protocol.DispatchTask, 0, len(tasksRaw))
 	tasksChanged := false
-	for _, raw := range tasksRaw {
+	for i, raw := range tasksRaw {
 		var lg legacyTaskGroup
 		if err := json.Unmarshal(raw, &lg); err != nil {
-			return fmt.Errorf("解析 tasks.json 失败: %w", err)
+			return fmt.Errorf("解析 tasks.json 第 %d 条失败: %w", i+1, err)
 		}
 		if lg.GroupID != nil && *lg.GroupID != "" {
 			tasksChanged = true
@@ -177,7 +174,7 @@ func (s *FileStore) Migrate() error {
 		}
 		var task protocol.DispatchTask
 		if err := json.Unmarshal(raw, &task); err != nil {
-			continue
+			return fmt.Errorf("解析 tasks.json 第 %d 条失败: %w", i+1, err)
 		}
 		if task.ThreadID == "" {
 			task.ThreadID = task.BotID
@@ -231,8 +228,8 @@ func (s *FileStore) Migrate() error {
 }
 
 // legacyDefaultThreadState 根据迁移前 Bot 会话历史推导默认话题的会话绑定与代次。
-func legacyDefaultThreadState(lb legacyBot, agentSessions map[string]string) (protocol.ThreadSession, int, *protocol.ThreadRun) {
-	session := protocol.ThreadSession{Integration: lb.AgentID, State: protocol.ThreadSessionNone}
+func legacyDefaultThreadState(lb legacyBot, agentSessions map[string]string, integration string) (protocol.ThreadSession, int, *protocol.ThreadRun) {
+	session := protocol.ThreadSession{Integration: integration, State: protocol.ThreadSessionNone}
 	recorded := ""
 	if lb.LegacyHerdrSessionName != "" {
 		recorded = agentSessions[lb.LegacyHerdrSessionName]
@@ -241,7 +238,8 @@ func legacyDefaultThreadState(lb legacyBot, agentSessions map[string]string) (pr
 	case recorded != "":
 		session.ExternalID = recorded
 		session.State = protocol.ThreadSessionBound
-	case lb.LegacySessionID != nil && *lb.LegacySessionID != "":
+	case (integration == string(protocol.IntegrationClaudeCode) || integration == string(protocol.IntegrationPi)) &&
+		lb.LegacySessionID != nil && *lb.LegacySessionID != "":
 		session.ExternalID = *lb.LegacySessionID
 		session.State = protocol.ThreadSessionBound
 	}
@@ -262,27 +260,27 @@ func legacyDefaultThreadState(lb legacyBot, agentSessions map[string]string) (pr
 	return session, generation, run
 }
 
-// buildLegacyScheduleThread 为存量独立定时任务构造 Kind=schedule 话题。
-func (s *FileStore) buildLegacyScheduleThread(sc protocol.BotSchedule, lb legacyBot, agentSessions map[string]string, now protocol.Timestamp) protocol.Thread {
+// buildLegacyScheduleThread 为存量独立定时任务构造 Kind=schedule 话题，旧终端名存活状态与会话绑定分开记录。
+func (s *FileStore) buildLegacyScheduleThread(sc protocol.BotSchedule, lb legacyBot, agentSessions map[string]string, integration string, now protocol.Timestamp) protocol.Thread {
 	agentID := lb.AgentID
 	if lb.ScheduleAgentID != nil && *lb.ScheduleAgentID != "" {
 		agentID = *lb.ScheduleAgentID
 	}
-	session := protocol.ThreadSession{Integration: agentID, State: protocol.ThreadSessionNone}
+	session := protocol.ThreadSession{Integration: integration, State: protocol.ThreadSessionNone}
 	generation := 0
 	var run *protocol.ThreadRun
 	oldTerm := legacyScheduleSessionName(lb.LegacyHerdrSessionName, sc.ID)
 	if oldTerm != "" {
+		generation = 1
+		run = &protocol.ThreadRun{
+			Generation:   generation,
+			TerminalName: oldTerm,
+			State:        protocol.ThreadRunRunning,
+			StartedAt:    protocol.NowTimestamp(),
+		}
 		if recorded := agentSessions[oldTerm]; recorded != "" {
 			session.ExternalID = recorded
 			session.State = protocol.ThreadSessionBound
-			generation = 1
-			run = &protocol.ThreadRun{
-				Generation:   generation,
-				TerminalName: oldTerm,
-				State:        protocol.ThreadRunRunning,
-				StartedAt:    protocol.NowTimestamp(),
-			}
 		}
 	}
 	scheduleID := sc.ID

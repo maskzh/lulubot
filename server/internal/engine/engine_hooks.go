@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"log"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -50,7 +51,9 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 				session.Integration = integration
 				session.ExternalID = cid
 				session.State = protocol.ThreadSessionBound
-				e.updateThreadSessionLocked(threadID, session)
+				if _, err := e.updateThreadSessionLocked(threadID, session); err != nil {
+					log.Printf("[engine] 保存话题会话失败 thread=%s: %v", threadID, err)
+				}
 			}
 		}
 

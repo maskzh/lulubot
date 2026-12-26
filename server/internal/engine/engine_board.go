@@ -56,6 +56,8 @@ const (
 	boardTaskFailedNoReasonNoticeFmt = "协作任务失败：「%s」未能完成任务。"
 	// boardTaskCancelledNoticeFmt 协作任务被取消时写入共享板并回流上游的提示格式。
 	boardTaskCancelledNoticeFmt = "协作任务已取消：「%s」的任务被取消。"
+	// boardTaskCancelledReasonNoticeFmt 协作任务带原因取消时写入共享板并回流上游的提示格式。
+	boardTaskCancelledReasonNoticeFmt = "协作任务已取消：「%s」的任务被取消（原因：%s）。"
 )
 
 // resolveParentTaskForBotSend 解析 bot_message_send 对应的父任务：
@@ -305,6 +307,34 @@ func (e *Engine) threadOwnerBotIDLocked(threadID string) string {
 	return threadID
 }
 
+// threadOwnerMapLocked 返回当前全部话题 ID 到所属 Bot ID 的映射（调用方必须位于主循环内）。
+func (e *Engine) threadOwnerMapLocked() map[string]string {
+	owners := make(map[string]string, len(e.threads))
+	for _, th := range e.threads {
+		owners[th.ID] = th.BotID
+	}
+	return owners
+}
+
+// threadOwnerSnapshot 在主循环内取一次不可变的话题归属快照，供后台协程安全读取。
+func (e *Engine) threadOwnerSnapshot() map[string]string {
+	var owners map[string]string
+	if !e.doSync(func() {
+		owners = e.threadOwnerMapLocked()
+	}) {
+		return map[string]string{}
+	}
+	return owners
+}
+
+// threadOwnerFromMap 从话题归属快照解析所属 Bot ID，缺失时按默认话题 ID 兜底。
+func threadOwnerFromMap(threadID string, owners map[string]string) string {
+	if owner, ok := owners[threadID]; ok && owner != "" {
+		return owner
+	}
+	return threadID
+}
+
 // boardWakeThreadForBotLocked 返回协作板唤醒指定 Bot 时优先使用的话题：已有绑定该板的发起话题则复用，否则使用默认话题。
 func (e *Engine) boardWakeThreadForBotLocked(rootID, botID, preferredThreadID string) string {
 	if preferredThreadID != "" {
@@ -410,6 +440,10 @@ func (e *Engine) recordUserBoardFeedback(rootID, entryTaskID, parentTaskID, text
 // formatBoardFailureNotice 构造协作任务失败或取消时写入共享板并回流上游的提示文本。
 func formatBoardFailureNotice(botName string, isCancel bool, reason string) string {
 	if isCancel {
+		trimmed := strings.TrimSpace(reason)
+		if trimmed != "" {
+			return fmt.Sprintf(boardTaskCancelledReasonNoticeFmt, botName, trimmed)
+		}
 		return fmt.Sprintf(boardTaskCancelledNoticeFmt, botName)
 	}
 	trimmed := strings.TrimSpace(reason)
@@ -508,7 +542,7 @@ func (e *Engine) routeFailedOrCancelledTaskLocked(task protocol.DispatchTask, is
 	var target protocol.Bot
 	hasTarget := false
 	if hasRequester {
-		if req, ok := e.findBotLocked(strings.TrimSpace(*task.FromBotID)); ok && req.ID != task.BotID {
+		if req, ok := e.findBotLocked(strings.TrimSpace(*task.FromBotID)); ok && (req.ID != task.BotID || ptrValue(task.FromThreadID) != task.ThreadID) {
 			target = req
 			hasTarget = true
 		} else if coordinatorID != "" && coordinatorID != task.BotID {
@@ -958,7 +992,7 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 }
 
 // formatBoardContextForTask 为协作树内任务生成增量 <board> 注入段，并返回本次看到的最新 seq（供送达后推进水位）。
-func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient protocol.Bot, threadID string) (string, int) {
+func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient protocol.Bot, threadID string, threadOwners map[string]string) (string, int) {
 	if threadID == "" {
 		threadID = recipient.ID
 	}
@@ -1014,7 +1048,7 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 
 	var pendingNames []string
 	if task.FromBotID == nil {
-		pendingNames = e.pendingBoardDownstreamNames(rootID, task.ID, recipient.ID)
+		pendingNames = e.pendingBoardDownstreamNames(rootID, task.ID, recipient.ID, threadOwners)
 	}
 	if len(unread) == 0 {
 		if len(pendingNames) > 0 {
@@ -1112,8 +1146,8 @@ func isIrrelevantBoardDispatch(entry store.BoardEntry, recipientID, coordinatorI
 	return true
 }
 
-// pendingBoardDownstreamNames 汇总同一协作板上除自身外仍在运行/排队/待唤醒的下游成员名称（线程安全）。
-func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID string) []string {
+// pendingBoardDownstreamNames 汇总同一协作板上除自身外仍在运行/排队/待唤醒的下游成员名称，归属从不可变快照读取。
+func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID string, threadOwners map[string]string) []string {
 	seen := make(map[string]struct{})
 	names := make([]string, 0)
 	addName := func(name string) {
@@ -1147,7 +1181,7 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID st
 
 	if state, err := e.store.LoadBoardState(rootID); err == nil {
 		for tid, pending := range state.PendingWakeByThread {
-			owner := e.threadOwnerBotIDLocked(tid)
+			owner := threadOwnerFromMap(tid, threadOwners)
 			if !pending || owner == selfBotID {
 				continue
 			}
@@ -1179,7 +1213,7 @@ func (e *Engine) canSilentlyCompleteOnTurnEndLocked(task protocol.DispatchTask) 
 		return false
 	}
 	rootID := strings.TrimSpace(*task.RootTaskID)
-	if len(e.pendingBoardDownstreamNames(rootID, task.ID, task.BotID)) > 0 {
+	if len(e.pendingBoardDownstreamNames(rootID, task.ID, task.BotID, e.threadOwnerMapLocked())) > 0 {
 		return true
 	}
 	threadID := task.ThreadID

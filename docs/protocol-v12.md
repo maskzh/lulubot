@@ -52,16 +52,18 @@
 
 `ThreadRun`：
 ```json
-{"generation": 3, "terminalName": "th-1a2b3c4d-g3", "state": "starting|running|stopping", "startedAt": "<RFC3339>"}
+{"generation": 3, "terminalName": "th-1a2b3c4d5e6f7a8b-g3", "state": "starting|running|stopping", "startedAt": "<RFC3339>"}
 ```
+- `run` 是执行意图的唯一持久真源；`state = "stopping"` 即表示正在停止，不另设内存守卫。
+- 仅开放且 `run` 为空的话题允许递增 `generation` 启动新一代；`stopping` 必须确认终端退出并清空 `run` 后才能重启。
 
 ### 2.3 话题终端名与绑定反查
 
-- 终端名格式：`th-<sha256(threadId) 前 8 位十六进制>-g<generation>`，长度恒 ≤ 32 字符，满足 herdr 上限。
-- Hook、MCP、阻塞回复、卡片回调携带的 `sessionKey` 即当前代次终端名。
-- 服务端通过持久化的全部 `Thread` 反查完整 `(threadId, generation)`：
-  - 优先精确匹配当前 `Thread.Run.terminalName`；
-  - 旧代次终端名按短键与代次解析后，若不属于当前开放话题或当前代次，则 Hook、`reply`、卡片回调全部丢弃，不写入当前执行。
+- 终端名格式：`th-<sha256(threadId) 前 16 位十六进制>-g<generation>`，长度恒 ≤ 32 字符，满足 herdr 上限；生成前检查现有话题短键无冲突。
+- Hook、MCP 等携带的 `sessionKey` 即当前代次终端名。
+- 服务端只认持久化绑定表的精确匹配：`BotID`、当前开放话题的 `Thread.Run.terminalName` 与 `generation` 全部一致才视为有效调用方；不再按短键解析兜底。
+- 旧代次、跨 Bot、已关闭话题或名称不匹配的 Hook、`reply`、`render`、卡片回调一律丢弃，且在落盘、通知等待者、修改已读游标之前完成校验，未通过不改任何状态。
+- 启动/重连对账直接停掉带 `th-` 前缀但不属于任何当前 `Run.terminalName` 的存活终端。
 
 ### 2.4 已移除的群聊模型
 
@@ -78,7 +80,7 @@
 | `method` | `params` | 成功 `result` |
 | --- | --- | --- |
 | `createThread` | `botId: string`, `title?: string`, `targetDir?: string` | `{"thread": Thread}`（首次应答类型 `thread`） |
-| `closeThread` | `threadId: string` | `{"thread": Thread}`；关闭后广播 `threads` 事件 `removedIds`，并取消未完成任务、回收终端 |
+| `closeThread` | `threadId: string` | `{"thread": Thread}`；先写盘关闭成功再广播 `threads` 事件 `removedIds`、取消未完成任务并回收终端；写盘失败返回错误且保持原状态 |
 | `renameThread` | `threadId: string`, `title: string` | `{"thread": Thread}` |
 
 默认话题（`kind = "default"`）不可关闭。
@@ -104,7 +106,7 @@
 - 新增应答分支：`{"thread": Thread}`（`createThread` / `closeThread` / `renameThread`）。
 - `taskHistory`、`searchMessages` 结果沿用 v11 结构，但按话题分页/过滤，搜索结果按命中话题聚合；`conversationId` 统一为 `threadId`。
 - `DispatchTask` 新增 `threadId: string`、`fromThreadId?: string`，移除 `groupId?`；`ConversationID()` 返回 `threadId`（缺失时回退 `botId`）。
-- `BotSurface` 新增 `threadId?: string`、`generation?: int`；卡片回调只有所属话题仍开放且 `generation` 与当前一致时才会投递。
+- `BotSurface` 新增 `threadId?: string`、`generation?: int`；卡片回调先校验所属话题归属、开放状态与 `generation`，通过后才写入动作、通知等待者、改已读并投递回调。
 - `BotSchedule` 新增 `threadId?: string`：主会话模式指向默认话题，独立会话模式指向 `thread-<scheduleId>` 话题。
 - `EngineSnapshot` 以 `threads: [Thread]`（仅包含开放话题，按 Bot、默认话题优先、最近活跃排序）、`threadStatuses`、`threadActivities`、`subagentsByThread` 替代旧 Bot 维度字段；`sessionTitles`、`readCursors`、`botModels`、`botUsages` 等按话题 ID 索引的字典使用 `threadId` 作为键。
 
@@ -128,17 +130,19 @@
 ### 5.1 `sessionKey` 解析
 
 - `hook`、`statusLine`、`mcpSession`、`mcpCall` 的 `sessionKey` 为话题终端名。
-- 空 `sessionKey` 回退到所属 Bot 的默认话题；无法解析、已是旧代次、话题已关闭或终端不匹配时，Hook 静默丢弃，MCP 调用返回 `已失效或已被新代次替换` 错误。
+- `hook` / `statusLine` 的空 `sessionKey` 直接丢弃，不再回退默认话题；无法解析、Bot 不匹配、已是旧代次、话题已关闭或终端不匹配时静默丢弃，不修改会话绑定、活动或用量。
+- `mcpCall` 显式 `sessionKey` 必须精确匹配当前开放话题的 `Run`；空 `sessionKey` 仅用于本机 CLI 用户命令，回退到该 Bot 默认话题。
+- MCP 写工具在落盘前统一复核调用方话题仍开放、代次与终端匹配；旧代次或跨 Bot 返回 `当前话题会话已失效或已被新代次替换，已丢弃本次调用`。
 - Hook 回写的会话 ID 写入该话题的 `Thread.Session`（而非 Bot）。
 
 ### 5.2 MCP 工具
 
 - `bot_message_send` 新增可选参数 `thread?: "new" | "<threadId>"`：
   - `"new"` 或不传：新建 `kind = "dispatch"` 话题（继承发起话题的 `targetDir`）；
-  - 已有 `<threadId>`：投递到该话题；同一发起方、同一发起话题、同一目标任务运行中时，纠偏内容作为追问并入，排队中任务直接合并 Prompt；
+  - 已有 `<threadId>`：投递到该话题；先解析发起话题及本轮父任务，再按 `FromThreadID` + 父任务判定能否合并：同一发起话题、同一父回合且目标任务运行中时作为追问并入，排队中任务合并 Prompt；不同回合不误合并；
   - 支持发给 Bot 自己；返回 JSON 字符串 `{"taskId": string, "threadId": string}`；
   - 派单结果默认回传到发起话题（`fromThreadId`），无发起话题时回默认话题。
-- 新增 `bot_message_cancel`：`{ "task_id": string, "reason"?: string }`。排队中直接删除并写协作板系统条目；运行中仅中断目标话题当前执行并标记取消；只有派单发起方可取消。
+- 新增 `bot_message_cancel`：`{ "task_id": string, "reason"?: string }`。在主循环内按任务记录校验只有派单发起话题可以取消；排队与运行取消共用统一结束与回流入口，保留 `reason` 写入协作板系统条目并按发起话题（`FromThreadID`，含同 Bot 不同话题的自派）回传；运行取消先完成终端中断再放行下一任务。
 - `reply`、`post`、`render`、`schedule_create` 等工具按调用方话题生效；`schedule_create` 新建独立会话时创建 `kind = "schedule"` 话题。
 
 ---
@@ -151,7 +155,9 @@
   - hosted 模式在 `runDir` 生成指令/引擎配置，并以 `runDir/target` 软链指向 `targetDir`，通过授权参数 `--add-dir` 等方式访问目标目录；
   - Claude Code direct 模式在 `targetDir` 以 cwd 运行，配置、指令文件与会话仍写入 `runDir`，通过命令行参数注入；
   - 未绑定会话的 Codex / AGY 冷启动时注入本话题最近问答原文，启动命令不含 `--last` / `--continue`。
-- 执行意图先持久化：`Thread.Run` 记录 `starting`，终端启动后推进为 `running`；停止写 `stopping`；启动/重连对账续停 `stopping` 终端、清空 `Run` 但保留 `Generation` 与 `Session`，回收孤儿/旧代次 `th-` 终端，未知归属终端保留并报告。
+- 执行意图先持久化：仅开放且 `Run == nil` 的话题可写 `starting`；终端启动成功后再按代次 CAS 推进为 `running`，推进失败立即停掉刚启动的终端。停止统一走幂等流程：按代次 CAS 写 `stopping` → 停终端 → 按代次 CAS 清空 `Run`，失败保留 `stopping` 供对账/回收重试。
+- 每个话题一把串行锁，覆盖「启动 + 首条投递」、停止与对账；对账区分终端存活、已结束与查询失败，不会清掉正在 `starting` 的 `Run`，并处理已关闭但仍有 `Run` 的残留、回收旧代次 `th-` 存活终端；未知归属终端保留并报告。
+- 仅确认外部会话恢复失败（终端查询成功且已离线）才清空绑定走冷启动；持久化或终端状态查询失败直接返回错误，不吞成 fresh。
 - 空闲回收推广到话题：`closed` 话题立即回收终端；空闲话题回收终端并保留会话绑定，等待下次投递恢复；定时任务到达前不会被回收。
 - 协作板已读/待唤醒水位与子代理归属按 `threadId` 维度记录；唤醒预算熔断沿用全局上限。
 
@@ -162,11 +168,14 @@
 - `state/threads.json`：全部话题元数据，原子替换写入。
 - `state/schema.json`：`{"version": 2}` 标记 v12 数据布局；版本低于 2 时启动自动执行一次迁移，完成后重复执行幂等。
 - 迁移前将整个 `state/` 备份到 `state.bak-<UTC 时间戳>/`（同名冲突自动追加序号）。
+- v2 之后 `state/threads.json` 缺失或损坏时读取报错，中止所有写入与清理，不回退空数组覆盖。
 - 迁移规则：
-  - 每个存量 Bot 生成默认话题：`id = bot.id`、`kind = "default"`、`runDir = bot.workspacePath`、`session.integration = 对应 Agent 的真实 integration`；尽量沿用旧 `herdrSessionName` / `sessionId` / `agent-sessions.json` 推导绑定状态与代次。
-  - 存量单聊任务补齐 `threadId = botId`；旧群聊任务（存在 `groupId`）丢弃；旧卡片补齐 `threadId = botId`。
-  - 主会话定时任务 `threadId = botId`；独立会话定时任务创建 `kind = "schedule"` 话题，`id = thread-<scheduleId>`，并还原旧定时终端名对应的会话绑定（如存在）。
+  - 每个存量 Bot 生成默认话题：`id = bot.id`、`kind = "default"`、`runDir = bot.workspacePath`、`session.integration = 对应 Agent 的真实 integration`（查不到留空，不填 `agentId`）。
+  - 只有 Claude Code / Pi 可在无 Hook 记录时预分配本地会话 ID；Codex / AGY 无真实 Hook 记录置 `session.state = "none"`，走冷启动补本话题问答；旧终端运行态单独按旧终端名保留参与启动对账。
+  - 存量单聊任务补齐 `threadId = botId`，任一行解码失败直接返回错误并保留原件；旧群聊任务（存在 `groupId`）丢弃；旧卡片补齐 `threadId = botId`。
+  - 主会话定时任务 `threadId = botId`；独立会话定时任务创建 `kind = "schedule"` 话题，`id = thread-<scheduleId>`，已知旧终端名保留在 `run` 中参与启动对账，有 Hook 记录时才写会话绑定。
   - `read-cursors.json`、`history.jsonl` 等以 Bot ID 为键的历史/未读数据因默认话题沿用 `botId` 而直接归属默认话题；`Bot.isPinned` 等 Bot 配置保持不变。
+- 启动清理不再按「未出现在索引中」反向差集删除历史文件，保留已关闭话题历史；删除操作仅作用于 `bots/` 或 `threads/` 下托管的实体目录，严禁穿越软链。
 - `PruneOrphanedState` 同时识别旧终端命名与新 `th-` 命名空间，保留仍有归属的终端记录。
 
 ---

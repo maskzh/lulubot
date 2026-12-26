@@ -119,6 +119,19 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 		}
 		return &im.CardActionResponse{ToastType: "info", ToastContent: notice, UpdatedSurface: target}
 	}
+	var (
+		callbackThread protocol.Thread
+		callbackBot    protocol.Bot
+		valid          bool
+	)
+	if !e.doSync(func() {
+		callbackThread, valid = e.surfaceCallbackThreadLocked(*target)
+		if valid {
+			callbackBot, valid = e.findBotLocked(target.BotID)
+		}
+	}) || !valid {
+		return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片已失效"}
+	}
 
 	mergedData := mergeIMFormData(event.FormData, target.Data, target.Components)
 	recordData := mergedData
@@ -168,22 +181,16 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 
 	e.notifySurfaceWaiter(updated.ID)
 
-	var callbackBot *protocol.Bot
-	var callbackThread protocol.Thread
 	e.doSync(func() {
 		e.surfaceSync.syncedIMUpdated[updated.ID] = updated.UpdatedAt.Time
 		e.reloadSurfacesLocked(true)
 		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.BotID})
-		if updated.Mode != protocol.SurfaceModeBlocking {
-			if th, ok := e.surfaceCallbackThreadLocked(updated); ok {
-				callbackThread = th
-				if bot, found := e.findBotLocked(updated.BotID); found {
-					cp := bot
-					callbackBot = &cp
-				}
-			}
-		}
 	})
+	var callbackBotPtr *protocol.Bot
+	if updated.Mode != protocol.SurfaceModeBlocking && callbackBot.ID != "" {
+		cp := callbackBot
+		callbackBotPtr = &cp
+	}
 
 	if updated.Mode == protocol.SurfaceModeBlocking {
 		cp := updated
@@ -194,7 +201,7 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 		}
 	}
 
-	if callbackBot != nil {
+	if callbackBotPtr != nil {
 		callbackSource := updated.IMSource
 		if callbackSource == nil {
 			src := protocol.IMMessageSource{
@@ -206,7 +213,7 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 			}
 			callbackSource = &src
 		}
-		e.dispatchInteractiveSurfaceCallbackWithIMSource(updated, record, *callbackBot, callbackThread, callbackSource)
+		e.dispatchInteractiveSurfaceCallbackWithIMSource(updated, record, *callbackBotPtr, callbackThread, callbackSource)
 	}
 	return &im.CardActionResponse{ToastType: "info", ToastContent: "已收到，处理中"}
 }

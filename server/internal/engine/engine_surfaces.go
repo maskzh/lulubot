@@ -112,6 +112,31 @@ func (e *Engine) submitSurfaceAction(
 	actionCtx map[string]protocol.A2UIValue,
 	data map[string]protocol.A2UIValue,
 ) {
+	var target *protocol.BotSurface
+	for _, sf := range e.store.LoadSurfaces() {
+		if sf.ID == surface.ID {
+			cp := sf
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		e.toastLocked("提交失败：未找到目标卡片", surface.BotID)
+		return
+	}
+	var (
+		callbackThread protocol.Thread
+		callbackBot    protocol.Bot
+		valid          bool
+	)
+	if !e.doSync(func() {
+		callbackThread, valid = e.surfaceCallbackThreadLocked(*target)
+		if valid {
+			callbackBot, valid = e.findBotLocked(target.BotID)
+		}
+	}) || !valid {
+		return
+	}
 	now := protocol.NewTimestamp(e.clock().UTC())
 	record := protocol.SurfaceActionRecord{
 		Name:      actionName,
@@ -120,7 +145,7 @@ func (e *Engine) submitSurfaceAction(
 		Timestamp: now,
 	}
 
-	updated, ok := e.mutateSurface(surface.ID, func(cur *protocol.BotSurface) {
+	updated, ok := e.mutateSurface(target.ID, func(cur *protocol.BotSurface) {
 		cur.LastAction = &record
 		if data != nil {
 			cur.Data = data
@@ -132,32 +157,23 @@ func (e *Engine) submitSurfaceAction(
 	})
 	if !ok {
 		e.doSync(func() {
-			e.toastLocked("提交失败：未找到目标卡片", surface.BotID)
+			e.toastLocked("提交失败：未找到目标卡片", target.BotID)
 		})
 		return
 	}
 
 	e.notifySurfaceWaiter(updated.ID)
 
-	var callbackBot *protocol.Bot
-	var callbackThread protocol.Thread
-	e.doSync(func() {
+	if !e.doSync(func() {
 		e.reloadSurfacesLocked(true)
 		e.markConversationReadToLatestLocked(e.surfaceThreadID(updated))
 		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.BotID})
-		if updated.Mode == protocol.SurfaceModeInteractive {
-			if th, ok := e.surfaceCallbackThreadLocked(updated); ok {
-				callbackThread = th
-				if bot, found := e.findBotLocked(updated.BotID); found {
-					cp := bot
-					callbackBot = &cp
-				}
-			}
-		}
-	})
+	}) {
+		return
+	}
 
-	if callbackBot != nil {
-		e.dispatchInteractiveSurfaceCallback(updated, record, *callbackBot, callbackThread)
+	if updated.Mode == protocol.SurfaceModeInteractive && callbackBot.ID != "" {
+		e.dispatchInteractiveSurfaceCallback(updated, record, callbackBot, callbackThread)
 	}
 }
 
@@ -189,7 +205,7 @@ func (e *Engine) surfaceThreadID(surface protocol.BotSurface) string {
 // surfaceCallbackThreadLocked 校验卡片回调所属话题与代次，仅当前开放且代次一致的卡片允许回调。
 func (e *Engine) surfaceCallbackThreadLocked(surface protocol.BotSurface) (protocol.Thread, bool) {
 	th, _, ok := e.findThreadLocked(e.surfaceThreadID(surface))
-	if !ok || !th.IsOpen() {
+	if !ok || !th.IsOpen() || th.BotID != surface.BotID {
 		return protocol.Thread{}, false
 	}
 	if surface.Generation != 0 && th.Generation != surface.Generation {

@@ -184,9 +184,6 @@ type Engine struct {
 	hasLoadedInitialRuntimeStates bool
 	hasLoadedInitialSubagents     bool
 	activeMainScheduleIDs         map[string]string
-	stoppingScheduleIDs           map[string]struct{}
-	reclaimingThreadIDs           map[string]struct{}
-	stoppingThreadIDs             map[string]struct{}
 	terminalOpMu                  sync.Mutex
 	terminalOpLocks               map[string]*sync.Mutex
 	lastIdleReclaimCheckAt        time.Time
@@ -399,9 +396,6 @@ func New(st store.Store, opts Options) *Engine {
 		maxActiveThreadsPerBot:     opts.MaxActiveThreadsPerBot,
 		maxActiveThreadsPerServer:  opts.MaxActiveThreadsPerServer,
 		activeMainScheduleIDs:      make(map[string]string),
-		stoppingScheduleIDs:        make(map[string]struct{}),
-		reclaimingThreadIDs:        make(map[string]struct{}),
-		stoppingThreadIDs:          make(map[string]struct{}),
 		terminalOpLocks:            make(map[string]*sync.Mutex),
 		blockedAlerts:              newBlockedAlertTracker(),
 		topicArchives:              make(map[string]*topicArchiveWriter),
@@ -670,10 +664,11 @@ func (e *Engine) bootstrapLocked() error {
 		return err
 	}
 	_, _ = e.store.EnsureLead()
-	_ = e.store.PruneOrphanedState()
+	if err := e.store.PruneOrphanedState(); err != nil {
+		return err
+	}
 
 	e.reloadLocked(false)
-	e.normalizeThreadsStateLocked()
 	e.normalizeStaleBlockingSurfacesLocked()
 	e.threadActivities = make(map[string]protocol.BotActivity)
 	e.initializeReadCursorsIfNeededLocked(e.clock().UTC())

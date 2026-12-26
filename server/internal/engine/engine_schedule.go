@@ -32,7 +32,7 @@ func (e *Engine) scheduleTargetThreadIDLocked(sched protocol.BotSchedule, botID 
 		return botID
 	}
 	if threadID == "" {
-		return scheduleThreadIDPrefix + sched.ID
+		return protocol.ScheduleThreadIDPrefix + sched.ID
 	}
 	return threadID
 }
@@ -65,11 +65,9 @@ func (e *Engine) createScheduleThreadRecordLocked(sched protocol.BotSchedule, bo
 		UpdatedAt:    now,
 		LastActiveAt: now,
 	}
-	if err := e.store.UpsertThread(thread); err != nil {
+	if err := e.insertThreadLocked(thread); err != nil {
 		return protocol.Thread{}, err
 	}
-	e.threads = append(e.threads, thread)
-	e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{thread}, RemovedIDs: []string{}})
 	if _, exists := e.readCursors[threadID]; !exists {
 		e.readCursors[threadID] = EmptyConversationInitialCursor(e.clock().UTC())
 		_ = e.store.SaveReadCursors(e.readCursors)
@@ -218,7 +216,6 @@ func (e *Engine) reloadSchedulesLocked(broadcast, reconcileExternal bool) {
 	if broadcast {
 		e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
 	}
-	e.normalizeThreadsStateLocked()
 	if reconcileExternal && e.scheduler != nil {
 		prevCopy := append([]protocol.BotSchedule(nil), prev...)
 		nextCopy := append([]protocol.BotSchedule(nil), next...)
@@ -302,10 +299,10 @@ func (e *Engine) clearScheduleActiveLocked(sched protocol.BotSchedule, bot proto
 	}
 }
 
-// stopScheduleThreadLocked 停止定时任务话题终端；forgetConversation 时关闭话题并作废会话绑定。
+// stopScheduleThreadLocked 停止定时任务话题终端；forgetConversation 时先写盘关闭话题并作废会话绑定，再统一停止终端。
 func (e *Engine) stopScheduleThreadLocked(sched protocol.BotSchedule, bot protocol.Bot, forgetConversation bool) {
 	threadID := e.scheduleTargetThreadIDLocked(sched, bot.ID)
-	th, idx, ok := e.findThreadLocked(threadID)
+	th, _, ok := e.findThreadLocked(threadID)
 	if !ok {
 		return
 	}
@@ -315,29 +312,25 @@ func (e *Engine) stopScheduleThreadLocked(sched protocol.BotSchedule, bot protoc
 		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 	}
 	if forgetConversation && th.Kind == protocol.ThreadKindSchedule {
-		th.Status = protocol.ThreadStatusClosed
-		th.Session = preallocatedSession(agentIntegrationForID(e, th.AgentID, bot.AgentID))
-		th.UpdatedAt = protocol.NowTimestamp()
-		e.threads[idx] = th
-		_ = e.store.UpsertThread(th)
-		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: []string{th.ID}})
+		integration := agentIntegrationForID(e, th.AgentID, bot.AgentID)
+		updated, _, writeErr := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+			cur.Status = protocol.ThreadStatusClosed
+			cur.Session = preallocatedSession(integration)
+			return true
+		})
+		if writeErr != nil {
+			log.Printf("[schedule] 关闭定时任务话题 %s 失败：%v", threadID, writeErr)
+			return
+		}
+		th = updated
 	}
 	if th.Run != nil && th.Run.TerminalName != "" {
-		e.stopThreadTerminalAsync(threadID)
+		e.spawnStopThreadRun(threadID, th.Run.Generation)
 	}
-}
-
-// stopScheduleSessionsForDeleteLocked 删除 Bot 时关闭其独立定时任务话题并停止终端。
-func (e *Engine) stopScheduleSessionsForDeleteLocked(sc protocol.BotSchedule, bot protocol.Bot) error {
-	if sc.SessionMode != protocol.ScheduleSessionIsolated {
-		return nil
-	}
-	e.stopScheduleThreadLocked(sc, bot, true)
-	return nil
 }
 
 func (e *Engine) clearScheduleStatusByIDLocked(scheduleID string) {
-	threadID := scheduleThreadIDPrefix + scheduleID
+	threadID := protocol.ScheduleThreadIDPrefix + scheduleID
 	for _, sc := range e.schedules {
 		if sc.ID == scheduleID && sc.ThreadID != "" {
 			threadID = sc.ThreadID
@@ -465,49 +458,52 @@ func (e *Engine) deliverScheduleRequest(ctx context.Context, req schedule.Delive
 	return e.deliverDirectMessage(ctx, req.Message, threadID, req.Bot)
 }
 
-// closeScheduleThreadForRotation 轮换时先写 stopping 意图并确认旧定时话题终端停止，再关闭旧话题。
+// closeScheduleThreadForRotation 轮换时在话题锁内确认旧定时话题终端停止，再写盘关闭旧话题。
 func (e *Engine) closeScheduleThreadForRotation(ctx context.Context, threadID string) error {
+	lock := e.threadOpMutex(threadID)
+	lock.Lock()
 	var (
-		termName string
+		open     bool
 		gen      int
-		hasRun   bool
+		writeErr error
 	)
-	e.doSync(func() {
+	if !e.doSync(func() {
 		th, _, ok := e.findThreadLocked(threadID)
 		if !ok || !th.IsOpen() {
 			return
 		}
+		open = true
 		if th.Run != nil && th.Run.TerminalName != "" {
-			termName = th.Run.TerminalName
 			gen = th.Run.Generation
-			hasRun = true
-			e.markThreadRunStateLocked(threadID, gen, protocol.ThreadRunStopping)
 		}
-	})
-	if hasRun {
-		if e.runtime == nil || !e.runtime.IsAvailable() {
-			return fmt.Errorf("herdr 运行时不可用，无法确认轮换前定时话题终端 %s 已停止", termName)
-		}
-		lock := e.terminalOpMutex("thread:" + threadID)
-		lock.Lock()
-		err := e.runtime.StopTerminal(ctx, termName)
+	}) {
 		lock.Unlock()
-		if err != nil {
-			log.Printf("[schedule] 停止轮换前定时话题终端 %s 失败，将在下次回收重试：%v", termName, err)
-			return fmt.Errorf("停止轮换前定时话题终端 %s 失败：%w", termName, err)
+		return fmt.Errorf("引擎正在停止")
+	}
+	if !open {
+		lock.Unlock()
+		return nil
+	}
+	if gen > 0 {
+		if err := e.stopThreadRunLocked(ctx, threadID, gen); err != nil {
+			lock.Unlock()
+			return fmt.Errorf("停止轮换前定时话题终端 %s 失败：%w", threadID, err)
 		}
 	}
-	e.doSync(func() {
-		th, idx, ok := e.findThreadLocked(threadID)
-		if !ok {
-			return
-		}
-		th.Run = nil
-		th.Status = protocol.ThreadStatusClosed
-		th.UpdatedAt = protocol.NowTimestamp()
-		e.threads[idx] = th
-		_ = e.store.UpsertThread(th)
-		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: []string{th.ID}})
-	})
+	if !e.doSync(func() {
+		_, _, writeErr = e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+			cur.Run = nil
+			cur.Status = protocol.ThreadStatusClosed
+			return true
+		})
+	}) {
+		lock.Unlock()
+		return fmt.Errorf("引擎正在停止")
+	}
+	lock.Unlock()
+	if writeErr != nil {
+		return writeErr
+	}
+	e.cleanupClosedThreadMutex(threadID)
 	return nil
 }

@@ -93,6 +93,9 @@ func convertMemoryRecords(src []memory.Record) []mcp.MemoryRecord {
 
 // RenderCard 渲染或原地更新 A2UI 卡片：interactive 立即返回；blocking 阻塞等待 submitSurfaceAction / dismissSurface / 超时。
 func (b *engineMCPBackend) RenderCard(ctx context.Context, caller mcp.Caller, params mcp.RenderCardParams) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	surfaceID := util.NewUUID()
 	if params.SurfaceID != nil && strings.TrimSpace(*params.SurfaceID) != "" {
 		surfaceID = strings.TrimSpace(*params.SurfaceID)

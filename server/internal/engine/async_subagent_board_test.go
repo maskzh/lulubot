@@ -350,6 +350,7 @@ func TestAsyncSubagentLifecycle(t *testing.T) {
 
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
+	installThreadRunForTest(t, h, c, lead.ID)
 	repoDir := t.TempDir()
 
 	// 1. 同步模式（async 默认 false）不建共享板、不自动唤醒

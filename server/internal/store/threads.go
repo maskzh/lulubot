@@ -1,7 +1,11 @@
 package store
 
 import (
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
@@ -21,13 +25,46 @@ type dataSchema struct {
 	Version int `json:"version"`
 }
 
-// LoadThreads 读取 state/threads.json。
+// LoadThreads 读取 state/threads.json；读取失败时返回空列表供只读场景兜底，写操作须使用 LoadThreadsChecked。
 func (s *FileStore) LoadThreads() []protocol.Thread {
-	threads := readJSON[[]protocol.Thread](s.threadsFile, []protocol.Thread{})
-	if threads == nil {
+	threads, err := s.loadThreadsStrict()
+	if err != nil {
 		return []protocol.Thread{}
 	}
 	return threads
+}
+
+// LoadThreadsChecked 严格读取并规范化 state/threads.json，供引擎与写操作区分首次空库与索引缺失/损坏。
+func (s *FileStore) LoadThreadsChecked() ([]protocol.Thread, error) {
+	return s.loadThreadsStrict()
+}
+
+// loadThreadsStrict 读取话题索引：v2 之后缺失或损坏必须报错，禁止回退空数组覆盖磁盘。
+func (s *FileStore) loadThreadsStrict() ([]protocol.Thread, error) {
+	data, err := os.ReadFile(s.threadsFile)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if s.schemaVersion() >= SchemaVersionCurrent {
+				return nil, fmt.Errorf("读取 %s 失败：%w", s.threadsFile, err)
+			}
+			return []protocol.Thread{}, nil
+		}
+		return nil, err
+	}
+	if strings.TrimSpace(string(data)) == "null" {
+		return nil, fmt.Errorf("读取 %s 失败：内容为空", s.threadsFile)
+	}
+	threads, err := readJSONStrict[[]protocol.Thread](s.threadsFile, []protocol.Thread{})
+	if err != nil {
+		return nil, err
+	}
+	if threads == nil {
+		threads = []protocol.Thread{}
+	}
+	for i := range threads {
+		threads[i].Normalize()
+	}
+	return threads, nil
 }
 
 // SaveThreads 原子保存全部话题元数据（整份替换写）。
@@ -43,7 +80,10 @@ func (s *FileStore) SaveThreads(threads []protocol.Thread) error {
 // UpsertThread 新增或更新单个话题。
 func (s *FileStore) UpsertThread(thread protocol.Thread) error {
 	return s.withLock(func() error {
-		threads := s.LoadThreads()
+		threads, err := s.loadThreadsStrict()
+		if err != nil {
+			return err
+		}
 		found := false
 		for i := range threads {
 			if threads[i].ID == thread.ID {

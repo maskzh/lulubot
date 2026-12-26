@@ -20,6 +20,9 @@ const (
 // --- 定时任务 MCP 工具（schedule_create / schedule_list / schedule_update / schedule_delete） ---
 
 func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, params mcp.ScheduleCreateParams) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	item, err := schedule.BuildNewSchedule(schedule.CreateParams{
 		BotID:             caller.Bot.ID,
 		Name:              params.Name,
@@ -100,6 +103,9 @@ func (b *engineMCPBackend) ScheduleList(_ context.Context, caller mcp.Caller, pa
 }
 
 func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, params mcp.ScheduleUpdateParams) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	targetID := strings.TrimSpace(params.ID)
 	if targetID == "" {
 		return "", mcp.ToolError{Message: "id 不能为空"}
@@ -162,16 +168,20 @@ func (b *engineMCPBackend) syncScheduleThreadTitle(sc protocol.BotSchedule) {
 		return
 	}
 	b.eng.doSync(func() {
-		th, _, ok := b.eng.findThreadLocked(sc.ThreadID)
-		if !ok || th.Title == sc.Name {
-			return
-		}
-		th.Title = sc.Name
-		b.eng.saveThreadLocked(th)
+		_, _, _ = b.eng.mutateThreadLocked(sc.ThreadID, func(cur *protocol.Thread) bool {
+			if cur.Title == sc.Name {
+				return false
+			}
+			cur.Title = sc.Name
+			return true
+		})
 	})
 }
 
 func (b *engineMCPBackend) ScheduleDelete(_ context.Context, caller mcp.Caller, id string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	targetID := strings.TrimSpace(id)
 	if targetID == "" {
 		return "", mcp.ToolError{Message: "id 不能为空"}

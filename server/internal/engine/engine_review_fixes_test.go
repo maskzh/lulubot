@@ -54,7 +54,9 @@ func TestReviewFixes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	spec := h.eng.ResolveMCPSession(context.Background(), bot.ID, "")
+	th := installThreadRunForTest(t, h, cli, bot.ID)
+	_ = th
+	spec := h.eng.ResolveMCPSession(context.Background(), bot.ID, protocol.ThreadTerminalName(bot.ID, 1))
 	if spec == nil {
 		t.Fatal("ResolveMCPSession 不应返回 nil")
 	}

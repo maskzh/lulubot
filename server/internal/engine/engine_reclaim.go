@@ -275,38 +275,32 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 			continue
 		}
 		if th.Run.State == protocol.ThreadRunStopping || !th.IsOpen() {
-			if _, busy := e.reclaimingThreadIDs[th.ID]; busy {
-				continue
-			}
-			e.stopThreadTerminalAsync(th.ID)
+			e.spawnStopThreadRun(th.ID, th.Run.Generation)
 		}
 	}
 
 	// 1. 逐话题回收：空闲满时限且无进行中任务、无待触发定时任务时结束终端并保留 Session
 	for _, th := range e.threads {
-		if !th.IsOpen() || th.Run == nil || th.Run.TerminalName == "" {
+		if !th.IsOpen() || th.Run == nil || th.Run.TerminalName == "" || th.Run.State == protocol.ThreadRunStopping {
 			continue
 		}
 		st, ok := e.threadStatuses[th.ID]
 		if !ok {
 			continue
 		}
-		if _, reclaiming := e.reclaimingThreadIDs[th.ID]; reclaiming {
-			continue
-		}
 		if !e.canReclaimThreadLocked(th, st, now) {
 			continue
 		}
-		e.reclaimingThreadIDs[th.ID] = struct{}{}
 		since := st.StatusSince
 		threadID := th.ID
 		termName := th.Run.TerminalName
 		gen := th.Run.Generation
 		e.spawn(func(ctx context.Context) {
-			lock := e.terminalOpMutex("thread:" + threadID)
+			lock := e.threadOpMutex(threadID)
 			lock.Lock()
-			latest := e.runtime.QueryTerminalStatus(ctx, termName)
-			stillIdle := latest.State == protocol.BotStateIdle && sameTimestampPtr(latest.StatusSince, since)
+			defer lock.Unlock()
+			latest, queryErr := e.runtime.QueryTerminalStatusChecked(ctx, termName)
+			stillIdle := queryErr == nil && latest.State == protocol.BotStateIdle && sameTimestampPtr(latest.StatusSince, since)
 			if stillIdle {
 				var canStop bool
 				if e.doSync(func() {
@@ -318,21 +312,12 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 						return
 					}
 					canStop = true
-					e.markThreadRunStateLocked(threadID, gen, protocol.ThreadRunStopping)
 				}) && canStop {
-					if err := e.runtime.StopTerminal(ctx, termName); err != nil {
+					if err := e.stopThreadRunLocked(ctx, threadID, gen); err != nil {
 						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", termName, err)
-					} else {
-						e.doSync(func() {
-							e.clearThreadRunLocked(threadID, gen)
-						})
 					}
 				}
 			}
-			lock.Unlock()
-			e.doSync(func() {
-				delete(e.reclaimingThreadIDs, threadID)
-			})
 			e.refreshBotStates(ctx, termName)
 		})
 	}

@@ -83,6 +83,8 @@ const (
 	terminalStateLive = "live"
 	// terminalStateFinished herdr 终端记录中已结束状态的 state 值。
 	terminalStateFinished = "finished"
+	// TerminalStateLive 导出给引擎对账使用的存活终端状态值。
+	TerminalStateLive = terminalStateLive
 )
 
 // SendReceipt herdr-core `send` 回执。
@@ -802,9 +804,18 @@ func (h *HerdrRuntime) readTerminalOutputChecked(ctx context.Context, name strin
 
 // QueryTerminalStatus 查询单个终端的运行态快照。
 func (h *HerdrRuntime) QueryTerminalStatus(ctx context.Context, name string) protocol.BotRuntimeStatus {
+	st, err := h.QueryTerminalStatusChecked(ctx, name)
+	if err != nil {
+		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
+	}
+	return st
+}
+
+// QueryTerminalStatusChecked 查询指定终端运行态；hc 不可用、执行失败或响应无法解析时返回错误，供对账与恢复确认区分“查询失败”与“已退出”。
+func (h *HerdrRuntime) QueryTerminalStatusChecked(ctx context.Context, name string) (protocol.BotRuntimeStatus, error) {
 	hc := h.ResolveHCBinary()
 	if hc == "" {
-		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
+		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, &ExecutionError{Kind: ErrKindBinaryNotFound, Detail: "hc"}
 	}
 	out, err := h.runner.Run(ctx, CommandSpec{
 		Executable: hc,
@@ -813,9 +824,13 @@ func (h *HerdrRuntime) QueryTerminalStatus(ctx context.Context, name string) pro
 		ExtraEnv:   map[string]string{"HC_SESSION": h.sessionName},
 	})
 	if err != nil {
-		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
+		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, err
 	}
-	return ParseTerminalRecord([]byte(out))
+	var record map[string]any
+	if err := json.Unmarshal([]byte(out), &record); err != nil || record == nil {
+		return protocol.BotRuntimeStatus{State: protocol.BotStateOffline}, fmt.Errorf("解析终端 %s 状态失败：%w", name, err)
+	}
+	return parseTerminalStatus(record), nil
 }
 
 // GetSubagentInfo 查询单个编码子代理的完整终端快照。

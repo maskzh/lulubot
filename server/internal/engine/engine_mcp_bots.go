@@ -35,6 +35,9 @@ var allowedAvatarExts = map[string]struct{}{
 
 // UpdateProfile 更新调用方 Bot 自身的名称、简介、头像或角色设定。
 func (b *engineMCPBackend) UpdateProfile(_ context.Context, caller mcp.Caller, params mcp.ProfileUpdateParams) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	bots := b.eng.store.LoadBots()
 	var target protocol.Bot
 	found := false
@@ -153,6 +156,9 @@ func dispatchThreadTitle(body string) string {
 // SendBotMessage 异步向另一个 Bot（也可以是自己）派发协作任务；支持新建或指定已有话题，
 // 同一发起方同话题的纠偏并入排队任务或作为追问投递。返回 JSON {taskId, threadId}。
 func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, targetBot, message, parentTaskID, thread string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if !mcp.IsToolGroupEnabled(caller.Bot, protocol.ToolGroupCollaboration) {
 		return "", mcp.ToolError{Message: "当前 Bot 未开启协作能力"}
 	}
@@ -205,8 +211,13 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 			targetThread = th
 		}
 		resultThreadID = targetThread.ID
+		parent := b.eng.resolveParentTaskForBotSend(caller.Bot.ID, callerThreadID, parentTaskID)
+		currentParentID := ""
+		if parent != nil {
+			currentParentID = parent.ID
+		}
 
-		// 同发起方同话题：排队中并入原任务，运行中作为追问投递
+		// 同发起方同话题同父回合：排队中并入原任务，运行中作为追问投递
 		var existing *protocol.DispatchTask
 		for _, tk := range b.eng.tasks {
 			if tk.ThreadID != targetThread.ID || tk.FromBotID == nil || *tk.FromBotID != caller.Bot.ID || tk.Reply != nil {
@@ -215,7 +226,7 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 			if !protocol.IsPendingTaskStatus(tk.Status) {
 				continue
 			}
-			if ptrValue(tk.FromThreadID) != callerThreadID {
+			if ptrValue(tk.FromThreadID) != callerThreadID || ptrValue(tk.ParentTaskID) != currentParentID {
 				continue
 			}
 			cp := tk
@@ -296,7 +307,6 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 		}
 
 		taskID := makeTaskID(now)
-		parent := b.eng.resolveParentTaskForBotSend(caller.Bot.ID, callerThreadID, parentTaskID)
 		rootID := taskID
 		var parentPtr *string
 		parentIDStr := ""
@@ -381,57 +391,71 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 	return string(payload), nil
 }
 
-// CancelBotMessage 取消自己发起的一条派单：排队中直接移除，运行中中断目标话题当前执行并标记取消。
+// CancelBotMessage 取消自己发起的一条派单：整段在主循环内基于 e.tasks 校验发起话题，排队/运行取消共用结束与回流入口。
 func (b *engineMCPBackend) CancelBotMessage(_ context.Context, caller mcp.Caller, taskID, reason string) (string, error) {
-	var task *protocol.DispatchTask
-	for _, tk := range b.eng.store.LoadTasks() {
-		if tk.ID == taskID {
-			cp := tk
-			task = &cp
-			break
-		}
-	}
-	if task == nil {
-		return "", mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", taskID)}
-	}
-	if task.FromBotID == nil || *task.FromBotID != caller.Bot.ID {
-		return "", mcp.ToolError{Message: "只有派单发起方可以取消该任务"}
-	}
-	if !protocol.IsPendingTaskStatus(task.Status) {
-		return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 已结束，无法取消", taskID)}
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
 	}
 	reasonTrim := strings.TrimSpace(reason)
-	if task.Status == protocol.TaskStatusQueued {
-		notice := fmt.Sprintf("Bot 派单已取消：「%s」的任务被取消。", task.BotName)
-		if reasonTrim != "" {
-			notice = fmt.Sprintf("Bot 派单已取消：「%s」的任务被取消（原因：%s）。", task.BotName, reasonTrim)
+	var (
+		result    string
+		actionErr error
+	)
+	if !b.eng.doSync(func() {
+		b.eng.reloadTasksLocked(false)
+		var task *protocol.DispatchTask
+		for _, tk := range b.eng.tasks {
+			if tk.ID == taskID {
+				cp := tk
+				task = &cp
+				break
+			}
 		}
-		if task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
-			_, _, _ = b.eng.store.AppendBoardEntry(*task.RootTaskID, store.BoardEntry{
-				Timestamp:    protocol.NewTimestamp(b.eng.clock().UTC()),
-				Kind:         store.BoardEntryKindSystem,
-				TaskID:       task.ID,
-				ParentTaskID: ptrValue(task.ParentTaskID),
-				FromName:     boardSystemSenderName,
-				Text:         notice,
-				Depth:        task.RelayDepth,
-				DedupKey:     "task-cancelled:" + task.ID,
-			})
+		if task == nil {
+			actionErr = mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", taskID)}
+			return
 		}
-		_ = b.eng.store.DeleteTask(task.ID)
-		b.notifyStoreChanged()
-		return "已取消排队中的派单。", nil
+		if task.FromBotID == nil || *task.FromBotID != caller.Bot.ID {
+			actionErr = mcp.ToolError{Message: "只有派单发起方可以取消该任务"}
+			return
+		}
+		fromThread := ptrValue(task.FromThreadID)
+		if fromThread == "" {
+			fromThread = *task.FromBotID
+		}
+		if caller.ThreadID != "" && fromThread != caller.ThreadID {
+			actionErr = mcp.ToolError{Message: "只有派单发起话题可以取消该任务"}
+			return
+		}
+		if !protocol.IsPendingTaskStatus(task.Status) {
+			actionErr = mcp.ToolError{Message: fmt.Sprintf("任务 %s 已结束，无法取消", taskID)}
+			return
+		}
+		wasRunning := task.Status == protocol.TaskStatusRunning
+		b.eng.cancelTaskInternalLocked(*task, true, reasonTrim)
+		if wasRunning {
+			if reasonTrim != "" {
+				result = fmt.Sprintf("已中断目标话题并取消派单（原因：%s）。", reasonTrim)
+			} else {
+				result = "已中断目标话题并取消派单。"
+			}
+			return
+		}
+		result = "已取消排队中的派单。"
+	}) {
+		return "", mcp.ToolError{Message: "引擎正在停止"}
 	}
-	b.eng.cancelTask(*task)
-	if reasonTrim != "" {
-		// 原因附记：运行中取消的系统条目由统一异常回流写入
-		return fmt.Sprintf("已中断目标话题并取消派单（原因：%s）。", reasonTrim), nil
+	if actionErr != nil {
+		return "", actionErr
 	}
-	return "已中断目标话题并取消派单。", nil
+	return result, nil
 }
 
 // CreateBot Lead 专属创建新 Bot。
 func (b *engineMCPBackend) CreateBot(_ context.Context, caller mcp.Caller, params mcp.CreateBotParams) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if err := b.requireLead(caller.Bot); err != nil {
 		return "", err
 	}
@@ -457,6 +481,9 @@ func (b *engineMCPBackend) CreateBot(_ context.Context, caller mcp.Caller, param
 
 // UpdateBot Lead 专属更新指定 Bot。
 func (b *engineMCPBackend) UpdateBot(_ context.Context, caller mcp.Caller, params mcp.UpdateBotParams) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if err := b.requireLead(caller.Bot); err != nil {
 		return "", err
 	}
@@ -492,6 +519,9 @@ func (b *engineMCPBackend) UpdateBot(_ context.Context, caller mcp.Caller, param
 
 // DeleteBot Lead 专属删除指定 Bot（不可删除自己）。
 func (b *engineMCPBackend) DeleteBot(_ context.Context, caller mcp.Caller, botName string, purgeData bool) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if err := b.requireLead(caller.Bot); err != nil {
 		return "", err
 	}

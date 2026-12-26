@@ -54,6 +54,7 @@ func TestSubagentStandaloneBoard(t *testing.T) {
 	c := h.dialUnix(protocol.ClientKindTool)
 	claude := protocol.BuiltinAgents()[0]
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
+	installThreadRunForTest(t, h, c, lead.ID)
 	repoDir := t.TempDir()
 	args, _ := json.Marshal(map[string]any{"cwd": repoDir, "task": "无父任务独立启动", "name": "solo", "async": true})
 	r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_start", "arguments": string(args)})
@@ -84,6 +85,7 @@ func TestSubagentInvalidTaskID(t *testing.T) {
 	h, runner := newSubagentHarness(t)
 	c := h.dialUnix(protocol.ClientKindTool)
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	installThreadRunForTest(t, h, c, lead.ID)
 	args, _ := json.Marshal(map[string]any{"cwd": t.TempDir(), "task": "无效 task_id", "name": "bad-id", "task_id": "not-exist-task", "async": true})
 	r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_start", "arguments": string(args)})
 	if r.Error == nil || !strings.Contains(r.Error.Message, "无效的 task_id") {

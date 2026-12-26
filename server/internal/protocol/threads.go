@@ -3,9 +3,7 @@ package protocol
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -19,6 +17,8 @@ const (
 	ThreadKindDispatch = "dispatch"
 	// ThreadKindSchedule 独立定时任务话题。
 	ThreadKindSchedule = "schedule"
+	// ScheduleThreadIDPrefix 独立定时任务话题的稳定 ID 前缀。
+	ScheduleThreadIDPrefix = "thread-"
 )
 
 // Thread 状态常量。
@@ -63,8 +63,6 @@ const (
 	threadTerminalPrefix = "th-"
 	// threadTerminalGenSep 话题终端名中代次段分隔符。
 	threadTerminalGenSep = "-g"
-	// threadTerminalMaxKeyLen 话题终端名短键的最大长度（十六进制字符数）。
-	threadTerminalMaxKeyLen = 32 - len(threadTerminalPrefix) - len(threadTerminalGenSep) - 1
 )
 
 // Thread 单个话题元数据（state/threads.json）。
@@ -94,24 +92,6 @@ type ThreadSession struct {
 	State       string `json:"state"`
 }
 
-// UnmarshalJSON 容错解码 ThreadSession。
-func (s *ThreadSession) UnmarshalJSON(data []byte) error {
-	type alias ThreadSession
-	var a alias
-	if err := json.Unmarshal(data, &a); err != nil {
-		return err
-	}
-	if a.State == "" {
-		if a.ExternalID != "" {
-			a.State = ThreadSessionBound
-		} else {
-			a.State = ThreadSessionNone
-		}
-	}
-	*s = ThreadSession(a)
-	return nil
-}
-
 // ThreadRun 当前执行意图（先持久化再操作终端）。
 type ThreadRun struct {
 	Generation   int       `json:"generation"`
@@ -120,44 +100,21 @@ type ThreadRun struct {
 	StartedAt    Timestamp `json:"startedAt"`
 }
 
-// MarshalJSON 保证 Thread 的 Session 与 Run 字段按线协议编码。
-func (t Thread) MarshalJSON() ([]byte, error) {
-	type alias Thread
-	a := alias(t)
-	if a.Session.State == "" {
-		a.Session.State = ThreadSessionNone
+// Normalize 在加载时补齐话题与话题会话绑定的默认字段。
+func (t *Thread) Normalize() {
+	if t.Status == "" {
+		t.Status = ThreadStatusOpen
 	}
-	if a.Status == "" {
-		a.Status = ThreadStatusOpen
+	if t.LaunchMode == "" {
+		t.LaunchMode = ThreadLaunchModeHosted
 	}
-	if a.LaunchMode == "" {
-		a.LaunchMode = ThreadLaunchModeHosted
-	}
-	return json.Marshal(a)
-}
-
-// UnmarshalJSON 容错解码 Thread，缺失字段补默认值。
-func (t *Thread) UnmarshalJSON(data []byte) error {
-	type alias Thread
-	var a alias
-	if err := json.Unmarshal(data, &a); err != nil {
-		return err
-	}
-	if a.Status == "" {
-		a.Status = ThreadStatusOpen
-	}
-	if a.LaunchMode == "" {
-		a.LaunchMode = ThreadLaunchModeHosted
-	}
-	if a.Session.State == "" {
-		if a.Session.ExternalID != "" {
-			a.Session.State = ThreadSessionBound
+	if t.Session.State == "" {
+		if strings.TrimSpace(t.Session.ExternalID) != "" {
+			t.Session.State = ThreadSessionBound
 		} else {
-			a.Session.State = ThreadSessionNone
+			t.Session.State = ThreadSessionNone
 		}
 	}
-	*t = Thread(a)
-	return nil
 }
 
 // IsOpen 判断话题是否处于开放状态。
@@ -168,14 +125,10 @@ func (t Thread) IsOpen() bool {
 // ThreadTerminalPrefix 返回话题终端名命名空间前缀。
 func ThreadTerminalPrefix() string { return threadTerminalPrefix }
 
-// ThreadTerminalKey 由话题 ID 派生终端名短键（取 SHA-256 前若干字节十六进制，保证短且稳定）。
+// ThreadTerminalKey 由话题 ID 派生 16 位十六进制短键（取 SHA-256 前 8 字节），保证终端名唯一且总长不超过 32 字符。
 func ThreadTerminalKey(threadID string) string {
 	sum := sha256.Sum256([]byte(threadID))
-	key := hex.EncodeToString(sum[:])
-	if len(key) > 8 {
-		key = key[:8]
-	}
-	return key
+	return hex.EncodeToString(sum[:8])
 }
 
 // ThreadTerminalName 生成满足 herdr 32 字符上限的话题终端名：th-<短键>-g<代次>。
@@ -183,42 +136,15 @@ func ThreadTerminalName(threadID string, generation int) string {
 	return fmt.Sprintf("%s%s%s%d", threadTerminalPrefix, ThreadTerminalKey(threadID), threadTerminalGenSep, generation)
 }
 
-// ParseThreadTerminalName 解析 th-<短键>-g<代次> 形式的终端名，返回短键与代次。
-func ParseThreadTerminalName(name string) (key string, generation int, ok bool) {
-	if !strings.HasPrefix(name, threadTerminalPrefix) {
-		return "", 0, false
-	}
-	rest := strings.TrimPrefix(name, threadTerminalPrefix)
-	idx := strings.LastIndex(rest, threadTerminalGenSep)
-	if idx <= 0 {
-		return "", 0, false
-	}
-	key = rest[:idx]
-	if len(key) > threadTerminalMaxKeyLen {
-		return "", 0, false
-	}
-	gen, err := strconv.Atoi(rest[idx+len(threadTerminalGenSep):])
-	if err != nil || gen < 0 {
-		return "", 0, false
-	}
-	return key, gen, true
-}
-
-// FindThreadByTerminalName 根据持久化绑定表（全部 Thread）反查终端名对应的完整 (threadId, generation)。
-// 优先精确匹配当前 Run，其次按短键反查（用于识别旧代次的迟到回调）。
+// FindThreadByTerminalName 根据持久化绑定表精确匹配当前 Run.TerminalName，返回话题与代次。
 func FindThreadByTerminalName(threads []Thread, name string) (thread Thread, generation int, ok bool) {
-	for _, t := range threads {
-		if t.Run != nil && t.Run.TerminalName == name {
-			return t, t.Run.Generation, true
-		}
-	}
-	key, gen, parsed := ParseThreadTerminalName(name)
-	if !parsed {
+	target := strings.TrimSpace(name)
+	if target == "" {
 		return Thread{}, 0, false
 	}
 	for _, t := range threads {
-		if ThreadTerminalKey(t.ID) == key {
-			return t, gen, true
+		if t.Run != nil && t.Run.TerminalName == target {
+			return t, t.Run.Generation, true
 		}
 	}
 	return Thread{}, 0, false

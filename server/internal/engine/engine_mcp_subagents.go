@@ -34,6 +34,9 @@ const (
 // --- 编码子代理 MCP 工具（subagent_*） ---
 
 func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller mcp.Caller, params mcp.SubagentStartParams) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if b.eng.runtime == nil {
 		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
 	}
@@ -372,6 +375,9 @@ func (b *engineMCPBackend) SubagentRead(ctx context.Context, caller mcp.Caller, 
 }
 
 func (b *engineMCPBackend) SubagentSend(ctx context.Context, caller mcp.Caller, id, message string, force bool) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if b.eng.runtime == nil {
 		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
 	}
@@ -399,6 +405,9 @@ func (b *engineMCPBackend) SubagentSend(ctx context.Context, caller mcp.Caller, 
 }
 
 func (b *engineMCPBackend) SubagentInterrupt(ctx context.Context, caller mcp.Caller, id string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if b.eng.runtime == nil {
 		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
 	}
@@ -417,6 +426,9 @@ func (b *engineMCPBackend) SubagentInterrupt(ctx context.Context, caller mcp.Cal
 }
 
 func (b *engineMCPBackend) SubagentStop(ctx context.Context, caller mcp.Caller, id string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
 	if b.eng.runtime == nil {
 		return "", mcp.ToolError{Message: "未配置 herdr 运行时"}
 	}

@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,19 +17,27 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// 话题 ID 生成与默认标题常量。
-const (
-	// defaultUserThreadTitle 用户新建话题未传标题时的默认标题。
-	defaultUserThreadTitle = "新话题"
-	// scheduleThreadIDPrefix 调度任务话题的稳定 ID 前缀。
-	scheduleThreadIDPrefix = "thread-"
-)
+// defaultUserThreadTitle 用户新建话题未传标题时的默认标题。
+const defaultUserThreadTitle = "新话题"
+
+// cloneThread 复制话题值并深拷贝可变指针字段，确保主循环外快照不共享 Run。
+func cloneThread(th protocol.Thread) protocol.Thread {
+	if th.Run != nil {
+		run := *th.Run
+		th.Run = &run
+	}
+	if th.TargetDir != nil {
+		target := *th.TargetDir
+		th.TargetDir = &target
+	}
+	return th
+}
 
 // findThreadLocked 按 ID 查找话题，返回话题副本与切片下标。
 func (e *Engine) findThreadLocked(threadID string) (protocol.Thread, int, bool) {
 	for i := range e.threads {
 		if e.threads[i].ID == threadID {
-			return e.threads[i], i, true
+			return cloneThread(e.threads[i]), i, true
 		}
 	}
 	return protocol.Thread{}, -1, false
@@ -37,7 +47,7 @@ func (e *Engine) findThreadLocked(threadID string) (protocol.Thread, int, bool) 
 func (e *Engine) defaultThreadForBotLocked(botID string) (protocol.Thread, bool) {
 	for _, th := range e.threads {
 		if th.BotID == botID && (th.Kind == protocol.ThreadKindDefault || th.ID == botID) {
-			return th, true
+			return cloneThread(th), true
 		}
 	}
 	if th, _, ok := e.findThreadLocked(botID); ok {
@@ -51,7 +61,7 @@ func (e *Engine) openThreadsSnapshotLocked() []protocol.Thread {
 	out := make([]protocol.Thread, 0, len(e.threads))
 	for _, th := range e.threads {
 		if th.IsOpen() {
-			out = append(out, th)
+			out = append(out, cloneThread(th))
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -79,26 +89,43 @@ func (e *Engine) threadAgentLocked(thread protocol.Thread, bot protocol.Bot) (pr
 	return e.findAgentLocked(bot.AgentID)
 }
 
-// saveThreadLocked 持久化并更新内存中的话题，按开放状态广播 threads 增量事件。
-func (e *Engine) saveThreadLocked(thread protocol.Thread) {
-	thread.UpdatedAt = protocol.NowTimestamp()
-	if thread.Status == "" {
-		thread.Status = protocol.ThreadStatusOpen
-	}
-	if thread.LaunchMode == "" {
-		thread.LaunchMode = protocol.ThreadLaunchModeHosted
-	}
-	if _, idx, ok := e.findThreadLocked(thread.ID); ok {
-		e.threads[idx] = thread
-	} else {
-		e.threads = append(e.threads, thread)
-	}
-	_ = e.store.UpsertThread(thread)
+// broadcastThreadLocked 按开放状态广播话题新增/更新或移除事件。
+func (e *Engine) broadcastThreadLocked(thread protocol.Thread) {
 	if thread.IsOpen() {
-		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{thread}, RemovedIDs: []string{}})
-	} else {
-		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: []string{thread.ID}})
+		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{cloneThread(thread)}, RemovedIDs: []string{}})
+		return
 	}
+	e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: []string{thread.ID}})
+}
+
+// insertThreadLocked 持久化新话题，写入成功后再加入内存并广播。
+func (e *Engine) insertThreadLocked(thread protocol.Thread) error {
+	if err := e.store.UpsertThread(thread); err != nil {
+		return err
+	}
+	e.threads = append(e.threads, cloneThread(thread))
+	e.broadcastThreadLocked(thread)
+	return nil
+}
+
+// mutateThreadLocked 统一话题写入口：先构造新值并原子写盘，成功后才替换内存并广播；写盘失败不改内存不广播。
+func (e *Engine) mutateThreadLocked(threadID string, mutate func(*protocol.Thread) bool) (protocol.Thread, bool, error) {
+	th, idx, ok := e.findThreadLocked(threadID)
+	if !ok {
+		return protocol.Thread{}, false, nil
+	}
+	next := cloneThread(th)
+	if !mutate(&next) {
+		return th, false, nil
+	}
+	next.ID = threadID
+	next.UpdatedAt = protocol.NowTimestamp()
+	if err := e.store.UpsertThread(next); err != nil {
+		return protocol.Thread{}, false, err
+	}
+	e.threads[idx] = next
+	e.broadcastThreadLocked(next)
+	return cloneThread(next), true, nil
 }
 
 // preallocatedSession 为新话题生成初始会话绑定：Claude Code / Pi 预分配 UUID（bound），其余等 Hook 回写。
@@ -157,34 +184,10 @@ func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, 
 		UpdatedAt:    now,
 		LastActiveAt: now,
 	}
-	if err := e.persistNewThread(thread); err != nil {
+	if err := e.insertThreadLocked(thread); err != nil {
 		return protocol.Thread{}, err
 	}
-	e.threads = append(e.threads, thread)
-	e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{thread}, RemovedIDs: []string{}})
-	return thread, nil
-}
-
-// newDefaultThreadRecord 构造 Bot 的默认话题记录（ID 沿用 botId，运行目录为 Bot 工作区）。
-func newDefaultThreadRecord(bot protocol.Bot, agent protocol.ExternalAgent, now protocol.Timestamp) protocol.Thread {
-	integration := agent.Integration
-	if integration == "" {
-		integration = protocol.IntegrationCodex
-	}
-	return protocol.Thread{
-		ID:           bot.ID,
-		BotID:        bot.ID,
-		Title:        bot.Name,
-		Kind:         protocol.ThreadKindDefault,
-		Status:       protocol.ThreadStatusOpen,
-		RunDir:       bot.WorkspacePath,
-		LaunchMode:   protocol.ThreadLaunchModeHosted,
-		AgentID:      bot.AgentID,
-		Session:      preallocatedSession(integration),
-		CreatedAt:    now,
-		UpdatedAt:    now,
-		LastActiveAt: now,
-	}
+	return cloneThread(thread), nil
 }
 
 // terminalOpMutex 返回指定键对应的串行互斥锁（话题用 "thread:"+id，子代理用终端名）。
@@ -202,91 +205,47 @@ func (e *Engine) terminalOpMutex(name string) *sync.Mutex {
 	return mu
 }
 
-// persistNewThread 持久化新话题（用于 runLoop 外部或首次建档）。
-func (e *Engine) persistNewThread(thread protocol.Thread) error {
-	return e.store.UpsertThread(thread)
+// threadOpMutex 返回指定话题的进程内串行互斥锁。
+func (e *Engine) threadOpMutex(threadID string) *sync.Mutex {
+	return e.terminalOpMutex("thread:" + threadID)
 }
 
-// normalizeThreadsStateLocked 启动后补齐缺失的默认话题、定时任务话题与定时任务 threadId 引用。
-func (e *Engine) normalizeThreadsStateLocked() {
-	now := protocol.NowTimestamp()
-	for _, bot := range e.bots {
-		if _, ok := e.defaultThreadForBotLocked(bot.ID); ok {
-			continue
+// removeThreadOpMutex 删除指定话题的互斥锁；仅在线程已关闭或已删除后调用。
+func (e *Engine) removeThreadOpMutex(threadID string) {
+	e.terminalOpMu.Lock()
+	defer e.terminalOpMu.Unlock()
+	delete(e.terminalOpLocks, "thread:"+threadID)
+}
+
+// cleanupClosedThreadMutex 话题已关闭或删除时清理其锁表项，避免锁表无限增长。
+func (e *Engine) cleanupClosedThreadMutex(threadID string) {
+	closed := true
+	e.doSync(func() {
+		if th, _, ok := e.findThreadLocked(threadID); ok {
+			closed = !th.IsOpen()
 		}
-		thread, err := e.createThreadRecordLocked(bot, bot.Name, protocol.ThreadKindDefault, nil, nil)
-		if err != nil {
-			continue
-		}
-		_ = thread
-	}
-	for i := range e.schedules {
-		sc := &e.schedules[i]
-		bot, ok := e.findBotLocked(sc.BotID)
-		if !ok {
-			continue
-		}
-		changed := false
-		if sc.ThreadID == "" {
-			if sc.SessionMode == protocol.ScheduleSessionIsolated {
-				sc.ThreadID = scheduleThreadIDPrefix + sc.ID
-			} else {
-				sc.ThreadID = bot.ID
-			}
-			changed = true
-		}
-		if sc.SessionMode == protocol.ScheduleSessionIsolated {
-			if _, _, exists := e.findThreadLocked(sc.ThreadID); !exists {
-				agentID := bot.AgentID
-				if bot.ScheduleAgentID != nil && *bot.ScheduleAgentID != "" {
-					agentID = *bot.ScheduleAgentID
-				}
-				agent, _ := e.findAgentLocked(agentID)
-				integration := agent.Integration
-				if integration == "" {
-					integration = protocol.IntegrationCodex
-				}
-				schedID := sc.ID
-				thread := protocol.Thread{
-					ID:           sc.ThreadID,
-					BotID:        sc.BotID,
-					Title:        sc.Name,
-					Kind:         protocol.ThreadKindSchedule,
-					Status:       protocol.ThreadStatusOpen,
-					RunDir:       filepath.Join(e.store.ThreadsDir(), sc.ThreadID),
-					LaunchMode:   protocol.ThreadLaunchModeHosted,
-					AgentID:      agentID,
-					Session:      preallocatedSession(integration),
-					ScheduleID:   &schedID,
-					CreatedAt:    sc.CreatedAt,
-					UpdatedAt:    now,
-					LastActiveAt: now,
-				}
-				e.threads = append(e.threads, thread)
-				_ = e.store.UpsertThread(thread)
-				e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{thread}, RemovedIDs: []string{}})
-			}
-		}
-		if changed {
-			_ = e.store.UpsertSchedule(*sc)
-		}
+	})
+	if closed {
+		e.removeThreadOpMutex(threadID)
 	}
 }
 
-// resolveThreadBindingLocked 按终端名解析当前有效的话题绑定（旧代次、已关闭、非当前执行一律判无效）。
-func (e *Engine) resolveThreadBindingLocked(terminalName string) (protocol.Thread, int, bool) {
+// resolveThreadBindingLocked 按 BotID 与终端名精确匹配当前开放话题的 Run，拒绝跨 Bot、旧代次与关闭话题。
+func (e *Engine) resolveThreadBindingLocked(botID, terminalName string) (protocol.Thread, int, bool) {
 	name := strings.TrimSpace(terminalName)
 	if name == "" {
 		return protocol.Thread{}, 0, false
 	}
-	th, gen, ok := protocol.FindThreadByTerminalName(e.threads, name)
-	if !ok {
-		return protocol.Thread{}, gen, false
+	for _, th := range e.threads {
+		if th.BotID != botID || th.Run == nil || th.Run.TerminalName != name {
+			continue
+		}
+		if !e.isCurrentThreadRun(th, th.Run.Generation) {
+			return cloneThread(th), th.Run.Generation, false
+		}
+		return cloneThread(th), th.Run.Generation, true
 	}
-	if !e.isCurrentThreadRun(th, gen) {
-		return th, gen, false
-	}
-	return th, gen, true
+	return protocol.Thread{}, 0, false
 }
 
 func (e *Engine) isCurrentThreadRun(thread protocol.Thread, generation int) bool {
@@ -299,7 +258,7 @@ func (e *Engine) isCurrentThreadRun(thread protocol.Thread, generation int) bool
 	return thread.Run.State == protocol.ThreadRunStarting || thread.Run.State == protocol.ThreadRunRunning
 }
 
-// resolveCallerThreadLocked 解析 Hook/MCP 的调用话题：空 sessionKey 回退默认话题，非当前终端绑定直接判无效。
+// resolveCallerThreadLocked 解析 Hook/MCP 的调用话题：空 sessionKey 及非当前 Run 精确绑定一律判无效。
 func (e *Engine) resolveCallerThreadLocked(botID, sessionKey string) (protocol.Thread, int, bool) {
 	bot, ok := e.findBotLocked(botID)
 	if !ok {
@@ -307,21 +266,13 @@ func (e *Engine) resolveCallerThreadLocked(botID, sessionKey string) (protocol.T
 	}
 	key := strings.TrimSpace(sessionKey)
 	if key == "" {
-		th, ok := e.defaultThreadForBotLocked(bot.ID)
-		if !ok {
-			return protocol.Thread{}, 0, false
-		}
-		return th, th.Generation, true
+		return protocol.Thread{}, 0, false
 	}
-	return e.resolveThreadBindingLocked(key)
+	return e.resolveThreadBindingLocked(bot.ID, key)
 }
 
-// prepareThreadWorkspace 幂等准备指定话题的托管运行目录。
-func (e *Engine) prepareThreadWorkspace(thread protocol.Thread, bot protocol.Bot) error {
-	agent, ok := e.threadAgentLocked(thread, bot)
-	if !ok {
-		return fmt.Errorf("未找到外部 Agent「%s」", thread.AgentID)
-	}
+// prepareThreadWorkspace 幂等准备指定话题的托管运行目录（Agent 由调用方传入快照，不读引擎状态）。
+func (e *Engine) prepareThreadWorkspace(thread protocol.Thread, bot protocol.Bot, agent protocol.ExternalAgent) error {
 	var memLoc *memory.Location
 	if e.memoryClient != nil {
 		loc := e.memoryClient.Location()
@@ -345,89 +296,177 @@ func (e *Engine) prepareThreadWorkspace(thread protocol.Thread, bot protocol.Bot
 	})
 }
 
-// beginThreadRunStartingLocked 先持久化启动意图：递增代次并写入 Run(starting)，返回带新绑定的副本。
+// checkThreadTerminalNameLocked 生成新终端名前核对所有历史短键，避免 16 位短键冲突。
+func (e *Engine) checkThreadTerminalNameLocked(threadID string) error {
+	key := protocol.ThreadTerminalKey(threadID)
+	for _, other := range e.threads {
+		if other.ID == threadID {
+			continue
+		}
+		if protocol.ThreadTerminalKey(other.ID) == key {
+			return fmt.Errorf("话题 %s 的终端名短键与其他话题冲突", threadID)
+		}
+	}
+	return nil
+}
+
+// beginThreadRunStartingLocked 先持久化启动意图：仅开放且 Run 为空的话题允许递增代次并写入 Run(starting)。
 func (e *Engine) beginThreadRunStartingLocked(threadID string) (protocol.Thread, error) {
 	th, _, ok := e.findThreadLocked(threadID)
 	if !ok {
 		return protocol.Thread{}, fmt.Errorf("话题不存在：%s", threadID)
 	}
-	gen := th.Generation + 1
-	th.Generation = gen
-	th.Run = &protocol.ThreadRun{
-		Generation:   gen,
-		TerminalName: protocol.ThreadTerminalName(th.ID, gen),
-		State:        protocol.ThreadRunStarting,
-		StartedAt:    protocol.NowTimestamp(),
+	if !th.IsOpen() {
+		return protocol.Thread{}, fmt.Errorf("话题已关闭：%s", threadID)
 	}
-	th.LastActiveAt = protocol.NowTimestamp()
-	if err := e.store.UpsertThread(th); err != nil {
+	if th.Run != nil {
+		if th.Run.State == protocol.ThreadRunStopping {
+			return protocol.Thread{}, fmt.Errorf("话题正在停止或重置，请稍后重试")
+		}
+		return protocol.Thread{}, fmt.Errorf("话题 %s 已有运行中的终端", threadID)
+	}
+	if err := e.checkThreadTerminalNameLocked(threadID); err != nil {
 		return protocol.Thread{}, err
 	}
-	if _, idx, exists := e.findThreadLocked(th.ID); exists {
-		e.threads[idx] = th
-	}
-	e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{th}, RemovedIDs: []string{}})
-	return th, nil
-}
-
-// markThreadRunStateLocked 推进指定代次执行意图状态（running / stopping），代次不符时忽略。
-func (e *Engine) markThreadRunStateLocked(threadID string, generation int, state string) bool {
-	th, idx, ok := e.findThreadLocked(threadID)
-	if !ok || th.Run == nil || th.Run.Generation != generation || th.Generation != generation {
-		return false
-	}
-	if th.Run.State == state {
-		return true
-	}
-	th.Run.State = state
-	th.UpdatedAt = protocol.NowTimestamp()
-	_ = e.store.UpsertThread(th)
-	e.threads[idx] = th
-	if th.IsOpen() {
-		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{th}, RemovedIDs: []string{}})
-	}
-	return true
-}
-
-// clearThreadRunLocked 仅清空当前执行意图并保留单调代次（停止完成或启动失败时调用）。
-func (e *Engine) clearThreadRunLocked(threadID string, generation int) bool {
-	th, idx, ok := e.findThreadLocked(threadID)
-	if !ok || th.Run == nil || th.Run.Generation != generation {
-		return false
-	}
-	th.Run = nil
-	th.UpdatedAt = protocol.NowTimestamp()
-	_ = e.store.UpsertThread(th)
-	e.threads[idx] = th
-	if th.IsOpen() {
-		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{th}, RemovedIDs: []string{}})
-	}
-	return true
-}
-
-// updateThreadSessionLocked 更新话题外部会话绑定并广播。
-func (e *Engine) updateThreadSessionLocked(threadID string, session protocol.ThreadSession) bool {
-	th, idx, ok := e.findThreadLocked(threadID)
-	if !ok {
-		return false
-	}
-	th.Session = session
-	th.UpdatedAt = protocol.NowTimestamp()
-	_ = e.store.UpsertThread(th)
-	e.threads[idx] = th
-	return true
-}
-
-// activeThreadTerminalNamesLocked 返回当前处于执行意图中的话题终端名列表。
-func (e *Engine) activeThreadTerminalNamesLocked(excludeThreadID string) []string {
-	names := make([]string, 0, len(e.threads))
-	for _, th := range e.threads {
-		if th.ID == excludeThreadID || th.Run == nil || th.Run.TerminalName == "" {
-			continue
+	gen := th.Generation + 1
+	now := protocol.NowTimestamp()
+	updated, changed, err := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+		if !cur.IsOpen() || cur.Run != nil {
+			return false
 		}
-		names = append(names, th.Run.TerminalName)
+		cur.Generation = gen
+		cur.Run = &protocol.ThreadRun{
+			Generation:   gen,
+			TerminalName: protocol.ThreadTerminalName(cur.ID, gen),
+			State:        protocol.ThreadRunStarting,
+			StartedAt:    now,
+		}
+		cur.LastActiveAt = now
+		return true
+	})
+	if err != nil {
+		return protocol.Thread{}, err
 	}
-	return names
+	if !changed {
+		return protocol.Thread{}, fmt.Errorf("话题 %s 状态已变化，无法启动", threadID)
+	}
+	return updated, nil
+}
+
+// markThreadRunRunningLocked 按代次与 starting 状态 CAS 推进为 running，返回确认后的快照。
+func (e *Engine) markThreadRunRunningLocked(threadID string, generation int) (protocol.Thread, bool, error) {
+	return e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+		if !cur.IsOpen() || cur.Generation != generation || cur.Run == nil {
+			return false
+		}
+		if cur.Run.Generation != generation || cur.Run.State != protocol.ThreadRunStarting {
+			return false
+		}
+		run := *cur.Run
+		run.State = protocol.ThreadRunRunning
+		cur.Run = &run
+		return true
+	})
+}
+
+// clearThreadRunLocked 按代次 CAS 清空执行意图并保留单调代次。
+func (e *Engine) clearThreadRunLocked(threadID string, generation int) (bool, error) {
+	_, changed, err := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+		if cur.Run == nil || cur.Run.Generation != generation {
+			return false
+		}
+		cur.Run = nil
+		return true
+	})
+	return changed, err
+}
+
+// updateThreadSessionLocked 更新话题外部会话绑定并广播（经统一写入口）。
+func (e *Engine) updateThreadSessionLocked(threadID string, session protocol.ThreadSession) (bool, error) {
+	_, changed, err := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+		if cur.Session == session {
+			return false
+		}
+		cur.Session = session
+		return true
+	})
+	return changed, err
+}
+
+// stopThreadRun 幂等停止指定话题代次：主循环 CAS 写 stopping → 停终端 → 主循环 CAS 清空 Run；失败保留 stopping 供回收重试。
+func (e *Engine) stopThreadRun(ctx context.Context, threadID string, generation int) error {
+	lock := e.threadOpMutex(threadID)
+	lock.Lock()
+	err := e.stopThreadRunLocked(ctx, threadID, generation)
+	lock.Unlock()
+	if err == nil {
+		e.cleanupClosedThreadMutex(threadID)
+	}
+	return err
+}
+
+// stopThreadRunLocked 调用方必须持有该话题互斥锁。
+func (e *Engine) stopThreadRunLocked(ctx context.Context, threadID string, generation int) error {
+	var (
+		termName string
+		needStop bool
+		writeErr error
+	)
+	if !e.doSync(func() {
+		th, _, ok := e.findThreadLocked(threadID)
+		if !ok || th.Run == nil || th.Run.Generation != generation {
+			return
+		}
+		needStop = true
+		termName = th.Run.TerminalName
+		if th.Run.State == protocol.ThreadRunStopping {
+			return
+		}
+		_, _, writeErr = e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+			if cur.Run == nil || cur.Run.Generation != generation {
+				return false
+			}
+			run := *cur.Run
+			run.State = protocol.ThreadRunStopping
+			cur.Run = &run
+			return true
+		})
+	}) {
+		return fmt.Errorf("引擎正在停止")
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	if !needStop {
+		return nil
+	}
+	if e.runtime == nil || !e.runtime.IsAvailable() {
+		return fmt.Errorf("herdr 运行时不可用，无法确认终端 %s 已停止", termName)
+	}
+	if err := e.runtime.StopTerminal(ctx, termName); err != nil {
+		log.Printf("[thread] 停止终端 %s 失败，保留 stopping 等待重试：%v", termName, err)
+		return err
+	}
+	var clearErr error
+	if !e.doSync(func() {
+		_, clearErr = e.clearThreadRunLocked(threadID, generation)
+	}) {
+		return fmt.Errorf("引擎正在停止")
+	}
+	if clearErr != nil {
+		log.Printf("[thread] 清空话题 %s 执行意图失败，保留 stopping 等待重试：%v", threadID, clearErr)
+		return clearErr
+	}
+	return nil
+}
+
+// spawnStopThreadRun 异步执行 stopThreadRun，失败时保留 stopping 等待定时回收重试。
+func (e *Engine) spawnStopThreadRun(threadID string, generation int) {
+	e.spawn(func(ctx context.Context) {
+		if err := e.stopThreadRun(ctx, threadID, generation); err != nil {
+			log.Printf("[thread] 停止话题 %s 第 %d 代失败：%v", threadID, generation, err)
+		}
+	})
 }
 
 // createThread 创建用户话题：校验目标目录真实路径并按引擎能力固化启动模式。
@@ -455,7 +494,7 @@ func (e *Engine) createThread(botID, title string, targetDir *string) (protocol.
 		thread protocol.Thread
 		err    error
 	)
-	e.doSync(func() {
+	if !e.doSync(func() {
 		bot, ok := e.findBotLocked(botID)
 		if !ok {
 			err = fmt.Errorf("Bot 不存在：%s", botID)
@@ -466,19 +505,21 @@ func (e *Engine) createThread(botID, title string, targetDir *string) (protocol.
 			return
 		}
 		e.initializeReadCursorLocked(thread.ID, e.clock().UTC())
-	})
+	}) {
+		return protocol.Thread{}, fmt.Errorf("引擎正在停止")
+	}
 	return thread, err
 }
 
-// closeThread 关闭话题：默认话题不可关闭；关闭后立即回收终端并取消未完成任务。
+// closeThread 关闭话题：默认话题不可关闭；先写盘成功再取消未完成任务并回收终端。
 func (e *Engine) closeThread(threadID string) (protocol.Thread, error) {
 	var (
-		thread   protocol.Thread
-		err      error
-		stopNeed bool
+		thread  protocol.Thread
+		err     error
+		stopGen int
 	)
-	e.doSync(func() {
-		th, idx, ok := e.findThreadLocked(threadID)
+	if !e.doSync(func() {
+		th, _, ok := e.findThreadLocked(threadID)
 		if !ok {
 			err = fmt.Errorf("话题不存在：%s", threadID)
 			return
@@ -491,11 +532,18 @@ func (e *Engine) closeThread(threadID string) (protocol.Thread, error) {
 			thread = th
 			return
 		}
-		th.Status = protocol.ThreadStatusClosed
-		th.UpdatedAt = protocol.NowTimestamp()
-		e.threads[idx] = th
-		_ = e.store.UpsertThread(th)
-		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: []string{th.ID}})
+		updated, changed, writeErr := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+			cur.Status = protocol.ThreadStatusClosed
+			return true
+		})
+		if writeErr != nil {
+			err = writeErr
+			return
+		}
+		if !changed {
+			thread, _, _ = e.findThreadLocked(threadID)
+			return
+		}
 		var pending []protocol.DispatchTask
 		for _, tk := range e.tasks {
 			if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
@@ -503,18 +551,22 @@ func (e *Engine) closeThread(threadID string) (protocol.Thread, error) {
 			}
 		}
 		for i, tk := range pending {
-			e.cancelTaskInternalLocked(tk, i == len(pending)-1)
+			e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
 		}
-		if th.Run != nil && th.Run.TerminalName != "" {
-			stopNeed = true
+		if updated.Run != nil && updated.Run.TerminalName != "" {
+			stopGen = updated.Run.Generation
 		}
-		thread = th
-	})
+		thread = updated
+	}) {
+		return protocol.Thread{}, fmt.Errorf("引擎正在停止")
+	}
 	if err != nil {
 		return protocol.Thread{}, err
 	}
-	if stopNeed {
-		e.stopThreadTerminalAsync(threadID)
+	if stopGen > 0 {
+		e.spawnStopThreadRun(threadID, stopGen)
+	} else {
+		e.removeThreadOpMutex(threadID)
 	}
 	return thread, nil
 }
@@ -539,15 +591,25 @@ func (e *Engine) renameThread(threadID, title string) (protocol.Thread, error) {
 		thread protocol.Thread
 		err    error
 	)
-	e.doSync(func() {
+	if !e.doSync(func() {
+		_, _, err = e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+			if cur.Title == trimmed {
+				return false
+			}
+			cur.Title = trimmed
+			return true
+		})
+		if err != nil {
+			return
+		}
 		th, _, ok := e.findThreadLocked(threadID)
 		if !ok {
 			err = fmt.Errorf("话题不存在：%s", threadID)
 			return
 		}
-		th.Title = trimmed
-		e.saveThreadLocked(th)
 		thread = th
-	})
+	}) {
+		return protocol.Thread{}, fmt.Errorf("引擎正在停止")
+	}
 	return thread, err
 }

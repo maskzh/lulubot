@@ -257,14 +257,14 @@ func (e *Engine) switchBotAgent(bot protocol.Bot, agent protocol.ExternalAgent) 
 	return e.resetDefaultThread(bot, &agent)
 }
 
-// resetDefaultThread 重置 Bot 默认话题：确认旧终端停止后清理会话与映射，按需切换 Agent。
+// resetDefaultThread 重置 Bot 默认话题：在话题锁内确认旧终端停止后，写盘清理会话与映射，按需切换 Agent。
 func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.ExternalAgent) error {
 	var (
 		existing protocol.Bot
 		thread   protocol.Thread
 		blocked  bool
 	)
-	e.doSync(func() {
+	if !e.doSync(func() {
 		found, ok := e.findBotLocked(bot.ID)
 		if !ok {
 			found = bot
@@ -288,92 +288,83 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 			e.toastLocked("当前已是新话题", found.ID)
 			return
 		}
-		if _, busy := e.stoppingThreadIDs[th.ID]; busy {
-			blocked = true
-			return
-		}
-		e.stoppingThreadIDs[th.ID] = struct{}{}
 		existing = found
 		thread = th
-	})
+	}) {
+		return fmt.Errorf("引擎正在停止")
+	}
 	if blocked {
 		return nil
 	}
-	clearGuard := func() {
-		e.doSync(func() {
-			delete(e.stoppingThreadIDs, thread.ID)
-		})
-	}
-
-	var terminalName string
-	var generation int
-	if thread.Run != nil {
-		terminalName = thread.Run.TerminalName
-		generation = thread.Run.Generation
-	}
-	if terminalName != "" {
-		if !e.runtimeAvailable() {
-			clearGuard()
-			return fmt.Errorf("herdr 运行时不可用，无法确认旧会话终端 %s 已停止，请稍后重试", terminalName)
+	lock := e.threadOpMutex(thread.ID)
+	lock.Lock()
+	var (
+		blockedNow bool
+		stopGen    int
+	)
+	if !e.doSync(func() {
+		th, _, ok := e.findThreadLocked(thread.ID)
+		if !ok {
+			blockedNow = true
+			return
 		}
-		lock := e.terminalOpMutex("thread:" + thread.ID)
-		lock.Lock()
-		stopErr := e.runtime.StopTerminal(e.ctx, terminalName)
-		if stopErr == nil {
-			e.doSync(func() {
-				e.clearThreadRunLocked(thread.ID, generation)
-			})
+		if e.hasPendingThreadTaskLocked(th.ID) || e.activeMainScheduleIDs[th.ID] != "" || e.isThreadRunningLocked(th.ID) {
+			blockedNow = true
+			if newAgent != nil {
+				e.toastLocked("任务进行中，暂无法切换 Agent", existing.ID)
+			} else {
+				e.toastLocked("任务进行中，暂无法开启新话题", existing.ID)
+			}
+			return
 		}
+		if th.Run != nil && th.Run.TerminalName != "" {
+			stopGen = th.Run.Generation
+		}
+		thread = th
+	}) {
 		lock.Unlock()
-		if stopErr != nil {
-			clearGuard()
-			return fmt.Errorf("停止旧会话终端 %s 失败：%w", terminalName, stopErr)
+		return fmt.Errorf("引擎正在停止")
+	}
+	if blockedNow {
+		lock.Unlock()
+		return nil
+	}
+	if stopGen > 0 {
+		if err := e.stopThreadRunLocked(e.ctx, thread.ID, stopGen); err != nil {
+			lock.Unlock()
+			return fmt.Errorf("停止旧会话终端失败：%w", err)
 		}
 	}
-
-	var updated protocol.Bot
-	var updatedThread protocol.Thread
-	e.doSync(func() {
+	var finalErr error
+	var finalBot protocol.Bot
+	if !e.doSync(func() {
 		found, ok := e.findBotLocked(existing.ID)
 		if ok {
 			existing = found
 		}
 		now := e.clock().UTC()
-		nowTS := protocol.NewTimestamp(now)
-		for _, pending := range e.tasks {
-			if pending.ThreadID != thread.ID || !protocol.IsPendingTaskStatus(pending.Status) {
-				continue
-			}
-			if cancelled, ok := e.mutateTask(pending.ID, func(tk *protocol.DispatchTask) {
-				tk.Status = protocol.TaskStatusCancelled
-				tk.CompletedAt = &nowTS
-			}); ok {
-				e.archiveTopicTaskLocked(cancelled)
-			}
-		}
-		e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool {
-			return e.surfaceThreadID(sf) == thread.ID
-		})
-
-		updated = existing
+		updated := existing
+		finalBot = updated
 		if newAgent != nil {
 			updated.AgentID = newAgent.ID
 			updated.Model = nil
 			updated.Effort = nil
 		}
-		_ = e.store.UpsertBot(updated)
-
-		latestThread, idx, ok := e.findThreadLocked(thread.ID)
-		if ok {
-			latestThread.Run = nil
-			latestThread.Session = protocol.ThreadSession{State: protocol.ThreadSessionNone}
+		updatedThread, _, writeErr := e.mutateThreadLocked(thread.ID, func(cur *protocol.Thread) bool {
+			cur.Run = nil
+			cur.Session = protocol.ThreadSession{State: protocol.ThreadSessionNone}
 			if newAgent != nil {
-				latestThread.AgentID = newAgent.ID
+				cur.AgentID = newAgent.ID
 			}
-			latestThread.UpdatedAt = protocol.NowTimestamp()
-			e.threads[idx] = latestThread
-			_ = e.store.UpsertThread(latestThread)
-			updatedThread = latestThread
+			return true
+		})
+		if writeErr != nil {
+			finalErr = writeErr
+			return
+		}
+		if err := e.store.UpsertBot(updated); err != nil {
+			finalErr = err
+			return
 		}
 		if newAgent != nil {
 			e.stopScheduleSessionsLocked(updated)
@@ -406,22 +397,29 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 			}
 		}
 		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.ID})
-		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{updatedThread}, RemovedIDs: []string{}})
 		e.reloadLocked(true)
-
+		if _, _, ok := e.findThreadLocked(thread.ID); !ok {
+			finalErr = fmt.Errorf("话题 %s 重置后丢失", thread.ID)
+			return
+		}
+		_ = updatedThread
 		if newAgent != nil {
 			e.toastLocked(fmt.Sprintf("已将「%s」切换为 %s 并开启新话题", updated.Name, newAgent.Name), updated.ID)
 		} else {
 			e.toastLocked(fmt.Sprintf("已为「%s」开启新话题", updated.Name), updated.ID)
 		}
-		delete(e.stoppingThreadIDs, thread.ID)
-	})
-
-	if newAgent != nil {
-		_ = e.prepareWorkspace(updated)
+	}) {
+		lock.Unlock()
+		return fmt.Errorf("引擎正在停止")
 	}
-	e.refreshAgentModelsForAgentAsync(updated.AgentID)
-	return nil
+	lock.Unlock()
+	if finalErr == nil {
+		if newAgent != nil {
+			_ = e.prepareWorkspace(finalBot)
+		}
+		e.refreshAgentModelsForAgentAsync(finalBot.AgentID)
+	}
+	return finalErr
 }
 
 func newContextResetTask(bot protocol.Bot, now time.Time) protocol.DispatchTask {

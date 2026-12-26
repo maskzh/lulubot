@@ -41,7 +41,7 @@ func (e *Engine) handleMCPSession(botID string, cwds []string, sessionKey string
 		if !ok {
 			return
 		}
-		thread, _, ok := e.resolveCallerThreadLocked(bot.ID, sessionKey)
+		thread, _, ok := e.resolveMCPCallerThreadLocked(bot.ID, sessionKey)
 		if !ok {
 			return
 		}
@@ -66,7 +66,7 @@ func (e *Engine) handleMCPCall(ctx context.Context, botID, sessionKey, toolName,
 			rejectErr = mcp.ToolError{Message: fmt.Sprintf("找不到 Bot：%s", botID)}
 			return
 		}
-		thread, _, ok := e.resolveCallerThreadLocked(botID, sessionKey)
+		thread, _, ok := e.resolveMCPCallerThreadLocked(botID, sessionKey)
 		if !ok {
 			rejectErr = mcp.ToolError{Message: "当前话题会话已失效或已被新代次替换，已丢弃本次调用"}
 			return
@@ -148,9 +148,62 @@ type engineMCPBackend struct {
 
 func (b *engineMCPBackend) notifyStoreChanged() {
 	b.eng.doSync(func() {
-		b.eng.reloadLocked(true)
+		b.eng.reloadStateLocked(true, false)
 		b.eng.completeRepliedTasksLocked()
 	})
+}
+
+// callerThreadCurrentLocked 校验 MCP 调用方仍是当前开放话题的当前代次终端（Bot、终端名与代次精确匹配）。
+func (e *Engine) callerThreadCurrentLocked(caller mcp.Caller) bool {
+	if caller.ThreadID == "" || caller.TerminalName == "" {
+		return false
+	}
+	th, _, ok := e.findThreadLocked(caller.ThreadID)
+	if !ok || !th.IsOpen() || th.BotID != caller.Bot.ID || th.Generation != caller.Generation {
+		return false
+	}
+	if th.Run == nil || th.Run.Generation != caller.Generation || th.Run.TerminalName != caller.TerminalName {
+		return false
+	}
+	return th.Run.State == protocol.ThreadRunStarting || th.Run.State == protocol.ThreadRunRunning
+}
+
+// resolveMCPCallerThreadLocked 解析 MCP 调用话题：显式 sessionKey 必须精确匹配当前 Run；
+// 空 sessionKey 仅用于本机 CLI 用户命令，回退到 Bot 默认话题。
+func (e *Engine) resolveMCPCallerThreadLocked(botID, sessionKey string) (protocol.Thread, int, bool) {
+	if strings.TrimSpace(sessionKey) != "" {
+		return e.resolveCallerThreadLocked(botID, sessionKey)
+	}
+	bot, ok := e.findBotLocked(botID)
+	if !ok {
+		return protocol.Thread{}, 0, false
+	}
+	th, ok := e.defaultThreadForBotLocked(bot.ID)
+	if !ok || !th.IsOpen() {
+		return protocol.Thread{}, 0, false
+	}
+	return th, th.Generation, true
+}
+
+// validateCaller 在 MCP 工具写盘前复核调用方话题代次，旧代次或跨 Bot 一律拒绝。
+// 无终端名的调用方仅来自本机 CLI 用户命令，要求默认话题仍开放且归属该 Bot。
+func (b *engineMCPBackend) validateCaller(caller mcp.Caller) error {
+	valid := false
+	if !b.eng.doSync(func() {
+		if caller.TerminalName == "" {
+			if th, _, ok := b.eng.findThreadLocked(caller.ThreadID); ok && th.IsOpen() && th.BotID == caller.Bot.ID && th.Kind == protocol.ThreadKindDefault {
+				valid = true
+			}
+			return
+		}
+		valid = b.eng.callerThreadCurrentLocked(caller)
+	}) {
+		return mcp.ToolError{Message: "引擎正在停止"}
+	}
+	if !valid {
+		return mcp.ToolError{Message: "当前话题会话已失效或已被新代次替换，已丢弃本次调用"}
+	}
+	return nil
 }
 
 func (b *engineMCPBackend) findBotByNameOrID(key string) (protocol.Bot, error) {
@@ -191,6 +244,10 @@ func taskBelongsToCaller(task protocol.DispatchTask, caller mcp.Caller) error {
 
 // Reply 完成任务并回传结论；支持单聊带追发覆盖归档前回复与 Bot 协作补充转交。
 func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, text string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
+
 	var task *protocol.DispatchTask
 	for _, tk := range b.eng.store.LoadTasks() {
 		if tk.ID == taskID {
@@ -318,6 +375,10 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 
 // Post 发送不结束任务的过程消息（带 task_id）或主动推送（不带 task_id）。
 func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, text, label string) (string, error) {
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
+
 	body := strings.TrimSpace(text)
 	if body == "" {
 		return "", mcp.ToolError{Message: "内容不能为空"}

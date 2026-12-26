@@ -194,6 +194,11 @@ func (e *Engine) broadcastReadCursorsLocked() {
 }
 
 func (e *Engine) reloadLocked(broadcast bool) {
+	e.reloadStateLocked(broadcast, true)
+}
+
+// reloadStateLocked 从磁盘重载引擎状态；reloadThreads=false 用于 MCP 任务/卡片/配置变更，避免整表重载话题覆盖引擎内已写状态。
+func (e *Engine) reloadStateLocked(broadcast bool, reloadThreads bool) {
 	nextBots := e.store.LoadBots()
 	if !reflect.DeepEqual(e.bots, nextBots) {
 		e.bots = nextBots
@@ -281,7 +286,9 @@ func (e *Engine) reloadLocked(broadcast bool) {
 	}
 
 	e.reloadTasksLocked(broadcast)
-	e.reloadThreadsLocked(broadcast)
+	if reloadThreads {
+		e.reloadThreadsLocked(broadcast)
+	}
 	e.reloadSurfacesLocked(broadcast)
 	e.reloadSchedulesLocked(broadcast, true)
 
@@ -327,7 +334,11 @@ func (e *Engine) reloadTasksLocked(broadcast bool) {
 
 // reloadThreadsLocked 从磁盘重读话题元数据，并以 threads 增量事件广播新增、变更或关闭移除的话题。
 func (e *Engine) reloadThreadsLocked(broadcast bool) {
-	nextThreads := e.store.LoadThreads()
+	nextThreads, err := e.store.LoadThreadsChecked()
+	if err != nil {
+		log.Printf("[engine] 读取话题索引失败，保留内存现状：%v", err)
+		return
+	}
 	if reflect.DeepEqual(e.threads, nextThreads) {
 		return
 	}
