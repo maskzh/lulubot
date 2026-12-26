@@ -14,14 +14,14 @@ struct ReplyProcessMenuTests {
         text: String? = nil,
         steps: [TaskStep] = [],
         postReplies: [TaskReply] = [],
-        groupId: String? = nil
+        threadId: String? = nil
     ) -> DispatchTask {
         var task = DispatchTask(
             id: id,
-            botId: groupId == nil ? "a" : id,
+            botId: "a",
             botName: "A",
             prompt: prompt ?? "问题 \(id)",
-            groupId: groupId,
+            threadId: threadId ?? "a",
             createdAt: Date(timeIntervalSince1970: seconds),
             steps: steps
         )
@@ -112,20 +112,6 @@ struct ReplyProcessMenuTests {
         #expect(post.showsCopy)
         #expect(post.showsQuote == false)
         #expect(post.showsProcess == false)
-    }
-
-    @Test("群聊成员的发言不提供查看过程，但正文仍可拷贝")
-    func groupReplyHasNoProcess() throws {
-        let groupTask = task("m1", at: 0, prompt: "", text: "群里的回复", steps: [TaskStep(text: "读文件")], groupId: "g1")
-        let model = BotConversationModel(botId: "g1", fileExists: { _ in true }, showsReplyActions: false)
-        model.update(tasks: [groupTask])
-
-        let source = try #require(model.replyMenuSources["r-m1"])
-        #expect(source.showsCopy)
-        #expect(source.process == nil)
-        // 通栏正文与单聊一样参与长按菜单
-        let row = try #require(model.displayRows.first { $0.kind.replyId == "r-m1" })
-        #expect(row.replyMenuId == "r-m1")
     }
 
     @Test("只有过程没有正文的回复：菜单只显示查看过程")

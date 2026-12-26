@@ -16,7 +16,7 @@ struct SnapshotCacheTests {
     private func sampleMirror() -> EngineMirror {
         let mirror = EngineMirror()
         mirror.apply(.bots([Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")]))
-        mirror.apply(.tasks([DispatchTask(id: "t1", botId: "a", botName: "A", prompt: "hi", groupId: nil, createdAt: Date(timeIntervalSince1970: 1))]))
+        mirror.apply(.tasks([DispatchTask(id: "t1", botId: "a", botName: "A", prompt: "hi", threadId: "a",  createdAt: Date(timeIntervalSince1970: 1))]))
         mirror.apply(.installedAgents(["codex"]))
         mirror.apply(.readCursors([:]))
         mirror.apply(.rexInstalled(true))

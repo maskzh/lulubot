@@ -157,8 +157,7 @@ struct GoServerInteropTests {
             createdAt: createdAt,
             summary: "主助理",
             avatar: "🦊",
-            isLead: true,
-            hasConversation: true
+            isLead: true
         )
         let botBeta = Bot(
             id: "bot-beta",
@@ -172,14 +171,6 @@ struct GoServerInteropTests {
         // 按预期顺序写入 bots.json（botBeta 在前、botAlpha 在后）
         try writeFixture([botBeta, botAlpha], to: "bots.json")
 
-        let group = BotGroup(
-            id: "grp-1",
-            name: "联调群",
-            memberIds: [botAlpha.id, botBeta.id],
-            createdAt: createdAt.addingTimeInterval(20)
-        )
-        try writeFixture([group], to: "groups.json")
-
         // 写入 1 条当前任务（已回复完成，供 markUnread 回退游标验证）
         let replyTime = Date(timeIntervalSince1970: 1_797_321_000)
         let currentTask = DispatchTask(
@@ -187,12 +178,11 @@ struct GoServerInteropTests {
             botId: botAlpha.id,
             botName: botAlpha.name,
             prompt: "检查协议互通",
-            displayPrompt: "检查协议互通",
-            groupId: nil,
+            displayPrompt: "检查协议互通", threadId: botAlpha.id,
             createdAt: createdAt.addingTimeInterval(30),
             completedAt: replyTime,
             status: .completed,
-            reply: TaskReply(text: "Protocol v9 互通正常", createdAt: replyTime)
+            reply: TaskReply(text: "Protocol v12 互通正常", createdAt: replyTime)
         )
         try writeFixture([currentTask], to: "tasks.json")
 
@@ -206,8 +196,7 @@ struct GoServerInteropTests {
                 botId: botAlpha.id,
                 botName: botAlpha.name,
                 prompt: "历史问题 \(idx)",
-                displayPrompt: "历史问题 \(idx)",
-                groupId: nil,
+                displayPrompt: "历史问题 \(idx)", threadId: botAlpha.id,
                 createdAt: Date(timeIntervalSince1970: 1_797_310_000 + Double(idx * 60)),
                 completedAt: Date(timeIntervalSince1970: 1_797_310_010 + Double(idx * 60)),
                 status: .completed,
@@ -326,11 +315,13 @@ struct GoServerInteropTests {
         var unixSnapshot: EngineSnapshot?
         var unixBotEvents: [[Bot]] = []
         var unixCursorEvents: [[String: Date]] = []
+        var unixThreadEvents: [ThreadDelta] = []
         unixClient.onSnapshot = { unixSnapshot = $0 }
         unixClient.onEvent = { event in
             switch event {
             case .bots(let bots): unixBotEvents.append(bots)
             case .readCursors(let cursors): unixCursorEvents.append(cursors)
+            case .threads(let delta): unixThreadEvents.append(delta)
             default: break
             }
         }
@@ -344,9 +335,15 @@ struct GoServerInteropTests {
         let alphaInSnap = try #require(snap.bots.first { $0.id == botAlpha.id })
         #expect(alphaInSnap.isLead == true)
         #expect(alphaInSnap.avatar == "🦊")
-        #expect(snap.groups.map(\.id) == [group.id])
-        #expect(snap.groups.first?.memberIds == [botAlpha.id, botBeta.id])
-        #expect(snap.tasks.contains { $0.id == currentTask.id && $0.reply?.text == "Protocol v9 互通正常" })
+        // 旧数据迁移后为每个 Bot 生成默认话题（ID 沿用 botId），独立定时任务生成 schedule 话题
+        let defaultAlpha = try #require(snap.threads.first { $0.id == botAlpha.id })
+        #expect(defaultAlpha.kind == .default)
+        #expect(defaultAlpha.botId == botAlpha.id)
+        #expect(defaultAlpha.status == .open)
+        #expect(snap.threads.contains { $0.botId == botBeta.id && $0.kind == .default })
+        #expect(snap.threads.contains { $0.botId == botAlpha.id && $0.kind == .schedule && $0.scheduleId == schedule.id })
+        #expect(snap.threads.allSatisfy { $0.status == .open })
+        #expect(snap.tasks.contains { $0.id == currentTask.id && $0.threadId == botAlpha.id && $0.reply?.text == "Protocol v12 互通正常" })
         #expect(snap.surfaces.map(\.id) == [surface.id])
         #expect(snap.schedules.map(\.id) == [schedule.id])
         #expect(snap.serverSettings.barkPushEnabled == true)
@@ -363,11 +360,13 @@ struct GoServerInteropTests {
         var wsSnapshot: EngineSnapshot?
         var wsBotEvents: [[Bot]] = []
         var wsCursorEvents: [[String: Date]] = []
+        var wsThreadEvents: [ThreadDelta] = []
         wsClient.onSnapshot = { wsSnapshot = $0 }
         wsClient.onEvent = { event in
             switch event {
             case .bots(let bots): wsBotEvents.append(bots)
             case .readCursors(let cursors): wsCursorEvents.append(cursors)
+            case .threads(let delta): wsThreadEvents.append(delta)
             default: break
             }
         }
@@ -376,15 +375,54 @@ struct GoServerInteropTests {
         #expect(wsSnapshot?.bots.map(\.id) == [botBeta.id, botAlpha.id])
         let cursorBeforeMutations = try #require(wsClient.eventCursor)
 
+        // 4.1 话题管理：createThread / renameThread / closeThread 返回完整话题并实时广播到双端客户端
+        let createdReply = try await unixClient.request(.createThread(botId: botAlpha.id, title: "联调话题"))
+        guard case .thread(let createdThread) = createdReply else {
+            Issue.record("createThread 应返回 .thread")
+            return
+        }
+        #expect(createdThread.botId == botAlpha.id)
+        #expect(createdThread.kind == .user)
+        #expect(createdThread.status == .open)
+        #expect(createdThread.title == "联调话题")
+        #expect(try await waitUntil {
+            let onWS = wsThreadEvents.contains { $0.upserted.contains { $0.id == createdThread.id } }
+            let onUnix = unixThreadEvents.contains { $0.upserted.contains { $0.id == createdThread.id } }
+            return onWS && onUnix
+        })
+
+        let renamedReply = try await unixClient.request(.renameThread(threadId: createdThread.id, title: "重命名话题"))
+        guard case .thread(let renamedThread) = renamedReply else {
+            Issue.record("renameThread 应返回 .thread")
+            return
+        }
+        #expect(renamedThread.id == createdThread.id)
+        #expect(renamedThread.title == "重命名话题")
+        #expect(try await waitUntil {
+            wsThreadEvents.contains { $0.upserted.contains { $0.id == createdThread.id && $0.title == "重命名话题" } }
+        })
+
+        let closedReply = try await unixClient.request(.closeThread(threadId: createdThread.id))
+        guard case .thread(let closedThread) = closedReply else {
+            Issue.record("closeThread 应返回 .thread")
+            return
+        }
+        #expect(closedThread.id == createdThread.id)
+        #expect(closedThread.status == .closed)
+        // 关闭话题经 threads 事件 removedIds 从开放话题列表移除
+        #expect(try await waitUntil {
+            wsThreadEvents.contains { $0.removedIds.contains(createdThread.id) }
+        })
+
         // 5. setConversationPinned / markUnread / markRead 写回并实时广播到双端客户端
-        try await unixClient.request(.setConversationPinned(id: botBeta.id, pinned: true))
+        try await unixClient.request(.setConversationPinned(threadId: botBeta.id, pinned: true))
         #expect(try await waitUntil {
             let pinnedOnWS = wsBotEvents.last?.first { $0.id == botBeta.id }?.isPinned == true
             let pinnedOnUnix = unixBotEvents.last?.first { $0.id == botBeta.id }?.isPinned == true
             return pinnedOnWS && pinnedOnUnix
         })
 
-        try await unixClient.request(.markUnread(conversationId: botAlpha.id))
+        try await unixClient.request(.markUnread(threadId: botAlpha.id))
         #expect(try await waitUntil {
             guard let t = wsCursorEvents.last?[botAlpha.id] else { return false }
             return t < replyTime
@@ -393,7 +431,7 @@ struct GoServerInteropTests {
         #expect(abs(replyTime.timeIntervalSince(unreadDate) - 0.001) < 0.005)
 
         let markedReadAt = replyTime.addingTimeInterval(30.456)
-        try await unixClient.request(.markRead(conversationId: botAlpha.id, at: markedReadAt))
+        try await unixClient.request(.markRead(threadId: botAlpha.id, at: markedReadAt))
         #expect(try await waitUntil {
             guard let t = wsCursorEvents.last?[botAlpha.id] else { return false }
             return abs(t.timeIntervalSince(markedReadAt)) < 0.005
@@ -422,7 +460,7 @@ struct GoServerInteropTests {
         #expect((resumedClient.eventCursor?.seq ?? 0) > cursorBeforeMutations.seq)
 
         // 7. taskHistory 分页拉取 history.jsonl
-        let firstPageReply = try await wsClient.request(.taskHistory(conversationId: botAlpha.id, beforeTaskId: currentTask.id, limit: 2))
+        let firstPageReply = try await wsClient.request(.taskHistory(threadId: botAlpha.id, beforeTaskId: currentTask.id, limit: 2))
         guard case .taskHistory(let firstPage) = firstPageReply else {
             Issue.record("应返回 taskHistory 分页")
             return
@@ -430,7 +468,7 @@ struct GoServerInteropTests {
         #expect(firstPage.tasks.map(\.id) == ["hist-02", "hist-03"])
         #expect(firstPage.hasMore == true)
 
-        let secondPageReply = try await wsClient.request(.taskHistory(conversationId: botAlpha.id, beforeTaskId: "hist-02", limit: 2))
+        let secondPageReply = try await wsClient.request(.taskHistory(threadId: botAlpha.id, beforeTaskId: "hist-02", limit: 2))
         guard case .taskHistory(let secondPage) = secondPageReply else {
             Issue.record("应返回 taskHistory 第二页")
             return

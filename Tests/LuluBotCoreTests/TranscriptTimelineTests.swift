@@ -17,7 +17,7 @@ struct TranscriptTimelineTests {
             botName: "Bot",
             prompt: prompt,
             fromBotId: fromBotId,
-            senderBotId: senderBotId,
+            senderBotId: senderBotId, threadId: botId,
             createdAt: createdAt,
             status: status
         )
@@ -137,7 +137,7 @@ struct TranscriptTimelineTests {
         #expect(emptyRoundTripped.isProactive == true)
 
         // 普通任务缺省 label 解码为 nil
-        let normal = DispatchTask(botId: "b1", botName: "Bot", prompt: "你好", createdAt: base)
+        let normal = DispatchTask(botId: "b1", botName: "Bot", prompt: "你好", threadId: "b1",  createdAt: base)
         let normalRoundTripped = try decoder.decode(DispatchTask.self, from: try encoder.encode(normal))
         #expect(normalRoundTripped.label == nil)
         #expect(normalRoundTripped.isProactive == false)
@@ -261,7 +261,7 @@ struct TranscriptTimelineTests {
                 id: "t-\(i)",
                 botId: "b",
                 botName: "Bot",
-                prompt: "消息 \(i)",
+                prompt: "消息 \(i)", threadId: "b",
                 createdAt: base.addingTimeInterval(Double(i * 10)),
                 status: .completed
             )
@@ -293,7 +293,7 @@ struct TranscriptTimelineTests {
                 id: "t-\(i)",
                 botId: "b",
                 botName: "Bot",
-                prompt: "消息 \(i)",
+                prompt: "消息 \(i)", threadId: "b",
                 createdAt: base.addingTimeInterval(Double(i * 10)),
                 status: .completed
             )
@@ -305,7 +305,7 @@ struct TranscriptTimelineTests {
             id: "t-pro",
             botId: "b",
             botName: "Bot",
-            prompt: "",
+            prompt: "", threadId: "b",
             createdAt: base.addingTimeInterval(500),
             status: .completed,
             label: ""
@@ -315,7 +315,7 @@ struct TranscriptTimelineTests {
             id: "t-pending",
             botId: "b",
             botName: "Bot",
-            prompt: "等待中",
+            prompt: "等待中", threadId: "b",
             createdAt: base.addingTimeInterval(510),
             status: .running
         )
@@ -341,7 +341,7 @@ struct TranscriptTimelineTests {
             id: "t-post",
             botId: "b",
             botName: "Bot",
-            prompt: "执行中",
+            prompt: "执行中", threadId: "b",
             createdAt: base.addingTimeInterval(600),
             status: .completed
         )
@@ -361,7 +361,7 @@ struct TranscriptTimelineTests {
             botId: "b1",
             botName: "Bot",
             prompt: "[A2UI 卡片回调 surface_id=s1] 用户触发了动作「submit」",
-            displayPrompt: "卡片操作：确认发布 · submit",
+            displayPrompt: "卡片操作：确认发布 · submit", threadId: "b1",
             createdAt: base,
             status: .completed,
             isSystemEvent: true

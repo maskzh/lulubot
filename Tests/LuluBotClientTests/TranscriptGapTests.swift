@@ -16,11 +16,12 @@ struct TranscriptGapTests {
         at seconds: TimeInterval,
         reply: String? = "回复",
         botId: String = "a",
-        groupId: String? = nil,
+        threadId: String? = nil,
         status: DispatchTaskStatus = .completed
     ) -> DispatchTask {
         var task = DispatchTask(
-            id: id, botId: botId, botName: botId.uppercased(), prompt: "问题 \(id)", groupId: groupId, createdAt: Date(timeIntervalSince1970: seconds), status: status
+            id: id, botId: botId, botName: botId.uppercased(), prompt: "问题 \(id)", threadId: threadId ?? botId,
+            createdAt: Date(timeIntervalSince1970: seconds), status: status
         )
         if let reply {
             task.reply = TaskReply(text: "\(reply) \(id)", createdAt: Date(timeIntervalSince1970: seconds + 1))
@@ -139,8 +140,6 @@ struct TranscriptGapTests {
         #expect(TranscriptSpacing.topPadding(after: postBlock, for: .thinking) == TranscriptSpacing.splitTop(Gap.sameSpeaker))
         // 思考中→子代理是块内
         #expect(TranscriptSpacing.topPadding(after: .thinking, for: .subagents) == Gap.block)
-        // 群聊：用户→输入中为同轮换人
-        #expect(TranscriptSpacing.topPadding(after: userBlock, for: .groupTyping) == TranscriptSpacing.splitTop(Gap.speakerChange))
     }
 
     // MARK: - 块内
@@ -191,7 +190,7 @@ struct TranscriptGapTests {
     @Test("分隔上下对称 T4：时间分隔与新话题分割线自身不带留白，间距全由行给出")
     func dividersAreSymmetric() throws {
         let reset = DispatchTask(
-            id: "x1", botId: "a", botName: "A", prompt: "",
+            id: "x1", botId: "a", botName: "A", prompt: "", threadId: "a",
             createdAt: Date(timeIntervalSince1970: 3700), status: .contextReset
         )
         let tasks = [Self.task("t1", at: 0), Self.task("t2", at: 3600), reset, Self.task("t3", at: 3710)]
@@ -229,33 +228,6 @@ struct TranscriptGapTests {
         let linked = BotSurface(id: "k2", botId: "a", taskId: "p1", mode: .interactive, title: "问卷", components: [])
         let rows = Self.rows([pending], surfaces: [linked], mac: false)
         #expect(try Self.pad(rows, "u-p1") == Gap.speakerChange)
-    }
-
-    // MARK: - 群聊
-
-    @Test("群聊与单聊同档：发言→Artifact T0、Artifact→操作栏 0；同一成员连续 T1、换成员 T2、成员→下一轮用户 T3")
-    func groupChatMatchesSingleChat() throws {
-        let post1 = Self.task("g-u1", at: 0, reply: nil, botId: "g", groupId: "g")
-        let x1 = Self.task("x1", at: 1, reply: "看 [作品](artifact://demo)", botId: "x", groupId: "g")
-        let x2 = Self.task("x2", at: 2, botId: "x", groupId: "g")
-        let y1 = Self.task("y1", at: 3, botId: "y", groupId: "g")
-        let post2 = Self.task("g-u2", at: 10, reply: nil, botId: "g", groupId: "g")
-        let tasks = [post1, x1, x2, y1, post2]
-        let ios = Self.rows(tasks, mac: false)
-        #expect(try Self.pad(ios, "u-g-u1") == Gap.speakerChange)
-        // 发言头→正文为块内间距；同一成员连发合并发言头（x2 没有 -spk 行）
-        #expect(try Self.pad(ios, "r-x1-spk") == Gap.block)
-        #expect(try Self.pad(ios, "r-x1-b0") == Gap.block)
-        #expect(try Self.pad(ios, "r-x1-art") == Gap.sameSpeaker)
-        #expect(!ios.contains { $0.id == "r-x2-spk" })
-        #expect(try Self.pad(ios, "r-x2-b0") == Gap.speakerChange)
-        #expect(try Self.pad(ios, "r-y1-spk") == Gap.block)
-        #expect(try Self.pad(ios, "r-y1-b0") == Gap.turn)
-        let mac = Self.rows(tasks, mac: true)
-        #expect(try Self.pad(mac, "r-x1-b0") == Gap.block)
-        #expect(try Self.pad(mac, "r-x1-art") == 0)
-        #expect(try Self.pad(mac, "r-x1-act") == max(0, Gap.sameSpeaker - Self.barHeight))
-        #expect(try Self.pad(mac, "r-y1-act") == Gap.turn - Self.barHeight)
     }
 
     // MARK: - notice 与主动推送

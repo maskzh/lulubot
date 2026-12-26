@@ -20,7 +20,7 @@ struct UnreadAndMenuBarTests {
             id: "t-reply",
             botId: bot.id,
             botName: bot.name,
-            prompt: "hi",
+            prompt: "hi", threadId: bot.id,
             createdAt: baseDate.addingTimeInterval(1),
             completedAt: baseDate.addingTimeInterval(2),
             status: .completed,
@@ -38,7 +38,7 @@ struct UnreadAndMenuBarTests {
             id: "t-fail",
             botId: bot.id,
             botName: bot.name,
-            prompt: "run",
+            prompt: "run", threadId: bot.id,
             createdAt: baseDate.addingTimeInterval(6),
             completedAt: baseDate.addingTimeInterval(8),
             status: .failed,
@@ -49,7 +49,7 @@ struct UnreadAndMenuBarTests {
             id: "t-post",
             botId: bot.id,
             botName: bot.name,
-            prompt: "work",
+            prompt: "work", threadId: bot.id,
             createdAt: baseDate.addingTimeInterval(9),
             status: .running,
             postReplies: [TaskReply(text: "进度 50%", createdAt: baseDate.addingTimeInterval(10))]
@@ -58,7 +58,7 @@ struct UnreadAndMenuBarTests {
             id: "t-cancel",
             botId: bot.id,
             botName: bot.name,
-            prompt: "stop",
+            prompt: "stop", threadId: bot.id,
             createdAt: baseDate.addingTimeInterval(11),
             completedAt: baseDate.addingTimeInterval(12),
             status: .cancelled
@@ -68,7 +68,7 @@ struct UnreadAndMenuBarTests {
             id: "t-sys",
             botId: bot.id,
             botName: bot.name,
-            prompt: "card",
+            prompt: "card", threadId: bot.id,
             createdAt: baseDate.addingTimeInterval(14),
             completedAt: baseDate.addingTimeInterval(15),
             status: .completed,
@@ -80,7 +80,7 @@ struct UnreadAndMenuBarTests {
             botId: bot.id,
             botName: bot.name,
             prompt: "delegate",
-            fromBotId: "bot-2",
+            fromBotId: "bot-2", threadId: bot.id,
             createdAt: baseDate.addingTimeInterval(16),
             completedAt: baseDate.addingTimeInterval(17),
             status: .completed,
@@ -91,7 +91,7 @@ struct UnreadAndMenuBarTests {
             botId: bot.id,
             botName: bot.name,
             prompt: "forwarded",
-            senderBotId: "bot-2",
+            senderBotId: "bot-2", threadId: bot.id,
             createdAt: baseDate.addingTimeInterval(18),
             completedAt: baseDate.addingTimeInterval(19),
             status: .completed,
@@ -102,7 +102,7 @@ struct UnreadAndMenuBarTests {
             botId: bot.id,
             botName: bot.name,
             prompt: "feishu",
-            imSource: IMMessageSource(channelId: "feishu", channelKind: .feishu, chatId: "c1", messageId: "m1", chatType: .direct),
+            imSource: IMMessageSource(channelId: "feishu", channelKind: .feishu, chatId: "c1", messageId: "m1", chatType: .direct), threadId: bot.id,
             createdAt: baseDate.addingTimeInterval(20),
             completedAt: baseDate.addingTimeInterval(21),
             status: .completed,
@@ -143,32 +143,36 @@ struct UnreadAndMenuBarTests {
         #expect(UnreadCalculator.unreadCount(for: bot.id, tasks: tasks, surfaces: surfaces, readCursor: nil) == 0)
     }
 
-    @Test("UnreadCalculator：群聊成员正式回复计未读，用户群发言不计未读")
-    func groupMemberReplyCountsAsUnread() {
-        let groupId = "group-1"
-        let userPost = DispatchTask(
-            id: "g-user",
-            botId: groupId,
-            botName: "项目群",
-            prompt: "大家好",
-            groupId: groupId,
-            createdAt: baseDate.addingTimeInterval(1),
-            completedAt: baseDate.addingTimeInterval(1),
-            status: .completed
-        )
-        let memberReply = DispatchTask(
-            id: "g-member",
+    @Test("UnreadCalculator：不同话题的未读独立计算，互不干扰")
+    func threadUnreadIsolation() {
+        let threadA = "thread-a"
+        let threadB = "thread-b"
+        let taskA = DispatchTask(
+            id: "t-a",
             botId: "bot-1",
             botName: "Lulu",
-            prompt: "大家好",
-            groupId: groupId,
+            prompt: "话题 A",
+            threadId: threadA,
+            createdAt: baseDate.addingTimeInterval(1),
+            completedAt: baseDate.addingTimeInterval(3),
+            status: .completed,
+            reply: TaskReply(text: "A 回复", createdAt: baseDate.addingTimeInterval(3))
+        )
+        let taskB = DispatchTask(
+            id: "t-b",
+            botId: "bot-1",
+            botName: "Lulu",
+            prompt: "话题 B",
+            threadId: threadB,
             createdAt: baseDate.addingTimeInterval(2),
             completedAt: baseDate.addingTimeInterval(4),
             status: .completed,
-            reply: TaskReply(text: "收到", createdAt: baseDate.addingTimeInterval(4))
+            reply: TaskReply(text: "B 回复", createdAt: baseDate.addingTimeInterval(4))
         )
-
-        #expect(UnreadCalculator.unreadCount(for: groupId, tasks: [userPost, memberReply], surfaces: [], readCursor: baseDate) == 1)
+        let both = [taskA, taskB]
+        #expect(UnreadCalculator.unreadCount(for: threadA, tasks: both, surfaces: [], readCursor: baseDate) == 1)
+        #expect(UnreadCalculator.unreadCount(for: threadB, tasks: both, surfaces: [], readCursor: baseDate) == 1)
+        #expect(UnreadCalculator.unreadCount(for: threadA, tasks: [taskB], surfaces: [], readCursor: baseDate) == 0)
     }
 
     @Test("MenuBarIPC：结构化载荷编解码、图标模式、未读数字格式化与头像描述")
@@ -186,18 +190,6 @@ struct UnreadAndMenuBarTests {
         #expect(luluDescriptor.usesLuluAvatar == true)
         #expect(emojiDescriptor.usesLuluAvatar == false)
 
-        // 群成员头像列表自动按上限截断（与群成员上限一致）
-        let overLimitMembers = (1...(BotGroup.maxMembers + 1)).map { MenuBarIPC.AvatarDescriptor(name: "M\($0)", avatar: nil) }
-        let groupItem = MenuBarIPC.ConversationItem(
-            id: "grp-1",
-            name: "研发群",
-            isGroup: true,
-            memberAvatars: overLimitMembers,
-            unreadCount: 9,
-            hotKey: nil
-        )
-        #expect(groupItem.memberAvatars.count == MenuBarIPC.ConversationItem.maxGroupAvatarMembers)
-
         let payload = MenuBarIPC.StatePayload(
             hasActiveTasks: true,
             totalUnread: 12,
@@ -205,12 +197,10 @@ struct UnreadAndMenuBarTests {
                 MenuBarIPC.ConversationItem(
                     id: "bot-1",
                     name: "Lulu",
-                    isGroup: false,
                     avatar: Bot.luluAvatar,
                     unreadCount: 3,
                     hotKey: nil
-                ),
-                groupItem
+                )
             ],
             language: .english,
             quickEntryHotKey: HotKeyCombo(keyCode: 49, modifiers: 1 << 19, display: "⌥Space")
@@ -221,9 +211,9 @@ struct UnreadAndMenuBarTests {
         #expect(encoded.flatMap(MenuBarIPC.decodeState(from:)) == payload)
 
         // 顶部工作点与下拉会话状态口径一致：无进行中任务但有会话处于工作中 / 待处理时也亮起
-        let idleItem = MenuBarIPC.ConversationItem(id: "b1", name: "Lulu", isGroup: false, unreadCount: 0)
-        let workingItem = MenuBarIPC.ConversationItem(id: "b2", name: "Lumi", isGroup: false, unreadCount: 0, activity: L("工作中", "Working"))
-        let blockedItem = MenuBarIPC.ConversationItem(id: "b3", name: "Dev", isGroup: false, unreadCount: 0, activity: L("待处理", "Needs Action"))
+        let idleItem = MenuBarIPC.ConversationItem(id: "b1", name: "Lulu", unreadCount: 0)
+        let workingItem = MenuBarIPC.ConversationItem(id: "b2", name: "Lumi", unreadCount: 0, activity: L("工作中", "Working"))
+        let blockedItem = MenuBarIPC.ConversationItem(id: "b3", name: "Dev", unreadCount: 0, activity: L("待处理", "Needs Action"))
         #expect(!MenuBarIPC.hasActiveWork(activeTaskCount: 0, conversations: [idleItem]))
         #expect(MenuBarIPC.hasActiveWork(activeTaskCount: 1, conversations: [idleItem]))
         #expect(MenuBarIPC.hasActiveWork(activeTaskCount: 0, conversations: [idleItem, workingItem]))

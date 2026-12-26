@@ -7,11 +7,15 @@ import Testing
 @MainActor
 @Suite("连接会话的共用操作")
 struct EngineSessionTests {
+    private func target(_ bot: Bot) -> ChatTarget {
+        ChatTarget(bot: bot, thread: Thread(id: bot.id, botId: bot.id, title: bot.name, kind: .default))
+    }
+
     @Test("草稿为空时发送只提示，不进入发送中")
     func submitEmptyDraftShowsToast() async {
         let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-none.sock"), kind: .mobile))
         let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
-        await session.submitDraft(to: .bot(bot))
+        await session.submitDraft(to: target(bot))
         #expect(session.toast == L("请输入指令或附加内容", "Enter a message or attach content"))
         #expect(session.sendingConversationIds.isEmpty)
     }
@@ -52,7 +56,7 @@ struct EngineSessionTests {
         session.drafts.setPlainText("分享的消息", for: bot.id)
         session.start()
 
-        let task = Task { await session.submitDraft(to: .bot(bot)) }
+        let task = Task { await session.submitDraft(to: target(bot)) }
         try? await Task.sleep(for: .milliseconds(50))
         client.stop()
         let sent = await task.value
@@ -74,10 +78,11 @@ struct EngineSessionTests {
         let cursor = EventCursor(epoch: "epoch-1", seq: 12)
 
         // 1. 旧缓存缺少 isRexInstalled：应先恢复 Bot 列表供秒开，但 client.eventCursor 保持 nil（避免 delta resume 永远漏同步）
+        let thread = Thread(id: bot.id, botId: bot.id, title: bot.name, kind: .default)
         let legacySnapshot = EngineSnapshot(
-            bots: [bot], agents: [], groups: [], tasks: [],
-            surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
-            botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
+            bots: [bot], agents: [], threads: [thread], tasks: [],
+            surfaces: [], schedules: [], threadStatuses: [:], sessionTitles: [:],
+            threadActivities: [:], subagentsByThread: [:],
             imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],
             installedAgentIds: [], readCursors: [:], isRexInstalled: nil
         )
@@ -93,9 +98,9 @@ struct EngineSessionTests {
 
         // 2. 完整缓存包含全部能力字段：正常设置 resume 游标走增量补发
         let completeSnapshot = EngineSnapshot(
-            bots: [bot], agents: [], groups: [], tasks: [],
-            surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
-            botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
+            bots: [bot], agents: [], threads: [thread], tasks: [],
+            surfaces: [], schedules: [], threadStatuses: [:], sessionTitles: [:],
+            threadActivities: [:], subagentsByThread: [:],
             imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],
             installedAgentIds: ["codex"], readCursors: [:], isRexInstalled: true, botModels: [bot.id: "gpt-5.4"],
             botUsages: [bot.id: BotUsage(contextUsedPercent: 32, fiveHourUsedPercent: 18)],
@@ -198,9 +203,9 @@ struct EngineSessionVoiceTests {
 
         // 模拟同一批 socket 读入：先收到 speechRecognitionAvailable=false 的快照应答，紧接着同轮收到 seq+1 的 true 事件
         let staleSnapshot = EngineSnapshot(
-            bots: [], agents: [], groups: [], tasks: [],
-            surfaces: [], schedules: [], botStatuses: [:], sessionTitles: [:],
-            botActivities: [:], subagentsByBot: [:], scheduleSessionStatuses: [:],
+            bots: [], agents: [], threads: [], tasks: [],
+            surfaces: [], schedules: [], threadStatuses: [:], sessionTitles: [:],
+            threadActivities: [:], subagentsByThread: [:],
             imStatuses: [:], serverSettings: ServerSettings(), sharedSkills: [],
             installedAgentIds: [], readCursors: [:], isRexInstalled: true,
             botModels: [:], botUsages: [:], homeDirectory: "/Users/test",

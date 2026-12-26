@@ -3,26 +3,26 @@ import LuluBotClient
 
 @Suite("分享内容落到最近打开的会话")
 struct ShareTargetResolverTests {
-    private func candidate(_ id: String, group: Bool = false) -> ShareTargetCandidate {
-        ShareTargetCandidate(id: id, isGroup: group)
+    private func candidate(_ id: String) -> ShareTargetCandidate {
+        ShareTargetCandidate(id: id)
     }
 
     @Test("优先落到最近打开的会话")
     func prefersLastOpened() {
-        let rail = [candidate("b1"), candidate("g1", group: true), candidate("b2")]
-        #expect(ShareTargetResolver.resolve(lastOpenedId: "g1", candidates: rail) == "g1")
+        let rail = [candidate("b1"), candidate("t1"), candidate("b2")]
+        #expect(ShareTargetResolver.resolve(lastOpenedId: "t1", candidates: rail) == "t1")
     }
 
-    @Test("最近会话已不存在时落到第一个 Bot，跳过群聊")
-    func fallsBackToFirstBot() {
-        let rail = [candidate("g1", group: true), candidate("b1"), candidate("b2")]
-        #expect(ShareTargetResolver.resolve(lastOpenedId: "gone", candidates: rail) == "b1")
+    @Test("最近会话已不存在时落到第一个会话")
+    func fallsBackToFirst() {
+        let rail = [candidate("t1"), candidate("b1"), candidate("b2")]
+        #expect(ShareTargetResolver.resolve(lastOpenedId: "gone", candidates: rail) == "t1")
     }
 
-    @Test("没有 Bot 时落到第一个会话")
+    @Test("没有最近打开记录时落到第一个会话")
     func fallsBackToFirstConversation() {
-        let rail = [candidate("g1", group: true), candidate("g2", group: true)]
-        #expect(ShareTargetResolver.resolve(lastOpenedId: nil, candidates: rail) == "g1")
+        let rail = [candidate("t1"), candidate("t2")]
+        #expect(ShareTargetResolver.resolve(lastOpenedId: nil, candidates: rail) == "t1")
     }
 
     @Test("没有会话时返回 nil")

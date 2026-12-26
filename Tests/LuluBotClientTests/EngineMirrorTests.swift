@@ -7,12 +7,45 @@ import LuluBotKit
 @MainActor
 @Suite("引擎状态镜像")
 struct EngineMirrorTests {
-    private func task(_ id: String, bot: String, group: String? = nil, status: DispatchTaskStatus = .completed, at seconds: TimeInterval) -> DispatchTask {
+    private func makeThread(
+        _ id: String,
+        bot: String,
+        kind: ThreadKind = .user,
+        lastActiveAt seconds: TimeInterval = 0
+    ) -> Thread {
+        let date = Date(timeIntervalSince1970: seconds)
+        return Thread(
+            id: id,
+            botId: bot,
+            title: id,
+            kind: kind,
+            createdAt: date,
+            updatedAt: date,
+            lastActiveAt: date
+        )
+    }
+
+    private func task(
+        _ id: String,
+        bot: String,
+        thread: String? = nil,
+        status: DispatchTaskStatus = .completed,
+        at seconds: TimeInterval
+    ) -> DispatchTask {
         var task = DispatchTask(
-            id: id, botId: bot, botName: bot, prompt: id, groupId: group, createdAt: Date(timeIntervalSince1970: seconds)
+            id: id,
+            botId: bot,
+            botName: bot,
+            prompt: id,
+            threadId: thread ?? bot,
+            createdAt: Date(timeIntervalSince1970: seconds)
         )
         task.status = status
         return task
+    }
+
+    private func target(for bot: Bot, thread: Thread? = nil) -> ChatTarget {
+        ChatTarget(bot: bot, thread: thread ?? makeThread(bot.id, bot: bot.id, kind: .default))
     }
 
     @Test("Bot 详情可切换的 Agent：按 server 探测到已安装的列出，并始终保留当前在用的；还没拿到探测结果时列出全部")
@@ -20,9 +53,7 @@ struct EngineMirrorTests {
         let mirror = EngineMirror()
         let bot = Bot(name: "W", agentId: "pi", workspacePath: "/tmp/w")
         mirror.apply(.agents([.claudeCode, .codex, .pi]))
-        // server 还没报已安装集合：全部列出，选择器不会因本机探测未完成而变成只剩一项
         #expect(mirror.switchableAgents(for: bot).map(\.id) == ["claude-code", "codex", "pi"])
-        // 探测结果里没有当前 Agent（未安装 / 探测超时）时仍保留选中项
         mirror.apply(.installedAgents(["claude-code", "codex"]))
         #expect(mirror.switchableAgents(for: bot).map(\.id) == ["claude-code", "codex", "pi"])
         mirror.apply(.installedAgents(["codex"]))
@@ -40,17 +71,19 @@ struct EngineMirrorTests {
         #expect(mirror.creatableAgents.map(\.id) == ["claude-code", "agy"])
     }
 
-    @Test("任务按会话索引：单聊按 Bot、群聊按群，组内旧的在前")
-    func indexesTasksByConversation() {
+    @Test("任务按话题索引：同一 Bot 的不同话题互不干扰，组内旧的在前")
+    func indexesTasksByThread() {
         let mirror = EngineMirror()
-        // server 推来的任务新的在前
+        let t1 = makeThread("a", bot: "a", kind: .default)
+        let t2 = makeThread("thread-2", bot: "a")
+        mirror.apply(.threads(ThreadDelta(upserted: [t1, t2], removedIds: [])))
         mirror.apply(.tasks([
-            task("t3", bot: "a", at: 3),
-            task("g1", bot: "a", group: "g", at: 2),
-            task("t1", bot: "a", at: 1)
+            task("m3", bot: "a", thread: "a", at: 3),
+            task("x1", bot: "a", thread: "thread-2", at: 2),
+            task("m1", bot: "a", thread: "a", at: 1)
         ]))
-        #expect(mirror.tasks(for: "a").map(\.id) == ["t1", "t3"])
-        #expect(mirror.tasks(for: "g").map(\.id) == ["g1"])
+        #expect(mirror.tasks(for: "a").map(\.id) == ["m1", "m3"])
+        #expect(mirror.tasks(for: "thread-2").map(\.id) == ["x1"])
     }
 
     @Test("只追加步骤时合并进索引；相同内容与通知类事件不算变化")
@@ -67,112 +100,123 @@ struct EngineMirrorTests {
         #expect(!mirror.apply(.toast("已触发")))
     }
 
-    @Test("群成员按群里顺序且跳过已删除的 Bot；正在回应的成员按开始先后排列")
-    func groupMembersAndBusyMembers() {
+    @Test("话题排序：默认话题置顶，其余按最近活跃倒序；关闭的话题从开放列表移除")
+    func openThreadsSortAndClose() {
         let mirror = EngineMirror()
-        let a = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
-        let b = Bot(id: "b", name: "B", agentId: "codex", workspacePath: "/tmp/b")
-        let group = BotGroup(id: "g", name: "群", memberIds: ["b", "gone", "a"])
-        mirror.apply(.bots([a, b]))
-        mirror.apply(.tasks([
-            task("g3", bot: "a", group: "g", status: .running, at: 3),
-            task("g2", bot: "b", group: "g", status: .running, at: 2),
-            task("g1", bot: "a", group: "g", at: 1)
+        let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        let def = makeThread("a", bot: "a", kind: .default, lastActiveAt: 1)
+        let older = makeThread("t-old", bot: "a", lastActiveAt: 10)
+        let newer = makeThread("t-new", bot: "a", lastActiveAt: 20)
+        let closed = Thread(id: "t-closed", botId: "a", title: "closed", kind: .user, status: .closed)
+        mirror.apply(.bots([bot]))
+        mirror.apply(.threads(ThreadDelta(upserted: [older, def, newer, closed], removedIds: [])))
+        #expect(mirror.openThreads(for: "a").map(\.id) == ["a", "t-new", "t-old"])
+        #expect(mirror.openTargets(for: bot).map(\.id) == ["a", "t-new", "t-old"])
+        #expect(mirror.defaultThread(for: bot)?.id == "a")
+        #expect(mirror.target(for: "t-new")?.bot.id == "a")
+        #expect(mirror.target(for: "t-closed") == nil)
+
+        mirror.apply(.threads(ThreadDelta(upserted: [], removedIds: ["t-new"])))
+        #expect(mirror.openThreads(for: "a").map(\.id) == ["a", "t-old"])
+    }
+
+    @Test("Bot 忙闲由任一话题工作中 / 待处理汇总，各话题状态隔离")
+    func botBusyAggregatesAcrossThreads() {
+        let mirror = EngineMirror()
+        let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        let def = makeThread("a", bot: "a", kind: .default)
+        let other = makeThread("thread-2", bot: "a")
+        mirror.apply(.bots([bot]))
+        mirror.apply(.threads(ThreadDelta(upserted: [def, other], removedIds: [])))
+        mirror.apply(.threadStatuses([
+            "a": BotRuntimeStatus(state: .idle),
+            "thread-2": BotRuntimeStatus(state: .idle)
         ]))
-        #expect(mirror.members(of: group).map(\.id) == ["b", "a"])
-        #expect(mirror.busyMembers(of: group).map(\.bot.id) == ["b", "a"])
+        #expect(!mirror.isBotBusy(bot))
+        #expect(mirror.status(of: bot).state == .idle)
+
+        mirror.apply(.threadStatuses([
+            "a": BotRuntimeStatus(state: .idle),
+            "thread-2": BotRuntimeStatus(state: .working, message: "写代码")
+        ]))
+        #expect(mirror.isBotBusy(bot))
+        #expect(mirror.status(of: bot).state == .working)
+        #expect(mirror.status(ofThread: "a").state == .idle)
+        #expect(mirror.status(ofThread: "thread-2").state == .working)
+
+        mirror.apply(.tasks([task("t1", bot: "a", thread: "a", status: .running, at: 1)]))
+        #expect(mirror.status(ofThread: "a").state == .working)
+        #expect(mirror.isThreadBusy("a"))
     }
 
-    @Test("按会话取成员：单聊是 Bot 自己，群聊是群成员")
-    func membersOfTarget() {
-        let mirror = EngineMirror()
-        let a = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
-        let b = Bot(id: "b", name: "B", agentId: "codex", workspacePath: "/tmp/b")
-        mirror.apply(.bots([a, b]))
-        #expect(mirror.members(of: ChatTarget.bot(a)).map(\.id) == ["a"])
-        #expect(mirror.members(of: ChatTarget.group(BotGroup(id: "g", name: "群", memberIds: ["b", "a"]))).map(\.id) == ["b", "a"])
-    }
-
-    @Test("置顶切换：先乐观更新本地镜像，返回 setConversationPinned；状态未变不发请求")
+    @Test("置顶按话题寻址：先乐观更新所属 Bot，返回 setConversationPinned(threadId)")
     func togglePinUpdatesMirrorAndReturnsRequest() throws {
         let mirror = EngineMirror()
         mirror.apply(.bots(["a", "b"].map { Bot(id: $0, name: $0, agentId: "codex", workspacePath: "/tmp/\($0)") }))
+        let defB = makeThread("b", bot: "b", kind: .default)
+        let extraB = makeThread("b-2", bot: "b")
+        mirror.apply(.threads(ThreadDelta(upserted: [defB, extraB], removedIds: [])))
         #expect(mirror.railIds == ["a", "b"])
-        let request = try #require(mirror.togglePin("b"))
-        #expect(mirror.isPinned("b"))
+        let request = try #require(mirror.togglePin("b-2"))
+        #expect(mirror.isPinned("b-2"))
         guard case .setConversationPinned(let id, let pinned) = request else {
             Issue.record("预期返回 setConversationPinned 请求")
             return
         }
-        #expect(id == "b")
+        #expect(id == "b-2")
         #expect(pinned == true)
-        #expect(mirror.setPinned("b", pinned: true) == nil)
-        let unpin = try #require(mirror.setPinned("b", pinned: false))
+        #expect(mirror.setPinned("b-2", pinned: true) == nil)
+        let unpin = try #require(mirror.setPinned("b-2", pinned: false))
         guard case .setConversationPinned(let id2, let pinned2) = unpin else {
             Issue.record("预期返回 setConversationPinned 请求")
             return
         }
-        #expect(id2 == "b")
+        #expect(id2 == "b-2")
         #expect(pinned2 == false)
-        #expect(!mirror.isPinned("b"))
+        #expect(!mirror.isPinned("b-2"))
         #expect(mirror.togglePin("missing") == nil)
     }
 
-    @Test("有进行中任务时 Bot 立即显示为工作中")
+    @Test("有进行中任务时话题与 Bot 立即显示为工作中")
     func pendingTaskShowsWorking() {
         let mirror = EngineMirror()
         let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        let def = makeThread("a", bot: "a", kind: .default)
         mirror.apply(.bots([bot]))
-        mirror.apply(.botStatuses(["a": BotRuntimeStatus(state: .idle)]))
+        mirror.apply(.threads(ThreadDelta(upserted: [def], removedIds: [])))
+        mirror.apply(.threadStatuses(["a": BotRuntimeStatus(state: .idle)]))
         #expect(mirror.status(of: bot).state == .idle)
         mirror.apply(.tasks([task("t1", bot: "a", status: .running, at: 1)]))
         #expect(mirror.status(of: bot).state == .working)
     }
 
-    @Test("关闭协作能力的 Bot 在可建群列表中被隔离，在 @ 菜单中保留为禁用态")
+    @Test("关闭协作能力的 Bot 在 @ 菜单中保留为禁用态")
     func collaborationDisabledBotsAreDisabledInMentionCatalog() {
         let mirror = EngineMirror()
         let alice = Bot(id: "a", name: "Alice", agentId: "codex", workspacePath: "/tmp/a")
         let bob = Bot(id: "b", name: "Bob", agentId: "codex", workspacePath: "/tmp/b")
         let solo = Bot(id: "s", name: "Solo", agentId: "codex", workspacePath: "/tmp/s")
             .togglingToolGroup(.collaboration, enabled: false)
-        let group = BotGroup(id: "g", name: "产品组", memberIds: [alice.id, bob.id])
 
         mirror.apply(.bots([alice, bob, solo]))
-        mirror.apply(.groups([group]))
         mirror.apply(.sharedSkills(["code-review"]))
 
-        // 可协作列表仍过滤关闭协作的 Bot（建群硬隔离不变）
         #expect(mirror.collaborativeBots.map(\.id) == [alice.id, bob.id])
 
-        // 单聊开启协作的 Bot：其他开启协作的 Bot 可用，目标关闭协作的 Solo 保留为禁用态
-        let aliceCatalog = mirror.mentionCatalog(for: .bot(alice))
+        let aliceCatalog = mirror.mentionCatalog(for: target(for: alice))
         let aliceBotItems = aliceCatalog.filter { $0.category == .bot }
         #expect(aliceBotItems.map(\.referenceName) == ["Bob", "Solo"])
-        let bobFromAlice = aliceBotItems.first { $0.referenceName == "Bob" }
+        #expect(aliceBotItems.first { $0.referenceName == "Bob" }?.isDisabled == false)
         let soloFromAlice = aliceBotItems.first { $0.referenceName == "Solo" }
-        #expect(bobFromAlice?.isDisabled == false)
-        #expect(bobFromAlice?.disabledReason == nil)
         #expect(soloFromAlice?.isDisabled == true)
         #expect(soloFromAlice?.disabledReason == L("未开启协作", "Collaboration disabled"))
         #expect(aliceCatalog.contains { $0.category == .skill && $0.referenceName == "code-review" })
 
-        // 单聊关闭协作的 Bot：其余 Bot 均保留为禁用态，提示当前 Bot 未开启协作；自身技能保留可用
-        let soloCatalog = mirror.mentionCatalog(for: .bot(solo), botSkills: ["solo-skill"])
+        let soloCatalog = mirror.mentionCatalog(for: target(for: solo), botSkills: ["solo-skill"])
         let soloBotItems = soloCatalog.filter { $0.category == .bot }
         #expect(soloBotItems.map(\.referenceName) == ["Alice", "Bob"])
         #expect(soloBotItems.allSatisfy { $0.isDisabled && $0.disabledReason == L("当前 Bot 未开启协作", "Collaboration disabled for current Bot") })
         #expect(soloCatalog.contains { $0.category == .skill && $0.referenceName == "solo-skill" && !$0.isDisabled })
-
-        // 群聊：保留所有 Bot，关闭协作的 Solo 为禁用态
-        let groupCatalog = mirror.mentionCatalog(for: .group(group))
-        let groupBotItems = groupCatalog.filter { $0.category == .bot }
-        #expect(groupBotItems.map(\.referenceName) == ["Alice", "Bob", "Solo"])
-        #expect(groupBotItems.first { $0.referenceName == "Alice" }?.isDisabled == false)
-        #expect(groupBotItems.first { $0.referenceName == "Bob" }?.isDisabled == false)
-        let soloFromGroup = groupBotItems.first { $0.referenceName == "Solo" }
-        #expect(soloFromGroup?.isDisabled == true)
-        #expect(soloFromGroup?.disabledReason == L("未开启协作", "Collaboration disabled"))
     }
 
     @Test("mentionCatalog 缓存命中并在技能、开关或 Bot 变化时自动失效")
@@ -182,27 +226,23 @@ struct EngineMirrorTests {
         mirror.apply(.bots([alice]))
         mirror.apply(.sharedSkills(["skill-a", "skill-b"]))
 
-        let first = mirror.mentionCatalog(for: .bot(alice))
-        let second = mirror.mentionCatalog(for: .bot(alice))
+        let first = mirror.mentionCatalog(for: target(for: alice))
+        let second = mirror.mentionCatalog(for: target(for: alice))
         #expect(first == second)
         #expect(first.filter { $0.category == .skill }.map(\.referenceName) == ["skill-a", "skill-b"])
 
-        // 共享技能变更后缓存失效
         mirror.apply(.sharedSkills(["skill-a", "skill-b", "skill-c"]))
-        let afterSkillUpdate = mirror.mentionCatalog(for: .bot(alice))
+        let afterSkillUpdate = mirror.mentionCatalog(for: target(for: alice))
         #expect(afterSkillUpdate.filter { $0.category == .skill }.map(\.referenceName) == ["skill-a", "skill-b", "skill-c"])
 
-        // 传入专属 botSkills 时区分缓存键
-        let customSkills = mirror.mentionCatalog(for: .bot(alice), botSkills: ["custom-1"])
+        let customSkills = mirror.mentionCatalog(for: target(for: alice), botSkills: ["custom-1"])
         #expect(customSkills.filter { $0.category == .skill }.map(\.referenceName) == ["custom-1"])
 
-        // 本地偏好变更后缓存失效
         var preferences = ClientPreferences()
         preferences.enableCalendar = false
-        let afterPreferences = mirror.mentionCatalog(for: .bot(alice), preferences: preferences)
+        let afterPreferences = mirror.mentionCatalog(for: target(for: alice), preferences: preferences)
         #expect(!afterPreferences.contains { $0.referenceName == "calendar" })
 
-        // 服务端设置替换事件更新镜像
         var serverSettings = ServerSettings()
         serverSettings.enableRemoteAccess = true
         #expect(mirror.apply(.serverSettings(serverSettings)))
@@ -210,23 +250,24 @@ struct EngineMirrorTests {
         #expect(!mirror.apply(.serverSettings(serverSettings)))
     }
 
-    @Test("空话题且离线时禁止开启新话题；有对话或会话在线时允许")
+    @Test("话题是否有对话 / 在线决定能否开启新话题；子代理按话题隔离")
     func canStartNewTopicTracksConversationAndStatus() {
         let mirror = EngineMirror()
-        let fresh = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a", hasConversation: false)
+        let fresh = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        var thread = makeThread("a", bot: "a", kind: .default)
         mirror.apply(.bots([fresh]))
-        #expect(!mirror.canStartNewTopic(fresh))
+        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+        #expect(!mirror.canStartNewTopic(forThread: "a"))
 
-        // 会话在线时允许开启新话题
-        mirror.apply(.botStatuses(["a": BotRuntimeStatus(state: .idle)]))
-        #expect(mirror.canStartNewTopic(fresh))
+        // 话题在线时允许开启新话题
+        mirror.apply(.threadStatuses(["a": BotRuntimeStatus(state: .idle)]))
+        #expect(mirror.canStartNewTopic(forThread: "a"))
 
-        // 回到离线但已有对话记录时仍允许开启新话题
-        mirror.apply(.botStatuses(["a": BotRuntimeStatus(state: .offline)]))
-        var talked = fresh
-        talked.hasConversation = true
-        mirror.apply(.bots([talked]))
-        #expect(mirror.canStartNewTopic(talked))
+        // 回到离线但已有任务记录时仍允许开启新话题
+        mirror.apply(.threadStatuses(["a": BotRuntimeStatus(state: .offline)]))
+        thread.session = ThreadSession(integration: "codex", externalId: "ext-1", state: .bound)
+        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+        #expect(mirror.canStartNewTopic(forThread: "a"))
 
         // 存在子代理时禁止开启新话题；子代理结束后恢复
         let running = SubagentTerminalInfo(
@@ -237,26 +278,50 @@ struct EngineMirrorTests {
             status: BotRuntimeStatus(state: .working)
         )
         mirror.apply(.subagents(["a": [running]]))
-        #expect(mirror.hasSubagents(talked))
-        #expect(!mirror.canStartNewTopic(talked))
+        #expect(mirror.hasSubagents(forThread: "a"))
+        #expect(!mirror.canStartNewTopic(forThread: "a"))
         mirror.apply(.subagents([:]))
-        #expect(!mirror.hasSubagents(talked))
-        #expect(mirror.canStartNewTopic(talked))
+        #expect(!mirror.hasSubagents(forThread: "a"))
+        #expect(mirror.canStartNewTopic(forThread: "a"))
+    }
+
+    @Test("未读按话题分别统计；Bot 行展示汇总未读")
+    func unreadPerThreadAndBotAggregate() {
+        let mirror = EngineMirror()
+        let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        let def = makeThread("a", bot: "a", kind: .default)
+        let other = makeThread("a-2", bot: "a")
+        mirror.apply(.bots([bot]))
+        mirror.apply(.threads(ThreadDelta(upserted: [def, other], removedIds: [])))
+        let base = Date(timeIntervalSince1970: 100)
+        mirror.apply(.readCursors(["a": base, "a-2": base]))
+        var t1 = task("t1", bot: "a", thread: "a", at: 101)
+        t1.reply = TaskReply(text: "回复 1", createdAt: base.addingTimeInterval(2))
+        var t2 = task("t2", bot: "a", thread: "a-2", at: 102)
+        t2.reply = TaskReply(text: "回复 2", createdAt: base.addingTimeInterval(3))
+        mirror.apply(.tasks([t1, t2]))
+        #expect(mirror.unreadCount(for: "a") == 1)
+        #expect(mirror.unreadCount(for: "a-2") == 1)
+        #expect(mirror.unreadCount(forBot: bot) == 2)
+        mirror.markReadLocally(conversationId: "a", at: base.addingTimeInterval(10))
+        #expect(mirror.unreadCount(for: "a") == 0)
+        #expect(mirror.unreadCount(for: "a-2") == 1)
+        #expect(mirror.unreadCount(forBot: bot) == 1)
     }
 }
 
 @MainActor
-@Suite("分享推荐：每个会话里用户最近发的一条消息")
+@Suite("分享推荐：每个话题里用户最近发的一条消息")
 struct LatestUserMessageTests {
-    private func task(_ id: String, bot: String = "a", at seconds: TimeInterval, configure: (inout DispatchTask) -> Void = { _ in }) -> DispatchTask {
+    private func task(_ id: String, bot: String = "a", thread: String? = nil, at seconds: TimeInterval, configure: (inout DispatchTask) -> Void = { _ in }) -> DispatchTask {
         var task = DispatchTask(
-            id: id, botId: bot, botName: bot, prompt: id, groupId: nil, createdAt: Date(timeIntervalSince1970: seconds)
+            id: id, botId: bot, botName: bot, prompt: id, threadId: thread ?? bot, createdAt: Date(timeIntervalSince1970: seconds)
         )
         configure(&task)
         return task
     }
 
-    @Test("只算用户本人发的：跳过 Bot 之间的消息、飞书消息与主动推送；取每个会话最新的一条")
+    @Test("只算用户本人发的：跳过 Bot 之间的消息、飞书消息与主动推送；按话题各取最新一条")
     func picksLatestUserAuthoredTask() {
         let mirror = EngineMirror()
         mirror.apply(.tasks([
@@ -264,9 +329,10 @@ struct LatestUserMessageTests {
             task("proactive", at: 4) { $0.label = "定时任务 · 日报" },
             task("mine-new", at: 3),
             task("mine-old", at: 1),
-            task("b-mine", bot: "b", at: 2)
+            task("b-mine", bot: "b", at: 2),
+            task("topic-mine", thread: "a-2", at: 2)
         ]))
-        #expect(mirror.latestUserMessageIds == ["a": "mine-new", "b": "b-mine"])
+        #expect(mirror.latestUserMessageIds == ["a": "mine-new", "b": "b-mine", "a-2": "topic-mine"])
     }
 }
 
@@ -274,7 +340,7 @@ struct LatestUserMessageTests {
 @MainActor
 struct EngineMirrorScheduleBadgeTests {
     private func bot(_ id: String) -> Bot {
-        Bot(id: id, name: "Bot-\(id)", agentId: "claude", workspacePath: "/tmp/\(id)", herdrSessionName: "bot-\(id)")
+        Bot(id: id, name: "Bot-\(id)", agentId: "claude", workspacePath: "/tmp/\(id)")
     }
 
     private func schedule(
@@ -309,20 +375,19 @@ struct EngineMirrorScheduleBadgeTests {
         #expect(mirror.scheduleAlertLevel(for: a) == nil)
         #expect(mirror.scheduleAlertSummary(for: a) == nil)
 
-        // 存在失败定时任务时为 warning
         #expect(mirror.enabledScheduleCount(for: b) == 1)
         #expect(mirror.scheduleAlertLevel(for: b) == .warning)
         #expect(mirror.scheduleAlertSummary(for: b) != nil)
 
-        // 某个任务的后台会话 blocked 为 warning（按任务 id 归属到所属 Bot）
-        mirror.apply(.scheduleSessionStatuses([
+        // 某个任务的话题 blocked 为 warning
+        mirror.apply(.threadStatuses([
             "s1": BotRuntimeStatus(state: .blocked, message: "waiting")
         ]))
         #expect(mirror.scheduleAlertLevel(for: a) == .warning)
         #expect(mirror.scheduleAlertSummary(for: a) != nil)
 
-        // 后台定时会话上报错误为 error（优先级最高）
-        mirror.apply(.scheduleSessionStatuses([
+        // 后台定时话题上报错误为 error（优先级最高）
+        mirror.apply(.threadStatuses([
             "s1": BotRuntimeStatus(state: .idle, errorMessage: "rate limit")
         ]))
         #expect(mirror.scheduleAlertLevel(for: a) == .error)
@@ -330,7 +395,7 @@ struct EngineMirrorScheduleBadgeTests {
         #expect(mirror.scheduleAlertLevel(for: b) == .warning)
     }
 
-    @Test("独立任务按自己的会话展示运行态，主会话任务按 activeScheduleId 归属")
+    @Test("独立任务按自己的话题展示运行态，主会话任务按 activeScheduleId 归属")
     func resolvesActiveRuntimeStatusPerScheduleRow() throws {
         let a = bot("a")
         let mirror = EngineMirror()
@@ -351,8 +416,8 @@ struct EngineMirrorScheduleBadgeTests {
         )
         mirror.apply(.schedules([iso1, iso2, mainSched]))
 
-        // 1. 独立任务各看自己的会话：只命中该任务行
-        mirror.apply(.scheduleSessionStatuses([
+        // 1. 独立任务各看自己的话题：只命中该任务行
+        mirror.apply(.threadStatuses([
             iso1.id: BotRuntimeStatus(state: .working, message: "轮询中", activeScheduleId: iso1.id)
         ]))
         #expect(mirror.activeRuntimeStatus(for: iso1, of: a)?.state == .working)
@@ -362,7 +427,7 @@ struct EngineMirrorScheduleBadgeTests {
         #expect(mirror.onlineScheduleSessionStatus(for: iso2) == nil)
 
         // 2. 两个任务的会话可同时执行
-        mirror.apply(.scheduleSessionStatuses([
+        mirror.apply(.threadStatuses([
             iso1.id: BotRuntimeStatus(state: .working),
             iso2.id: BotRuntimeStatus(state: .blocked)
         ]))
@@ -370,18 +435,18 @@ struct EngineMirrorScheduleBadgeTests {
         #expect(mirror.activeRuntimeStatus(for: iso2, of: a)?.state == .blocked)
 
         // 3. 会话回到空闲无错时不再显示执行中，但仍算在线（可打开终端）
-        mirror.apply(.scheduleSessionStatuses([iso1.id: BotRuntimeStatus(state: .idle)]))
+        mirror.apply(.threadStatuses([iso1.id: BotRuntimeStatus(state: .idle)]))
         #expect(mirror.activeRuntimeStatus(for: iso1, of: a) == nil)
         #expect(mirror.onlineScheduleSessionStatus(for: iso1) != nil)
 
-        // 5. 主会话带 activeScheduleId 时准确归属到主会话定时任务；普通对话（activeScheduleId == nil）不误标
-        mirror.apply(.botStatuses([a.id: BotRuntimeStatus(state: .working, activeScheduleId: nil)]))
+        // 5. 主会话带 activeScheduleId 时准确归属到主会话定时任务
+        mirror.apply(.threadStatuses([a.id: BotRuntimeStatus(state: .working, activeScheduleId: nil)]))
         #expect(mirror.activeRuntimeStatus(for: mainSched, of: a) == nil)
-        mirror.apply(.botStatuses([a.id: BotRuntimeStatus(state: .working, activeScheduleId: mainSched.id)]))
+        mirror.apply(.threadStatuses([a.id: BotRuntimeStatus(state: .working, activeScheduleId: mainSched.id)]))
         #expect(mirror.activeRuntimeStatus(for: mainSched, of: a)?.state == .working)
         #expect(mirror.activeRuntimeStatus(for: iso1, of: a) == nil)
 
-        // 6. BotRuntimeStatus 兼容旧版 JSON（缺少 activeScheduleId 字段时解码为 nil）
+        // 6. BotRuntimeStatus 兼容旧版 JSON
         let legacyData = Data(#"{"state":"working","message":"old"}"#.utf8)
         let decoded = try JSONDecoder().decode(BotRuntimeStatus.self, from: legacyData)
         #expect(decoded.state == .working)

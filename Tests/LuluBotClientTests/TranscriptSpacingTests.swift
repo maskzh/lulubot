@@ -9,17 +9,17 @@ import LuluBotKit
 @MainActor
 @Suite("对话行模型：引用原文、系统消息、思考态与卡片滚动归属")
 struct TranscriptSpacingTests {
-    private func completedTask(_ id: String, group: String? = nil, at seconds: TimeInterval) -> DispatchTask {
+    private func completedTask(_ id: String, at seconds: TimeInterval) -> DispatchTask {
         var task = DispatchTask(
-            id: id, botId: "a", botName: "A", prompt: "问题 \(id)", groupId: group, createdAt: Date(timeIntervalSince1970: seconds)
+            id: id, botId: "a", botName: "A", prompt: "问题 \(id)", threadId: "a", createdAt: Date(timeIntervalSince1970: seconds)
         )
         task.status = .completed
         task.reply = TaskReply(text: "回复 \(id)", createdAt: Date(timeIntervalSince1970: seconds + 1))
         return task
     }
 
-    @Test("Bot 回复、用户主消息、单聊追发与群聊用户发言均可按 quoteGroupId 查到可引用原文")
-    func quoteSourcesIncludeUserMessagesFollowUpsGroupPostsAndReplies() throws {
+    @Test("Bot 回复、用户主消息与追发均可按 quoteGroupId 查到可引用原文")
+    func quoteSourcesIncludeUserMessagesFollowUpsAndReplies() throws {
         var single = completedTask("t1", at: 0)
         single.segments = [
             .token(InlineToken(kind: .file, title: "spec.md", symbol: "doc")),
@@ -35,7 +35,7 @@ struct TranscriptSpacingTests {
             )
         ]
         let emptyUser = DispatchTask(
-            id: "empty-u", botId: "a", botName: "A", prompt: "   ", createdAt: Date(timeIntervalSince1970: 5), status: .completed
+            id: "empty-u", botId: "a", botName: "A", prompt: "   ", threadId: "a",  createdAt: Date(timeIntervalSince1970: 5), status: .completed
         )
         let model = BotConversationModel(botId: "a", fileExists: { _ in true }, showsReplyActions: false)
         model.update(tasks: [single, emptyUser])
@@ -55,23 +55,23 @@ struct TranscriptSpacingTests {
         #expect(userRow.quoteGroupId == "u-t1")
         #expect(followUpRow.quoteGroupId == "f-fu1")
 
-        // 群聊用户发言同样收录为可引用用户消息
-        let groupPost = DispatchTask(
-            id: "gp1", botId: "g1", botName: "产品群", prompt: "大家看下方案",
-            displayPrompt: "大家看下方案", groupId: "g1",
+        // 其他话题的用户消息同样收录为可引用用户消息
+        let topicPost = DispatchTask(
+            id: "gp1", botId: "a", botName: "A", prompt: "大家看下方案",
+            displayPrompt: "大家看下方案", threadId: "a-2",
             createdAt: Date(timeIntervalSince1970: 10), status: .completed
         )
-        let groupModel = BotConversationModel(botId: "g1", fileExists: { _ in true }, showsReplyActions: false)
-        groupModel.update(tasks: [groupPost])
-        #expect(groupModel.quoteSources["u-gp1"]?.text == "大家看下方案")
-        #expect(groupModel.quoteSources["u-gp1"]?.source == .user)
+        let topicModel = BotConversationModel(botId: "a-2", fileExists: { _ in true }, showsReplyActions: false)
+        topicModel.update(tasks: [topicPost])
+        #expect(topicModel.quoteSources["u-gp1"]?.text == "大家看下方案")
+        #expect(topicModel.quoteSources["u-gp1"]?.source == .user)
     }
 
     @Test("卡片回调（系统事件）不在对话流里显示成系统消息，交互反馈由卡片自身给出")
     func surfaceCallbackHasNoSystemRow() {
         var callback = DispatchTask(
             id: "cb", botId: "a", botName: "A", prompt: "\(DispatchTask.surfaceCallbackPromptPrefix)surface_id=s1] …",
-            displayPrompt: "卡片操作：发布单 · deploy", createdAt: Date(timeIntervalSince1970: 20), isSystemEvent: true
+            displayPrompt: "卡片操作：发布单 · deploy", threadId: "a",  createdAt: Date(timeIntervalSince1970: 20), isSystemEvent: true
         )
         callback.status = .completed
         callback.reply = TaskReply(text: "已处理", createdAt: Date(timeIntervalSince1970: 21))
@@ -100,11 +100,11 @@ struct TranscriptSpacingTests {
         let mirror = EngineMirror()
         let botA = Bot(
             id: "a", name: "Lumi", agentId: "agy",
-            workspacePath: "/tmp/a", herdrSessionName: "bot-a", memoryNamespace: "bot-a"
+            workspacePath: "/tmp/a", memoryNamespace: "bot-a"
         )
         let botB = Bot(
             id: "b", name: "Coder", agentId: "codex",
-            workspacePath: "/tmp/b", herdrSessionName: "bot-b", memoryNamespace: "bot-b"
+            workspacePath: "/tmp/b", memoryNamespace: "bot-b"
         )
         let models = ConversationModels(
             mirror: mirror,
@@ -123,7 +123,7 @@ struct TranscriptSpacingTests {
         // 任务已 reply 结单，但 Agent 仍在收尾（working）
         let replied = completedTask("t1", at: 90)
         dispatch(.tasks([replied]))
-        dispatch(.botStatuses([botA.id: BotRuntimeStatus(state: .working, statusSince: since)]))
+        dispatch(.threadStatuses([botA.id: BotRuntimeStatus(state: .working, statusSince: since)]))
         #expect(modelA.pendingStartDate == nil)
         #expect(modelA.thinkingStartDate == since)
 
@@ -134,7 +134,7 @@ struct TranscriptSpacingTests {
         } onChange: {
             unrelated.triggered = true
         }
-        dispatch(.botStatuses([
+        dispatch(.threadStatuses([
             botA.id: BotRuntimeStatus(state: .working, statusSince: since),
             botB.id: BotRuntimeStatus(state: .working, statusSince: since)
         ]))
@@ -147,7 +147,7 @@ struct TranscriptSpacingTests {
         } onChange: {
             idle.triggered = true
         }
-        dispatch(.botStatuses([
+        dispatch(.threadStatuses([
             botA.id: BotRuntimeStatus(state: .idle),
             botB.id: BotRuntimeStatus(state: .working, statusSince: since)
         ]))
@@ -198,7 +198,7 @@ struct TranscriptPlaceholderRowTests {
     @Test("冷缓存的纯文本占位行与第一块同 ID：回填后原地更新，不整批换行导致滚动位置错乱")
     func placeholderKeepsFirstBlockId() throws {
         var task = DispatchTask(
-            id: "t1", botId: "a", botName: "A", prompt: "问题", createdAt: Date(timeIntervalSince1970: 0)
+            id: "t1", botId: "a", botName: "A", prompt: "问题", threadId: "a",  createdAt: Date(timeIntervalSince1970: 0)
         )
         task.status = .completed
         let text = "第一段\n\n第二段"
@@ -225,7 +225,7 @@ struct TranscriptPlaceholderRowTests {
     @Test("独占一段的图片单独成行（沿用内联图片视图），前后文字各一行 Markdown，首行 ID 与占位行一致")
     func standaloneImageSplitsReplyRows() throws {
         var task = DispatchTask(
-            id: "t2", botId: "a", botName: "A", prompt: "问题", createdAt: Date(timeIntervalSince1970: 0)
+            id: "t2", botId: "a", botName: "A", prompt: "问题", threadId: "a",  createdAt: Date(timeIntervalSince1970: 0)
         )
         task.status = .completed
         let text = "看图\n\n![截图](/tmp/shot.png)\n\n结论"
@@ -274,7 +274,7 @@ struct ConversationPrewarmTests {
     func prewarmPreparesBeforeFirstOpen() async throws {
         let mirror = EngineMirror()
         mirror.apply(.bots([Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")]))
-        var task = DispatchTask(id: "w1", botId: "a", botName: "A", prompt: "问题", groupId: nil, createdAt: Date(timeIntervalSince1970: 1))
+        var task = DispatchTask(id: "w1", botId: "a", botName: "A", prompt: "问题", threadId: "a",  createdAt: Date(timeIntervalSince1970: 1))
         task.status = .completed
         // 每次用不同正文，避开全局 Markdown 缓存
         task.reply = TaskReply(text: "预热测试 \(UUID().uuidString)\n\n第二段", createdAt: Date(timeIntervalSince1970: 2))
@@ -297,7 +297,7 @@ struct ConversationPrewarmTests {
         let bots = [Bot(id: "b", name: "B", agentId: "codex", workspacePath: "/tmp/b")]
         mirror.apply(.bots(bots))
         models.apply(.bots(bots))
-        var task = DispatchTask(id: "w2", botId: "b", botName: "B", prompt: "问题", groupId: nil, createdAt: Date(timeIntervalSince1970: 1))
+        var task = DispatchTask(id: "w2", botId: "b", botName: "B", prompt: "问题", threadId: "b",  createdAt: Date(timeIntervalSince1970: 1))
         task.status = .completed
         task.reply = TaskReply(text: "自动预热 \(UUID().uuidString)\n\n第二段", createdAt: Date(timeIntervalSince1970: 2))
         mirror.apply(.tasks([task]))

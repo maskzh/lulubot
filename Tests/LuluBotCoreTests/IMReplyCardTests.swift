@@ -13,7 +13,7 @@ struct IMReplyCardTests {
     }
 
     private func task(surfaceIds: [String]?, chat: String? = "oc_1") -> DispatchTask {
-        var task = DispatchTask(botId: "b", botName: "B", prompt: "p")
+        var task = DispatchTask(botId: "b", botName: "B", prompt: "p", threadId: "b")
         task.imSource = chat.map { source(chat: $0) }
         task.reply = TaskReply(text: "结论", surfaceIds: surfaceIds)
         return task

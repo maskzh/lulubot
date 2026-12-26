@@ -194,7 +194,7 @@ struct ServerConnectionPoolTests {
                     id: "\(botId)-t\(index)",
                     botId: botId,
                     botName: botId,
-                    prompt: "q\(index)",
+                    prompt: "q\(index)", threadId: botId,
                     createdAt: date,
                     completedAt: date,
                     status: .completed,
@@ -296,11 +296,11 @@ struct ServerConnectionPoolTests {
         local.session.mirror.apply(.bots([localNew, localPinned]))
         remote.session.mirror.apply(.bots([remoteNew, remoteOld]))
         local.session.mirror.apply(.tasks([
-            DispatchTask(id: "ln", botId: localNew.id, botName: localNew.name, prompt: "q", createdAt: base, completedAt: base, status: .completed, reply: TaskReply(text: "a", createdAt: base.addingTimeInterval(20)))
+            DispatchTask(id: "ln", botId: localNew.id, botName: localNew.name, prompt: "q", threadId: localNew.id,  createdAt: base, completedAt: base, status: .completed, reply: TaskReply(text: "a", createdAt: base.addingTimeInterval(20)))
         ]))
         remote.session.mirror.apply(.tasks([
-            DispatchTask(id: "rn", botId: remoteNew.id, botName: remoteNew.name, prompt: "q", createdAt: base, completedAt: base, status: .completed, reply: TaskReply(text: "a", createdAt: base.addingTimeInterval(40))),
-            DispatchTask(id: "ro", botId: remoteOld.id, botName: remoteOld.name, prompt: "q", createdAt: base, completedAt: base, status: .completed, reply: TaskReply(text: "a", createdAt: base.addingTimeInterval(10)))
+            DispatchTask(id: "rn", botId: remoteNew.id, botName: remoteNew.name, prompt: "q", threadId: remoteNew.id,  createdAt: base, completedAt: base, status: .completed, reply: TaskReply(text: "a", createdAt: base.addingTimeInterval(40))),
+            DispatchTask(id: "ro", botId: remoteOld.id, botName: remoteOld.name, prompt: "q", threadId: remoteOld.id,  createdAt: base, completedAt: base, status: .completed, reply: TaskReply(text: "a", createdAt: base.addingTimeInterval(10)))
         ]))
 
         let sorted = pool.sortedConversations()
