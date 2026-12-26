@@ -14,6 +14,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/store"
+	"github.com/maskzh/lulubot/server/internal/util"
 )
 
 func TestDerivedCleanupOwnership(t *testing.T) {
@@ -50,9 +51,61 @@ func TestDerivedCleanupOwnership(t *testing.T) {
 	}) {
 		t.Fatalf("群派生依据不一致时应拒绝")
 	}
-	// 兼容未携带 GroupID 的群派生 UUID 待清理记录
-	if !e.pendingCleanupOwnerValid(pendingTerminalCleanup{OwnerBotID: bot.ID, ExpectedSessionID: adapter.EffectiveSessionID(grpSess)}) {
-		t.Fatalf("未携带 GroupID 的群派生会话记录应可校验")
+	// 未携带 GroupID 时严格只比较当前主会话 ID，不得把派生 UUID 当主会话放行
+	if e.pendingCleanupOwnerValid(pendingTerminalCleanup{OwnerBotID: bot.ID, ExpectedSessionID: adapter.EffectiveSessionID(grpSess)}) {
+		t.Fatalf("未携带 GroupID 的派生会话待清理应被拒绝")
+	}
+}
+
+func TestCleanupRejectsOldPrimaryUUID(t *testing.T) {
+	e, _ := newAuditEngine(t)
+	oldID, curID := util.NewUUID(), util.NewUUID()
+	e.doSync(func() {
+		e.bots = []protocol.Bot{{ID: "bot-uuid", SessionID: &curID}}
+	})
+	if e.pendingCleanupOwnerValid(pendingTerminalCleanup{OwnerBotID: "bot-uuid", ExpectedSessionID: oldID}) {
+		t.Fatalf("旧主会话 UUID 不应被当作有效归属")
+	}
+	if !e.pendingCleanupOwnerValid(pendingTerminalCleanup{OwnerBotID: "bot-uuid", ExpectedSessionID: curID}) {
+		t.Fatalf("当前主会话 UUID 应通过归属校验")
+	}
+}
+
+func TestStaleStoppingNoKill(t *testing.T) {
+	e, st := newAuditEngine(t)
+	_, _, err := st.UpsertBoardState("root-stale-stop", func(state *store.BoardState) bool {
+		state.Subagents = map[string]store.SubagentWatch{
+			"sub-stale": {SubagentID: "sub-stale", LaunchID: "new", Starting: false},
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatalf("构造登记失败: %v", err)
+	}
+	runner := &blockingCleanupRunner{entered: make(chan struct{}), release: make(chan struct{})}
+	close(runner.release)
+	e.runtime = rt.NewHerdrRuntime(rt.HerdrOptions{Runner: runner, BundledHCPath: "/bin/sh", SessionName: "mock"})
+	if err := e.finishStoppingSubagent(context.Background(), "sub-stale", "root-stale-stop", "old"); err != nil {
+		t.Fatalf("过期 Stopping 快照应直接返回不报错: %v", err)
+	}
+	if got := runner.calls.Load(); got != 0 {
+		t.Fatalf("过期 Stopping 快照不得调用 StopTerminal，实际 kill %d 次", got)
+	}
+	// 同一 LaunchID 但已不再处于 Stopping 的旧快照同样不得 kill
+	if _, _, err := st.UpdateBoardState("root-stale-stop", func(state *store.BoardState) bool {
+		w := state.Subagents["sub-stale"]
+		w.LaunchID = "same"
+		w.Stopping = false
+		state.Subagents["sub-stale"] = w
+		return true
+	}); err != nil {
+		t.Fatalf("更新登记失败: %v", err)
+	}
+	if err := e.finishStoppingSubagent(context.Background(), "sub-stale", "root-stale-stop", "same"); err != nil {
+		t.Fatalf("非 Stopping 快照应直接返回不报错: %v", err)
+	}
+	if got := runner.calls.Load(); got != 0 {
+		t.Fatalf("非 Stopping 登记不得调用 StopTerminal，实际 kill %d 次", got)
 	}
 }
 

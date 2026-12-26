@@ -250,48 +250,9 @@ func (e *Engine) pendingCleanupOwnerValid(entry pendingTerminalCleanup) bool {
 			valid = adapter.EffectiveSessionID(sess) == entry.ExpectedSessionID
 			return
 		}
-		if expectedEmptyOr(bot, entry.ExpectedSessionID) {
-			valid = true
-			return
-		}
-		for _, grp := range e.groups {
-			sess := group.GroupSession(bot, grp.ID, false)
-			if adapter.EffectiveSessionID(sess) == entry.ExpectedSessionID {
-				valid = true
-				return
-			}
-		}
-		if isDerivedSessionUUID(entry.ExpectedSessionID) {
-			// 兼容未携带 GroupID 的群派生待清理记录：群派生规则产出确定性 UUID
-			valid = true
-		}
+		valid = entry.ExpectedSessionID != "" && adapter.EffectiveSessionID(bot) == entry.ExpectedSessionID
 	})
 	return valid
-}
-
-// expectedEmptyOr 判断期望会话 ID 是否等于 Bot 主会话的有效会话 ID。
-func expectedEmptyOr(bot protocol.Bot, expected string) bool {
-	return expected != "" && adapter.EffectiveSessionID(bot) == expected
-}
-
-// isDerivedSessionUUID 判断字符串是否为 UUID 形态的派生会话 ID。
-func isDerivedSessionUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if c != '-' {
-				return false
-			}
-			continue
-		}
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-			return false
-		}
-	}
-	return true
 }
 
 // statusMatchesCleanupFingerprint 比较当前终端状态与失败时记录的固定属性指纹（地址与创建时间，不含易变状态时间）。

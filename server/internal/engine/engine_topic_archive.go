@@ -325,11 +325,10 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 
 	// 先阻止同名新投递并确认旧终端停止，再提交重置/切换与清映射；失败保持原会话可重试
 	if !e.runtimeAvailable() {
-		if e.sessionMappingExists(existing.HerdrSessionName) {
-			clearGuard()
-			return fmt.Errorf("herdr 运行时不可用，无法确认旧会话终端 %s 已停止，请稍后重试", existing.HerdrSessionName)
-		}
-	} else {
+		clearGuard()
+		return fmt.Errorf("herdr 运行时不可用，无法确认旧会话终端 %s 已停止，请稍后重试", existing.HerdrSessionName)
+	}
+	{
 		lock := e.terminalOpMutex(existing.HerdrSessionName)
 		lock.Lock()
 		stopErr := e.runtime.StopTerminal(e.ctx, existing.HerdrSessionName)

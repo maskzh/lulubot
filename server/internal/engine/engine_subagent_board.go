@@ -97,6 +97,9 @@ func (e *Engine) registerAsyncSubagentWatch(
 	if err := store.ValidateBoardRootTaskID(rootID); err != nil {
 		return "", err
 	}
+	lock := e.terminalOpMutex(termName)
+	lock.Lock()
+	defer lock.Unlock()
 	launchID := util.NewUUID()
 	now := protocol.NewTimestamp(e.clock().UTC())
 	_, updated, err := e.store.UpsertBoardState(rootID, func(state *store.BoardState) bool {
@@ -306,10 +309,19 @@ func (e *Engine) finishStoppingSubagent(ctx context.Context, subagentID, rootID,
 	lock := e.terminalOpMutex(subagentID)
 	lock.Lock()
 	defer lock.Unlock()
+	watched, err := e.store.ListWatchedSubagents()
+	if err != nil {
+		return err
+	}
+	ref, ok := watched[subagentID]
+	if !ok || ref.RootTaskID != rootID || ref.Watch.LaunchID != launchID || !ref.Watch.Stopping {
+		// 拿锁后复核登记已过期（新启动登记或不再处于待停），不得按旧快照 kill
+		return nil
+	}
 	if err := e.stopSubagentWithBoundedContext(ctx, subagentID); err != nil {
 		return err
 	}
-	_, err := e.rollbackAsyncSubagentWatch(rootID, subagentID, launchID)
+	_, err = e.rollbackAsyncSubagentWatch(rootID, subagentID, launchID)
 	return err
 }
 

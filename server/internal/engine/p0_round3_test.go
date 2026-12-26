@@ -326,3 +326,56 @@ func TestSubagentReportWriteRetry(t *testing.T) {
 		t.Fatalf("恢复后应只唤醒一次父 Bot，实际消息数 %d", len(msgs))
 	}
 }
+
+func TestNoHookUnavailableGuard(t *testing.T) {
+	h := newTestHarness(t, false)
+	c := h.dialUnix(protocol.ClientKindTool)
+	bot := *c.call(protocol.MethodCreateBot, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": bot, "prompt": "check", "displayPrompt": "check"})
+	waitUntil(t, 2*time.Second, "消息送达且已有对话", func() bool {
+		b, ok := findBotInStore(h, bot.ID)
+		return ok && b.HasConversation && len(h.runner.messagesFor(bot.HerdrSessionName)) > 0
+	})
+	var taskID string
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == bot.ID {
+			taskID = tk.ID
+		}
+	}
+	replyArgs, _ := json.Marshal(map[string]any{"task_id": taskID, "text": "完成"})
+	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": bot.ID, "tool": "reply", "arguments": string(replyArgs)}); r.Kind != protocol.ReplyKindText {
+		t.Fatalf("reply 失败: %+v", r)
+	}
+	waitUntil(t, 2*time.Second, "任务结单", func() bool {
+		for _, tk := range h.store.LoadTasks() {
+			if tk.BotID == bot.ID && protocol.IsPendingTaskStatus(tk.Status) {
+				return false
+			}
+		}
+		return true
+	})
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	if _, exists := h.store.LoadAgentSessions()[bot.HerdrSessionName]; exists {
+		t.Fatalf("不应存在 Hook 会话映射")
+	}
+	hc := filepath.Join(h.root, "hc")
+	if err := os.Rename(hc, hc+".bak"); err != nil {
+		t.Fatalf("移除 hc 失败: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Rename(hc+".bak", hc) })
+	if r := c.call(protocol.MethodResetBotContext, map[string]any{"bot": bot}); r.Error == nil || !strings.Contains(r.Error.Message, "运行时不可用") {
+		t.Fatalf("无映射但可能有活终端时重置应被拦截: %+v", r)
+	}
+	if r := c.call(protocol.MethodDeleteBot, map[string]any{"bot": bot, "purgeData": true}); r.Error == nil || !strings.Contains(r.Error.Message, "运行时不可用") {
+		t.Fatalf("无映射但可能有活终端时删除应被拦截: %+v", r)
+	}
+	if _, ok := findBotInStore(h, bot.ID); !ok {
+		t.Fatalf("拦截后应保留 Bot 记录")
+	}
+	h.runner.mu.Lock()
+	live := h.runner.liveTerms[bot.HerdrSessionName]
+	h.runner.mu.Unlock()
+	if !live {
+		t.Fatalf("拦截后不应停止/删除活终端")
+	}
+}

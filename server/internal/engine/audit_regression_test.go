@@ -12,9 +12,23 @@ import (
 	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/secrets"
 	"github.com/maskzh/lulubot/server/internal/store"
 )
+
+type auditRunner struct{}
+
+func (auditRunner) Run(_ context.Context, spec rt.CommandSpec) (string, error) {
+	if len(spec.Args) > 0 && spec.Args[0] == "get" {
+		return `{"state":"finished"}`, nil
+	}
+	return "", nil
+}
+
+func (auditRunner) StartStream(context.Context, rt.CommandSpec) (rt.StreamProcess, error) {
+	return nil, context.Canceled
+}
 
 func newAuditEngine(t *testing.T) (*Engine, *store.FileStore) {
 	t.Helper()
@@ -23,8 +37,13 @@ func newAuditEngine(t *testing.T) (*Engine, *store.FileStore) {
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
+	fakeHC := filepath.Join(root, "hc")
+	if err := os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("创建假 hc 失败: %v", err)
+	}
 	eng := New(st, Options{
 		HomeDirectory:        root,
+		Runtime:              rt.NewHerdrRuntime(rt.HerdrOptions{Runner: auditRunner{}, BundledHCPath: fakeHC, SessionName: "audit-test"}),
 		DisableEventFollower: true,
 		DisableScheduleLoop:  true,
 		Secrets:              secrets.New(secrets.NewMemoryStore(nil), nil),

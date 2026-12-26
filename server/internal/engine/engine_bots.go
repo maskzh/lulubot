@@ -380,13 +380,10 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		})
 	}
 	if !e.runtimeAvailable() {
-		for _, st := range targets {
-			if e.sessionMappingExists(st.name) {
-				clearGuard()
-				return fmt.Errorf("herdr 运行时不可用，无法确认终端 %s 已停止，请稍后重试", st.name)
-			}
-		}
-	} else {
+		clearGuard()
+		return fmt.Errorf("herdr 运行时不可用，无法确认终端已停止，请稍后重试")
+	}
+	{
 		for _, st := range targets {
 			lock := e.terminalOpMutex(st.name)
 			lock.Lock()
