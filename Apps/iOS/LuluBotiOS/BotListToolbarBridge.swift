@@ -25,6 +25,9 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
     let onOpenSettings: () -> Void
     let createMenu: @MainActor () -> MenuModel
     let filterMenu: @MainActor () -> MenuModel
+    /// 项目分区是否显示最右侧「更多」按钮（对话分区不显示）
+    let showsMore: Bool
+    let moreMenu: @MainActor () -> MenuModel
 
     func makeUIViewController(context: Context) -> Controller {
         Controller()
@@ -40,7 +43,9 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             isFilterActive: isFilterActive,
             onOpenSettings: onOpenSettings,
             createMenu: createMenu,
-            filterMenu: filterMenu
+            filterMenu: filterMenu,
+            showsMore: showsMore,
+            moreMenu: moreMenu
         )
     }
 
@@ -58,11 +63,14 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var onOpenSettings: () -> Void = {}
         private var createMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var filterMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
+        private var showsMore = false
+        private var moreMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var statusItem: UIBarButtonItem?
         private var lastShownStatus: ServerConnectionStatus?
         private var lastShownIcon: ServerIcon?
         private var createItem: UIBarButtonItem?
         private var filterItem: UIBarButtonItem?
+        private var moreItem: UIBarButtonItem?
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
@@ -101,7 +109,9 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             isFilterActive: Bool,
             onOpenSettings: @escaping () -> Void,
             createMenu: @escaping @MainActor () -> MenuModel,
-            filterMenu: @escaping @MainActor () -> MenuModel
+            filterMenu: @escaping @MainActor () -> MenuModel,
+            showsMore: Bool,
+            moreMenu: @escaping @MainActor () -> MenuModel
         ) {
             self.serverIcon = serverIcon
             self.status = status
@@ -112,6 +122,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             self.onOpenSettings = onOpenSettings
             self.createMenu = createMenu
             self.filterMenu = filterMenu
+            self.showsMore = showsMore
+            self.moreMenu = moreMenu
             applyToolbarIfAttached()
         }
 
@@ -119,8 +131,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private func applyToolbarIfAttached() {
             guard let parent else { return }
             let navItem = parent.navigationItem
-            // rightBarButtonItems 第一个最靠右：视觉顺序为「+」、服务器、筛选（服务器与筛选相邻同组）
-            let rightItems = [makeFilterItem(), makeStatusItem(), makeCreateItem()].compactMap { $0 }
+            // rightBarButtonItems 第一个最靠右：视觉顺序为「+」、服务器、筛选（、更多，项目分区），服务器 / 筛选 / 更多相邻同组
+            let rightItems = [makeMoreItem(), makeFilterItem(), makeStatusItem(), makeCreateItem()].compactMap { $0 }
             let currentRight = navItem.rightBarButtonItems ?? []
             if currentRight.count != rightItems.count || zip(currentRight, rightItems).contains(where: { $0 !== $1 }) {
                 navItem.rightBarButtonItems = rightItems.isEmpty ? nil : rightItems
@@ -165,6 +177,23 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             }
             createItem?.isEnabled = canCreate
             return createItem
+        }
+
+        /// 「更多」按钮（项目分区最右侧，与服务器 / 筛选按钮共享同一玻璃背景；菜单延迟构建）
+        private func makeMoreItem() -> UIBarButtonItem? {
+            guard showsMore else {
+                moreItem = nil
+                return nil
+            }
+            if moreItem == nil {
+                let item = UIBarButtonItem(
+                    image: UIImage(systemName: "ellipsis"),
+                    menu: deferredMenu { [weak self] in self?.moreMenu() ?? MenuModel(elements: []) }
+                )
+                item.accessibilityLabel = L("更多", "More")
+                moreItem = item
+            }
+            return moreItem
         }
 
         /// 服务器筛选按钮（顶栏右侧「服务器 + 筛选」按钮组的右位，仅多服显示；菜单延迟构建；选中具体服务器时系统激活态 + 品牌色）

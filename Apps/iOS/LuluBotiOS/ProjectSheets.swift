@@ -3,17 +3,17 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// iOS 顶栏项目标题胶囊：项目名 +「成员 · 话题」，点击拉起成员与话题底部 sheet
+/// iOS 顶栏项目标题胶囊：项目名 +「成员 · 话题」，点击打开项目信息页（push 到导航栈）
 struct ProjectHeaderCapsuleView: View {
     let mirror: EngineMirror
     let project: Project
     let target: ChatTarget
-    let onOpenMembers: () -> Void
+    let onOpenInfo: () -> Void
 
     var body: some View {
         let liveProject = mirror.project(id: project.id) ?? project
         let liveTarget = mirror.target(for: target.thread.id) ?? target
-        Button(action: onOpenMembers) {
+        Button(action: onOpenInfo) {
             ProjectHeaderCapsule(
                 project: liveProject,
                 bot: liveTarget.bot,
@@ -26,6 +26,18 @@ struct ProjectHeaderCapsuleView: View {
             .glassEffect(.regular.interactive(), in: .capsule)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// iOS 项目信息页（push 到导航栈，与 Bot 详情页对称）：共享 ProjectInfoView 自带归档预检与居中 alert 确认
+struct ProjectInfoPage: View {
+    let session: EngineSession
+    let projectId: String
+
+    var body: some View {
+        ProjectInfoView(session: session, projectId: projectId)
+            .navigationTitle(L("项目信息", "Project Info"))
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -56,8 +68,7 @@ struct ProjectMemberTopicsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("完成", "Done")) { dismiss() }
-                        .tint(.primary)
+                    Button(role: .close) { dismiss() }
                 }
             }
         }
@@ -78,29 +89,7 @@ struct ProjectProgressSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(L("完成", "Done")) { dismiss() }
-                            .tint(.primary)
-                    }
-                }
-        }
-    }
-}
-
-/// iOS 项目信息 sheet：共享 ProjectInfoView 自带归档预检、居中原生 alert 确认并绑定原 EngineSession
-struct ProjectInfoSheet: View {
-    let session: EngineSession
-    let projectId: String
-    let onClose: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            ProjectInfoView(session: session, projectId: projectId)
-                .navigationTitle(L("项目信息", "Project Info"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(L("完成", "Done")) { onClose() }
-                            .tint(.primary)
+                        Button(role: .close) { dismiss() }
                     }
                 }
         }
@@ -127,20 +116,18 @@ struct ArchivedProjectsSheet: View {
     let items: [ServerProjectItem<ConversationModels>]
     let serverName: (ServerProjectItem<ConversationModels>) -> String?
     let onSelect: (ServerProjectItem<ConversationModels>) -> Void
-    let onClose: () -> Void
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             ArchivedProjectsView(items: items, serverName: serverName) { item in
-                onClose()
                 onSelect(item)
             }
             .navigationTitle(L("已归档项目", "Archived Projects"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("完成", "Done")) { onClose() }
-                        .tint(.primary)
+                    Button(role: .close) { dismiss() }
                 }
             }
         }

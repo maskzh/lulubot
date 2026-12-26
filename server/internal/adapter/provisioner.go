@@ -258,7 +258,14 @@ func PrepareThreadWorkspace(opts ThreadPrepareOptions) error {
 			content = &text
 		}
 	}
-	return prepareWorkspaceCore(runDir, opts.Bot, opts.Agent, base, content)
+	if err := prepareWorkspaceCore(runDir, opts.Bot, opts.Agent, base, content); err != nil {
+		return err
+	}
+	// Claude Code 通过 RunDir 内的本地设置授予共享目录与目标目录权限，避免启动时弹出目录信任确认
+	if opts.Agent.Integration == protocol.IntegrationClaudeCode {
+		return mergeClaudeThreadPermissions(runDir, opts.Thread, opts.SharedWorkspacePath)
+	}
+	return nil
 }
 
 // ensureTargetSymlink 在托管运行目录内创建指向授权目标目录的 target 软链。
@@ -582,25 +589,30 @@ func subagentTrustArguments(integration protocol.AgentIntegration, workspace str
 	}
 }
 
-// threadTrustArguments 生成话题启动时的目录信任与授权参数（兼容 hosted 与 direct 模式）。
-func threadTrustArguments(integration protocol.AgentIntegration, thread protocol.Thread, cwd, sharedWorkspacePath string) []string {
-	basePaths := trustPaths(cwd)
+// threadExtraTrustPaths 返回话题需要额外授权（非 cwd）的目录：sharedPaths 为跨 Bot 共享目录，
+// targetPaths 为目标目录（hosted 模式额外包含 RunDir/target 软链）。
+func threadExtraTrustPaths(thread protocol.Thread, sharedWorkspacePath string) (sharedPaths, targetPaths []string) {
 	runDir := thread.RunDir
 	targetDir := ""
 	if thread.TargetDir != nil {
 		targetDir = strings.TrimSpace(*thread.TargetDir)
 	}
-	var targetPaths []string
 	if targetDir != "" {
 		targetPaths = trustPaths(targetDir)
 		if thread.LaunchMode != protocol.ThreadLaunchModeDirect {
 			targetPaths = append(targetPaths, filepath.Join(runDir, "target"))
 		}
 	}
-	var sharedPaths []string
 	if strings.TrimSpace(sharedWorkspacePath) != "" {
 		sharedPaths = trustPaths(sharedWorkspacePath)
 	}
+	return sharedPaths, targetPaths
+}
+
+// threadTrustArguments 生成话题启动时的目录信任与授权参数（兼容 hosted 与 direct 模式）。
+func threadTrustArguments(integration protocol.AgentIntegration, thread protocol.Thread, cwd, sharedWorkspacePath string) []string {
+	basePaths := trustPaths(cwd)
+	sharedPaths, targetPaths := threadExtraTrustPaths(thread, sharedWorkspacePath)
 	switch integration {
 	case protocol.IntegrationCodex:
 		args := make([]string, 0, 6)
@@ -626,20 +638,100 @@ func threadTrustArguments(integration protocol.AgentIntegration, thread protocol
 		}
 		return []string{"--settings", mustCompactJSON(settings)}
 	case protocol.IntegrationClaudeCode:
-		args := []string{
+		// Claude Code 不使用 --add-dir（会弹出交互式目录信任确认），
+		// 共享目录与目标目录通过 RunDir/.claude/settings.local.json 的 permissions 授权
+		return []string{
 			"--allowedTools", "mcp__" + ManagedMCPServerName,
 			"--disallowedTools", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
 		}
-		addDirs := uniqueSorted(append(append([]string(nil), sharedPaths...), targetPaths...))
-		for _, dir := range addDirs {
-			args = append(args, "--add-dir", dir)
-		}
-		return args
 	case protocol.IntegrationPi:
 		return []string{"--approve"}
 	default:
 		return nil
 	}
+}
+
+// claudeThreadSettingsPath 返回话题 RunDir 内的 Claude Code 本地设置路径。
+func claudeThreadSettingsPath(runDir string) string {
+	return filepath.Join(runDir, ".claude", "settings.local.json")
+}
+
+// claudePermissionPattern 生成 Claude Code 绝对路径权限模式（如 //Users/name/dir/**）。
+func claudePermissionPattern(dir string) string {
+	if !filepath.IsAbs(dir) {
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
+	}
+	return "//" + strings.TrimPrefix(filepath.ToSlash(filepath.Clean(dir)), "/") + "/**"
+}
+
+// mergeClaudeThreadPermissions 将共享目录与目标目录的 additionalDirectories 与 allow 权限合并写入话题本地设置，
+// 供 hosted（cwd 为 RunDir，自动加载 .claude/settings.local.json）与 direct（经 --settings 显式加载）两种模式使用。
+func mergeClaudeThreadPermissions(runDir string, thread protocol.Thread, sharedWorkspacePath string) error {
+	if strings.TrimSpace(runDir) == "" {
+		return nil
+	}
+	sharedPaths, targetPaths := threadExtraTrustPaths(thread, sharedWorkspacePath)
+	extraDirs := uniqueSorted(append(append([]string(nil), sharedPaths...), targetPaths...))
+	if len(extraDirs) == 0 {
+		return nil
+	}
+	allow := make([]string, 0, len(extraDirs)*3)
+	for _, dir := range extraDirs {
+		pattern := claudePermissionPattern(dir)
+		allow = append(allow, "Read("+pattern+")", "Edit("+pattern+")", "Write("+pattern+")")
+	}
+	allow = uniqueSorted(allow)
+	settingsPath := claudeThreadSettingsPath(runDir)
+	current, err := readJSONObject(settingsPath)
+	if err != nil {
+		return err
+	}
+	permissions, _ := current["permissions"].(map[string]any)
+	if permissions == nil {
+		permissions = map[string]any{}
+	}
+	existingDirs := jsonStringList(permissions["additionalDirectories"])
+	existingAllow := jsonStringList(permissions["allow"])
+	mergedDirs := mergeStringListPreservingOrder(existingDirs, extraDirs)
+	mergedAllow := mergeStringListPreservingOrder(existingAllow, allow)
+	if slices.Equal(existingDirs, mergedDirs) && slices.Equal(existingAllow, mergedAllow) {
+		return nil
+	}
+	permissions["additionalDirectories"] = mergedDirs
+	permissions["allow"] = mergedAllow
+	current["permissions"] = permissions
+	return writeJSONPretty(settingsPath, current)
+}
+
+// jsonStringList 读取设置 JSON 中的字符串数组。
+func jsonStringList(value any) []string {
+	switch v := value.(type) {
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []string:
+		return append([]string(nil), v...)
+	default:
+		return nil
+	}
+}
+
+// mergeStringListPreservingOrder 保留已有顺序追加新增项（去重）。
+func mergeStringListPreservingOrder(existing, additions []string) []string {
+	out := append([]string(nil), existing...)
+	for _, item := range additions {
+		if item != "" && !slices.Contains(out, item) {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func trustPaths(workspace string) []string {

@@ -102,7 +102,9 @@ struct BotListView: View {
                     entryButton(entry, isFirst: entry.id == allEntries.first?.id)
                 }
             } else {
-                projectSections(active: activeProjects)
+                ForEach(activeProjects, id: \.id) { item in
+                    projectRow(item, isFirst: item.id == activeProjects.first?.id)
+                }
             }
         }
         .listStyle(.plain)
@@ -113,7 +115,7 @@ struct BotListView: View {
                 if allEntries.isEmpty {
                     listOverlay(isEmpty: true)
                 }
-            } else if activeProjects.isEmpty && archivedItems.isEmpty {
+            } else if activeProjects.isEmpty {
                 projectEmptyOverlay()
             }
         }
@@ -132,7 +134,9 @@ struct BotListView: View {
                 isFilterActive: activeServerFilterId != nil,
                 onOpenSettings: onOpenSettings,
                 createMenu: toolbarCreateMenu,
-                filterMenu: toolbarFilterMenu
+                filterMenu: toolbarFilterMenu,
+                showsMore: section == .projects,
+                moreMenu: toolbarMoreMenu
             )
             .allowsHitTesting(false)
         )
@@ -164,8 +168,7 @@ struct BotListView: View {
                 onSelect: { item in
                     isArchivedSheetPresented = false
                     openProject(item.project.id, on: item.connection)
-                },
-                onClose: { isArchivedSheetPresented = false }
+                }
             )
         }
         // 调试构建：拿到快照后直接打开指定 Bot / 首个项目或展开新建项目表单
@@ -178,30 +181,6 @@ struct BotListView: View {
 
     // MARK: - 项目分区
 
-    @ViewBuilder
-    private func projectSections(active: [ServerProjectItem<ConversationModels>]) -> some View {
-        if !active.isEmpty {
-            Section {
-                ForEach(active, id: \.id) { item in
-                    projectRow(item, isFirst: item.id == active.first?.id)
-                }
-            } header: {
-                Text(L("活跃项目", "Active Projects"))
-                    .textCase(nil)
-            }
-        }
-        Section {
-            Button {
-                isArchivedSheetPresented = true
-            } label: {
-                Label(L("已归档项目", "Archived Projects"), systemImage: "archivebox")
-                    .foregroundStyle(Color.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .tint(.primary)
-        }
-    }
-
     private func filteredProjectItems() -> [ServerProjectItem<ConversationModels>] {
         let visibleIds = Set(filteredConnections.map(\.id))
         return state.pool.activeProjectItems().filter { visibleIds.contains($0.connection.id) }
@@ -212,20 +191,31 @@ struct BotListView: View {
         return state.pool.archivedProjectItems().filter { visibleIds.contains($0.connection.id) }
     }
 
+    /// 项目行与 Bot 会话行完全同构：48pt 项目图标、同样的行距、两行副标题、右侧最近时间与未读角标
     private func projectRow(_ item: ServerProjectItem<ConversationModels>, isFirst: Bool) -> some View {
         Button {
             openProject(item.project.id, on: item.connection)
         } label: {
-            ProjectListRow(
-                project: item.project,
+            ConversationRow(
+                title: item.project.name,
                 subtitle: ProjectSubtitle.forOverview(item.overview),
-                unreadCount: item.overview.unreadCount,
-                isBusy: item.overview.isBusy
-            )
+                date: latestActivity(for: item),
+                isPinned: false,
+                unreadCount: item.overview.unreadCount
+            ) {
+                ProjectIcon(size: Self.avatarSize, isBusy: item.overview.isBusy)
+            } titleAccessory: {
+                EmptyView()
+            }
         }
         .tint(.primary)
         .listRowInsets(Self.rowInsets)
         .listRowSeparator(.hidden, edges: isFirst ? .top : [])
+    }
+
+    /// 项目最近活跃时间：取项目内开放话题的最新活跃时间
+    private func latestActivity(for item: ServerProjectItem<ConversationModels>) -> Date? {
+        item.connection.session.mirror.projectThreads(projectId: item.project.id).map(\.lastActiveAt).max()
     }
 
     /// 打开项目落点话题并推入聊天页（落点、自动新建与只读回退由共享引擎会话处理）
@@ -352,7 +342,21 @@ struct BotListView: View {
         return MenuModel(elements: elements)
     }
 
-    /// 顶栏「+」新建菜单：对话分区列新建 Bot + 新建项目；项目分区仅列新建项目（已归档入口只在项目页底部）
+    /// 项目分区顶栏「⋯」菜单：已归档项目入口（带归档数量副标题）
+    private func toolbarMoreMenu() -> MenuModel {
+        let count = filteredArchivedItems().count
+        return MenuModel(elements: [
+            .action(
+                title: L("已归档项目", "Archived Projects"),
+                subtitle: count > 0 ? L("\(count) 个", "\(count) archived") : nil,
+                icon: .systemImage("archivebox")
+            ) {
+                isArchivedSheetPresented = true
+            }
+        ])
+    }
+
+    /// 顶栏「+」新建菜单：对话分区列新建 Bot + 新建项目；项目分区仅列新建项目（已归档入口在项目页顶栏「⋯」菜单）
     private func toolbarCreateMenu() -> MenuModel {
         let isProjects = section == .projects
         let servers = connections.map { connection -> ServerCreateMenuServer in

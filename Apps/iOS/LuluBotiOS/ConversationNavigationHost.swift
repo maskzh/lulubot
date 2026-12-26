@@ -385,6 +385,18 @@ final class ConversationStackContainerController: UIViewController {
         activeNavigationController.pushViewController(vc, animated: true)
     }
 
+    /// 推入项目信息页（点顶栏项目胶囊与「更多」菜单「项目信息」共用，与 Bot 详情页一样压入当前导航栈）
+    private func pushProjectInfo(for ref: ConversationRef, projectId: String) {
+        guard let connection = state.pool.connection(for: ref) else { return }
+        let page = ProjectInfoPage(session: connection.session, projectId: projectId)
+            .dynamicTypeSize(dynamicTypeSize)
+            .environment(\.remoteFiles, connection.session.remoteFiles)
+        let vc = UIHostingController(rootView: AnyView(page))
+        vc.navigationItem.largeTitleDisplayMode = .never
+        vc.hidesBottomBarWhenPushed = true
+        activeNavigationController.pushViewController(vc, animated: true)
+    }
+
     /// 推入当前会话所属 Bot 的生成内容页（聊天页「更多」菜单入口）
     private func pushGeneratedContent(for ref: ConversationRef) {
         guard let connection = state.pool.connection(for: ref),
@@ -477,6 +489,7 @@ final class ConversationStackContainerController: UIViewController {
             dynamicTypeSize: dynamicTypeSize,
             onOpenDetail: { [weak self] in self?.pushDetail(for: ref) },
             onOpenGeneratedContent: { [weak self] in self?.pushGeneratedContent(for: ref) },
+            onOpenProjectInfo: { [weak self] projectId in self?.pushProjectInfo(for: ref, projectId: projectId) },
             onSelectThread: { [weak self] threadId in
                 self?.pushConversation(
                     ConversationRef(serverId: connection.id, conversationId: threadId),

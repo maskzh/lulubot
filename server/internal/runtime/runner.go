@@ -58,7 +58,7 @@ func (e *ExecutionError) Error() string {
 	case ErrKindSessionBlocked:
 		return fmt.Sprintf("Bot「%s」正在等待你处理，请在对话中回应或打开终端", e.Detail)
 	case ErrKindInitialDeliveryUnconfirmed:
-		return fmt.Sprintf("无法确认子代理「%s」已收到初始任务，请用 subagent_read 检查该终端", e.Detail)
+		return fmt.Sprintf("无法确认会话终端「%s」已收到初始消息，请检查终端状态后重试", e.Detail)
 	default:
 		return e.Detail
 	}

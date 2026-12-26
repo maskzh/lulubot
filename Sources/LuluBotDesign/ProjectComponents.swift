@@ -175,6 +175,16 @@ public struct ProjectListRow: View {
         }
     }
 }
+/// 项目进展菜单项文案（双端共用）
+public enum ProjectProgressMenuText {
+    /// 菜单项标题
+    public static let title = L("项目进展", "Project Progress")
+    /// 菜单项副标题：进行中与受阻数量摘要
+    public static func subtitle(for counts: ProjectProgressCounts) -> String {
+        L("进行中 \(counts.doing) · 受阻 \(counts.blocked)", "\(counts.doing) doing · \(counts.blocked) blocked")
+    }
+}
+
 /// 归档确认弹窗文案（Mac 与 iOS 共用，确认样式由各端原生弹窗承载）
 public enum ProjectArchivePrompt {
     /// 弹窗标题

@@ -521,3 +521,148 @@ func TestCodexTrustArgumentsUseInlineProjectsTable(t *testing.T) {
 	check("话题启动", threadTrustArguments(protocol.IntegrationCodex, thread, ws, shared))
 	check("子代理启动", subagentTrustArguments(protocol.IntegrationCodex, ws))
 }
+
+func TestClaudeThreadTrustUsesSettingsPermissions(t *testing.T) {
+	tmp := t.TempDir()
+	var claude protocol.ExternalAgent
+	for _, agent := range protocol.BuiltinAgents() {
+		if agent.Integration == protocol.IntegrationClaudeCode {
+			claude = agent
+			break
+		}
+	}
+	if claude.Integration != protocol.IntegrationClaudeCode {
+		t.Fatal("未找到内置 Claude Code Agent")
+	}
+	helpers := Helpers{
+		LulubotPath: "/usr/local/bin/lulubot",
+		MCPHTTP:     &mcp.MCPHTTPAccess{Port: 7789, Token: "secret"},
+	}
+	bot := protocol.Bot{
+		ID:              "b-claude",
+		Name:            "ClaudeBot",
+		AgentID:         "claude-code",
+		WorkspacePath:   filepath.Join(tmp, "bot"),
+		MemoryNamespace: "bot-claude",
+	}
+	shared := filepath.Join(tmp, "shared", "bots")
+	target := filepath.Join(tmp, "target-repo")
+	directTarget := filepath.Join(tmp, "direct-target")
+	for _, dir := range []string{shared, target, directTarget} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hostedRunDir := filepath.Join(tmp, "threads", "hosted")
+	directRunDir := filepath.Join(tmp, "threads", "direct")
+	// 预置用户已有权限，验证合并时保留且不重复
+	if err := writeJSONPretty(claudeThreadSettingsPath(directRunDir), map[string]any{
+		"permissions": map[string]any{
+			"allow":                 []string{"Bash(ls)"},
+			"additionalDirectories": []string{"/opt/user-dir"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	hosted := protocol.Thread{ID: "th-hosted", BotID: bot.ID, RunDir: hostedRunDir, TargetDir: &target, LaunchMode: protocol.ThreadLaunchModeHosted}
+	direct := protocol.Thread{ID: "th-direct", BotID: bot.ID, RunDir: directRunDir, TargetDir: &directTarget, LaunchMode: protocol.ThreadLaunchModeDirect}
+	prepare := func(thread protocol.Thread) {
+		t.Helper()
+		if err := PrepareThreadWorkspace(ThreadPrepareOptions{
+			Thread:              thread,
+			Bot:                 bot,
+			Agent:               claude,
+			Helpers:             helpers,
+			SharedWorkspacePath: shared,
+			HomeDir:             tmp,
+		}); err != nil {
+			t.Fatalf("PrepareThreadWorkspace(%s) 失败: %v", thread.LaunchMode, err)
+		}
+	}
+	prepare(hosted)
+	prepare(hosted)
+	prepare(direct)
+	prepare(direct)
+
+	assertPermissions := func(label, runDir string, wantDirs []string, mustContain []string, mustContainAllow []string) {
+		t.Helper()
+		settings, err := readJSONObject(claudeThreadSettingsPath(runDir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		perms, ok := settings["permissions"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s 缺少 permissions: %+v", label, settings)
+		}
+		dirs := jsonStringList(perms["additionalDirectories"])
+		allowed := jsonStringList(perms["allow"])
+		for _, dir := range wantDirs {
+			if !slices.Contains(dirs, dir) {
+				t.Fatalf("%s additionalDirectories=%v 缺少 %s", label, dirs, dir)
+			}
+			pattern := claudePermissionPattern(dir)
+			for _, tool := range []string{"Read", "Edit", "Write"} {
+				rule := tool + "(" + pattern + ")"
+				if !slices.Contains(allowed, rule) {
+					t.Fatalf("%s allow=%v 缺少 %s", label, allowed, rule)
+				}
+			}
+		}
+		for _, item := range mustContain {
+			if !slices.Contains(dirs, item) {
+				t.Fatalf("%s additionalDirectories=%v 未保留 %s", label, dirs, item)
+			}
+		}
+		for _, item := range mustContainAllow {
+			if !slices.Contains(allowed, item) {
+				t.Fatalf("%s allow=%v 未保留 %s", label, allowed, item)
+			}
+		}
+		if len(dirs) != len(uniqueSorted(dirs)) {
+			t.Fatalf("%s additionalDirectories 出现重复: %v", label, dirs)
+		}
+		if len(allowed) != len(uniqueSorted(allowed)) {
+			t.Fatalf("%s allow 出现重复: %v", label, allowed)
+		}
+	}
+
+	hostedWanted := uniqueSorted(append(append(append([]string(nil), trustPaths(shared)...), trustPaths(target)...), filepath.Join(hostedRunDir, "target")))
+	assertPermissions("hosted", hostedRunDir, hostedWanted, nil, nil)
+	directWanted := uniqueSorted(append(append([]string(nil), trustPaths(shared)...), trustPaths(directTarget)...))
+	assertPermissions("direct", directRunDir, directWanted, []string{"/opt/user-dir"}, []string{"Bash(ls)"})
+
+	for _, tc := range []struct {
+		label        string
+		thread       protocol.Thread
+		wantSettings bool
+	}{
+		{label: "hosted", thread: hosted, wantSettings: false},
+		{label: "direct", thread: direct, wantSettings: true},
+	} {
+		argv := LaunchCommand(tc.thread, bot, claude, helpers, LaunchOptions{SharedWorkspacePath: shared})
+		if slices.Contains(argv, "--add-dir") {
+			t.Fatalf("%s 启动命令不应包含 --add-dir: %v", tc.label, argv)
+		}
+		settingsCount := 0
+		settingsPath := ""
+		for i, arg := range argv {
+			if arg == "--settings" {
+				settingsCount++
+				if i+1 < len(argv) {
+					settingsPath = argv[i+1]
+				}
+			}
+		}
+		if tc.wantSettings {
+			if settingsCount != 1 {
+				t.Fatalf("%s 启动命令应恰好包含一个 --settings: %v", tc.label, argv)
+			}
+			if settingsPath != claudeThreadSettingsPath(tc.thread.RunDir) {
+				t.Fatalf("%s --settings 应指向 RunDir 本地设置: %v", tc.label, argv)
+			}
+		} else if settingsCount != 0 {
+			t.Fatalf("%s hosted 模式不应在命令行传 --settings: %v", tc.label, argv)
+		}
+	}
+}
