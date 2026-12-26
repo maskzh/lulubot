@@ -151,8 +151,14 @@ func TestP2ResumeArchivingOnStartup(t *testing.T) {
 		t.Fatalf("archiving 项目启动对账后应归档: %+v", stored)
 	}
 	for _, th := range st.LoadThreads() {
-		if th.ID == threadID && th.IsOpen() {
-			t.Fatalf("残留项目话题归档后应关闭: %+v", th)
+		if th.ID != threadID {
+			continue
+		}
+		if !th.IsOpen() {
+			t.Fatalf("残留项目话题归档后应保留开放只读可查: %+v", th)
+		}
+		if err := e.threadServiceErrLocked(th); err == nil {
+			t.Fatalf("已归档项目话题应冻结写入: %+v", th)
 		}
 	}
 }
@@ -312,5 +318,54 @@ func TestP2PendingWakeCircuitUsesOriginalTurn(t *testing.T) {
 				t.Fatalf("按原 wake 回合判熔断异常: blocked=%s delivered=%v", blocked, found)
 			}
 		})
+	}
+}
+
+func TestP2ReclaimSkipsArchivedProjectReadOnlyThreads(t *testing.T) {
+	e, st := newAuditEngine(t)
+	lead, err := e.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := protocol.Project{ID: "prj-reclaim-active", Name: "active", LeadBotID: lead.ID, Status: protocol.ProjectStatusActive}
+	archived := protocol.Project{ID: "prj-reclaim-archived", Name: "archived", LeadBotID: lead.ID, Status: protocol.ProjectStatusArchived}
+	for _, p := range []protocol.Project{active, archived} {
+		if err := st.EnsureProjectDirs(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertProject(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staleAt := protocol.NewTimestamp(time.Now().Add(-2 * time.Hour))
+	var activeThreadID, archivedThreadID string
+	e.doSync(func() {
+		e.reloadProjectsLocked(false)
+		thActive, err := e.createThreadRecordLocked(lead, "活跃派单", protocol.ThreadKindDispatch, nil, nil, &active.ID)
+		if err != nil {
+			t.Errorf("创建活跃派单话题失败: %v", err)
+			return
+		}
+		thArchived, err := e.createThreadRecordLocked(lead, "归档派单", protocol.ThreadKindDispatch, nil, nil, &archived.ID)
+		if err != nil {
+			t.Errorf("创建归档派单话题失败: %v", err)
+			return
+		}
+		activeThreadID, archivedThreadID = thActive.ID, thArchived.ID
+		for i := range e.threads {
+			if e.threads[i].ID == activeThreadID || e.threads[i].ID == archivedThreadID {
+				e.threads[i].LastActiveAt = staleAt
+			}
+		}
+		e.idleReclaimDuration = time.Second
+		e.reclaimOrphanDispatchThreadsLocked(time.Now())
+	})
+	for _, th := range st.LoadThreads() {
+		if th.ID == activeThreadID && th.IsOpen() {
+			t.Fatalf("活跃项目的空闲派单话题应被回收关闭: %+v", th)
+		}
+		if th.ID == archivedThreadID && !th.IsOpen() {
+			t.Fatalf("已归档项目的只读话题不应被空闲回收关闭: %+v", th)
+		}
 	}
 }

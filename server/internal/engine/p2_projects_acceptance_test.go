@@ -242,6 +242,9 @@ func TestP2ProjectArchiveStopsOnlyProjectThreads(t *testing.T) {
 	}
 	for _, th := range []protocol.Thread{t1, t2} {
 		after := loadThread(t, h, th.ID)
+		if !after.IsOpen() {
+			t.Fatalf("项目话题 %s 归档后应保留开放只读可查: %+v", th.ID, after)
+		}
 		if after.Run != nil {
 			t.Fatalf("项目话题 %s 归档后 Run 应清空: %+v", th.ID, after.Run)
 		}
@@ -282,8 +285,16 @@ func TestP2ProjectArchiveStopsOnlyProjectThreads(t *testing.T) {
 	if len(filesEntries) != 0 {
 		t.Fatalf("projects/<id>/files/ 不应包含任何状态或进度文件: %v", filesEntries)
 	}
-	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": t1.ID, "prompt": "归档后不应投递", "displayPrompt": "归档后不应投递"}); r.Error == nil {
-		t.Fatalf("归档后项目话题应拒绝新消息")
+	for _, th := range []protocol.Thread{t1, t2, t1} {
+		if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": th.ID, "prompt": "归档后不应投递", "displayPrompt": "归档后不应投递"}); r.Error == nil {
+			t.Fatalf("归档后项目话题 %s 应拒绝新消息", th.ID)
+		}
+	}
+	if r := c.call(protocol.MethodCreateThread, map[string]any{"botId": member.ID, "title": "归档后新建", "projectId": project.ID}); r.Error == nil {
+		t.Fatalf("归档后项目话题应拒绝新建")
+	}
+	if got := loadThread(t, h, priv.ID); got.Run == nil || !got.IsOpen() {
+		t.Fatalf("长期 Bot 私聊话题不受归档影响: %+v", got)
 	}
 	snap := c.call(protocol.MethodSnapshot, nil)
 	if snap.Snapshot == nil {
@@ -423,6 +434,12 @@ func TestP2ProjectRoleTemplateAndArchiveReadOnly(t *testing.T) {
 	}
 	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": role.ID, "prompt": "归档后投递", "displayPrompt": "归档后投递"}); r.Error == nil {
 		t.Fatalf("归档后项目角色应禁止投递")
+	}
+	if !loadThread(t, h, extraThread.ID).IsOpen() {
+		t.Fatalf("归档后项目角色历史话题应保留只读可查")
+	}
+	if r := c.call(protocol.MethodCreateThread, map[string]any{"botId": role.ID, "title": "归档后角色新建", "projectId": project.ID}); r.Error == nil {
+		t.Fatalf("归档后项目角色应禁止新建话题")
 	}
 	if r := mcpCallJSON(c, role.ID, "board_post", map[string]any{"text": "已归档不应能写"}); r.Error == nil {
 		t.Fatalf("归档后项目角色应撤销 MCP 权限")

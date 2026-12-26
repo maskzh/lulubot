@@ -279,7 +279,7 @@ Protocol 版本保持 `12`，以下为 P2-Step 1 在 v12 上补充的项目协�
 | `removeProjectMember` | `projectId: string`, `botId: string` | 移除受邀成员（不可移除 lead） |
 | `archiveProject` | `projectId: string`, `confirm?: bool` | `confirm=false` 仅返回阻塞项与 `needsConfirm=true`；`confirm=true` 执行安全归档并返回 `archived=true`；已归档幂等返回且不改 `archivedAt` |
 
-归档安全边界：置 `archiving` 拒新派单/延迟唤醒 → 汇总阻塞项（项目内运行中/阻塞话题、`doing`/`blocked` 卡片）→ 非默认开放项目话题复用 `closeThreadLocked` 写盘关闭、默认或已关闭话题复用 `stopThreadRun`，仅作用于 `Thread.projectId == 本项目` 并核实终端消失 → 仅清理项目角色非默认话题 `RunDir` 中可再生的托管配置/软链 → 冻结看板置 `archived`；启动对账续做 `archiving`。**绝不**递归删除 `RunDir`（保留 `history.jsonl`）、绝不删除或修改外部 `dir`/worktree、绝不停长期角色在其他项目或私聊中的话题、绝不删除卡片/看板/对话记录。`createProject`/`updateProject` 拒绝 `dir` 落入 LuluBot 托管数据目录。
+归档安全边界：置 `archiving` 拒新派单/延迟唤醒 → 汇总阻塞项（项目内运行中/阻塞话题、`doing`/`blocked` 卡片）→ 对全部 `Thread.projectId == 本项目` 话题取消存量任务并复用 `stopThreadRun` 停终端，**不关闭话题**（不再调 `closeThreadLocked`）；归档后所有成员话题保留开放只读可查，写入与新建由 `Project.Status` 经唯一 `threadServiceErrLocked` 冻结，空闲回收也不会关闭非活跃项目的只读话题 → 仅清理项目角色非默认话题 `RunDir` 中可再生的托管配置/软链 → 冻结看板置 `archived`；启动对账续做 `archiving`。**绝不**递归删除 `RunDir`（保留 `history.jsonl`）、绝不删除或修改外部 `dir`/worktree、绝不停长期角色在其他项目或私聊中的话题、绝不删除卡片/看板/对话记录。`createProject`/`updateProject` 拒绝 `dir` 落入 LuluBot 托管数据目录。
 
 ### 9.5 MCP 工具与运行环境
 

@@ -554,7 +554,8 @@ func (e *Engine) stopProjectThreadsLocked(projectID, botID string) (stops []proj
 		if ptrValue(th.ProjectID) != projectID || (botID != "" && th.BotID != botID) {
 			continue
 		}
-		if th.Kind == protocol.ThreadKindDefault || !th.IsOpen() {
+		// 归档只停运行不关闭话题：历史只读可查，写入与新建由项目状态经 threadServiceErrLocked 统一冻结
+		if botID == "" || th.Kind == protocol.ThreadKindDefault || !th.IsOpen() {
 			e.cancelThreadTasksLocked(th.ID)
 			if th.Run != nil && th.Run.Generation > 0 {
 				stops = append(stops, projectThreadStop{th.ID, th.Run.Generation})
@@ -573,6 +574,16 @@ func (e *Engine) stopProjectThreadsLocked(projectID, botID string) (stops []proj
 		}
 	}
 	return stops, nil
+}
+
+// projectThreadActiveLocked 判断话题所属项目是否仍为 active（私聊话题始终视为活跃）
+func (e *Engine) projectThreadActiveLocked(th protocol.Thread) bool {
+	projectID := ptrValue(th.ProjectID)
+	if projectID == "" {
+		return true
+	}
+	project, ok := e.findProjectLocked(projectID)
+	return ok && project.Status == protocol.ProjectStatusActive
 }
 
 func (e *Engine) stopThreadRunsAndVerify(stops []projectThreadStop) error {
