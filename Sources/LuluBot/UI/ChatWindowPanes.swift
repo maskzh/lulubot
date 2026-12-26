@@ -301,10 +301,20 @@ struct ChatTopBarPane: View {
     /// 项目聊天顶栏中部：项目名胶囊，点击打开项目信息 popover（与 Bot 顶栏点胶囊打开详情对称）
     @ViewBuilder
     private func projectCenterControls(target: ChatTarget, project: Project, connection: MacConnection) -> some View {
+        let topicItems = connection.session.mirror.members(of: project.id).flatMap(\.threads)
         Button {
             isProjectInfoPresented.toggle()
         } label: {
-            ProjectHeaderCapsule(project: project, bot: target.bot, thread: target.thread, showsMembersAffordance: false)
+            ProjectHeaderCapsule(
+                project: project,
+                bot: target.bot,
+                thread: target.thread,
+                showsMembersAffordance: false,
+                openTopicCount: topicItems.count,
+                hasOtherTopicActivity: topicItems.contains {
+                    $0.thread.id != target.thread.id && ($0.isBusy || $0.unreadCount > 0)
+                }
+            )
                 .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
                 .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
                 .frame(height: WindowLayout.controlHeight)
@@ -402,6 +412,7 @@ struct ChatTopBarPane: View {
         return HStack(spacing: 0) {
             Button { isBotInfoPresented.toggle() } label: {
                 if let connection, let mirror {
+                    let topicItems = mirror.switchItems(for: target.bot)
                     BotSessionHeader(
                         bot: target.bot,
                         status: mirror.status(of: target.thread, bot: target.bot),
@@ -410,7 +421,11 @@ struct ChatTopBarPane: View {
                         modelSummary: mirror.modelSummary(for: target.bot),
                         enabledScheduleCount: state.enabledScheduleCount(for: target.bot, on: connection),
                         scheduleAlertLevel: state.scheduleAlertLevel(for: target.bot, on: connection),
-                        scheduleAlertSummary: state.scheduleAlertSummary(for: target.bot, on: connection)
+                        scheduleAlertSummary: state.scheduleAlertSummary(for: target.bot, on: connection),
+                        openTopicCount: topicItems.count,
+                        hasOtherTopicActivity: topicItems.contains {
+                            $0.thread.id != target.thread.id && ($0.isBusy || $0.unreadCount > 0)
+                        }
                     )
                     .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
                     .frame(height: WindowLayout.controlHeight)

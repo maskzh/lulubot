@@ -14,11 +14,16 @@ struct ProjectHeaderCapsuleView: View {
     var body: some View {
         let liveProject = mirror.project(id: project.id) ?? project
         let liveTarget = mirror.target(for: target.thread.id) ?? target
+        let topicItems = mirror.members(of: liveProject.id).flatMap(\.threads)
         ProjectHeaderCapsule(
             project: liveProject,
             bot: liveTarget.bot,
             thread: liveTarget.thread,
-            showsMembersAffordance: false
+            showsMembersAffordance: false,
+            openTopicCount: topicItems.count,
+            hasOtherTopicActivity: topicItems.contains {
+                $0.thread.id != liveTarget.thread.id && ($0.isBusy || $0.unreadCount > 0)
+            }
         )
         .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
         .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)

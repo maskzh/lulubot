@@ -258,7 +258,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     /// 聊天气泡与列表预览中展示的用户消息（新话题分割线按当前语言实时本地化）
     public var userFacingPrompt: String {
         if status == .contextReset {
-            return L("已开启新话题", "New topic")
+            return L("已清空上下文", "Context cleared")
         }
         return displayPrompt ?? prompt
     }
@@ -331,9 +331,9 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         return trimmed
     }
 
-    /// 构造一条「已开启新话题」分割线记录
+    /// 构造一条「已清空上下文」分割线记录
     public static func contextResetMarker(for bot: Bot, threadId: String? = nil, at date: Date = Date()) -> DispatchTask {
-        let label = L("已开启新话题", "New topic")
+        let label = L("已清空上下文", "Context cleared")
         return DispatchTask(
             id: "reset-\(makeTaskId())",
             botId: bot.id,

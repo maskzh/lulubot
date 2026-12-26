@@ -60,7 +60,40 @@ public struct BotScheduleBadge: View {
     }
 }
 
-/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 上行（名称 + Agent 品牌图标 + 定时任务徽标）+ 下行（非默认话题显示话题标题，否则显示可选模型名 + 思考等级图标）
+/// Bot 开放话题数微胶囊：多话题时展示计数，其他话题有忙碌或未读时高亮（顶部会话胶囊共用）
+public struct BotTopicBadge: View {
+    let openCount: Int
+    /// 当前话题之外是否存在忙碌或有未读的开放话题
+    let hasOtherActivity: Bool
+
+    public init(openCount: Int, hasOtherActivity: Bool = false) {
+        self.openCount = openCount
+        self.hasOtherActivity = hasOtherActivity
+    }
+
+    public var body: some View {
+        if openCount > 1 {
+            HStack(spacing: DS.Spacing.xxs) {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.caption2.weight(.semibold))
+                Text("\(openCount)")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+            }
+            .foregroundStyle(hasOtherActivity ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, DS.Spacing.xxs)
+            .background(hasOtherActivity ? BrandTheme.subtleTintFill : AnyShapeStyle(.fill.tertiary), in: Capsule())
+            .fixedSize()
+            .accessibilityLabel(
+                hasOtherActivity
+                    ? L("\(openCount) 个话题，其他话题有新动态", "\(openCount) topics, other topics have activity")
+                    : L("\(openCount) 个话题", "\(openCount) topics")
+            )
+        }
+    }
+}
+
+/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 上行（名称 + Agent 品牌图标 + 定时任务徽标 + 话题数徽标）+ 下行（非默认话题显示话题标题，否则显示可选模型名 + 思考等级图标）
 public struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
@@ -70,6 +103,10 @@ public struct BotSessionHeader: View {
     var enabledScheduleCount: Int = 0
     var scheduleAlertLevel: ScheduleAlertLevel? = nil
     var scheduleAlertSummary: String? = nil
+    /// 该 Bot 的开放话题数
+    var openTopicCount: Int = 0
+    /// 当前话题之外是否存在忙碌或有未读的开放话题
+    var hasOtherTopicActivity: Bool = false
 
     public init(
         bot: Bot,
@@ -79,7 +116,9 @@ public struct BotSessionHeader: View {
         modelSummary: BotModelSummary? = nil,
         enabledScheduleCount: Int = 0,
         scheduleAlertLevel: ScheduleAlertLevel? = nil,
-        scheduleAlertSummary: String? = nil
+        scheduleAlertSummary: String? = nil,
+        openTopicCount: Int = 0,
+        hasOtherTopicActivity: Bool = false
     ) {
         self.bot = bot
         self.status = status
@@ -89,6 +128,8 @@ public struct BotSessionHeader: View {
         self.enabledScheduleCount = enabledScheduleCount
         self.scheduleAlertLevel = scheduleAlertLevel
         self.scheduleAlertSummary = scheduleAlertSummary
+        self.openTopicCount = openTopicCount
+        self.hasOtherTopicActivity = hasOtherTopicActivity
     }
 
     private static let avatarSize: CGFloat = DS.Avatar.md
@@ -116,6 +157,10 @@ public struct BotSessionHeader: View {
                     BotScheduleBadge(
                         enabledCount: enabledScheduleCount,
                         alertLevel: scheduleAlertLevel
+                    )
+                    BotTopicBadge(
+                        openCount: openTopicCount,
+                        hasOtherActivity: hasOtherTopicActivity
                     )
                 }
                 if let threadTitle, !threadTitle.isEmpty {
