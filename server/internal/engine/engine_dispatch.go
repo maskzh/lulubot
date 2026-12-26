@@ -254,20 +254,49 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 		PostReplies:   []protocol.TaskReply{},
 		Steps:         []protocol.TaskStep{},
 	}
-	if err := e.store.UpsertTask(task); err != nil {
+	var afterStore func()
+	if quotedRootID != "" {
+		afterStore = func() {
+			e.recordUserBoardFeedback(quotedRootID, task.ID, quotedParentID, displayPrompt, now)
+		}
+	}
+	if err := e.submitNewTask(task, targetBot, afterStore); err != nil {
+		_ = os.RemoveAll(filepath.Join(targetBot.WorkspacePath, "inbox", task.ID))
 		return err
 	}
-	if quotedRootID != "" {
-		e.recordUserBoardFeedback(quotedRootID, task.ID, quotedParentID, displayPrompt, now)
-	}
-	e.doSync(func() {
-		e.reloadTasksLocked(true)
-		if quotedRootID != "" && e.isThreadRunningLocked(targetThread.ID) {
+	return nil
+}
+
+// submitNewTask 在主循环内原子重验话题开放且非 stopping，再写盘任务、刷新并入队，避免归档附件期间话题关闭仍收下任务。
+func (e *Engine) submitNewTask(task protocol.DispatchTask, bot protocol.Bot, afterStore func()) error {
+	var submitErr error
+	if !e.doSync(func() {
+		th, _, ok := e.findThreadLocked(task.ThreadID)
+		if !ok || th.BotID != bot.ID {
+			submitErr = fmt.Errorf("话题不存在：%s", task.ThreadID)
 			return
 		}
-		e.enqueueOrDeliverTaskLocked(task, targetBot)
-	})
-	return nil
+		if !th.IsOpen() {
+			submitErr = fmt.Errorf("话题已关闭：%s", task.ThreadID)
+			return
+		}
+		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
+			submitErr = fmt.Errorf("话题正在停止或重置，请稍后重试")
+			return
+		}
+		if err := e.store.UpsertTask(task); err != nil {
+			submitErr = err
+			return
+		}
+		if afterStore != nil {
+			afterStore()
+		}
+		e.reloadTasksLocked(true)
+		e.enqueueOrDeliverTaskLocked(task, bot)
+	}) {
+		return fmt.Errorf("引擎正在停止")
+	}
+	return submitErr
 }
 
 // enqueueOrDeliverTaskLocked 同话题串行：已有运行中或排队任务时保持排队，否则立即投递。

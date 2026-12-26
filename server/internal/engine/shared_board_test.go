@@ -179,13 +179,11 @@ func TestBoardChainAndEnvelope(t *testing.T) {
 		t.Fatalf("未找到 Lead 运行中的根任务")
 	}
 
-	// 2. Lead 显式传 task_id 派发给 WorkerA（投到常驻用户话题，便于后续对已完成任务补充 reply）
-	workerAThread := c.call(protocol.MethodCreateThread, map[string]any{"botId": workerA.ID, "title": "协作调研"}).Thread
+	// 2. Lead 显式传 task_id 派发给 WorkerA
 	sendAArgs, _ := json.Marshal(map[string]any{
 		"bot":     workerA.Name,
 		"message": "帮我调研后端改动",
 		"task_id": rootTask.ID,
-		"thread":  workerAThread.ID,
 	})
 	if r := c.call(protocol.MethodMCPCall, map[string]any{
 		"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendAArgs),
@@ -414,12 +412,10 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 		t.Fatalf("写入 Lead 任务失败: %v", err)
 	}
 
-	roundThread := c.call(protocol.MethodCreateThread, map[string]any{"botId": worker.ID, "title": "多轮派单"}).Thread
 	sendArgs1, _ := json.Marshal(map[string]any{
 		"bot":     worker.Name,
 		"message": "第一轮派单",
 		"task_id": "lead-task-1",
-		"thread":  roundThread.ID,
 	})
 	if r := c.call(protocol.MethodMCPCall, map[string]any{
 		"botId": lead.ID, "tool": "bot_message_send", "arguments": string(sendArgs1),

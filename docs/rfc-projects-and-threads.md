@@ -123,7 +123,7 @@ type ThreadRun struct {
 - **默认话题**：每个 Bot 恰好一条 `Kind=default`、不可关闭，对应现在的「主会话」。IM 渠道和主会话定时任务默认投递到这里。
 - **新话题**：现有「新话题 / 重置上下文」（轮换 `bot.sessionId`）语义改为「开一条新 Thread」，旧话题保留可找回；默认话题的重置仍是轮换其会话（`Session` 清空）。
 - **独立定时任务会话**：迁为 `Kind=schedule` 的 Thread；现有「每任务一条会话、跑满 `sessionRotateRuns` 轮换」改为「关闭旧 Thread、开新 Thread」。
-- **派单话题自动关闭**：`Kind=dispatch` 的派单话题在派单任务进入终态（`completed` / `failed` / `cancelled`）且该话题上无其他运行中 / 排队任务时，自动将话题置为 `closed`；历史记录保留可查，运行目录由回收机制清理。
+- **派单话题自动关闭**：`Kind=dispatch` 的派单话题在空闲回收停止终端成功后顺带置为 `closed` 并广播移除（回收已天然校验无未完成任务、无子代理、无待触发定时任务且空闲满时限）；任务 reply 后话题保持开放以支持补充回复与异步子代理收尾，历史记录保留可查，运行目录由回收机制清理。
 - 同一条 Thread 内串行；不同 Thread 并行（§3.5 暂不提供并发上限）。
 
 ### 2.4 Project（P2）

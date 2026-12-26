@@ -283,14 +283,9 @@ func (e *Engine) dispatchInteractiveSurfaceCallbackWithIMSource(
 		PostReplies:   []protocol.TaskReply{},
 		Steps:         []protocol.TaskStep{},
 	}
-	if err := e.store.UpsertTask(task); err != nil {
+	if err := e.submitNewTask(task, bot, nil); err != nil {
 		e.doSync(func() {
 			e.toastLocked(fmt.Sprintf("卡片回调投递失败：%v", err), bot.ID)
 		})
-		return
 	}
-	e.doSync(func() {
-		e.reloadTasksLocked(true)
-		e.enqueueOrDeliverTaskLocked(task, bot)
-	})
 }

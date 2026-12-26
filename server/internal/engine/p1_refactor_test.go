@@ -225,8 +225,13 @@ func TestP1MCPCrossBotAndUnknownSessionRejected(t *testing.T) {
 	}
 }
 
-func TestP1DispatchThreadAutoClosesWhenTaskTerminal(t *testing.T) {
-	h := newShortTestHarness(t)
+func TestP1DispatchThreadAutoClosesOnIdleReclaim(t *testing.T) {
+	root, err := os.MkdirTemp("", "lb-reclaim-")
+	if err != nil {
+		t.Fatalf("创建短数据目录失败: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	h, _ := startHarnessOnRoot(t, root, newMockHerdrRunner(), false, time.Hour)
 	c := h.dialUnix(protocol.ClientKindTool)
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
 
@@ -251,10 +256,36 @@ func TestP1DispatchThreadAutoClosesWhenTaskTerminal(t *testing.T) {
 	if resp := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(replyChild)}); resp.Kind != protocol.ReplyKindText {
 		t.Fatalf("派单 reply 失败: %+v", resp)
 	}
-	waitUntil(t, 2*time.Second, "派单话题在任务完成后自动关闭", func() bool {
+	waitUntil(t, 2*time.Second, "派单任务进入终态", func() bool {
+		for _, tk := range h.store.LoadTasks() {
+			if tk.ID == childTaskID && tk.Reply != nil && !protocol.IsPendingTaskStatus(tk.Status) {
+				return true
+			}
+		}
+		return false
+	})
+	if th := loadThread(t, h, childThreadID); !th.IsOpen() {
+		t.Fatalf("派单任务完成后话题不应立即关闭: %+v", th)
+	}
+
+	// 话题仍开放时支持对同一任务补充 reply
+	supplement, _ := json.Marshal(map[string]any{"task_id": childTaskID, "text": "派单补充"})
+	if resp := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(supplement)}); resp.Kind != protocol.ReplyKindText {
+		t.Fatalf("派单话题补充 reply 失败: %+v", resp)
+	}
+
+	// 模拟派单话题空闲满回收时限，空闲回收停止终端后顺带关闭话题
+	term := loadThread(t, h, childThreadID).Run.TerminalName
+	h.runner.mu.Lock()
+	h.runner.liveTerms[term] = true
+	h.runner.liveStatus[term] = protocol.BotStateIdle
+	h.runner.statusSinceMS[term] = time.Now().Add(-2 * time.Hour).UnixMilli()
+	h.runner.mu.Unlock()
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+
+	waitUntil(t, 3*time.Second, "派单话题空闲回收后自动关闭", func() bool {
 		return loadThread(t, h, childThreadID).Status == protocol.ThreadStatusClosed
 	})
-	// 历史任务记录仍保留可查
 	found := false
 	for _, tk := range h.store.LoadTasks() {
 		if tk.ID == childTaskID && tk.Reply != nil {
@@ -264,5 +295,25 @@ func TestP1DispatchThreadAutoClosesWhenTaskTerminal(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("自动关闭派单话题后任务历史应保留")
+	}
+}
+
+func TestP1DispatchToClosedThreadRejected(t *testing.T) {
+	h := newShortTestHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	thread := c.call(protocol.MethodCreateThread, map[string]any{"botId": lead.ID, "title": "待关闭话题"}).Thread
+	if thread == nil {
+		t.Fatalf("创建话题失败")
+	}
+	_ = c.call(protocol.MethodCloseThread, map[string]any{"threadId": thread.ID})
+	reply := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": thread.ID, "prompt": "不应入队", "displayPrompt": "不应入队"})
+	if reply.Error == nil {
+		t.Fatalf("已关闭话题不应接受新任务: %+v", reply)
+	}
+	for _, tk := range h.store.LoadTasks() {
+		if tk.ThreadID == thread.ID && tk.Prompt == "不应入队" {
+			t.Fatalf("已关闭话题不应写入任务记录: %+v", tk)
+		}
 	}
 }

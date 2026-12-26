@@ -573,32 +573,6 @@ func (e *Engine) closeThread(threadID string) (protocol.Thread, error) {
 	return thread, nil
 }
 
-// maybeAutoCloseDispatchThreadLocked 派单话题在派单任务进入终态且无其他运行中或排队任务时自动关闭，历史记录保留。
-func (e *Engine) maybeAutoCloseDispatchThreadLocked(threadID string) {
-	if strings.TrimSpace(threadID) == "" {
-		return
-	}
-	th, _, ok := e.findThreadLocked(threadID)
-	if !ok || !th.IsOpen() || th.Kind != protocol.ThreadKindDispatch {
-		return
-	}
-	for _, tk := range e.tasks {
-		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) {
-			return
-		}
-	}
-	_, stopGen, err := e.closeThreadLocked(threadID)
-	if err != nil {
-		log.Printf("[thread] 自动关闭派单话题 %s 失败：%v", threadID, err)
-		return
-	}
-	if stopGen > 0 {
-		e.spawnStopThreadRun(threadID, stopGen)
-	} else {
-		e.removeThreadOpMutex(threadID)
-	}
-}
-
 // hasAnyTaskOnThreadLocked 判断指定话题是否存在任意任务记录（含历史终态）。
 func (e *Engine) hasAnyTaskOnThreadLocked(threadID string) bool {
 	for _, tk := range e.tasks {

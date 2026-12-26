@@ -298,7 +298,6 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 		e.spawn(func(ctx context.Context) {
 			lock := e.threadOpMutex(threadID)
 			lock.Lock()
-			defer lock.Unlock()
 			latest, queryErr := e.runtime.QueryTerminalStatusChecked(ctx, termName)
 			stillIdle := queryErr == nil && latest.State == protocol.BotStateIdle && sameTimestampPtr(latest.StatusSince, since)
 			if stillIdle {
@@ -315,9 +314,24 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 				}) && canStop {
 					if err := e.stopThreadRunLocked(ctx, threadID, gen); err != nil {
 						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", termName, err)
+					} else {
+						// 派单话题在空闲回收成功后顺带关闭，保留任务历史
+						e.doSync(func() {
+							cur, _, ok := e.findThreadLocked(threadID)
+							if !ok || !cur.IsOpen() || cur.Kind != protocol.ThreadKindDispatch || e.isThreadBusyLocked(threadID) || len(e.subagentsByThread[threadID]) > 0 {
+								return
+							}
+							if _, stopGen, err := e.closeThreadLocked(threadID); err != nil {
+								log.Printf("[reclaim] 关闭空闲派单话题 %s 失败：%v", threadID, err)
+							} else if stopGen > 0 {
+								e.spawnStopThreadRun(threadID, stopGen)
+							}
+						})
 					}
 				}
 			}
+			lock.Unlock()
+			e.cleanupClosedThreadMutex(threadID)
 			e.refreshBotStates(ctx, termName)
 		})
 	}

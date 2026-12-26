@@ -247,7 +247,6 @@ func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.Dispat
 	if err == nil && ok {
 		e.archiveTopicTaskLocked(updated)
 		e.clearWorkingBadgeIfIdleLocked(updated)
-		e.maybeAutoCloseDispatchThreadLocked(updated.ThreadID)
 		return updated, true
 	}
 	return protocol.DispatchTask{}, false
