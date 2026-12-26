@@ -248,3 +248,69 @@ func TestP2ThreadServiceRejectsRemovedProjectMember(t *testing.T) {
 		t.Fatalf("已不在项目成员名单中的 Bot 话题应停服: %+v", th)
 	}
 }
+
+func TestP2PendingWakeCircuitUsesOriginalTurn(t *testing.T) {
+	for _, blocked := range []string{"original-turn", "other-turn"} {
+		t.Run(blocked, func(t *testing.T) {
+			e, st := newAuditEngine(t)
+			lead, err := e.createLead(protocol.BuiltinAgents()[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			project := protocol.Project{ID: "prj-circuit", Name: "circuit", LeadBotID: lead.ID, Status: protocol.ProjectStatusActive}
+			if err := st.EnsureProjectDirs(project); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertProject(project); err != nil {
+				t.Fatal(err)
+			}
+			var th protocol.Thread
+			e.doSync(func() {
+				e.reloadProjectsLocked(false)
+				th, err = e.createThreadRecordLocked(lead, "待唤醒话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			taskID := "pending-wake-task"
+			if _, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{
+				Kind: store.BoardEntryKindWake, TurnID: "original-turn", TaskID: taskID,
+				TargetBotID: lead.ID, TargetName: lead.Name, TargetThreadID: th.ID,
+				Text: "子代理汇报唤醒", DedupKey: "wake:subagent-turn:child:1:" + lead.ID,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := st.UpsertBoardState(project.ID, func(state *store.BoardState) bool {
+				state.PendingWakeByThread[th.ID] = true
+				state.PendingWakeTaskIDByThread[th.ID] = taskID
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{
+				Kind: store.BoardEntryKindSystem, TurnID: blocked, FromBotID: protocol.BoardUserActorID,
+				Text: "熔断", DedupKey: protocol.BoardCircuitBreakDedupPrefix + blocked,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{
+				Kind: store.BoardEntryKindNote, TurnID: "other-turn", FromBotID: "other-member", Text: "另一回合更新",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			e.doSync(func() { e.flushPendingBoardWakesLocked(th.ID) })
+			found := false
+			for _, tk := range st.LoadTasks() {
+				if tk.ID == taskID {
+					found = true
+					if tk.TurnID != "original-turn" {
+						t.Fatalf("挂起唤醒应在原回合投递: got=%s", tk.TurnID)
+					}
+				}
+			}
+			if found != (blocked != "original-turn") {
+				t.Fatalf("按原 wake 回合判熔断异常: blocked=%s delivered=%v", blocked, found)
+			}
+		})
+	}
+}

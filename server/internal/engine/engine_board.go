@@ -1358,9 +1358,6 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 			continue
 		}
 		latest := unread[len(unread)-1]
-		if isProjectBoardKey(rootID) && latest.TurnID != "" && state.CircuitBrokenByTurn[latest.TurnID] {
-			continue
-		}
 		var prompt string
 		parentTaskID := latest.TaskID
 		turnID, dedupKey, relayDepth := latest.TurnID, "", latest.Depth+1
@@ -1378,6 +1375,9 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 					break
 				}
 			}
+		}
+		if isProjectBoardKey(rootID) && turnID != "" && state.CircuitBrokenByTurn[turnID] {
+			continue
 		}
 		var fromPtr *string
 		reqID := pendingRequester
