@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,11 +27,25 @@ import (
 
 // mockHerdrRunner 模拟 herdr-core 子进程执行器，完全隔离真实环境。
 type mockHerdrRunner struct {
-	mu           sync.Mutex
-	liveTerms    map[string]bool
-	turns        map[string]int
-	sentMessages []sentMessageRecord
-	killedTerms  []string
+	mu                sync.Mutex
+	liveTerms         map[string]bool
+	finishedTerms     map[string]bool
+	turns             map[string]int
+	sentMessages      []sentMessageRecord
+	killedTerms       []string
+	runCalls          [][]string
+	statusSinceMS     map[string]int64
+	liveStatus        map[string]string
+	killAttempts      int
+	killFailures      int
+	killFailRemaining int
+	rmAttempts        int
+	rmFailures        int
+	rmFailRemaining   int
+	// onRun 在终端启动成功后回调（用于模拟 SessionStart Hook 抢写会话 ID 等启动期行为）
+	onRun func(term string)
+	// runLeaveOfflineRemaining 模拟恢复启动后终端立即退出的次数，用于覆盖恢复失败转 fresh
+	runLeaveOfflineRemaining int
 }
 
 type sentMessageRecord struct {
@@ -40,8 +55,11 @@ type sentMessageRecord struct {
 
 func newMockHerdrRunner() *mockHerdrRunner {
 	return &mockHerdrRunner{
-		liveTerms: make(map[string]bool),
-		turns:     make(map[string]int),
+		liveTerms:     make(map[string]bool),
+		finishedTerms: make(map[string]bool),
+		turns:         make(map[string]int),
+		statusSinceMS: make(map[string]int64),
+		liveStatus:    make(map[string]string),
 	}
 }
 
@@ -61,8 +79,17 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 				break
 			}
 		}
+		m.runCalls = append(m.runCalls, append([]string(nil), spec.Args...))
 		if term != "" {
-			m.liveTerms[term] = true
+			if m.runLeaveOfflineRemaining > 0 {
+				m.runLeaveOfflineRemaining--
+			} else {
+				m.liveTerms[term] = true
+				delete(m.finishedTerms, term)
+			}
+			if m.onRun != nil {
+				m.onRun(term)
+			}
 		}
 		return "", nil
 	case "get":
@@ -71,7 +98,14 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 			return `{"name":"` + term + `","state":"finished"}`, nil
 		}
 		turn := m.turns[term]
-		return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":"idle"},"turn":%d}`, term, turn), nil
+		state := m.liveStatus[term]
+		if state == "" {
+			state = "idle"
+		}
+		if since := m.statusSinceMS[term]; since > 0 {
+			return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":%q},"turn":%d,"status_ms":%d}`, term, state, turn, since), nil
+		}
+		return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":%q},"turn":%d}`, term, state, turn), nil
 	case "send":
 		term := spec.Args[len(spec.Args)-2]
 		msg := spec.Args[len(spec.Args)-1]
@@ -87,12 +121,53 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 	case "kill":
 		if len(spec.Args) > 1 {
 			term := spec.Args[1]
+			m.killAttempts++
+			if m.killFailRemaining > 0 {
+				m.killFailRemaining--
+				m.killFailures++
+				return "", errors.New("kill failed")
+			}
 			delete(m.liveTerms, term)
+			m.finishedTerms[term] = true
 			m.killedTerms = append(m.killedTerms, term)
 		}
 		return "", nil
+	case "rm":
+		m.rmAttempts++
+		if len(spec.Args) > 1 && m.rmFailRemaining > 0 {
+			m.rmFailRemaining--
+			m.rmFailures++
+			return "", errors.New("rm failed")
+		}
+		if len(spec.Args) > 1 {
+			term := spec.Args[1]
+			delete(m.liveTerms, term)
+			delete(m.finishedTerms, term)
+		}
+		return "", nil
 	case "ls":
-		return `{"terminals":[]}`, nil
+		for _, arg := range spec.Args {
+			if arg == rt.SubagentKindLabel {
+				return `{"terminals":[]}`, nil
+			}
+		}
+		list := make([]map[string]any, 0, len(m.liveTerms)+len(m.finishedTerms))
+		seen := make(map[string]bool)
+		for term, live := range m.liveTerms {
+			if !live {
+				continue
+			}
+			seen[term] = true
+			list = append(list, map[string]any{"name": term, "state": "live"})
+		}
+		for term := range m.finishedTerms {
+			if seen[term] {
+				continue
+			}
+			list = append(list, map[string]any{"name": term, "state": "finished"})
+		}
+		raw, _ := json.Marshal(map[string]any{"terminals": list})
+		return string(raw), nil
 	default:
 		return "", nil
 	}

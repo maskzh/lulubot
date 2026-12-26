@@ -68,21 +68,21 @@ type Options struct {
 	RenderCardTimeout       time.Duration
 	TurnSettleDuration      time.Duration
 	// PostReplyGraceDuration 收到 reply 后隐藏 loading 的静默窗口时长（<=0 时默认 10s）。
-	PostReplyGraceDuration  time.Duration
-	ScheduleCheckInterval   time.Duration
-	IdleReclaimDuration     time.Duration
-	IdleReclaimCheckEvery   time.Duration
-	Clock                   func() time.Time
-	RexInstalledDetector    func() bool
-	AgentInstalledLookup    func(executable string) bool
-	LoginShell              *adapter.LoginShell
-	IMManager               *im.Manager
-	Secrets                 *secrets.Secrets
-	Transcriber             *asr.Transcriber
-	Tailnet                 tailnet.Controller
-	ForceEnableTailnet      bool
-	TailnetHostname         string
-	BarkSender              *notify.BarkSender
+	PostReplyGraceDuration time.Duration
+	ScheduleCheckInterval  time.Duration
+	IdleReclaimDuration    time.Duration
+	IdleReclaimCheckEvery  time.Duration
+	Clock                  func() time.Time
+	RexInstalledDetector   func() bool
+	AgentInstalledLookup   func(executable string) bool
+	LoginShell             *adapter.LoginShell
+	IMManager              *im.Manager
+	Secrets                *secrets.Secrets
+	Transcriber            *asr.Transcriber
+	Tailnet                tailnet.Controller
+	ForceEnableTailnet     bool
+	TailnetHostname        string
+	BarkSender             *notify.BarkSender
 	// MaxBoardRelayDepth 协作板单树允许的最大接力深度（<=0 时采用默认值）。
 	MaxBoardRelayDepth int
 	// MaxBoardWakes 协作板单树允许的最大自动唤醒总次数（<=0 时采用默认值）。
@@ -98,45 +98,45 @@ type clientPresence struct {
 
 // Engine 单 goroutine 主状态循环（单写者）实现的业务引擎。
 type Engine struct {
-	store                 store.Store
-	build                 string
-	homeDirectory         string
-	runtime               *rt.HerdrRuntime
-	disableEventFollower  bool
-	disableScheduleLoop   bool
-	memoryClient          *memory.Client
-	groupSvc              *group.Service
-	scheduler             *schedule.Scheduler
+	store                  store.Store
+	build                  string
+	homeDirectory          string
+	runtime                *rt.HerdrRuntime
+	disableEventFollower   bool
+	disableScheduleLoop    bool
+	memoryClient           *memory.Client
+	groupSvc               *group.Service
+	scheduler              *schedule.Scheduler
 	renderCardTimeout      time.Duration
 	turnSettleDuration     time.Duration
 	postReplyGraceDuration time.Duration
-	scheduleCheckInterval time.Duration
-	idleReclaimDuration   time.Duration
-	idleReclaimCheckEvery time.Duration
-	clock                 func() time.Time
-	rexInstalledDetector  func() bool
-	agentInstalledLookup  func(executable string) bool
-	hasCustomAgentLookup  bool
-	loginShell            *adapter.LoginShell
-	modelCommandRunner    adapter.ModelCommandRunner
-	modelStdioRunner      adapter.ModelStdioRunner
-	modelRetryDelay       time.Duration
-	mcpPortOpt            *int
-	mcpHandlerOpts        []mcp.HTTPHandlerOption
-	imManager             *im.Manager
-	imSyncMu              sync.Mutex
-	secrets               *secrets.Secrets
-	transcriber           *asr.Transcriber
-	secretMu              sync.Mutex
-	secretStatuses        map[string]protocol.SecretStatus
-	refreshSecretsOnStart bool
-	tailnetMu             sync.Mutex
-	tailnetCtrl           tailnet.Controller
-	forceEnableTailnet    bool
-	tailnetHostname       string
-	barkSender            *notify.BarkSender
-	maxBoardRelayDepth    int
-	maxBoardWakes         int
+	scheduleCheckInterval  time.Duration
+	idleReclaimDuration    time.Duration
+	idleReclaimCheckEvery  time.Duration
+	clock                  func() time.Time
+	rexInstalledDetector   func() bool
+	agentInstalledLookup   func(executable string) bool
+	hasCustomAgentLookup   bool
+	loginShell             *adapter.LoginShell
+	modelCommandRunner     adapter.ModelCommandRunner
+	modelStdioRunner       adapter.ModelStdioRunner
+	modelRetryDelay        time.Duration
+	mcpPortOpt             *int
+	mcpHandlerOpts         []mcp.HTTPHandlerOption
+	imManager              *im.Manager
+	imSyncMu               sync.Mutex
+	secrets                *secrets.Secrets
+	transcriber            *asr.Transcriber
+	secretMu               sync.Mutex
+	secretStatuses         map[string]protocol.SecretStatus
+	refreshSecretsOnStart  bool
+	tailnetMu              sync.Mutex
+	tailnetCtrl            tailnet.Controller
+	forceEnableTailnet     bool
+	tailnetHostname        string
+	barkSender             *notify.BarkSender
+	maxBoardRelayDepth     int
+	maxBoardWakes          int
 
 	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / GeneratedContentBaseURL / Helpers）
 	metaMu                  sync.RWMutex
@@ -182,6 +182,11 @@ type Engine struct {
 	activeMainScheduleIDs         map[string]string
 	stoppingScheduleIDs           map[string]struct{}
 	reclaimingBotIDs              map[string]struct{}
+	stoppingBotIDs                map[string]struct{}
+	pendingTerminalCleanups       map[string]pendingTerminalCleanup
+	reclaimingTerminalCleanups    map[string]struct{}
+	terminalOpMu                  sync.Mutex
+	terminalOpLocks               map[string]*sync.Mutex
 	lastIdleReclaimCheckAt        time.Time
 	blockedAlerts                 *blockedAlertTracker
 	topicArchives                 map[string]*topicArchiveWriter
@@ -394,6 +399,10 @@ func New(st store.Store, opts Options) *Engine {
 		activeMainScheduleIDs:      make(map[string]string),
 		stoppingScheduleIDs:        make(map[string]struct{}),
 		reclaimingBotIDs:           make(map[string]struct{}),
+		stoppingBotIDs:             make(map[string]struct{}),
+		pendingTerminalCleanups:    map[string]pendingTerminalCleanup{},
+		reclaimingTerminalCleanups: make(map[string]struct{}),
+		terminalOpLocks:            make(map[string]*sync.Mutex),
 		blockedAlerts:              newBlockedAlertTracker(),
 		topicArchives:              make(map[string]*topicArchiveWriter),
 		eventLog:                   transport.NewEventLog(opts.EventByteBudget),

@@ -239,15 +239,15 @@ func renderTopicJSONL(task protocol.DispatchTask, botName string) string {
 
 // --- 新话题轮换与 Agent 切换 ---
 
-func (e *Engine) resetBotContext(bot protocol.Bot) {
-	e.resetSessionAndPrepare(bot, nil)
+func (e *Engine) resetBotContext(bot protocol.Bot) error {
+	return e.resetSessionAndPrepare(bot, nil)
 }
 
-func (e *Engine) switchBotAgent(bot protocol.Bot, agent protocol.ExternalAgent) {
+func (e *Engine) switchBotAgent(bot protocol.Bot, agent protocol.ExternalAgent) error {
 	if bot.AgentID == agent.ID {
-		return
+		return nil
 	}
-	e.resetSessionAndPrepare(bot, &agent)
+	return e.resetSessionAndPrepare(bot, &agent)
 }
 
 func (e *Engine) isBotBusyLocked(botID string) bool {
@@ -280,32 +280,73 @@ func (e *Engine) hasActiveTopicLocked(bot protocol.Bot) bool {
 	return false
 }
 
-func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.ExternalAgent) {
-	var updated protocol.Bot
+func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.ExternalAgent) error {
+	var existing protocol.Bot
 	var blocked bool
 	e.doSync(func() {
-		existing, ok := e.findBotLocked(bot.ID)
+		found, ok := e.findBotLocked(bot.ID)
 		if !ok {
-			existing = bot
+			found = bot
 		}
-		if e.isBotBusyLocked(existing.ID) {
+		if e.isBotBusyLocked(found.ID) {
 			blocked = true
 			if newAgent != nil {
-				e.toastLocked("任务进行中，暂无法切换 Agent", existing.ID)
+				e.toastLocked("任务进行中，暂无法切换 Agent", found.ID)
 			} else {
-				e.toastLocked("任务进行中，暂无法开启新话题", existing.ID)
+				e.toastLocked("任务进行中，暂无法开启新话题", found.ID)
 			}
 			return
 		}
-		if newAgent == nil && e.hasActiveSubagentsLocked(existing.ID) {
+		if newAgent == nil && e.hasActiveSubagentsLocked(found.ID) {
 			blocked = true
-			e.toastLocked("子代理运行中，暂无法开启新话题", existing.ID)
+			e.toastLocked("子代理运行中，暂无法开启新话题", found.ID)
 			return
 		}
-		if newAgent == nil && !e.hasActiveTopicLocked(existing) {
+		if newAgent == nil && !e.hasActiveTopicLocked(found) {
 			blocked = true
-			e.toastLocked("当前已是新话题", existing.ID)
+			e.toastLocked("当前已是新话题", found.ID)
 			return
+		}
+		if _, busy := e.stoppingBotIDs[found.ID]; busy {
+			blocked = true
+			return
+		}
+		e.stoppingBotIDs[found.ID] = struct{}{}
+		existing = found
+	})
+	if blocked {
+		return nil
+	}
+	clearGuard := func() {
+		e.doSync(func() {
+			delete(e.stoppingBotIDs, existing.ID)
+		})
+	}
+
+	// 先阻止同名新投递并确认旧终端停止，再提交重置/切换与清映射；失败保持原会话可重试
+	if !e.runtimeAvailable() {
+		clearGuard()
+		return fmt.Errorf("herdr 运行时不可用，无法确认旧会话终端 %s 已停止，请稍后重试", existing.HerdrSessionName)
+	}
+	{
+		lock := e.terminalOpMutex(existing.HerdrSessionName)
+		lock.Lock()
+		stopErr := e.runtime.StopTerminal(e.ctx, existing.HerdrSessionName)
+		if stopErr == nil {
+			e.clearPendingTerminalCleanup(existing.HerdrSessionName)
+		}
+		lock.Unlock()
+		if stopErr != nil {
+			clearGuard()
+			return fmt.Errorf("停止旧会话终端 %s 失败：%w", existing.HerdrSessionName, stopErr)
+		}
+	}
+
+	var updated protocol.Bot
+	e.doSync(func() {
+		found, ok := e.findBotLocked(existing.ID)
+		if ok {
+			existing = found
 		}
 		now := e.clock().UTC()
 		nowTS := protocol.NewTimestamp(now)
@@ -321,7 +362,6 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 				e.archiveTopicTaskLocked(cancelled)
 			}
 		}
-		// 收口该 Bot 遗留的活跃 blocking 卡片
 		e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool {
 			return sf.BotID == existing.ID
 		})
@@ -336,6 +376,8 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 		updated.SessionID = &newSID
 		updated.HasConversation = false
 		_ = e.store.UpsertBot(updated)
+		termName := existing.HerdrSessionName
+		_ = e.store.RemoveAgentSessions(func(name string) bool { return name == termName })
 
 		if newAgent != nil {
 			e.stopGroupSessionsLocked(updated, func(string) bool { return true })
@@ -387,10 +429,8 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 		} else {
 			e.toastLocked(fmt.Sprintf("已为「%s」开启新话题", updated.Name), updated.ID)
 		}
+		delete(e.stoppingBotIDs, existing.ID)
 	})
-	if blocked {
-		return
-	}
 
 	if newAgent != nil {
 		_ = e.prepareWorkspace(updated)
@@ -398,12 +438,9 @@ func (e *Engine) resetSessionAndPrepare(bot protocol.Bot, newAgent *protocol.Ext
 	target := updated
 	e.refreshAgentModelsForAgentAsync(target.AgentID)
 	e.spawn(func(ctx context.Context) {
-		if e.runtime != nil && e.runtime.IsAvailable() {
-			e.runtime.StopTerminal(ctx, target.HerdrSessionName)
-		}
-		_ = e.store.RemoveAgentSessions(func(name string) bool { return name == target.HerdrSessionName })
 		e.refreshBotStates(ctx, target.HerdrSessionName)
 	})
+	return nil
 }
 
 func newContextResetTask(bot protocol.Bot, now time.Time) protocol.DispatchTask {

@@ -92,9 +92,9 @@ func (e *Engine) resolveParentTaskForBotSend(callerID, explicitParentTaskID stri
 }
 
 // ensureRootBoardSeeded 在首次升级为协作树时将根任务原始内容补写为共享板 #1 条目（按 root:<id> 幂等去重）。
-func (e *Engine) ensureRootBoardSeeded(parent protocol.DispatchTask, rootTaskID string) {
+func (e *Engine) ensureRootBoardSeeded(parent protocol.DispatchTask, rootTaskID string) error {
 	if strings.TrimSpace(rootTaskID) == "" {
-		return
+		return nil
 	}
 	rootTask := parent
 	if parent.ID != rootTaskID {
@@ -105,12 +105,12 @@ func (e *Engine) ensureRootBoardSeeded(parent protocol.DispatchTask, rootTaskID 
 			}
 		}
 		if rootTask.ID != rootTaskID {
-			return
+			return nil
 		}
 	}
 	text := strings.TrimSpace(rootTask.UserFacingPrompt())
 	if text == "" {
-		return
+		return nil
 	}
 	fromBotID := ""
 	fromName := boardUserSenderName
@@ -121,7 +121,7 @@ func (e *Engine) ensureRootBoardSeeded(parent protocol.DispatchTask, rootTaskID 
 		fromBotID = *rootTask.FromBotID
 		fromName = e.botNameByID(fromBotID)
 	}
-	_, _, _ = e.store.AppendBoardEntry(rootTaskID, store.BoardEntry{
+	if _, _, err := e.store.AppendBoardEntry(rootTaskID, store.BoardEntry{
 		Timestamp: rootTask.CreatedAt,
 		Kind:      store.BoardEntryKindRoot,
 		TaskID:    rootTask.ID,
@@ -130,8 +130,11 @@ func (e *Engine) ensureRootBoardSeeded(parent protocol.DispatchTask, rootTaskID 
 		Text:      text,
 		Depth:     0,
 		DedupKey:  "root:" + rootTaskID,
-	})
+	}); err != nil {
+		return err
+	}
 	e.ensureBoardCoordinator(rootTaskID, rootTask.BotID)
+	return nil
 }
 
 // ensureBoardCoordinator 记录协作树的根协调者 Bot ID（仅首次设置，不覆盖已有值）。

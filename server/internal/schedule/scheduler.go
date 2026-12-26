@@ -16,9 +16,11 @@ type DeliveryRequest struct {
 	Bot             protocol.Bot
 	TargetSession   protocol.Bot
 	PreviousSession *protocol.Bot
-	Message         string
-	Rotated         bool
-	Manual          bool
+	// PreviousEpoch 轮换前会话所属的 SessionEpoch（仅 Rotated 时有意义）。
+	PreviousEpoch int
+	Message       string
+	Rotated       bool
+	Manual        bool
 }
 
 // Hooks 由 engine 注入的定时任务运行时回调集合。
@@ -397,21 +399,24 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 	s.mu.Unlock()
 
 	var previousSession *protocol.Bot
+	previousEpoch := 0
 	if rotated && sched.SessionMode == protocol.ScheduleSessionIsolated {
 		prevSched := sched
 		if prevSched.SessionEpoch > 0 {
 			prevSched.SessionEpoch--
 		}
+		previousEpoch = prevSched.SessionEpoch
 		prev := ScheduleSession(bot, prevSched, false)
 		previousSession = &prev
-		prevName := prev.HerdrSessionName
-		_ = s.store.RemoveAgentSessions(func(name string) bool { return name == prevName })
 	}
 
 	hasConv := bot.HasConversation
 	targetSession := bot
 	if sched.SessionMode == protocol.ScheduleSessionIsolated {
-		if s.hooks.HasConversation != nil {
+		if rotated {
+			// 轮换后的新会话按无历史处理：映射需等旧终端确认停止后再清除（由 engine Deliver 负责）
+			hasConv = false
+		} else if s.hooks.HasConversation != nil {
 			hasConv = s.hooks.HasConversation(sched, bot)
 		} else {
 			name := SessionName(bot.HerdrSessionName, sched.ID)
@@ -427,6 +432,7 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 		Bot:             bot,
 		TargetSession:   targetSession,
 		PreviousSession: previousSession,
+		PreviousEpoch:   previousEpoch,
 		Message:         message,
 		Rotated:         rotated,
 		Manual:          manual,
@@ -478,6 +484,14 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 			_, _ = s.updateSchedule(sched.ID, func(cur *protocol.BotSchedule) {
 				msg := errMsg
 				cur.LastStatus = &protocol.ScheduleRunStatus{Type: protocol.ScheduleRunFailed, Message: &msg}
+				if req.Rotated && sched.SessionMode == protocol.ScheduleSessionIsolated {
+					// 轮换停机失败：回退未提交的会话代次并保留待轮换状态，下一轮继续重试
+					if cur.SessionEpoch == sched.SessionEpoch && cur.SessionEpoch > 0 {
+						cur.SessionEpoch--
+					}
+					cur.SessionRuns = EffectiveSessionRotateRuns(*cur)
+					return
+				}
 				// 指令可能未送达：下一轮重新下发完整指令
 				cur.SessionRuns = 0
 			})

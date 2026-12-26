@@ -71,6 +71,14 @@ type SubagentWatch struct {
 	DeliverablePath string `json:"deliverablePath,omitempty"`
 	// LastReportedFileModNano 上次汇报采用的交付文件修改时间（UnixNano，防止多轮重复读取旧内容）。
 	LastReportedFileModNano int64 `json:"lastReportedFileModNano,omitempty"`
+	// Starting 表示已持久化登记启动意图但尚未完成首条任务投递。
+	Starting bool `json:"starting,omitempty"`
+	// StartedAt 登记启动意图的时间，用于判定启动中途崩溃后的残留登记。
+	StartedAt *protocol.Timestamp `json:"startedAt,omitempty"`
+	// LaunchID 本次启动的唯一标识，用于回滚与转正时防止旧快照误删或误改新登记。
+	LaunchID string `json:"launchId,omitempty"`
+	// Stopping 表示已记录停止意图，后台扫描不再发自然退出通知，等待确认终端停止后注销。
+	Stopping bool `json:"stopping,omitempty"`
 }
 
 // WatchedSubagentRef 聚合扫描得到的活跃异步子代理及其所属协作板 ID。
@@ -217,6 +225,70 @@ func (s *FileStore) AppendBoardEntry(rootTaskID string, entry BoardEntry) (Board
 	return result, inserted, err
 }
 
+// AppendSubagentBoardReport 在同一 store 锁内按 DedupKey 先去重追加子代理汇报条目，再推进 watch 状态。
+// mutate 返回 false 时不追加也不推进；条目已存在（上次追加后状态写失败）时跳过追加并继续推进，
+// 返回 inserted 表示本次是否首次写入日志，updated 表示状态是否已成功写盘。
+func (s *FileStore) AppendSubagentBoardReport(rootTaskID string, entry BoardEntry, mutate func(*BoardState) bool) (inserted bool, updated bool, err error) {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return false, false, err
+	}
+	err = s.withLock(func() error {
+		entriesPath := filepath.Join(s.boardDir(rootTaskID), BoardEntriesFileName)
+		entries, maxSeq := readBoardEntriesUnlocked(entriesPath)
+		state := readBoardStateUnlocked(s.boardStatePath(rootTaskID), rootTaskID)
+		if state.ReadSeqByBot == nil {
+			state.ReadSeqByBot = map[string]int{}
+		}
+		if mutate == nil || !mutate(&state) {
+			return nil
+		}
+		exists := false
+		if entry.DedupKey != "" {
+			for _, existing := range entries {
+				if existing.DedupKey == entry.DedupKey {
+					exists = true
+					break
+				}
+			}
+		}
+		if !exists {
+			baseSeq := state.LastSeq
+			if maxSeq > baseSeq {
+				baseSeq = maxSeq
+			}
+			entry.Seq = baseSeq + 1
+			if entry.Timestamp.IsZero() {
+				entry.Timestamp = protocol.NowTimestamp()
+			}
+			dir := s.boardDir(rootTaskID)
+			if err := os.MkdirAll(dir, dirPerm); err != nil {
+				return err
+			}
+			line, err := protocol.MarshalDisk(entry, false)
+			if err != nil {
+				return err
+			}
+			if err := appendJSONLLine(entriesPath, line); err != nil {
+				return err
+			}
+			state.LastSeq = entry.Seq
+		} else if maxSeq > state.LastSeq {
+			state.LastSeq = maxSeq
+		}
+		state.RootTaskID = rootTaskID
+		if err := writeJSONAtomic(s.boardStatePath(rootTaskID), state, true); err != nil {
+			return err
+		}
+		inserted = !exists
+		updated = true
+		return nil
+	})
+	if err != nil {
+		return false, false, err
+	}
+	return inserted, updated, nil
+}
+
 // LoadBoardEntries 读取指定协作板的全部合法条目；文件不存在时返回空切片且不创建目录。
 func (s *FileStore) LoadBoardEntries(rootTaskID string) ([]BoardEntry, error) {
 	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
@@ -280,6 +352,40 @@ func (s *FileStore) UpdateBoardState(rootTaskID string, mutate func(*BoardState)
 		state.RootTaskID = rootTaskID
 		if state.ReadSeqByBot == nil {
 			state.ReadSeqByBot = map[string]int{}
+		}
+		if err := writeJSONAtomic(statePath, state, true); err != nil {
+			return err
+		}
+		result = state
+		updated = true
+		return nil
+	})
+	return result, updated, err
+}
+
+// UpsertBoardState 在 store 锁内加载或创建协作板状态并原子写盘；板文件尚不存在时会先建目录再写入。
+func (s *FileStore) UpsertBoardState(rootTaskID string, mutate func(*BoardState) bool) (BoardState, bool, error) {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return BoardState{}, false, err
+	}
+	var result BoardState
+	var updated bool
+	err := s.withLock(func() error {
+		statePath := s.boardStatePath(rootTaskID)
+		state := readBoardStateUnlocked(statePath, rootTaskID)
+		if state.ReadSeqByBot == nil {
+			state.ReadSeqByBot = map[string]int{}
+		}
+		if mutate != nil && !mutate(&state) {
+			result = state
+			return nil
+		}
+		state.RootTaskID = rootTaskID
+		if state.ReadSeqByBot == nil {
+			state.ReadSeqByBot = map[string]int{}
+		}
+		if err := os.MkdirAll(s.boardDir(rootTaskID), dirPerm); err != nil {
+			return err
 		}
 		if err := writeJSONAtomic(statePath, state, true); err != nil {
 			return err

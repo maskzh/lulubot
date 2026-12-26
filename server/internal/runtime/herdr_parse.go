@@ -1,8 +1,10 @@
 package runtime
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -311,21 +313,50 @@ func ParseSubagentRecord(data []byte, fallbackParent string) *protocol.SubagentT
 	return parseSubagentObject(record, fallbackParent)
 }
 
-// ParseSubagentList 解析 `hc ls --json` 返回的子代理终端数组。
+// ParseSubagentList 解析 `hc ls --json` 返回的子代理终端数组；解析失败时返回空切片。
 func ParseSubagentList(data []byte, fallbackParent string) []protocol.SubagentTerminalInfo {
-	var root struct {
-		Terminals []map[string]any `json:"terminals"`
-	}
-	if err := json.Unmarshal(data, &root); err != nil {
+	out, _ := ParseSubagentListChecked(data, fallbackParent)
+	if out == nil {
 		return []protocol.SubagentTerminalInfo{}
 	}
-	out := make([]protocol.SubagentTerminalInfo, 0, len(root.Terminals))
-	for _, rec := range root.Terminals {
-		if info := parseSubagentObject(rec, fallbackParent); info != nil {
-			out = append(out, *info)
-		}
-	}
 	return out
+}
+
+// ParseSubagentListChecked 严格解析 `hc ls --json` 返回的子代理终端数组，缺字段、空响应或未知状态返回错误。
+func ParseSubagentListChecked(data []byte, fallbackParent string) ([]protocol.SubagentTerminalInfo, error) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("解析子代理列表失败：%w", err)
+	}
+	if raw == nil {
+		return nil, fmt.Errorf("子代理列表响应为空")
+	}
+	terminalsRaw, ok := raw["terminals"]
+	if !ok {
+		return nil, fmt.Errorf("子代理列表响应缺少 terminals 字段")
+	}
+	trimmed := bytes.TrimSpace(terminalsRaw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil, fmt.Errorf("子代理列表响应 terminals 为 null")
+	}
+	var records []map[string]any
+	if err := json.Unmarshal(trimmed, &records); err != nil || records == nil {
+		return nil, fmt.Errorf("子代理列表响应 terminals 字段不合法")
+	}
+	out := make([]protocol.SubagentTerminalInfo, 0, len(records))
+	for _, rec := range records {
+		state, _ := rec["state"].(string)
+		state = strings.TrimSpace(state)
+		if state != terminalStateLive && state != terminalStateFinished {
+			return nil, fmt.Errorf("子代理列表中存在状态无法识别的终端：%q", state)
+		}
+		info := parseSubagentObject(rec, fallbackParent)
+		if info == nil {
+			return nil, fmt.Errorf("子代理列表中存在缺少终端名的记录")
+		}
+		out = append(out, *info)
+	}
+	return out, nil
 }
 
 func parseSubagentObject(record map[string]any, fallbackParent string) *protocol.SubagentTerminalInfo {

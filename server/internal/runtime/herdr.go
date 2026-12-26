@@ -2,11 +2,13 @@ package runtime
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,12 +71,18 @@ const (
 	waitExtraTimeoutPadding = 15 * time.Second
 	// maxSubagentTerminalNameLen herdr 终端名的最大字符长度限制。
 	maxSubagentTerminalNameLen = 32
+	// subagentRandomSuffixBytes 默认子代理终端名随机后缀字节数（生成 6 位十六进制，降低同名碰撞概率）。
+	subagentRandomSuffixBytes = 3
 	// eventScannerMaxBytes 读取 hc events 单行 JSON 的最大缓冲区大小（4 MiB）。
 	eventScannerMaxBytes = 4 << 20
 	// eventChannelBuffer 事件流通道默认缓冲长度。
 	eventChannelBuffer = 64
 	// sessionHashBytes 自定义 LULUBOT_HOME 派生 HC_SESSION 后缀的哈希字节数。
 	sessionHashBytes = 4
+	// terminalStateLive herdr 终端记录中存活状态的 state 值。
+	terminalStateLive = "live"
+	// terminalStateFinished herdr 终端记录中已结束状态的 state 值。
+	terminalStateFinished = "finished"
 )
 
 // SendReceipt herdr-core `send` 回执。
@@ -337,12 +345,15 @@ func (h *HerdrRuntime) EnsureSession(ctx context.Context, bot protocol.Bot, comm
 		if buildID == "" || status.State != protocol.BotStateIdle || (status.BuildID != nil && *status.BuildID == buildID) {
 			return false, nil
 		}
-		_, _ = h.runHC(ctx, []string{"kill", bot.HerdrSessionName}, "", true)
+		if err := h.StopTerminal(ctx, bot.HerdrSessionName); err != nil {
+			return false, err
+		}
+	} else if err := h.removeTerminalRecord(ctx, bot.HerdrSessionName); err != nil {
+		return false, err
 	}
 	if len(command) == 0 {
 		return false, &ExecutionError{Kind: ErrKindBinaryNotFound, Detail: "agent"}
 	}
-	_, _ = h.runHC(ctx, []string{"rm", bot.HerdrSessionName}, "", true)
 
 	args := []string{
 		"run", "--bg", "--name", bot.HerdrSessionName, "--cwd", bot.WorkspacePath, "--no-parent",
@@ -371,7 +382,7 @@ func (h *HerdrRuntime) EnsureScheduleSession(ctx context.Context, bot protocol.B
 func MakeSubagentTerminalName(label, randomSuffix string) string {
 	rawSuffix := strings.ToLower(randomSuffix)
 	if rawSuffix == "" {
-		buf := make([]byte, 2)
+		buf := make([]byte, subagentRandomSuffixBytes)
 		_, _ = rand.Read(buf)
 		rawSuffix = hex.EncodeToString(buf)
 	}
@@ -415,12 +426,32 @@ func filterASCIISlug(s string, allowSep bool) string {
 	return b.String()
 }
 
+// SubagentRunNotAttemptedError 表示启动子代理在真正执行 run 之前失败，可确认本次未创建终端。
+type SubagentRunNotAttemptedError struct {
+	Err error
+}
+
+func (e *SubagentRunNotAttemptedError) Error() string { return e.Err.Error() }
+
+func (e *SubagentRunNotAttemptedError) Unwrap() error { return e.Err }
+
+// IsSubagentRunNotAttempted 判断错误是否发生在执行 run 之前（本次启动未创建终端）。
+func IsSubagentRunNotAttempted(err error) bool {
+	var target *SubagentRunNotAttemptedError
+	return errors.As(err, &target)
+}
+
 // StartSubagent 在目标代码目录启动编码子代理并等待就绪（父会话不存在时退化为 --no-parent）。
 func (h *HerdrRuntime) StartSubagent(ctx context.Context, name, cwd, parentSessionName, agentID string, command []string, trustPrompt *adapter.StartupTrustPrompt) error {
 	if len(command) == 0 {
-		return &ExecutionError{Kind: ErrKindBinaryNotFound, Detail: "agent"}
+		return &SubagentRunNotAttemptedError{Err: &ExecutionError{Kind: ErrKindBinaryNotFound, Detail: "agent"}}
 	}
-	_, _ = h.runHC(ctx, []string{"rm", name}, "", true)
+	if status := h.QueryTerminalStatus(ctx, name); status.State != protocol.BotStateOffline {
+		return &SubagentRunNotAttemptedError{Err: fmt.Errorf("终端名 %s 仍被活跃终端占用", name)}
+	}
+	if err := h.removeTerminalRecord(ctx, name); err != nil {
+		return &SubagentRunNotAttemptedError{Err: fmt.Errorf("启动前清理旧终端记录失败：%w", err)}
+	}
 	labels := []string{
 		"--label", TerminalLabel,
 		"--label", SubagentKindLabel,
@@ -586,10 +617,101 @@ func (h *HerdrRuntime) InterruptTerminal(ctx context.Context, name string, timeo
 	return err
 }
 
-// StopTerminal 结束并移除指定终端。
-func (h *HerdrRuntime) StopTerminal(ctx context.Context, name string) {
-	_, _ = h.runHC(ctx, []string{"kill", name}, "", true)
-	_, _ = h.runHC(ctx, []string{"rm", name}, "", true)
+// StopTerminal 结束并移除指定终端；kill / rm 失败时以严谨校验的 hc ls 复核，无法确认终端消失则返回错误供调用方重试。
+func (h *HerdrRuntime) StopTerminal(ctx context.Context, name string) error {
+	if _, err := h.runHC(ctx, []string{"kill", name}, "", true); err != nil {
+		states, lsErr := h.listTerminalStates(ctx)
+		if lsErr != nil {
+			return fmt.Errorf("结束终端 %s 失败：%w（复核终端状态失败：%v）", name, err, lsErr)
+		}
+		stopped, checkErr := terminalStoppedFromStates(states, name)
+		if checkErr != nil {
+			return fmt.Errorf("结束终端 %s 失败：%w（复核终端状态失败：%v）", name, err, checkErr)
+		}
+		if !stopped {
+			return fmt.Errorf("结束终端 %s 失败：%w（复核确认终端仍存活）", name, err)
+		}
+	}
+	if err := h.removeTerminalRecord(ctx, name); err != nil {
+		return fmt.Errorf("移除终端 %s 失败：%w", name, err)
+	}
+	return nil
+}
+
+// removeTerminalRecord 移除终端记录；rm 失败时以 hc ls 复核，记录仍存在或无法复核则返回错误。
+func (h *HerdrRuntime) removeTerminalRecord(ctx context.Context, name string) error {
+	if _, err := h.runHC(ctx, []string{"rm", name}, "", true); err != nil {
+		states, lsErr := h.listTerminalStates(ctx)
+		if lsErr != nil {
+			return fmt.Errorf("%w（复核终端记录失败：%v）", err, lsErr)
+		}
+		if _, exists := states[name]; exists {
+			return fmt.Errorf("%w（复核确认终端记录仍存在）", err)
+		}
+	}
+	return nil
+}
+
+// RemoveTerminalRecord 仅移除终端记录（不结束运行中进程），rm 失败时以严谨 ls 复核记录是否仍存在。
+func (h *HerdrRuntime) RemoveTerminalRecord(ctx context.Context, name string) error {
+	return h.removeTerminalRecord(ctx, name)
+}
+
+// terminalStoppedFromStates 根据严谨校验后的终端状态映射判断指定终端是否已不在运行。
+func terminalStoppedFromStates(states map[string]string, name string) (bool, error) {
+	state, exists := states[name]
+	if !exists || state == terminalStateFinished {
+		return true, nil
+	}
+	if state == terminalStateLive {
+		return false, nil
+	}
+	return false, fmt.Errorf("终端 %s 状态无法识别：%q", name, state)
+}
+
+// listTerminalStates 通过 `hc ls --all --json` 查询当前会话空间内的终端状态（终端名 → state），响应不完整时返回错误。
+func (h *HerdrRuntime) listTerminalStates(ctx context.Context) (map[string]string, error) {
+	out, err := h.runHC(ctx, []string{"ls", "--all", "--json"}, "", true)
+	if err != nil {
+		return nil, err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		return nil, fmt.Errorf("解析 hc ls 响应失败：%w", err)
+	}
+	if raw == nil {
+		return nil, fmt.Errorf("hc ls 响应为空")
+	}
+	terminalsRaw, ok := raw["terminals"]
+	if !ok {
+		return nil, fmt.Errorf("hc ls 响应缺少 terminals 字段")
+	}
+	trimmed := bytes.TrimSpace(terminalsRaw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil, fmt.Errorf("hc ls 响应 terminals 为 null")
+	}
+	var terminals []map[string]any
+	if err := json.Unmarshal(trimmed, &terminals); err != nil || terminals == nil {
+		return nil, fmt.Errorf("hc ls 响应 terminals 字段不合法")
+	}
+	states := make(map[string]string, len(terminals))
+	for _, rec := range terminals {
+		name, _ := rec["name"].(string)
+		if strings.TrimSpace(name) == "" {
+			name, _ = rec["address"].(string)
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return nil, fmt.Errorf("hc ls 响应中存在缺少终端名的记录")
+		}
+		state, _ := rec["state"].(string)
+		state = strings.TrimSpace(state)
+		if state != terminalStateLive && state != terminalStateFinished {
+			return nil, fmt.Errorf("hc ls 响应中终端 %s 的状态无法识别：%q", name, state)
+		}
+		states[name] = state
+	}
+	return states, nil
 }
 
 // StopServer 停止当前会话空间对应的 herdr-core 守护进程（不触发版本不匹配重启）。
@@ -749,11 +871,20 @@ func (h *HerdrRuntime) ListScheduleSessionStatuses(ctx context.Context, bots []p
 	return res
 }
 
-// ListSubagents 列出指定父会话（为空时列全部）下的编码子代理终端快照。
+// ListSubagents 列出指定父会话（为空时列全部）下的编码子代理终端快照；查询失败时返回空切片。
 func (h *HerdrRuntime) ListSubagents(ctx context.Context, parentSessionName string, includeFinished bool) []protocol.SubagentTerminalInfo {
+	list, _ := h.ListSubagentsChecked(ctx, parentSessionName, includeFinished)
+	if list == nil {
+		return []protocol.SubagentTerminalInfo{}
+	}
+	return list
+}
+
+// ListSubagentsChecked 列出指定父会话（为空时列全部）下的编码子代理终端快照，并区分查询失败与确认无子代理。
+func (h *HerdrRuntime) ListSubagentsChecked(ctx context.Context, parentSessionName string, includeFinished bool) ([]protocol.SubagentTerminalInfo, error) {
 	hc := h.ResolveHCBinary()
 	if hc == "" {
-		return []protocol.SubagentTerminalInfo{}
+		return nil, &ExecutionError{Kind: ErrKindBinaryNotFound, Detail: "hc"}
 	}
 	args := []string{"ls"}
 	if includeFinished {
@@ -770,9 +901,13 @@ func (h *HerdrRuntime) ListSubagents(ctx context.Context, parentSessionName stri
 		ExtraEnv:   map[string]string{"HC_SESSION": h.sessionName},
 	})
 	if err != nil {
-		return []protocol.SubagentTerminalInfo{}
+		return nil, err
 	}
-	return ParseSubagentList([]byte(out), parentSessionName)
+	list, err := ParseSubagentListChecked([]byte(out), parentSessionName)
+	if err != nil {
+		return nil, err
+	}
+	return list, nil
 }
 
 // FetchAgyUsage 执行 `<executable> usage --json` 并解析为 BotUsage 快照。

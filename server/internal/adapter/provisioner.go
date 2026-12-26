@@ -297,41 +297,39 @@ type LaunchOptions struct {
 // SessionIDPlaceholder 外部 Agent 启动 / 恢复命令模板中的会话 ID 占位符。
 const SessionIDPlaceholder = "{session_id}"
 
-// codexResumeLastFlag Codex 无钩子会话记录时恢复最近一次会话的参数。
-const codexResumeLastFlag = "--last"
-
-// agyResumeContinueFlag Antigravity 无钩子会话记录时恢复最近一次会话的参数。
-const agyResumeContinueFlag = "--continue"
-
 // LaunchCommand 为 Bot 生成启动命令。
 func LaunchCommand(bot protocol.Bot, agent protocol.ExternalAgent, helpers Helpers, opts LaunchOptions) []string {
 	template := agent.Command
-	if bot.HasConversation && len(agent.ResumeCommand) > 0 {
-		template = agent.ResumeCommand
+	switch agent.Integration {
+	case protocol.IntegrationClaudeCode, protocol.IntegrationPi:
+		if bot.HasConversation && len(agent.ResumeCommand) > 0 {
+			template = agent.ResumeCommand
+		}
+	case protocol.IntegrationCodex, protocol.IntegrationAgy:
+		// Codex / AGY 只在记录了真实外部会话 ID 时恢复，否则冷启动新会话，避免串到最近一次会话
+		if opts.ConversationID != "" && len(agent.ResumeCommand) > 0 {
+			template = agent.ResumeCommand
+		}
+	default:
+		if bot.HasConversation && len(agent.ResumeCommand) > 0 {
+			template = agent.ResumeCommand
+		}
 	}
-	// 会话 ID 优先取钩子上报的记录；无记录时 Claude Code / Pi 用有效会话 ID，Codex / AGY 用各自 CLI 的最近会话参数
+	// 会话 ID 优先取钩子上报的记录；无记录时 Claude Code / Pi 用有效会话 ID，Codex / AGY 冷启动不再填占位符
 	sessionID := EffectiveSessionID(bot)
 	switch agent.Integration {
 	case protocol.IntegrationClaudeCode:
 		if bot.HasConversation && opts.ConversationID != "" {
 			sessionID = opts.ConversationID
 		}
-	case protocol.IntegrationCodex:
+	case protocol.IntegrationCodex, protocol.IntegrationAgy:
 		if opts.ConversationID != "" {
 			sessionID = opts.ConversationID
-		} else if bot.HasConversation {
-			sessionID = codexResumeLastFlag
-		}
-	case protocol.IntegrationAgy:
-		if opts.ConversationID != "" {
-			sessionID = opts.ConversationID
-		} else if bot.HasConversation {
-			sessionID = agyResumeContinueFlag
 		}
 	case protocol.IntegrationPi:
 		sessionID = EffectiveSessionID(bot)
 	}
-	argv := ResumingTemplate(template, sessionID, agent.Integration)
+	argv := ResumingTemplate(template, sessionID)
 	if len(argv) == 0 {
 		return nil
 	}
@@ -385,24 +383,8 @@ func SubagentLaunchCommand(agent protocol.ExternalAgent, cwd string, opts Subage
 	return argv
 }
 
-// ResumingTemplate 将模板中的 {session_id} 替换为 sessionID；AGY 无记录时把 --conversation {session_id} 整体换成 --continue。
-func ResumingTemplate(template []string, sessionID string, integration protocol.AgentIntegration) []string {
-	if integration == protocol.IntegrationAgy {
-		out := make([]string, 0, len(template))
-		for i := 0; i < len(template); i++ {
-			if i+1 < len(template) && template[i] == "--conversation" && strings.Contains(template[i+1], SessionIDPlaceholder) {
-				if sessionID == agyResumeContinueFlag {
-					out = append(out, agyResumeContinueFlag)
-				} else {
-					out = append(out, "--conversation", strings.ReplaceAll(template[i+1], SessionIDPlaceholder, sessionID))
-				}
-				i++
-				continue
-			}
-			out = append(out, strings.ReplaceAll(template[i], SessionIDPlaceholder, sessionID))
-		}
-		return out
-	}
+// ResumingTemplate 将模板中的 {session_id} 占位符替换为 sessionID。
+func ResumingTemplate(template []string, sessionID string) []string {
 	out := make([]string, len(template))
 	for i, arg := range template {
 		out[i] = strings.ReplaceAll(arg, SessionIDPlaceholder, sessionID)

@@ -194,9 +194,11 @@ func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.B
 		Steps:         []protocol.TaskStep{},
 	}
 	if parent != nil {
-		b.eng.ensureRootBoardSeeded(*parent, rootID)
+		if err := b.eng.ensureRootBoardSeeded(*parent, rootID); err != nil {
+			return "", mcp.ToolError{Message: fmt.Sprintf("初始化共享协作板失败：%v", err)}
+		}
 	}
-	_, _, _ = b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
+	if _, _, err := b.eng.store.AppendBoardEntry(rootID, store.BoardEntry{
 		Timestamp:    protocol.NewTimestamp(now),
 		Kind:         store.BoardEntryKindDispatch,
 		TaskID:       task.ID,
@@ -209,7 +211,9 @@ func (b *engineMCPBackend) SendBotMessage(ctx context.Context, caller protocol.B
 		Text:         body,
 		Depth:        relayDepth,
 		DedupKey:     "dispatch:" + task.ID,
-	})
+	}); err != nil {
+		return "", mcp.ToolError{Message: fmt.Sprintf("写入共享协作板失败：%v", err)}
+	}
 	b.eng.ensureBoardCoordinator(rootID, caller.ID)
 
 	// 在单写者循环内原子检查目标 Bot 是否忙碌：忙时只登记 pendingWake，待空闲后合并拉取，不并发打断
@@ -334,7 +338,9 @@ func (b *engineMCPBackend) DeleteBot(_ context.Context, caller protocol.Bot, bot
 	if bot.ID == caller.ID {
 		return "", mcp.ToolError{Message: "lead 不能删除自己"}
 	}
-	b.eng.deleteBot(bot, purgeData)
+	if err := b.eng.deleteBot(bot, purgeData); err != nil {
+		return "", mcp.ToolError{Message: fmt.Sprintf("删除 Bot 失败：%v", err)}
+	}
 	if purgeData {
 		return fmt.Sprintf("已彻底删除「%s」（已一并清理工作目录与专属长期记忆）", bot.Name), nil
 	}

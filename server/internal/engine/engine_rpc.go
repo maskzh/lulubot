@@ -224,7 +224,9 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if err := frame.DecodeParams(&params); err != nil || params.Bot.ID == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "deleteBot 缺少有效 bot")), transport.StopReasonNone
 		}
-		e.deleteBot(params.Bot, params.PurgeData)
+		if err := e.deleteBot(params.Bot, params.PurgeData); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodResetBotContext:
@@ -232,7 +234,9 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if err := frame.DecodeParams(&params); err != nil || params.Bot.ID == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "resetBotContext 缺少有效 bot")), transport.StopReasonNone
 		}
-		e.resetBotContext(params.Bot)
+		if err := e.resetBotContext(params.Bot); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodSwitchBotAgent:
@@ -240,7 +244,9 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if err := frame.DecodeParams(&params); err != nil || params.Bot.ID == "" || params.Agent.ID == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "switchBotAgent 缺少有效 bot 或 agent")), transport.StopReasonNone
 		}
-		e.switchBotAgent(params.Bot, params.Agent)
+		if err := e.switchBotAgent(params.Bot, params.Agent); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodUpdateAgent:
@@ -280,7 +286,9 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if err := frame.DecodeParams(&params); err != nil || params.Name == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "stopSubagent 缺少有效 name")), transport.StopReasonNone
 		}
-		e.stopSubagent(params.Name)
+		if err := e.stopSubagent(e.ctx, params.Name); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, fmt.Sprintf("停止子代理失败：%v", err))), transport.StopReasonNone
+		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodOpenInRex:

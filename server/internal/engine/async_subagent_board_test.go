@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,11 +37,21 @@ type mockSubagentState struct {
 
 // subagentMockRunner 支持完整 subagent 生命周期（run/ls/get/read/send/kill）的隔离 mock。
 type subagentMockRunner struct {
-	mu           sync.Mutex
-	liveTerms    map[string]bool
-	turns        map[string]int
-	sentMessages []sentMessageRecord
-	subagents    map[string]*mockSubagentState
+	mu             sync.Mutex
+	liveTerms      map[string]bool
+	turns          map[string]int
+	sentMessages   []sentMessageRecord
+	subagents      map[string]*mockSubagentState
+	killAttempts   int
+	failKillPrefix string
+	failSendPrefix string
+	failRunPrefix  string
+	// failLs 模拟 hc ls 查询失败
+	failLs bool
+	// lsHook 在 ls 查询执行前回调（不持有 runner 锁，可用于构造并发栅栏）
+	lsHook func(args []string)
+	// occupiedAllSubagents 模拟任意新子代理终端名均已被其他活跃终端占用
+	occupiedAllSubagents bool
 }
 
 func newSubagentMockRunner() *subagentMockRunner {
@@ -54,6 +65,14 @@ func newSubagentMockRunner() *subagentMockRunner {
 func (m *subagentMockRunner) Run(_ context.Context, spec rt.CommandSpec) (string, error) {
 	if len(spec.Args) == 0 {
 		return "", nil
+	}
+	if spec.Args[0] == "ls" {
+		m.mu.Lock()
+		hook := m.lsHook
+		m.mu.Unlock()
+		if hook != nil {
+			hook(spec.Args)
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -76,6 +95,9 @@ func (m *subagentMockRunner) Run(_ context.Context, spec rt.CommandSpec) (string
 				}
 			}
 		}
+		if m.failRunPrefix != "" && strings.HasPrefix(name, m.failRunPrefix) {
+			return "", errors.New("run failed")
+		}
 		if name != "" {
 			m.liveTerms[name] = true
 			if strings.HasPrefix(name, "sub-") {
@@ -93,6 +115,9 @@ func (m *subagentMockRunner) Run(_ context.Context, spec rt.CommandSpec) (string
 		}
 		return "", nil
 	case "ls":
+		if m.failLs {
+			return "", errors.New("ls failed")
+		}
 		parentFilter := ""
 		includeDead := false
 		for i := 0; i < len(spec.Args); i++ {
@@ -121,6 +146,9 @@ func (m *subagentMockRunner) Run(_ context.Context, spec rt.CommandSpec) (string
 			raw, _ := json.Marshal(m.subagentJSONLocked(sub))
 			return string(raw), nil
 		}
+		if m.occupiedAllSubagents && strings.HasPrefix(term, "sub-") {
+			return fmt.Sprintf(`{"name":%q,"state":"live","status":{"state":"idle"}}`, term), nil
+		}
 		if !m.liveTerms[term] {
 			return `{"name":"` + term + `","state":"finished"}`, nil
 		}
@@ -129,6 +157,9 @@ func (m *subagentMockRunner) Run(_ context.Context, spec rt.CommandSpec) (string
 	case "send":
 		term := spec.Args[len(spec.Args)-2]
 		msg := spec.Args[len(spec.Args)-1]
+		if m.failSendPrefix != "" && strings.HasPrefix(term, m.failSendPrefix) {
+			return "", errors.New("send failed")
+		}
 		m.liveTerms[term] = true
 		if sub, ok := m.subagents[term]; ok {
 			sub.State = protocol.BotStateWorking
@@ -151,7 +182,21 @@ func (m *subagentMockRunner) Run(_ context.Context, spec rt.CommandSpec) (string
 			return m.sentMessages[len(m.sentMessages)-1].Message, nil
 		}
 		return "ready", nil
-	case "kill", "rm":
+	case "kill":
+		if len(spec.Args) > 1 {
+			term := spec.Args[1]
+			m.killAttempts++
+			if m.failKillPrefix != "" && strings.HasPrefix(term, m.failKillPrefix) {
+				return "", errors.New("kill failed")
+			}
+			delete(m.liveTerms, term)
+			if sub, ok := m.subagents[term]; ok {
+				sub.Live = false
+				sub.State = protocol.BotStateOffline
+			}
+		}
+		return "", nil
+	case "rm":
 		if len(spec.Args) > 1 {
 			term := spec.Args[1]
 			delete(m.liveTerms, term)
@@ -219,6 +264,11 @@ func (m *subagentMockRunner) messagesFor(terminal string) []string {
 
 func newSubagentHarness(t *testing.T) (*testHarness, *subagentMockRunner) {
 	t.Helper()
+	return newSubagentHarnessWithMaxWakes(t, 0)
+}
+
+func newSubagentHarnessWithMaxWakes(t *testing.T, maxWakes int) (*testHarness, *subagentMockRunner) {
+	t.Helper()
 	root := t.TempDir()
 	fakeHC := filepath.Join(root, "hc")
 	if err := os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755); err != nil {
@@ -252,6 +302,7 @@ func newSubagentHarness(t *testing.T) (*testHarness, *subagentMockRunner) {
 		ScheduleCheckInterval: 50 * time.Millisecond,
 		AgentInstalledLookup:  func(string) bool { return true },
 		RexInstalledDetector:  func() bool { return true },
+		MaxBoardWakes:         maxWakes,
 	})
 	if err := eng.Start(); err != nil {
 		t.Fatalf("Engine Start 失败: %v", err)
@@ -664,4 +715,181 @@ func TestAsyncDeliverableMulti(t *testing.T) {
 	if !strings.Contains(third, "第三轮新交付结论") || strings.Contains(third, "第三轮终端结论") {
 		t.Fatalf("第三轮更新交付文件后应优先读取新内容:\n%s", third)
 	}
+}
+
+func TestSubagentWakeBudget(t *testing.T) {
+	h, runner := newSubagentHarnessWithMaxWakes(t, 1)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead, rootID, subID := startAsyncSub(t, h, c, runner, "测试子代理唤醒预算", "持续汇报", "budget")
+	finishLeadTasks(t, h, c, lead.ID, "已启动")
+
+	// 第 1 次完成汇报：消耗唯一 1 次自动唤醒预算并唤醒 Lead
+	runner.mu.Lock()
+	runner.subagents[subID].State = protocol.BotStateIdle
+	runner.subagents[subID].Turn = 2
+	runner.subagents[subID].Output = "第一轮汇报"
+	runner.mu.Unlock()
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	waitUntil(t, 2*time.Second, "Lead 收到第 1 次子代理汇报", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 2 })
+	finishLeadTasks(t, h, c, lead.ID, "收到第一轮")
+
+	// 第 2 次汇报：超过唤醒上限触发熔断，只发一次系统熔断通知且不再继续唤醒
+	runner.mu.Lock()
+	runner.subagents[subID].State = protocol.BotStateIdle
+	runner.subagents[subID].Turn = 3
+	runner.subagents[subID].Output = "第二轮汇报"
+	runner.mu.Unlock()
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	waitUntil(t, 2*time.Second, "Lead 收到熔断通知", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 3 })
+	if !strings.Contains(runner.messagesFor(lead.HerdrSessionName)[2], "协作自动唤醒次数已达上限") {
+		t.Fatalf("超过唤醒上限应熔断并通知协调者:\n%s", runner.messagesFor(lead.HerdrSessionName)[2])
+	}
+	finishLeadTasks(t, h, c, lead.ID, "已处理熔断")
+
+	// 第 3 次汇报：已熔断，不得再唤醒 Lead
+	runner.mu.Lock()
+	runner.subagents[subID].State = protocol.BotStateIdle
+	runner.subagents[subID].Turn = 4
+	runner.subagents[subID].Output = "第三轮汇报"
+	runner.mu.Unlock()
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	time.Sleep(80 * time.Millisecond)
+	if got := len(runner.messagesFor(lead.HerdrSessionName)); got != 3 {
+		t.Fatalf("熔断后不应继续唤醒 Lead，实际消息数 %d", got)
+	}
+	st, err := h.store.LoadBoardState(rootID)
+	if err != nil {
+		t.Fatalf("读取板状态失败: %v", err)
+	}
+	if !st.CircuitBroken {
+		t.Fatalf("BoardState 应标记 CircuitBroken=true")
+	}
+	if st.WakeCount != 1 {
+		t.Fatalf("唤醒计数应停在预算上限 1，实际 %d", st.WakeCount)
+	}
+}
+
+func TestSubagentStartRollback(t *testing.T) {
+	h, runner := newSubagentHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	claude := protocol.BuiltinAgents()[0]
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": claude}).Bot)
+	repoDir := t.TempDir()
+	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{"bot": lead, "prompt": "测试启动失败", "displayPrompt": "测试启动失败"})
+	waitUntil(t, 2*time.Second, "Lead 根任务送达", func() bool { return len(runner.messagesFor(lead.HerdrSessionName)) == 1 })
+	var rootTask protocol.DispatchTask
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == lead.ID {
+			rootTask = tk
+			break
+		}
+	}
+	args, _ := json.Marshal(map[string]any{"cwd": repoDir, "task": "启动失败回滚", "name": "fail-start", "task_id": rootTask.ID, "async": true})
+
+	// 1. 终端启动本身失败：登记应被回滚且不留存活终端
+	runner.mu.Lock()
+	runner.failRunPrefix = "sub-"
+	runner.mu.Unlock()
+	r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_start", "arguments": string(args)})
+	if r.Error == nil || !strings.Contains(r.Error.Message, "run failed") {
+		t.Fatalf("启动失败应返回错误: %+v", r)
+	}
+	st, err := h.store.LoadBoardState(rootTask.ID)
+	if err != nil {
+		t.Fatalf("读取板状态失败: %v", err)
+	}
+	if len(st.Subagents) != 0 {
+		t.Fatalf("终端启动失败应回滚登记，实际残留: %+v", st.Subagents)
+	}
+	runner.mu.Lock()
+	for term := range runner.liveTerms {
+		if strings.HasPrefix(term, "sub-") {
+			runner.mu.Unlock()
+			t.Fatalf("启动失败不应留下子代理终端: %s", term)
+		}
+	}
+	runner.failRunPrefix = ""
+	runner.mu.Unlock()
+
+	// 2. 终端已启动但首条任务投递失败：应停止终端并回滚登记
+	runner.mu.Lock()
+	runner.failSendPrefix = "sub-"
+	runner.mu.Unlock()
+	r = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_start", "arguments": string(args)})
+	if r.Error == nil || !strings.Contains(r.Error.Message, "send failed") {
+		t.Fatalf("首条任务投递失败应返回错误: %+v", r)
+	}
+	st, err = h.store.LoadBoardState(rootTask.ID)
+	if err != nil {
+		t.Fatalf("读取板状态失败: %v", err)
+	}
+	if len(st.Subagents) != 0 {
+		t.Fatalf("首条任务投递失败应回滚登记，实际残留: %+v", st.Subagents)
+	}
+	runner.mu.Lock()
+	for term := range runner.liveTerms {
+		if strings.HasPrefix(term, "sub-") {
+			runner.mu.Unlock()
+			t.Fatalf("首条任务投递失败后不应留下未登记终端: %s", term)
+		}
+	}
+	runner.failSendPrefix = ""
+	runner.mu.Unlock()
+
+	// 回滚后刷新不应产生误报唤醒
+	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
+	time.Sleep(60 * time.Millisecond)
+	if got := len(runner.messagesFor(lead.HerdrSessionName)); got != 1 {
+		t.Fatalf("启动失败回滚后不应唤醒父 Bot，实际消息数 %d", got)
+	}
+}
+
+func TestSubagentStopRetry(t *testing.T) {
+	h, runner := newSubagentHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead, rootID, subID := startAsyncSub(t, h, c, runner, "测试停止失败", "运行中任务", "stop-fail")
+	finishLeadTasks(t, h, c, lead.ID, "已启动")
+
+	runner.mu.Lock()
+	runner.failKillPrefix = subID
+	runner.mu.Unlock()
+
+	stopArgs, _ := json.Marshal(map[string]any{"id": subID})
+	r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_stop", "arguments": string(stopArgs)})
+	if r.Error == nil || !strings.Contains(r.Error.Message, "kill failed") {
+		t.Fatalf("停止失败应返回错误: %+v", r)
+	}
+	st, err := h.store.LoadBoardState(rootID)
+	if err != nil {
+		t.Fatalf("读取板状态失败: %v", err)
+	}
+	watch, exists := st.Subagents[subID]
+	if !exists || watch.Completed {
+		t.Fatalf("停止失败时不应提前注销登记: %+v", st.Subagents)
+	}
+	runner.mu.Lock()
+	if !runner.liveTerms[subID] {
+		runner.mu.Unlock()
+		t.Fatalf("停止失败时终端应仍存活")
+	}
+	runner.failKillPrefix = ""
+	runner.mu.Unlock()
+
+	r = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_stop", "arguments": string(stopArgs)})
+	if r.Kind != protocol.ReplyKindText || r.Text == nil || !strings.Contains(*r.Text, "已停止并清理") {
+		t.Fatalf("重试停止应成功: %+v", r)
+	}
+	st, err = h.store.LoadBoardState(rootID)
+	if err != nil {
+		t.Fatalf("读取板状态失败: %v", err)
+	}
+	if watch, ok := st.Subagents[subID]; !ok || !watch.Completed {
+		t.Fatalf("终端确认停止后应注销登记: %+v", st.Subagents)
+	}
+	runner.mu.Lock()
+	if runner.liveTerms[subID] {
+		runner.mu.Unlock()
+		t.Fatalf("确认停止后终端不应仍存活")
+	}
+	runner.mu.Unlock()
 }

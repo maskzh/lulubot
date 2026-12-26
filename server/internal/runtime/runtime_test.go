@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -409,6 +410,9 @@ func TestEnsureSessionTrustConfirmAndSendNow(t *testing.T) {
 		handler: func(_ context.Context, spec CommandSpec) (string, error) {
 			switch spec.Args[0] {
 			case "get":
+				if len(spec.Args) > 1 && spec.Args[1] == "sub-fb-01" {
+					return `{"state":"finished"}`, nil
+				}
 				mu.Lock()
 				getStep++
 				step := getStep
@@ -595,5 +599,235 @@ func TestSanitizeServerProcessEnv(t *testing.T) {
 	}
 	if v := os.Getenv("LULUBOT_KEEP_FLAG"); v != "1" {
 		t.Fatalf("普通变量应保留，实际 %q", v)
+	}
+}
+
+func TestStopTerminalReturnsErrorAndRechecksTerminal(t *testing.T) {
+	tmp := t.TempDir()
+	hc := makeFakeHC(t, tmp)
+	var mu sync.Mutex
+	var calls [][]string
+	killFail := false
+	rmFail := false
+	lsOut := `{"terminals":[]}`
+	lsFail := false
+	fr := &fakeRunner{handler: func(_ context.Context, spec CommandSpec) (string, error) {
+		mu.Lock()
+		calls = append(calls, append([]string(nil), spec.Args...))
+		mu.Unlock()
+		switch spec.Args[0] {
+		case "kill":
+			if killFail {
+				return "", errors.New("kill failed")
+			}
+			return "", nil
+		case "rm":
+			if rmFail {
+				return "", errors.New("rm failed")
+			}
+			return "", nil
+		case "ls":
+			if lsFail {
+				return "", errors.New("ls failed")
+			}
+			return lsOut, nil
+		}
+		return "", nil
+	}}
+	rt := NewHerdrRuntime(HerdrOptions{Runner: fr, BundledHCPath: hc, SessionName: "test-stop"})
+	reset := func() {
+		mu.Lock()
+		calls = nil
+		mu.Unlock()
+	}
+	hasCall := func(name string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range calls {
+			if len(c) > 0 && c[0] == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. kill 失败且 ls 复核终端仍存活：返回错误且不继续 rm
+	killFail, rmFail, lsFail = true, false, false
+	lsOut = `{"terminals":[{"name":"term-1","state":"live"}]}`
+	reset()
+	if err := rt.StopTerminal(context.Background(), "term-1"); err == nil {
+		t.Fatalf("kill 失败且终端仍存活时应返回错误")
+	}
+	if hasCall("rm") {
+		t.Fatalf("kill 失败且终端仍存活时不应继续执行 rm")
+	}
+	if !hasCall("ls") {
+		t.Fatalf("kill 失败时应通过 hc ls 复核终端是否仍存在")
+	}
+
+	// 2. kill 失败但 ls 复核终端已不存在：视为已停止，rm 成功即返回 nil
+	killFail, rmFail, lsFail = true, false, false
+	lsOut = `{"terminals":[]}`
+	reset()
+	if err := rt.StopTerminal(context.Background(), "term-1"); err != nil {
+		t.Fatalf("kill 失败但终端已不存在时应视为已停止: %v", err)
+	}
+
+	// 3. kill 成功、rm 失败且 ls 记录仍存在：返回错误
+	killFail, rmFail, lsFail = false, true, false
+	lsOut = `{"terminals":[{"name":"term-1","state":"finished"}]}`
+	reset()
+	if err := rt.StopTerminal(context.Background(), "term-1"); err == nil {
+		t.Fatalf("rm 失败且终端记录仍存在时应返回错误")
+	}
+
+	// 4. rm 失败但 ls 复核记录已不存在：视为清理完成
+	killFail, rmFail, lsFail = false, true, false
+	lsOut = `{"terminals":[]}`
+	reset()
+	if err := rt.StopTerminal(context.Background(), "term-1"); err != nil {
+		t.Fatalf("rm 失败但终端记录已不存在时应视为已清理: %v", err)
+	}
+
+	// 5. kill 失败且 ls 复核本身失败：返回错误供调用方重试
+	killFail, rmFail, lsFail = true, false, true
+	reset()
+	if err := rt.StopTerminal(context.Background(), "term-1"); err == nil {
+		t.Fatalf("kill 失败且复核失败时应返回错误")
+	}
+
+	// 6. ls 返回不可信结果（{} / 缺字段 / null / 未知状态）不得误判终端已消失，且错误包含原命令错误与复核原因
+	untrusted := []string{
+		`{}`,
+		`{"other":true}`,
+		`{"terminals":null}`,
+		`{"terminals":[{"name":"term-1","state":"unknown-state"}]}`,
+		`{"terminals":[{"state":"live"}]}`,
+	}
+	for _, out := range untrusted {
+		killFail, rmFail, lsFail = true, false, false
+		lsOut = out
+		reset()
+		err := rt.StopTerminal(context.Background(), "term-1")
+		if err == nil {
+			t.Fatalf("ls 响应 %s 不可信时 kill 失败不应视为停止成功", out)
+		}
+		if !strings.Contains(err.Error(), "kill failed") || !strings.Contains(err.Error(), "复核") {
+			t.Fatalf("错误应包含原命令错误与复核原因，实际: %v", err)
+		}
+		// rm 失败时同样必须拒绝不可信 ls 输出
+		killFail, rmFail, lsFail = false, true, false
+		reset()
+		err = rt.StopTerminal(context.Background(), "term-1")
+		if err == nil {
+			t.Fatalf("ls 响应 %s 不可信时 rm 失败不应视为清理完成", out)
+		}
+		if !strings.Contains(err.Error(), "rm failed") || !strings.Contains(err.Error(), "复核") {
+			t.Fatalf("rm 失败错误应包含原命令错误与复核原因，实际: %v", err)
+		}
+	}
+}
+
+func TestParseSubagentListCheckedRejectsIncompleteResponses(t *testing.T) {
+	invalid := []string{
+		`{}`,
+		`{"terminals":null}`,
+		`{"terminals":[{"name":"sub-1","state":"bogus"}]}`,
+		`{"terminals":[{"state":"live"}]}`,
+		`not-json`,
+	}
+	for _, raw := range invalid {
+		if _, err := ParseSubagentListChecked([]byte(raw), "parent-1"); err == nil {
+			t.Fatalf("不完整或非法子代理列表应返回错误: %s", raw)
+		}
+	}
+	items, err := ParseSubagentListChecked([]byte(`{"terminals":[{"name":"sub-1","state":"live","status":{"state":"idle"},"labels":{"parent":"parent-1","agent":"codex"}}]}`), "parent-1")
+	if err != nil || len(items) != 1 || items[0].Name != "sub-1" || !items[0].IsLive {
+		t.Fatalf("合法子代理列表解析异常: items=%+v err=%v", items, err)
+	}
+}
+
+func TestEnsureSessionPropagatesCleanupFailures(t *testing.T) {
+	tmp := t.TempDir()
+	hc := makeFakeHC(t, tmp)
+	bot := protocol.Bot{ID: "b1", Name: "Claude", WorkspacePath: tmp, HerdrSessionName: "term-ensure"}
+	run := func(getOut, lsOut string, killErr, rmErr error) error {
+		fr := &fakeRunner{handler: func(_ context.Context, spec CommandSpec) (string, error) {
+			switch spec.Args[0] {
+			case "get":
+				return getOut, nil
+			case "kill":
+				return "", killErr
+			case "rm":
+				return "", rmErr
+			case "ls":
+				return lsOut, nil
+			}
+			return "", nil
+		}}
+		rt := NewHerdrRuntime(HerdrOptions{Runner: fr, BundledHCPath: hc, SessionName: "test-ensure", Timings: fastTimings()})
+		_, err := rt.EnsureSession(context.Background(), bot, []string{"claude"}, nil, "new-build")
+		return err
+	}
+
+	// 版本过期重启时 kill 失败且复核仍存活：EnsureSession 必须返回错误，不得继续启动
+	err := run(`{"state":"live","status":{"state":"idle"},"labels":{"lulubot_build":"old-build"}}`, `{"terminals":[{"name":"term-ensure","state":"live"}]}`, errors.New("kill failed"), nil)
+	if err == nil || !strings.Contains(err.Error(), "kill failed") {
+		t.Fatalf("EnsureSession 重启前停止失败应返回错误，实际: %v", err)
+	}
+
+	// 终端离线时移除旧记录失败且复核记录仍存在：EnsureSession 必须返回错误
+	err = run(`{"state":"finished"}`, `{"terminals":[{"name":"term-ensure","state":"finished"}]}`, nil, errors.New("rm failed"))
+	if err == nil || !strings.Contains(err.Error(), "rm failed") {
+		t.Fatalf("EnsureSession 清理旧记录失败应返回错误，实际: %v", err)
+	}
+}
+
+func TestStartSubagentRunNotAttempted(t *testing.T) {
+	tmp := t.TempDir()
+	hc := makeFakeHC(t, tmp)
+	// 同名终端仍存活：应在 run 前拒绝并标记未尝试
+	occupied := &fakeRunner{handler: func(_ context.Context, spec CommandSpec) (string, error) {
+		switch spec.Args[0] {
+		case "get":
+			return `{"name":"sub-occupied","state":"live","status":{"state":"idle"}}`, nil
+		case "rm":
+			t.Errorf("占用活跃终端时不应执行 rm")
+		}
+		return "", nil
+	}}
+	rt := NewHerdrRuntime(HerdrOptions{Runner: occupied, BundledHCPath: hc, SessionName: "test-pre", Timings: fastTimings()})
+	err := rt.StartSubagent(context.Background(), "sub-occupied", tmp, "parent", "codex", []string{"codex"}, nil)
+	if err == nil || !IsSubagentRunNotAttempted(err) {
+		t.Fatalf("同名活跃终端占用应返回未尝试 run 错误，实际: %v", err)
+	}
+	if !strings.Contains(err.Error(), "占用") {
+		t.Fatalf("错误应说明终端名被占用: %v", err)
+	}
+
+	// 启动前清理旧记录失败：同样属于尚未尝试 run
+	rmFail := &fakeRunner{handler: func(_ context.Context, spec CommandSpec) (string, error) {
+		switch spec.Args[0] {
+		case "get":
+			return `{"name":"sub-stale","state":"finished"}`, nil
+		case "rm":
+			return "", errors.New("rm failed")
+		case "ls":
+			return `{"terminals":[{"name":"sub-stale","state":"finished"}]}`, nil
+		}
+		return "", nil
+	}}
+	rt2 := NewHerdrRuntime(HerdrOptions{Runner: rmFail, BundledHCPath: hc, SessionName: "test-pre", Timings: fastTimings()})
+	err = rt2.StartSubagent(context.Background(), "sub-stale", tmp, "parent", "codex", []string{"codex"}, nil)
+	if err == nil || !IsSubagentRunNotAttempted(err) {
+		t.Fatalf("启动前清理失败应返回未尝试 run 错误，实际: %v", err)
+	}
+}
+
+func TestMakeSubagentTerminalNameRandomSuffixLength(t *testing.T) {
+	name := MakeSubagentTerminalName("check", "")
+	parts := strings.Split(name, "-")
+	if len(parts) != 3 || len(parts[2]) != subagentRandomSuffixBytes*2 {
+		t.Fatalf("默认随机后缀应为 %d 位十六进制，实际: %q", subagentRandomSuffixBytes*2, name)
 	}
 }

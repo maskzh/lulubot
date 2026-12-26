@@ -59,24 +59,89 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller protocol.Bo
 	model, effort := resolveSubagentModelAndEffort(caller, agent, params)
 	termName := rt.MakeSubagentTerminalName(label, "")
 	launchCmd := adapter.Wrap(adapter.SubagentLaunchCommand(agent, resolvedCWD, adapter.SubagentLaunchOptions{Model: model, Effort: effort}), "")
-	if err := b.eng.runtime.StartSubagent(ctx, termName, resolvedCWD, caller.HerdrSessionName, agent.ID, launchCmd, adapter.StartupTrustPromptFor(agent.Integration)); err != nil {
-		return "", mcp.ToolError{Message: err.Error()}
-	}
-	var asyncBoardRoot, asyncParentID, deliverablePath string
+	var asyncBoardRoot, asyncParentID, deliverablePath, launchID string
 	if params.Async {
-		asyncBoardRoot, asyncParentID = b.eng.resolveAsyncSubagentBoardRoot(caller, termName, params.TaskID)
-		deliverablePath = b.eng.store.SubagentDeliverablePath(asyncBoardRoot, termName)
-		if deliverablePath != "" {
-			_ = b.eng.store.EnsureBoardDir(asyncBoardRoot)
+		var resolveErr error
+		asyncBoardRoot, asyncParentID, resolveErr = b.eng.resolveAsyncSubagentBoardRoot(caller, termName, params.TaskID)
+		if resolveErr != nil {
+			return "", mcp.ToolError{Message: resolveErr.Error()}
 		}
+		deliverablePath = b.eng.store.SubagentDeliverablePath(asyncBoardRoot, termName)
+		if deliverablePath == "" {
+			return "", mcp.ToolError{Message: fmt.Sprintf("无效的协作板根任务 ID 或子代理终端名：%s", termName)}
+		}
+		if err := b.eng.store.EnsureBoardDir(asyncBoardRoot); err != nil {
+			return "", mcp.ToolError{Message: fmt.Sprintf("创建协作板目录失败：%v", err)}
+		}
+		// 先持久化登记执行意图再启动终端，写盘失败则不得启动终端
+		launchID, err = b.eng.registerAsyncSubagentWatch(caller, termName, agent.ID, resolvedCWD, asyncBoardRoot, asyncParentID, deliverablePath)
+		if err != nil {
+			return "", mcp.ToolError{Message: err.Error()}
+		}
+	}
+	if err := b.eng.runtime.StartSubagent(ctx, termName, resolvedCWD, caller.HerdrSessionName, agent.ID, launchCmd, adapter.StartupTrustPromptFor(agent.Integration)); err != nil {
+		// 尚未尝试 run（如启动前清理失败/同名活跃占用）：本次未创建终端，不得按名 kill 其他任务
+		if rt.IsSubagentRunNotAttempted(err) {
+			if params.Async {
+				if _, rbErr := b.eng.rollbackAsyncSubagentWatch(asyncBoardRoot, termName, launchID); rbErr != nil {
+					b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
+					return "", mcp.ToolError{Message: fmt.Sprintf("%v；回滚启动登记失败：%v", err, rbErr)}
+				}
+			}
+			b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
+			return "", mcp.ToolError{Message: err.Error()}
+		}
+		// run 结果未知（如超时）并不证明终端未创建：确认本次归属并持久化停止意图后清理
+		var cleanupErr error
+		if params.Async {
+			cleanupErr = b.eng.cleanupFailedAsyncStart(ctx, asyncBoardRoot, termName, launchID)
+		} else if b.eng.confirmSubagentOwnership(ctx, termName, caller.HerdrSessionName, agent.ID, resolvedCWD) {
+			cleanupErr = b.eng.stopSubagentWithBoundedContext(ctx, termName)
+			if cleanupErr != nil {
+				b.eng.recordFailedSubagentCleanup(ctx, termName, caller.ID)
+			}
+		} else {
+			cleanupErr = fmt.Errorf("无法确认子代理终端归属，未执行清理")
+		}
+		b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
+		if cleanupErr != nil {
+			return "", mcp.ToolError{Message: fmt.Sprintf("%v；清理未确认启动的子代理失败：%v", err, cleanupErr)}
+		}
+		return "", mcp.ToolError{Message: err.Error()}
 	}
 	initialTask := appendSubagentDeliverableHint(trimmedTask, deliverablePath)
 	initialTurn, err := b.eng.runtime.DispatchInitialTask(ctx, termName, initialTask, resolvedCWD, termName)
 	if err != nil {
+		// 终端已启动但首条任务投递失败：确认本次归属后先停止终端并确认消失，再回滚/保留待停登记
+		var cleanupErr error
+		if params.Async {
+			cleanupErr = b.eng.cleanupFailedAsyncStart(ctx, asyncBoardRoot, termName, launchID)
+		} else if b.eng.confirmSubagentOwnership(ctx, termName, caller.HerdrSessionName, agent.ID, resolvedCWD) {
+			cleanupErr = b.eng.stopSubagentWithBoundedContext(ctx, termName)
+			if cleanupErr != nil {
+				b.eng.recordFailedSubagentCleanup(ctx, termName, caller.ID)
+			}
+		} else {
+			cleanupErr = fmt.Errorf("无法确认子代理终端归属，未执行清理")
+		}
+		b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
+		if cleanupErr != nil {
+			return "", mcp.ToolError{Message: fmt.Sprintf("%v；清理已启动子代理失败：%v", err, cleanupErr)}
+		}
 		return "", mcp.ToolError{Message: err.Error()}
 	}
 	if params.Async {
-		b.eng.registerAsyncSubagentWatch(caller, termName, agent.ID, resolvedCWD, trimmedTask, asyncBoardRoot, asyncParentID, deliverablePath, initialTurn)
+		if err := b.eng.recordAsyncSubagentDispatch(caller, termName, agent.ID, resolvedCWD, trimmedTask, asyncBoardRoot, asyncParentID); err != nil {
+			b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
+			return "", mcp.ToolError{Message: fmt.Sprintf("子代理已启动并投递首条任务，但写入派发日志失败（已保留启动登记待对账恢复）：%v", err)}
+		}
+		if updated, err := b.eng.markAsyncSubagentStarted(asyncBoardRoot, termName, launchID, initialTurn); err != nil || !updated {
+			b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })
+			if err != nil {
+				return "", mcp.ToolError{Message: fmt.Sprintf("子代理已启动并投递首条任务，但更新启动登记失败（已保留启动登记待对账恢复）：%v", err)}
+			}
+			return "", mcp.ToolError{Message: "子代理已启动并投递首条任务，但启动登记未能转正（可能已被并发停止），请确认子代理状态"}
+		}
 	}
 	b.eng.spawn(func(ctx context.Context) {
 		b.eng.refreshSubagents(ctx)
@@ -358,8 +423,9 @@ func (b *engineMCPBackend) SubagentStop(ctx context.Context, caller protocol.Bot
 	if _, err := b.verifySubagentOwnership(ctx, caller, trimmedID); err != nil {
 		return "", err
 	}
-	b.eng.unregisterAsyncSubagentWatch(trimmedID)
-	b.eng.runtime.StopTerminal(ctx, trimmedID)
+	if err := b.eng.stopSubagentTerminal(ctx, trimmedID); err != nil {
+		return "", mcp.ToolError{Message: fmt.Sprintf("停止子代理「%s」失败：%v", trimmedID, err)}
+	}
 	b.eng.spawn(func(ctx context.Context) {
 		b.eng.refreshSubagents(ctx)
 	})
