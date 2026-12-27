@@ -295,6 +295,7 @@ public final class EngineMirror {
     /// 未读统计使用的话题 ID：只统计私聊与活跃项目话题（排除归档中 / 已归档项目）；话题列表尚未到达时回退长期 Bot 默认话题
     private var unreadThreadIds: [String] {
         var ids = Set(threads.compactMap { thread -> String? in
+            guard !thread.isSystemBackground else { return nil }
             guard let projectId = thread.projectId else { return thread.id }
             return project(id: projectId)?.status == .active ? thread.id : nil
         })
@@ -580,21 +581,21 @@ extension EngineMirror {
         threads.first { $0.id == id }
     }
 
-    /// 该 Bot 的私聊开放话题（项目话题不进入私聊未读、忙闲、排序与切换列表）
+    /// 该 Bot 的私聊开放话题（项目话题与系统后台话题不进入私聊未读、忙闲、排序与切换列表）
     public func threads(for botId: String) -> [BotThread] {
-        threads.filter { $0.botId == botId && $0.isOpen && $0.projectId == nil }
+        threads.filter { $0.botId == botId && $0.isOpen && $0.projectId == nil && !$0.isSystemBackground }
     }
 
-    /// 对话搜索归属：已知项目话题或项目角色默认话题不算私聊，未知历史会话保留
+    /// 对话搜索归属：已知系统后台话题或项目话题 / 项目角色默认话题不算私聊，未知历史会话保留
     public func isPrivateConversation(_ conversationId: String) -> Bool {
-        if let thread = thread(id: conversationId), thread.projectId != nil { return false }
+        if let thread = thread(id: conversationId), thread.isSystemBackground || thread.projectId != nil { return false }
         if bots.contains(where: { $0.id == conversationId && $0.projectId != nil }) { return false }
         return true
     }
 
     /// 可运行话题：私聊话题与所属项目为 active 的项目话题（归档中 / 已归档项目话题只读，不参与未读、忙闲与预挂载）
     public var runnableThreads: [BotThread] {
-        threads.filter { isThreadWritable($0) }
+        threads.filter { isThreadWritable($0) && !$0.isSystemBackground }
     }
 
     /// 话题是否可写：开放且为私聊，或所属项目为 active

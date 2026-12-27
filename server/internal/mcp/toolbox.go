@@ -346,6 +346,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				},
 				"max_runs":            intProp("可选，最大触发次数，达到后自动暂停"),
 				"session_rotate_runs": intProp(fmt.Sprintf("可选，独立会话跑满多少轮后换新会话（默认 %d），控制上下文膨胀；跨轮需要保留的状态请写文件", DefaultScheduleRotateRuns)),
+				"delivery_thread":     strProp("可选，主动 post 的投递目标话题 ID（仅 session_mode=isolated 支持；须为当前 Bot 下的开放用户话题或活跃项目话题，不传默认投递到 Bot 默认话题）"),
 			},
 			Required: []string{"name", "prompt"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -360,6 +361,10 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
+				deliveryThreadID := ""
+				if v := optionalRawTextArg(args, "delivery_thread"); v != nil {
+					deliveryThreadID = *v
+				}
 				return backend.ScheduleCreate(ctx, scope, ScheduleCreateParams{
 					Name:              name,
 					Prompt:            prompt,
@@ -369,6 +374,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					SessionMode:       optionalTextArg(args, "session_mode"),
 					MaxRuns:           optionalIntArg(args, "max_runs"),
 					SessionRotateRuns: optionalIntArg(args, "session_rotate_runs"),
+					DeliveryThreadID:  deliveryThreadID,
 				})
 			},
 		},
@@ -414,6 +420,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				"enabled":             boolProp("可选，启用（true）或暂停（false）"),
 				"max_runs":            intProp("可选，新的最大触发次数"),
 				"session_rotate_runs": intProp("可选，新的换会话轮数"),
+				"delivery_thread":     strProp("可选，主动 post 的投递目标话题 ID（仅 isolated 任务支持，传空字符串清除并恢复默认投递到 Bot 默认话题）"),
 			},
 			Required: []string{"id"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -433,6 +440,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					Enabled:           optionalBoolArg(args, "enabled"),
 					MaxRuns:           optionalIntArg(args, "max_runs"),
 					SessionRotateRuns: optionalIntArg(args, "session_rotate_runs"),
+					DeliveryThreadID:  optionalRawTextArg(args, "delivery_thread"),
 				})
 			},
 		},

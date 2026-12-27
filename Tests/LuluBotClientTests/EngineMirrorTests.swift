@@ -287,6 +287,63 @@ struct EngineMirrorTests {
         #expect(mirror.isThreadBusy("a-empty"))
     }
 
+    @Test("系统后台话题（schedule 与非项目 dispatch）不进私聊列表、切换、未读与忙闲；项目内 dispatch 保留可见")
+    func systemBackgroundThreadsFiltered() {
+        let mirror = EngineMirror()
+        let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
+        let def = makeThread("a", bot: "a", kind: .default)
+        let user = makeThread("a-user", bot: "a")
+        let schedule = BotThread(id: "a-sched", botId: "a", title: "sched", kind: .schedule)
+        let privateDispatch = BotThread(id: "a-dispatch", botId: "a", title: "dispatch", kind: .dispatch)
+        let projectDispatch = BotThread(id: "a-proj-dispatch", botId: "a", projectId: "p1", title: "proj", kind: .dispatch)
+        let project = Project(id: "p1", name: "P", leadBotId: "a")
+        mirror.apply(.bots([bot]))
+        mirror.apply(.projects([project], projectBoards: [:]))
+        mirror.apply(.threads(ThreadDelta(
+            upserted: [def, user, schedule, privateDispatch, projectDispatch],
+            removedIds: []
+        )))
+
+        #expect(mirror.threads(for: "a").map(\.id) == ["a", "a-user"])
+        #expect(mirror.switchItems(for: bot).map(\.id) == ["a", "a-user"])
+        #expect(mirror.runnableThreads.map(\.id) == ["a", "a-user", "a-proj-dispatch"])
+        #expect(mirror.projectThreads(projectId: "p1").map(\.id) == ["a-proj-dispatch"])
+        #expect(mirror.isThreadWritable(projectDispatch))
+        #expect(!mirror.isPrivateConversation("a-sched"))
+        #expect(!mirror.isPrivateConversation("a-dispatch"))
+        #expect(mirror.isPrivateConversation("a-user"))
+
+        mirror.apply(.readCursors([
+            "a": Date(timeIntervalSince1970: 100),
+            "a-user": Date(timeIntervalSince1970: 100),
+            "a-sched": Date(timeIntervalSince1970: 100),
+            "a-dispatch": Date(timeIntervalSince1970: 100),
+            "a-proj-dispatch": Date(timeIntervalSince1970: 100),
+        ]))
+        var tasks: [DispatchTask] = []
+        for (index, threadID) in ["a-user", "a-sched", "a-dispatch"].enumerated() {
+            var item = task("t\(index)", bot: "a", thread: threadID, at: 101)
+            item.reply = TaskReply(text: "回复", createdAt: Date(timeIntervalSince1970: 102))
+            tasks.append(item)
+        }
+        mirror.apply(.tasks(tasks))
+        #expect(mirror.totalUnreadCount == 1)
+        #expect(mirror.unreadCount(forBot: bot) == 1)
+
+        mirror.apply(.threadStatuses([
+            "a": BotRuntimeStatus(state: .idle),
+            "a-user": BotRuntimeStatus(state: .idle),
+            "a-sched": BotRuntimeStatus(state: .working),
+            "a-dispatch": BotRuntimeStatus(state: .working),
+        ]))
+        #expect(!mirror.isBotBusy(bot))
+        #expect(mirror.status(of: bot).state == .idle)
+
+        mirror.apply(.threadStatuses(["a-user": BotRuntimeStatus(state: .working)]))
+        #expect(mirror.isBotBusy(bot))
+        #expect(mirror.status(of: bot).state == .working)
+    }
+
     @Test("连续两次快照少一个话题：threads 整表替换移除旧话题")
     func fullSnapshotReplacesThreads() {
         let mirror = EngineMirror()

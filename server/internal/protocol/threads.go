@@ -123,6 +123,11 @@ func (t Thread) IsOpen() bool {
 	return t.Status != ThreadStatusClosed
 }
 
+// IsSystemBackground 判断是否为系统后台话题（定时任务或非项目单聊的 Bot 间派单）。
+func (t Thread) IsSystemBackground() bool {
+	return t.Kind == ThreadKindSchedule || (t.Kind == ThreadKindDispatch && (t.ProjectID == nil || *t.ProjectID == ""))
+}
+
 // ThreadTerminalPrefix 返回话题终端名命名空间前缀。
 func ThreadTerminalPrefix() string { return threadTerminalPrefix }
 

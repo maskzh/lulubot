@@ -105,6 +105,8 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
     public let botId: String
     /// 关联话题 ID（主会话指向默认话题，独立会话指向 thread-<scheduleId> 话题）
     public var threadId: String?
+    /// 主动 post 的投递目标话题 ID；为空时默认投递到所属 Bot 的默认话题
+    public var deliveryThreadId: String?
     public var name: String
     public var kind: ScheduleKind
     public var prompt: String
@@ -127,6 +129,7 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
         id: String,
         botId: String,
         threadId: String? = nil,
+        deliveryThreadId: String? = nil,
         name: String,
         kind: ScheduleKind,
         prompt: String,
@@ -145,6 +148,7 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
         self.id = id
         self.botId = botId
         self.threadId = threadId
+        self.deliveryThreadId = deliveryThreadId
         self.name = name
         self.kind = kind
         self.prompt = prompt
@@ -167,6 +171,7 @@ public struct BotSchedule: Codable, Identifiable, Equatable, Sendable {
         id = try c.decode(String.self, forKey: .id)
         botId = try c.decode(String.self, forKey: .botId)
         threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+        deliveryThreadId = try c.decodeIfPresent(String.self, forKey: .deliveryThreadId)
         name = try c.decode(String.self, forKey: .name)
         let decodedKind = try c.decode(ScheduleKind.self, forKey: .kind)
         kind = decodedKind

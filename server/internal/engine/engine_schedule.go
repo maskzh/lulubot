@@ -76,22 +76,27 @@ func (e *Engine) createScheduleThreadRecordLocked(sched protocol.BotSchedule, bo
 	return thread, nil
 }
 
-// updateScheduleThreadID 将调度任务引用的当前话题 ID 持久化并广播。
-func (e *Engine) updateScheduleThreadID(scheduleID, threadID string) {
+// updateScheduleThreadID 仅把调度任务最新记录的 ThreadID 写盘并刷新镜像广播，避免旧快照覆盖其它字段。
+func (e *Engine) updateScheduleThreadID(scheduleID, threadID string) error {
+	if e.scheduler == nil {
+		return schedule.ErrScheduleNotFound
+	}
+	updated, err := e.scheduler.UpdateThreadID(scheduleID, threadID)
+	if err != nil {
+		return err
+	}
 	changed := false
 	for i := range e.schedules {
 		if e.schedules[i].ID == scheduleID {
-			if e.schedules[i].ThreadID != threadID {
-				e.schedules[i].ThreadID = threadID
-				_ = e.store.UpsertSchedule(e.schedules[i])
-				changed = true
-			}
+			changed = e.schedules[i].ThreadID != updated.ThreadID
+			e.schedules[i] = updated
 			break
 		}
 	}
 	if changed {
 		e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
 	}
+	return nil
 }
 
 func (e *Engine) newScheduler() *schedule.Scheduler {
@@ -349,16 +354,11 @@ func (e *Engine) stopScheduleSessionsLocked(bot protocol.Bot) {
 			continue
 		}
 		e.stopScheduleThreadLocked(sc, bot, true)
-		changed := false
-		for i := range e.schedules {
-			if e.schedules[i].ID == sc.ID && e.schedules[i].ThreadID != "" {
-				e.schedules[i].ThreadID = ""
-				_ = e.store.UpsertSchedule(e.schedules[i])
-				changed = true
-			}
+		if sc.ThreadID == "" {
+			continue
 		}
-		if changed {
-			e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
+		if err := e.updateScheduleThreadID(sc.ID, ""); err != nil {
+			log.Printf("[schedule] 清空定时任务 %s 话题 ID 失败：%v", sc.ID, err)
 		}
 	}
 }
@@ -430,7 +430,7 @@ func (e *Engine) deliverScheduleRequest(ctx context.Context, req schedule.Delive
 			}
 		})
 		if needCreate {
-			var createErr error
+			var createErr, writeErr error
 			e.doSync(func() {
 				if createBot.ID == "" {
 					createErr = fmt.Errorf("目标 Bot 不存在")
@@ -442,15 +442,22 @@ func (e *Engine) deliverScheduleRequest(ctx context.Context, req schedule.Delive
 					return
 				}
 				threadID = th.ID
-				e.updateScheduleThreadID(createSched.ID, threadID)
+				writeErr = e.updateScheduleThreadID(createSched.ID, threadID)
 			})
 			if createErr != nil {
 				return createErr
 			}
+			if writeErr != nil {
+				return writeErr
+			}
 		} else if req.Rotated || threadID != req.Schedule.ThreadID {
+			var writeErr error
 			e.doSync(func() {
-				e.updateScheduleThreadID(createSched.ID, threadID)
+				writeErr = e.updateScheduleThreadID(createSched.ID, threadID)
 			})
+			if writeErr != nil {
+				return writeErr
+			}
 		}
 	} else if threadID == "" {
 		threadID = req.Bot.ID

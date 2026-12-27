@@ -123,6 +123,7 @@ type ScheduleCreateParams struct {
 	SessionMode       *string
 	MaxRuns           *int
 	SessionRotateRuns *int
+	DeliveryThreadID  string
 }
 
 // ScheduleListParams schedule_list 工具参数。
@@ -142,6 +143,7 @@ type ScheduleUpdateParams struct {
 	Enabled           *bool
 	MaxRuns           *int
 	SessionRotateRuns *int
+	DeliveryThreadID  *string
 }
 
 // SubagentStartParams subagent_start 工具参数（含可选 Model、Effort、TaskID 与 Async 字段）。

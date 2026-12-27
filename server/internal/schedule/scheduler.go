@@ -287,36 +287,49 @@ func (s *Scheduler) ToggleEnabled(scheduleID string) (protocol.BotSchedule, erro
 
 // Update 在串行写锁下读取并更新指定定时任务；若从启用变为暂停则同步执行 Deactivate 停会话。
 func (s *Scheduler) Update(scheduleID string, mutate func(protocol.BotSchedule) (protocol.BotSchedule, error)) (protocol.BotSchedule, error) {
+	prev, updated, err := s.UpdateWithoutNotify(scheduleID, mutate)
+	if err != nil {
+		return protocol.BotSchedule{}, err
+	}
+	s.NotifyUpdated(prev, updated)
+	return updated, nil
+}
+
+// UpdateWithoutNotify 在 storeMu 保护下读取最新记录、应用 mutate 并写盘，不触发回调与副作用（供引擎主循环内调用）。
+func (s *Scheduler) UpdateWithoutNotify(scheduleID string, mutate func(protocol.BotSchedule) (protocol.BotSchedule, error)) (protocol.BotSchedule, protocol.BotSchedule, error) {
 	s.storeMu.Lock()
-	var prev, updated protocol.BotSchedule
-	found := false
+	defer s.storeMu.Unlock()
 	for _, item := range s.store.LoadSchedules() {
 		if item.ID != scheduleID {
 			continue
 		}
-		prev = item
-		found = true
-		var err error
-		updated, err = mutate(item)
+		updated, err := mutate(item)
 		if err != nil {
-			s.storeMu.Unlock()
-			return protocol.BotSchedule{}, err
+			return protocol.BotSchedule{}, protocol.BotSchedule{}, err
 		}
 		if err := s.store.UpsertSchedule(updated); err != nil {
-			s.storeMu.Unlock()
-			return protocol.BotSchedule{}, err
+			return protocol.BotSchedule{}, protocol.BotSchedule{}, err
 		}
-		break
+		return item, updated, nil
 	}
-	s.storeMu.Unlock()
-	if !found {
-		return protocol.BotSchedule{}, ErrScheduleNotFound
-	}
+	return protocol.BotSchedule{}, protocol.BotSchedule{}, ErrScheduleNotFound
+}
+
+// NotifyUpdated 写盘完成后在主循环外刷新镜像并处理启用转暂停副作用。
+func (s *Scheduler) NotifyUpdated(prev, updated protocol.BotSchedule) {
 	s.emitSchedulesChanged()
 	if prev.Enabled && !updated.Enabled {
 		s.deactivate(updated, false)
 	}
-	return updated, nil
+}
+
+// UpdateThreadID 在 storeMu 保护下仅更新最新记录的 ThreadID，不触发回调（供轮换写回避免覆盖并发变更）。
+func (s *Scheduler) UpdateThreadID(scheduleID, threadID string) (protocol.BotSchedule, error) {
+	_, updated, err := s.UpdateWithoutNotify(scheduleID, func(cur protocol.BotSchedule) (protocol.BotSchedule, error) {
+		cur.ThreadID = threadID
+		return cur, nil
+	})
+	return updated, err
 }
 
 // Delete 删除定时任务、清理告警去重状态并停掉对应会话（作废会话记录）。

@@ -140,7 +140,8 @@ struct BotListView: View {
                 createMenu: toolbarCreateMenu,
                 filterMenu: toolbarFilterMenu,
                 showsMore: section == .projects,
-                moreMenu: toolbarMoreMenu
+                moreMenu: toolbarMoreMenu,
+                showsServerStatus: section == .chats
             )
             .allowsHitTesting(false)
         )

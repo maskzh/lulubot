@@ -60,6 +60,7 @@ type CreateParams struct {
 	SessionMode       *string
 	MaxRuns           *int
 	SessionRotateRuns *int
+	DeliveryThreadID  string
 }
 
 // UpdateParams 更新定时任务的入参（仅更新非 nil 字段）。
@@ -71,6 +72,7 @@ type UpdateParams struct {
 	Enabled           *bool
 	MaxRuns           *int
 	SessionRotateRuns *int
+	DeliveryThreadID  *string
 }
 
 // defaultSessionMode 按触发类型推导默认会话模式：cron 默认 isolated，once 默认 main。
@@ -364,10 +366,14 @@ func BuildNewSchedule(params CreateParams, now time.Time, loc *time.Location) (p
 	if mode == "" {
 		mode = defaultSessionMode(kind)
 	}
+	if strings.TrimSpace(params.DeliveryThreadID) != "" && mode != protocol.ScheduleSessionIsolated {
+		return protocol.BotSchedule{}, fmt.Errorf("%w: 仅独立后台会话（session_mode: isolated / --session-mode isolated）支持指定投递话题", ErrInvalidSchedule)
+	}
 	nextTS := protocol.NewTimestamp(nextFire)
 	return protocol.BotSchedule{
 		ID:                makeID(name, ""),
 		BotID:             params.BotID,
+		DeliveryThreadID:  strings.TrimSpace(params.DeliveryThreadID),
 		Name:              name,
 		Kind:              kind,
 		Prompt:            prompt,
@@ -431,6 +437,12 @@ func ApplyUpdate(existing protocol.BotSchedule, params UpdateParams, now time.Ti
 			return protocol.BotSchedule{}, fmt.Errorf("%w: prompt 不能为空", ErrInvalidSchedule)
 		}
 		updated.Prompt = trimmed
+	}
+	if params.DeliveryThreadID != nil {
+		updated.DeliveryThreadID = strings.TrimSpace(*params.DeliveryThreadID)
+	}
+	if updated.DeliveryThreadID != "" && updated.SessionMode != protocol.ScheduleSessionIsolated {
+		return protocol.BotSchedule{}, fmt.Errorf("%w: 仅独立后台会话（session_mode: isolated / --session-mode isolated）支持指定投递话题", ErrInvalidSchedule)
 	}
 
 	targetEnabled := existing.Enabled

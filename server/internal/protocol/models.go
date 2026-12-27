@@ -666,9 +666,11 @@ const (
 
 // BotSchedule Bot 原生托管定时任务（state/schedules.json）。
 type BotSchedule struct {
-	ID                string             `json:"id"`
-	BotID             string             `json:"botId"`
-	ThreadID          string             `json:"threadId,omitempty"`
+	ID       string `json:"id"`
+	BotID    string `json:"botId"`
+	ThreadID string `json:"threadId,omitempty"`
+	// DeliveryThreadID 定时任务主动 post 的投递目标话题 ID；空表示默认投递到所属 Bot 默认话题。
+	DeliveryThreadID  string             `json:"deliveryThreadId,omitempty"`
 	Name              string             `json:"name"`
 	Kind              ScheduleKind       `json:"kind"`
 	Prompt            string             `json:"prompt"`
