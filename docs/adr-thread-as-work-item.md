@@ -5,6 +5,8 @@
 - 修订对象：`docs/rfc-projects-and-threads.md`（§2.1 / §3.1 / §4 / §5.3 / §6.5 / §7.2）、`docs/protocol-v12.md`（§3.3 / §4 / §9）、新增 `docs/protocol-v13.md`
 - 分支：`feat/project-thread-as-work-item`
 
+> 术语更新（2026-12-27）：界面「话题」已改称「会话」，「默认话题」改称「主会话」，见 [adr-session-terminology.md](adr-session-terminology.md)；本文正文保留原词。
+
 ---
 
 ## 1. 背景与实证

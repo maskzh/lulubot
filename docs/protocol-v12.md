@@ -4,6 +4,8 @@
 
 > **2026-12-27 修订**：依据 `docs/adr-thread-as-work-item.md`，项目看板卡片（`BoardCard` / `ProjectBoardSummary` / `board_post.card`）已停用，并在 v13 中移除；新增的 `Thread.dispatchedByBotId`、`reopenThread`、`listClosedThreads`、`reply.close` 在 v12 上以纯加法先行引入，详见 `docs/protocol-v13.md`。下文标注「v13 移除」的段落只用于理解历史实现。
 
+> 术语更新（2026-12-27）：界面「话题」已改称「会话」，「默认话题」改称「主会话」，见 [adr-session-terminology.md](adr-session-terminology.md)；本文正文保留原词。
+
 ---
 
 ## 1. 握手与版本校验
