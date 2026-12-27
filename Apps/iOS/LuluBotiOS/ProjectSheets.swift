@@ -117,27 +117,6 @@ struct ProjectMemberTopicsSheet: View {
     }
 }
 
-/// iOS 项目进展清单底部 sheet（紧凑单行清单）
-struct ProjectProgressSheet: View {
-    let mirror: EngineMirror
-    let projectId: String
-    let onSelectThread: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ProjectProgressListView(mirror: mirror, projectId: projectId, onSelectThread: onSelectThread)
-                .navigationTitle(L("进展", "Progress"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(role: .close) { dismiss() }
-                    }
-                }
-        }
-    }
-}
-
 /// iOS 新建项目 sheet（取消 / 创建按钮由共享表单提供）
 struct ProjectCreateSheet: View {
     let session: EngineSession

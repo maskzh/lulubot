@@ -61,14 +61,18 @@ func (p *Project) Normalize() {
 func (p Project) MemoryNamespace() string { return ProjectMemoryNamespacePrefix + p.ID }
 
 type BoardCard struct {
-	ID         string   `json:"id"`
-	Rev        int      `json:"rev"`
-	Title      string   `json:"title"`
-	Status     string   `json:"status"`
-	OwnerBotID string   `json:"ownerBotId"`
-	ThreadID   string   `json:"threadId,omitempty"`
-	Result     string   `json:"result,omitempty"`
-	Artifacts  []string `json:"artifacts"`
+	ID         string `json:"id"`
+	Rev        int    `json:"rev"`
+	Title      string `json:"title"`
+	Status     string `json:"status"`
+	OwnerBotID string `json:"ownerBotId"`
+	ThreadID   string `json:"threadId,omitempty"`
+	Result     string `json:"result,omitempty"`
+	// Note 卡片最近一次更新附带的说明（由看板日志投影派生，忽略 Agent 传入）。
+	Note string `json:"note,omitempty"`
+	// UpdatedAt 卡片最近一次更新时间（由看板日志条目时间派生，忽略 Agent 传入）。
+	UpdatedAt string   `json:"updatedAt,omitempty"`
+	Artifacts []string `json:"artifacts"`
 }
 
 func (c BoardCard) MarshalJSON() ([]byte, error) {

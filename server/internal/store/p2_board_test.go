@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
@@ -165,5 +166,87 @@ func TestP2BoardCompleteTailWithoutNewlineKeepsBudget(t *testing.T) {
 	after, err := NewFileStore(dir).LoadBoardState("prj-tail")
 	if err != nil || after.WakeCountByTurn["turn"] != 1 {
 		t.Fatalf("追加后完整尾行预算不得丢失: %+v err=%v", after, err)
+	}
+}
+
+func TestBoardCardProjectionDerivesNoteAndUpdatedAt(t *testing.T) {
+	dir := t.TempDir()
+	st := NewFileStore(dir)
+	if err := st.Bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	project := protocol.Project{ID: "prj-derived", Name: "派生", Status: protocol.ProjectStatusActive}
+	if err := st.EnsureProjectDirs(project); err != nil {
+		t.Fatal(err)
+	}
+	firstTS := time.Date(2026, 12, 26, 9, 30, 0, 0, time.UTC)
+	card := &protocol.BoardCard{
+		ID: "c-1", Rev: 1, Title: "事项", Status: protocol.BoardCardTodo, OwnerBotID: "b1",
+		Note: "伪造说明", UpdatedAt: "1999-01-01T00:00:00.000Z", Artifacts: []string{},
+	}
+	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{
+		Kind: BoardEntryKindCard, Text: "  真实说明  ",
+		Timestamp: protocol.NewTimestamp(firstTS), Card: card, DedupKey: "card:c-1:1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := st.LoadBoardState(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := state.Cards["c-1"]
+	wantTS := firstTS.Format(protocol.WireTimeLayout)
+	if got.Note != "真实说明" || got.UpdatedAt != wantTS {
+		t.Fatalf("卡片投影应由日志派生 note/updatedAt: note=%q updatedAt=%q want=%q", got.Note, got.UpdatedAt, wantTS)
+	}
+
+	// 普通 note 条目与降级 note 条目都不改变卡片派生字段
+	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{
+		Kind: BoardEntryKindNote, Text: "普通说明",
+		Timestamp: protocol.NewTimestamp(firstTS.Add(time.Hour)), DedupKey: "note:plain",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err = st.LoadBoardState(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = state.Cards["c-1"]
+	if got.Note != "真实说明" || got.UpdatedAt != wantTS {
+		t.Fatalf("普通 note 不应覆盖卡片派生字段: note=%q updatedAt=%q", got.Note, got.UpdatedAt)
+	}
+
+	// 删除状态文件模拟日志回放，仍能重建相同派生字段
+	if err := os.Remove(filepath.Join(st.ProjectDir(project.ID), BoardStateFileName)); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := NewFileStore(dir).LoadBoardState(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = replayed.Cards["c-1"]
+	if got.Note != "真实说明" || got.UpdatedAt != wantTS {
+		t.Fatalf("日志回放应重建派生字段: note=%q updatedAt=%q", got.Note, got.UpdatedAt)
+	}
+
+	// 卡片更新以新条目派生字段覆盖，忽略卡面伪造值
+	secondTS := firstTS.Add(2 * time.Hour)
+	updatedCard := &protocol.BoardCard{
+		ID: "c-1", Rev: 2, Status: protocol.BoardCardDoing,
+		Note: "伪造更新说明", UpdatedAt: "1998-01-01T00:00:00.000Z",
+	}
+	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{
+		Kind: BoardEntryKindCard, Text: "  第二次说明  ",
+		Timestamp: protocol.NewTimestamp(secondTS), Card: updatedCard, DedupKey: "card:c-1:2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err = st.LoadBoardState(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = state.Cards["c-1"]
+	if got.Note != "第二次说明" || got.UpdatedAt != secondTS.Format(protocol.WireTimeLayout) {
+		t.Fatalf("卡片更新应覆盖派生字段: note=%q updatedAt=%q", got.Note, got.UpdatedAt)
 	}
 }

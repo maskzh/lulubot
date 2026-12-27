@@ -161,6 +161,8 @@ public enum DS {
         public static let botInfoPopoverWidth: CGFloat = pt(308)
         /// 浮层正文最大高度，超出滚动
         public static let popoverMaxHeight: CGFloat = pt(320)
+        /// 项目进展 popover 最大高度（卡片三层信息需要更高展示区域）
+        public static let projectProgressPopoverMaxHeight: CGFloat = pt(460)
         /// 输入框 `@` 菜单最大宽度
         public static let mentionMenuWidth: CGFloat = pt(316)
         /// 输入框 `@` 菜单最大高度，超出滚动

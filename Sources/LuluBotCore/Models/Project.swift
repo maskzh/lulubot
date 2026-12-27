@@ -134,6 +134,10 @@ public struct BoardCard: Codable, Equatable, Sendable, Identifiable {
     public var ownerBotId: String
     public var threadId: String?
     public var result: String?
+    /// 最近一次更新附带的说明（服务端由看板日志派生）
+    public var note: String?
+    /// 最近一次更新时间（服务端由看板日志派生）
+    public var updatedAt: Date?
     public var artifacts: [String]
 
     public init(
@@ -144,6 +148,8 @@ public struct BoardCard: Codable, Equatable, Sendable, Identifiable {
         ownerBotId: String,
         threadId: String? = nil,
         result: String? = nil,
+        note: String? = nil,
+        updatedAt: Date? = nil,
         artifacts: [String] = []
     ) {
         self.id = id
@@ -153,6 +159,8 @@ public struct BoardCard: Codable, Equatable, Sendable, Identifiable {
         self.ownerBotId = ownerBotId
         self.threadId = threadId
         self.result = result
+        self.note = note
+        self.updatedAt = updatedAt
         self.artifacts = artifacts
     }
 
@@ -164,10 +172,12 @@ public struct BoardCard: Codable, Equatable, Sendable, Identifiable {
         case ownerBotId
         case threadId
         case result
+        case note
+        case updatedAt
         case artifacts
     }
 
-    /// 容错解码：缺省 `artifacts` 取空数组
+    /// 容错解码：缺省 `artifacts` 取空数组，旧服务端缺省 `note` / `updatedAt`
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -177,7 +187,24 @@ public struct BoardCard: Codable, Equatable, Sendable, Identifiable {
         ownerBotId = try c.decode(String.self, forKey: .ownerBotId)
         threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
         result = try c.decodeIfPresent(String.self, forKey: .result)
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
         artifacts = try c.decodeIfPresent([String].self, forKey: .artifacts) ?? []
+    }
+
+    /// 单一摘要规则：已完成优先取非空 result 否则回退 note，其他状态取 note；空白或与标题相同视为无摘要
+    public var displaySummary: String? {
+        let candidate: String?
+        if status == .done {
+            let trimmedResult = result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            candidate = trimmedResult.isEmpty ? note : result
+        } else {
+            candidate = note
+        }
+        guard let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty,
+              text != title.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return text
     }
 }
 

@@ -30,6 +30,7 @@ struct HomeSearchView: View {
     @Bindable var filter: HomeFilterState
     let onSelectConversation: (ConversationRef) -> Void
     let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
+    let onOpenProjectProgress: (String, String) -> Void
 
     @State private var messageSearch = ConversationSearchModel<ConversationModels>()
 
@@ -117,7 +118,7 @@ struct HomeSearchView: View {
 
     private func projectRow(_ item: ServerProjectItem<ConversationModels>) -> some View {
         Button {
-            openProject(item.project.id, on: item.connection)
+            onOpenProjectProgress(item.connection.id, item.project.id)
         } label: {
             ProjectListRow(
                 project: item.project,
@@ -143,11 +144,4 @@ struct HomeSearchView: View {
         .disabled(!canOpen)
     }
 
-    /// 打开项目落点话题并推入聊天页（落点、自动新建与只读回退由共享引擎会话处理）
-    private func openProject(_ projectId: String, on connection: ServerConnection<ConversationModels>) {
-        Task { @MainActor in
-            guard let threadId = await connection.session.openProjectThread(for: projectId) else { return }
-            onSelectConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
-        }
-    }
 }
