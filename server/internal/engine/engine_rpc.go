@@ -705,21 +705,21 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		}
 		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindProject, Project: &result}), transport.StopReasonNone
 
-	case protocol.MethodDeleteGeneratedContent:
+	case protocol.MethodDeleteArtifact:
 		var params struct {
 			ID string `json:"id"`
 		}
 		if err := frame.DecodeParams(&params); err != nil || params.ID == "" {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "deleteGeneratedContent 缺少有效 id")), transport.StopReasonNone
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "deleteArtifact 缺少有效 id")), transport.StopReasonNone
 		}
-		generatedContentStore := e.store.GeneratedContentStore()
-		if generatedContentStore == nil {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, "生成内容存储未初始化")), transport.StopReasonNone
+		artifactStore := e.store.ArtifactStore()
+		if artifactStore == nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, "制品存储未初始化")), transport.StopReasonNone
 		}
-		if err := generatedContentStore.Delete(params.ID); err != nil {
+		if err := artifactStore.Delete(params.ID); err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
-		e.broadcastGeneratedContents()
+		e.broadcastArtifacts()
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 	}
 

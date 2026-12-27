@@ -54,20 +54,20 @@ type MacInvoker func(ctx context.Context, req protocol.SystemActionRequest) (pro
 
 // Options 创建 Engine 时的可选配置与测试注入项。
 type Options struct {
-	Build                   string
-	EventByteBudget         int
-	HomeDirectory           string
-	LulubotPath             string
-	Runtime                 *rt.HerdrRuntime
-	DisableEventFollower    bool
-	DisableScheduleLoop     bool
-	Memory                  *memory.Client
-	MacInvoker              MacInvoker
-	GeneratedContentBaseURL string
-	MCPPort                 *int
-	MCPHandlerOptions       []mcp.HTTPHandlerOption
-	RenderCardTimeout       time.Duration
-	TurnSettleDuration      time.Duration
+	Build                string
+	EventByteBudget      int
+	HomeDirectory        string
+	LulubotPath          string
+	Runtime              *rt.HerdrRuntime
+	DisableEventFollower bool
+	DisableScheduleLoop  bool
+	Memory               *memory.Client
+	MacInvoker           MacInvoker
+	ArtifactBaseURL      string
+	MCPPort              *int
+	MCPHandlerOptions    []mcp.HTTPHandlerOption
+	RenderCardTimeout    time.Duration
+	TurnSettleDuration   time.Duration
 	// PostReplyGraceDuration 收到 reply 后隐藏 loading 的静默窗口时长（<=0 时默认 10s）。
 	PostReplyGraceDuration time.Duration
 	ScheduleCheckInterval  time.Duration
@@ -144,12 +144,12 @@ type Engine struct {
 	maxActiveThreadsPerBot    int
 	maxActiveThreadsPerServer int
 
-	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / GeneratedContentBaseURL / Helpers）
-	metaMu                  sync.RWMutex
-	macInvoker              MacInvoker
-	generatedContentBaseURL string
-	helpers                 adapter.Helpers
-	mcpHTTPServer           *mcp.HTTPServer
+	// 跨协程读写元信息锁（保护运行期注入的 MacInvoker / MCPHTTPAccess / ArtifactBaseURL / Helpers）
+	metaMu          sync.RWMutex
+	macInvoker      MacInvoker
+	artifactBaseURL string
+	helpers         adapter.Helpers
+	mcpHTTPServer   *mcp.HTTPServer
 
 	// 串行化对 tasks.json 与 surfaces.json 的读改写，防止后台并发写入丢更新
 	taskStoreMu    sync.Mutex
@@ -387,7 +387,7 @@ func New(st store.Store, opts Options) *Engine {
 		maxBoardRelayDepth:         maxBoardRelayDepth,
 		maxBoardWakes:              maxBoardWakes,
 		macInvoker:                 opts.MacInvoker,
-		generatedContentBaseURL:    opts.GeneratedContentBaseURL,
+		artifactBaseURL:            opts.ArtifactBaseURL,
 		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},
 		surfaceWaiters:             newBlockingSurfaceWaiter(),
 		refreshInFlight:            make(map[string]bool),
@@ -565,10 +565,10 @@ func (e *Engine) SetMacInvoker(fn MacInvoker) {
 	e.metaMu.Unlock()
 }
 
-// SetGeneratedContentBaseURL 更新本机生成内容 HTTP 基址（用于发布链接）。
-func (e *Engine) SetGeneratedContentBaseURL(baseURL string) {
+// SetArtifactBaseURL 更新本机制品 HTTP 基址（用于发布链接）。
+func (e *Engine) SetArtifactBaseURL(baseURL string) {
 	e.metaMu.Lock()
-	e.generatedContentBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	e.artifactBaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	e.metaMu.Unlock()
 }
 
@@ -643,10 +643,10 @@ func (e *Engine) currentHelpers() adapter.Helpers {
 	return h
 }
 
-func (e *Engine) currentGeneratedContentBaseURL() string {
+func (e *Engine) currentArtifactBaseURL() string {
 	e.metaMu.RLock()
 	defer e.metaMu.RUnlock()
-	return e.generatedContentBaseURL
+	return e.artifactBaseURL
 }
 
 func (e *Engine) invokeMac(ctx context.Context, req protocol.SystemActionRequest) (protocol.SystemActionResponse, error) {

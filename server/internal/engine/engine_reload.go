@@ -51,27 +51,27 @@ func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
 		BotUsages:                  copyMap(e.botUsages),
 		HomeDirectory:              e.homeDirectory,
 		SpeechRecognitionAvailable: e.speechRecognitionAvailable,
-		GeneratedContents:          e.listGeneratedContentsSnapshot(),
+		Artifacts:                  e.listArtifactsSnapshot(),
 	}
 }
 
-// listGeneratedContentsSnapshot 读取磁盘上全部生成内容元数据列表（永不返回 nil）。
-func (e *Engine) listGeneratedContentsSnapshot() []protocol.GeneratedContentMeta {
-	if e.store == nil || e.store.GeneratedContentStore() == nil {
-		return []protocol.GeneratedContentMeta{}
+// listArtifactsSnapshot 读取磁盘上全部制品元数据列表（永不返回 nil）。
+func (e *Engine) listArtifactsSnapshot() []protocol.ArtifactMeta {
+	if e.store == nil || e.store.ArtifactStore() == nil {
+		return []protocol.ArtifactMeta{}
 	}
-	list := e.store.GeneratedContentStore().List("")
+	list := e.store.ArtifactStore().List("")
 	if list == nil {
-		return []protocol.GeneratedContentMeta{}
+		return []protocol.ArtifactMeta{}
 	}
 	return list
 }
 
-// broadcastGeneratedContents 异步向全部订阅端广播最新的全量生成内容列表。
-func (e *Engine) broadcastGeneratedContents() {
+// broadcastArtifacts 异步向全部订阅端广播最新的全量制品列表。
+func (e *Engine) broadcastArtifacts() {
 	e.doSync(func() {
-		e.broadcastLocked(protocol.EventGeneratedContents, protocol.GeneratedContentsEventData{
-			GeneratedContents: e.listGeneratedContentsSnapshot(),
+		e.broadcastLocked(protocol.EventArtifacts, protocol.ArtifactsEventData{
+			Artifacts: e.listArtifactsSnapshot(),
 		})
 	})
 }

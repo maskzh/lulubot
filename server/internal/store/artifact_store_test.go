@@ -11,16 +11,16 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-func TestGeneratedContentStoreMediaCreationAndOpenKind(t *testing.T) {
-	cs := NewGeneratedContentStore(t.TempDir())
+func TestArtifactStoreMediaCreationAndOpenKind(t *testing.T) {
+	cs := NewArtifactStore(t.TempDir())
 	botID := "bot-media"
 	botName := "Media Bot"
 	botIDPtr, botNamePtr := botID, botName
 	desc := "完整提示词"
 	width, height, duration := 640, 480, 3200
-	source := &protocol.GeneratedContentSource{Type: "magpie", Tool: "generate_image", Prompt: desc, Model: "img-model"}
+	source := &protocol.ArtifactSource{Type: "magpie", Tool: "generate_image", Prompt: desc, Model: "img-model"}
 
-	img1, err := cs.CreateSingleFile(protocol.GeneratedContentKindImage, GeneratedContentMediaParams{
+	img1, err := cs.CreateSingleFile(protocol.ArtifactKindImage, ArtifactMediaParams{
 		Data:        []byte("pngbytes"),
 		Extension:   ".png",
 		MimeType:    "image/png",
@@ -36,7 +36,7 @@ func TestGeneratedContentStoreMediaCreationAndOpenKind(t *testing.T) {
 		t.Fatalf("创建图片失败: %v", err)
 	}
 	imgIDPattern := regexp.MustCompile(`^img-\d{8}-\d{6}-[0-9a-f]{6}$`)
-	if !imgIDPattern.MatchString(img1.ID) || img1.Kind != protocol.GeneratedContentKindImage || img1.CurrentVersion != 1 {
+	if !imgIDPattern.MatchString(img1.ID) || img1.Kind != protocol.ArtifactKindImage || img1.CurrentVersion != 1 {
 		t.Fatalf("图片内容元数据不符: %+v", img1)
 	}
 	v := img1.Versions[0]
@@ -50,37 +50,37 @@ func TestGeneratedContentStoreMediaCreationAndOpenKind(t *testing.T) {
 	}
 
 	// 图片每次生成都是新内容（固定 v1，不复用已有 ID）
-	img2, err := cs.CreateSingleFile(protocol.GeneratedContentKindImage, GeneratedContentMediaParams{Data: []byte("pngbytes2"), Extension: "png", Title: "猫2"})
+	img2, err := cs.CreateSingleFile(protocol.ArtifactKindImage, ArtifactMediaParams{Data: []byte("pngbytes2"), Extension: "png", Title: "猫2"})
 	if err != nil || img2.ID == img1.ID || img2.CurrentVersion != 1 {
 		t.Fatalf("第二次生图应为新内容: img1=%s img2=%+v err=%v", img1.ID, img2, err)
 	}
 
-	vid, err := cs.CreateSingleFile(protocol.GeneratedContentKindVideo, GeneratedContentMediaParams{
+	vid, err := cs.CreateSingleFile(protocol.ArtifactKindVideo, ArtifactMediaParams{
 		Data: []byte("mp4bytes"), Extension: ".mp4", MimeType: "video/mp4", Title: "视频", DurationMs: &duration,
 	})
 	if err != nil {
 		t.Fatalf("创建视频失败: %v", err)
 	}
-	if !strings.HasPrefix(vid.ID, "vid-") || vid.Kind != protocol.GeneratedContentKindVideo || vid.Versions[0].DurationMs == nil || *vid.Versions[0].DurationMs != duration {
+	if !strings.HasPrefix(vid.ID, "vid-") || vid.Kind != protocol.ArtifactKindVideo || vid.Versions[0].DurationMs == nil || *vid.Versions[0].DurationMs != duration {
 		t.Fatalf("视频内容元数据不符: %+v", vid)
 	}
 
 	// 扩展类型：kind 为开放字符串，未知非空安全标识可直接创建并保留
-	ext, err := cs.CreateSingleFile("model-3d", GeneratedContentMediaParams{Data: []byte("glb"), Extension: "glb", Title: "模型"})
+	ext, err := cs.CreateSingleFile("model-3d", ArtifactMediaParams{Data: []byte("glb"), Extension: "glb", Title: "模型"})
 	if err != nil {
 		t.Fatalf("创建扩展类型内容失败: %v", err)
 	}
 	if ext.Kind != "model-3d" || ext.CurrentVersion != 1 || ext.Versions[0].EntryFile != "content.glb" {
 		t.Fatalf("扩展类型内容元数据不符: %+v", ext)
 	}
-	if _, err := cs.CreateSingleFile("Bad Kind", GeneratedContentMediaParams{Data: []byte("x")}); !errors.Is(err, ErrInvalidGeneratedContentKind) {
-		t.Fatalf("非法 kind 应返回 ErrInvalidGeneratedContentKind, got %v", err)
+	if _, err := cs.CreateSingleFile("Bad Kind", ArtifactMediaParams{Data: []byte("x")}); !errors.Is(err, ErrInvalidArtifactKind) {
+		t.Fatalf("非法 kind 应返回 ErrInvalidArtifactKind, got %v", err)
 	}
 
 	// 列表按 updatedAt 倒序且覆盖所有 kind
 	items := cs.List("")
 	if len(items) != 4 {
-		t.Fatalf("应有 4 条生成内容（覆盖未知 kind）: %+v", items)
+		t.Fatalf("应有 4 条制品（覆盖未知 kind）: %+v", items)
 	}
 	// 按 botId 删除覆盖三类及扩展类型
 	meta := cs.List(botID)
@@ -102,16 +102,16 @@ func TestGeneratedContentStoreMediaCreationAndOpenKind(t *testing.T) {
 	}
 }
 
-func TestGeneratedContentStoreDeleteByBotCoversAllKinds(t *testing.T) {
-	cs := NewGeneratedContentStore(t.TempDir())
-	for _, kind := range []string{protocol.GeneratedContentKindImage, protocol.GeneratedContentKindVideo, "custom"} {
+func TestArtifactStoreDeleteByBotCoversAllKinds(t *testing.T) {
+	cs := NewArtifactStore(t.TempDir())
+	for _, kind := range []string{protocol.ArtifactKindImage, protocol.ArtifactKindVideo, "custom"} {
 		botID := "bot-a"
-		if _, err := cs.CreateSingleFile(kind, GeneratedContentMediaParams{Data: []byte("x"), Extension: ".bin", Title: kind, BotID: &botID}); err != nil {
+		if _, err := cs.CreateSingleFile(kind, ArtifactMediaParams{Data: []byte("x"), Extension: ".bin", Title: kind, BotID: &botID}); err != nil {
 			t.Fatalf("创建 %s 失败: %v", kind, err)
 		}
 	}
 	otherBot := "bot-b"
-	if _, err := cs.CreateSingleFile(protocol.GeneratedContentKindImage, GeneratedContentMediaParams{Data: []byte("y"), Extension: ".png", Title: "other", BotID: &otherBot}); err != nil {
+	if _, err := cs.CreateSingleFile(protocol.ArtifactKindImage, ArtifactMediaParams{Data: []byte("y"), Extension: ".png", Title: "other", BotID: &otherBot}); err != nil {
 		t.Fatalf("创建其他 Bot 内容失败: %v", err)
 	}
 	if deleted := cs.DeleteByBot("bot-a"); deleted != 3 {
@@ -122,16 +122,16 @@ func TestGeneratedContentStoreDeleteByBotCoversAllKinds(t *testing.T) {
 	}
 }
 
-func TestGeneratedContentStoreSkipsMetaWithoutKind(t *testing.T) {
-	cs := NewGeneratedContentStore(t.TempDir())
+func TestArtifactStoreSkipsMetaWithoutKind(t *testing.T) {
+	cs := NewArtifactStore(t.TempDir())
 	dir := filepath.Join(cs.Dir(), "no-kind")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, GeneratedContentMetaFileName), []byte(`{"id":"no-kind","title":"缺类型","currentVersion":1,"versions":[]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ArtifactMetaFileName), []byte(`{"id":"no-kind","title":"缺类型","currentVersion":1,"versions":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cs.LoadMeta("no-kind"); !errors.Is(err, ErrInvalidGeneratedContentKind) {
+	if _, err := cs.LoadMeta("no-kind"); !errors.Is(err, ErrInvalidArtifactKind) {
 		t.Fatalf("缺少 kind 的 meta 应按无效内容处理, got %v", err)
 	}
 	if items := cs.List(""); len(items) != 0 {

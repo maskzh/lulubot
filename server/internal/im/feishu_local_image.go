@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/store"
 )
 
 // 飞书本地图片识别与上传常量。
@@ -22,6 +23,8 @@ const (
 	httpSchemePrefix = "http://"
 	// httpsSchemePrefix HTTPS 协议前缀。
 	httpsSchemePrefix = "https://"
+	// artifactSchemePrefix 制品跨端引用协议前缀。
+	artifactSchemePrefix = "artifact://"
 	// minFenceChars Markdown 围栏代码块定界符最小连续字符数。
 	minFenceChars = 3
 )
@@ -58,6 +61,14 @@ func ResolveLocalImagePath(rawDestination string) (string, bool) {
 	}
 
 	lowered := strings.ToLower(trimmed)
+	if strings.HasPrefix(lowered, artifactSchemePrefix) {
+		artifactStore := store.NewArtifactStore(store.ResolveHomeDir())
+		localPath, err := artifactStore.ResolveArtifactURI(trimmed)
+		if err != nil {
+			return "", false
+		}
+		return localPath, true
+	}
 	if strings.HasPrefix(lowered, httpSchemePrefix) ||
 		strings.HasPrefix(lowered, httpsSchemePrefix) ||
 		strings.HasPrefix(lowered, feishuImageKeyPrefix) {

@@ -60,11 +60,11 @@ func startHarnessOnRoot(t *testing.T, root string, runner *mockHerdrRunner, disa
 	sock := filepath.Join(root, "s.sock")
 	_ = os.Remove(sock)
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:            sock,
-		Build:                 "p1-test",
-		GeneratedContentStore: st.GeneratedContentStore(),
-		Handler:               eng,
-		MacInvokeTimeout:      1 * time.Second,
+		SocketPath:       sock,
+		Build:            "p1-test",
+		ArtifactStore:    st.ArtifactStore(),
+		Handler:          eng,
+		MacInvokeTimeout: 1 * time.Second,
 	})
 	if err := srv.Start(); err != nil {
 		eng.Stop()

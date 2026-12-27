@@ -1,4 +1,4 @@
-package generatedcontent
+package artifact
 
 import (
 	"errors"
@@ -29,15 +29,15 @@ const (
 	contentTypeTextPlain = "text/plain; charset=utf-8"
 )
 
-// Handler 同端口托管 /generated-content/<id>[/v<N>][/<path>] 生成内容：
+// Handler 同端口托管 /artifacts/<id>[/v<N>][/<path>] 制品：
 // 网页返回严格沙箱头；图片 / 视频等媒体按文件 MIME 流式返回并支持 HTTP Range。
 type Handler struct {
-	store *store.GeneratedContentStore
+	store *store.ArtifactStore
 }
 
-// NewHandler 创建生成内容 HTTP 处理器。
-func NewHandler(generatedContentStore *store.GeneratedContentStore) *Handler {
-	return &Handler{store: generatedContentStore}
+// NewHandler 创建制品 HTTP 处理器。
+func NewHandler(artifactStore *store.ArtifactStore) *Handler {
+	return &Handler{store: artifactStore}
 }
 
 // ServeHTTP 处理 HTTP 请求。
@@ -47,7 +47,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeEmpty(w, http.StatusUpgradeRequired)
 		return
 	}
-	prefix := protocol.GeneratedContentHTTPPrefix
+	prefix := protocol.ArtifactHTTPPrefix
 	if !strings.HasPrefix(rawPath, prefix) {
 		writeEmpty(w, http.StatusUpgradeRequired)
 		return
@@ -67,13 +67,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hasTrailingSlash := strings.HasSuffix(decodedPath, "/")
 	segments := splitNonEmptySegments(tail)
 
-	if len(segments) == 0 || !store.IsValidGeneratedContentID(segments[0]) {
+	if len(segments) == 0 || !store.IsValidArtifactID(segments[0]) {
 		writeText(w, "Invalid content ID", http.StatusBadRequest, isHead)
 		return
 	}
 	id := segments[0]
 
-	// /generated-content/<id> 规范化 301 重定向到 /generated-content/<id>/，确保相对路径资源正确解析
+	// /artifacts/<id> 规范化 301 重定向到 /artifacts/<id>/，确保相对路径资源正确解析
 	if len(segments) == 1 && !hasTrailingSlash {
 		writeRedirect(w, prefix+id+"/")
 		return
@@ -103,7 +103,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	meta, metaErr := h.store.LoadMeta(id)
 	if metaErr != nil {
-		if errors.Is(metaErr, store.ErrInvalidGeneratedContentID) {
+		if errors.Is(metaErr, store.ErrInvalidArtifactID) {
 			writeText(w, metaErr.Error(), http.StatusBadRequest, isHead)
 			return
 		}
@@ -112,7 +112,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	filePath, mimeType, err := h.store.ResolveFile(id, version, assetPath)
 	if err != nil {
-		if errors.Is(err, store.ErrInvalidGeneratedContentID) || errors.Is(err, store.ErrInvalidGeneratedContentPath) {
+		if errors.Is(err, store.ErrInvalidArtifactID) || errors.Is(err, store.ErrInvalidArtifactPath) {
 			writeText(w, err.Error(), http.StatusBadRequest, isHead)
 			return
 		}
@@ -140,7 +140,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func setFileHeaders(w http.ResponseWriter, kind, mimeType string) {
 	h := w.Header()
 	h.Set("Content-Type", mimeType)
-	if kind == protocol.GeneratedContentKindWeb {
+	if kind == protocol.ArtifactKindWeb {
 		h.Set("Content-Security-Policy", SandboxCSP)
 	}
 	h.Set("X-Content-Type-Options", headerNoSniff)

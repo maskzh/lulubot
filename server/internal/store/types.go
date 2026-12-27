@@ -214,7 +214,7 @@ type Store interface {
 	ListBoardKeys() ([]string, error)
 	PublishBoard(boardKey string) error
 	DeleteBotWithResult(id string) (DeletedBot, error)
-	GeneratedContentStore() *GeneratedContentStore
+	ArtifactStore() *ArtifactStore
 }
 
 var _ Store = (*SQLStore)(nil)

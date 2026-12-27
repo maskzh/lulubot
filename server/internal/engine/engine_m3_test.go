@@ -292,11 +292,11 @@ func newM3Harness(t *testing.T, forceTailnet bool, tailnetHost string) *m3Harnes
 	}
 	sock := filepath.Join(root, "s.sock")
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:            sock,
-		ListenAddr:            "127.0.0.1:0",
-		Build:                 "m3-test",
-		GeneratedContentStore: st.GeneratedContentStore(),
-		Handler:               eng,
+		SocketPath:    sock,
+		ListenAddr:    "127.0.0.1:0",
+		Build:         "m3-test",
+		ArtifactStore: st.ArtifactStore(),
+		Handler:       eng,
 	})
 	if err := srv.Start(); err != nil {
 		eng.Stop()

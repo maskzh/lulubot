@@ -207,7 +207,7 @@ func runBotDelete(args []string, stdout, stderr io.Writer) int {
 	botTarget := args[0]
 	fs := flag.NewFlagSet("bot delete", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	purgeData := fs.Bool("purge-data", false, "同时删除该 Bot 的工作区、记忆、任务与生成内容等数据")
+	purgeData := fs.Bool("purge-data", false, "同时删除该 Bot 的工作区、记忆、任务与制品等数据")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitCodeErr
 	}

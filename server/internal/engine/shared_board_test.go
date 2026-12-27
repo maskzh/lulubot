@@ -62,11 +62,11 @@ func newBoardTestHarness(t *testing.T, maxDepth, maxWakes int) *testHarness {
 	}
 	sock := filepath.Join(root, "s.sock")
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:            sock,
-		Build:                 "board-test",
-		GeneratedContentStore: st.GeneratedContentStore(),
-		Handler:               eng,
-		MacInvokeTimeout:      1 * time.Second,
+		SocketPath:       sock,
+		Build:            "board-test",
+		ArtifactStore:    st.ArtifactStore(),
+		Handler:          eng,
+		MacInvokeTimeout: 1 * time.Second,
 	})
 	if err := srv.Start(); err != nil {
 		eng.Stop()
@@ -851,11 +851,11 @@ func newPostReplyGraceTestEnv(t *testing.T, grace time.Duration) (*testHarness, 
 	}
 	sock := filepath.Join(root, "s.sock")
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:            sock,
-		Build:                 "wk-test",
-		GeneratedContentStore: st.GeneratedContentStore(),
-		Handler:               eng,
-		MacInvokeTimeout:      1 * time.Second,
+		SocketPath:       sock,
+		Build:            "wk-test",
+		ArtifactStore:    st.ArtifactStore(),
+		Handler:          eng,
+		MacInvokeTimeout: 1 * time.Second,
 	})
 	if err := srv.Start(); err != nil {
 		eng.Stop()

@@ -251,8 +251,8 @@ func TestArtifactBaseURLAndStatusActivityAndHookTimeout(t *testing.T) {
 		"127.0.0.1:8899": "http://127.0.0.1:8899",
 	}
 	for in, want := range cases {
-		if got := generatedContentBaseURLForListenAddr(in); got != want {
-			t.Fatalf("generatedContentBaseURLForListenAddr(%q) = %q, want %q", in, got, want)
+		if got := artifactBaseURLForListenAddr(in); got != want {
+			t.Fatalf("artifactBaseURLForListenAddr(%q) = %q, want %q", in, got, want)
 		}
 	}
 

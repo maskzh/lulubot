@@ -23,7 +23,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// Import 从 tar.gz 归档流恢复或克隆一个 Bot 及其工作区、记忆、任务、卡片、定时任务与生成内容。
+// Import 从 tar.gz 归档流恢复或克隆一个 Bot 及其工作区、记忆、任务、卡片、定时任务与制品。
 func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOptions) (ImportResult, error) {
 	if deps.Store == nil {
 		return ImportResult{}, fmt.Errorf("store 不能为空")
@@ -51,6 +51,9 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 	var manifest Manifest
 	if err := readJSONFile(filepath.Join(stageDir, manifestEntryName), &manifest); err != nil {
 		return ImportResult{}, fmt.Errorf("%w：读取 manifest.json 失败：%v", ErrInvalidArchive, err)
+	}
+	if manifest.FormatVersion == 1 {
+		return ImportResult{}, fmt.Errorf("%w：归档版本 v1 已废弃，不支持导入，请用新版重新导出（不会静默丢弃制品）", ErrInvalidArchive)
 	}
 	if manifest.FormatVersion != FormatVersion {
 		return ImportResult{}, fmt.Errorf("%w：不支持的归档版本 v%d", ErrInvalidArchive, manifest.FormatVersion)
@@ -239,10 +242,10 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		warnings = append(warnings, memWarn)
 	}
 
-	// 11. 恢复生成内容（统一按 meta.botId 过滤，覆盖所有 kind；失败按部分成功警告返回）
-	generatedContentCount, generatedContentMapping, genErr := restoreGeneratedContents(stageDir, deps.GeneratedContentStore, newBot, mode)
+	// 11. 恢复制品（统一按 meta.botId 过滤，覆盖所有 kind；失败按部分成功警告返回）
+	artifactCount, artifactMapping, genErr := restoreArtifacts(stageDir, deps.ArtifactStore, newBot, mode)
 	if genErr != nil {
-		warnings = append(warnings, fmt.Sprintf("数据已提交但恢复生成内容部分失败（成功 %d 条）：%v", generatedContentCount, genErr))
+		warnings = append(warnings, fmt.Sprintf("数据已提交但恢复制品部分失败（成功 %d 条）：%v", artifactCount, genErr))
 	}
 
 	return ImportResult{
@@ -255,15 +258,15 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		},
 		Mode: mode,
 		Counts: ManifestCounts{
-			Memories:          memCount,
-			Tasks:             taskCount,
-			Surfaces:          surfaceCount,
-			Schedules:         scheduleCount,
-			GeneratedContents: generatedContentCount,
-			WorkspaceFiles:    wsCount,
+			Memories:       memCount,
+			Tasks:          taskCount,
+			Surfaces:       surfaceCount,
+			Schedules:      scheduleCount,
+			Artifacts:      artifactCount,
+			WorkspaceFiles: wsCount,
 		},
-		GeneratedContentIDMapping: generatedContentMapping,
-		Warnings:                  warnings,
+		ArtifactIDMapping: artifactMapping,
+		Warnings:          warnings,
 	}, nil
 }
 
@@ -592,7 +595,7 @@ func decodeImportedArchive(stageDir string, bot protocol.Bot, manifest Manifest)
 	if err != nil {
 		return out, err
 	}
-	generatedCount, err := validateGeneratedContentArchive(stageDir)
+	artifactCount, err := validateArtifactsArchive(stageDir)
 	if err != nil {
 		return out, err
 	}
@@ -605,7 +608,7 @@ func decodeImportedArchive(stageDir string, bot protocol.Bot, manifest Manifest)
 		{"schedules", len(out.schedules), manifest.Counts.Schedules},
 		{"memories", len(out.memories), manifest.Counts.Memories},
 		{"workspaceFiles", wsCount, manifest.Counts.WorkspaceFiles},
-		{"generatedContents", generatedCount, manifest.Counts.GeneratedContents},
+		{"artifacts", artifactCount, manifest.Counts.Artifacts},
 	} {
 		if check.got != check.want {
 			return out, fmt.Errorf("%w：%s 实际 %d 与 manifest 声明 %d 不一致", ErrInvalidArchive, check.name, check.got, check.want)
@@ -648,8 +651,8 @@ func countWorkspaceArchiveFiles(srcWorkspace string) (int, error) {
 	return count, err
 }
 
-func validateGeneratedContentArchive(stageDir string) (int, error) {
-	srcRoot := filepath.Join(stageDir, "generatedContents")
+func validateArtifactsArchive(stageDir string) (int, error) {
+	srcRoot := filepath.Join(stageDir, "artifacts")
 	entries, err := os.ReadDir(srcRoot)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -663,9 +666,9 @@ func validateGeneratedContentArchive(stageDir string) (int, error) {
 			continue
 		}
 		count++
-		var meta protocol.GeneratedContentMeta
-		if err := readJSONFile(filepath.Join(srcRoot, ent.Name(), store.GeneratedContentMetaFileName), &meta); err != nil {
-			return 0, fmt.Errorf("%w：读取生成内容 %s 元数据失败：%v", ErrInvalidArchive, ent.Name(), err)
+		var meta protocol.ArtifactMeta
+		if err := readJSONFile(filepath.Join(srcRoot, ent.Name(), store.ArtifactMetaFileName), &meta); err != nil {
+			return 0, fmt.Errorf("%w：读取制品 %s 元数据失败：%v", ErrInvalidArchive, ent.Name(), err)
 		}
 	}
 	return count, nil
@@ -1185,8 +1188,8 @@ func restoreMemoriesRecords(ctx context.Context, records []memory.Record, mem me
 	return imported, "", nil
 }
 
-func restoreGeneratedContents(stageDir string, generatedContentStore *store.GeneratedContentStore, bot protocol.Bot, mode ImportMode) (int, map[string]string, error) {
-	srcRoot := filepath.Join(stageDir, "generatedContents")
+func restoreArtifacts(stageDir string, artifactStore *store.ArtifactStore, bot protocol.Bot, mode ImportMode) (int, map[string]string, error) {
+	srcRoot := filepath.Join(stageDir, "artifacts")
 	entries, err := os.ReadDir(srcRoot)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -1194,11 +1197,11 @@ func restoreGeneratedContents(stageDir string, generatedContentStore *store.Gene
 		}
 		return 0, nil, err
 	}
-	if generatedContentStore == nil {
+	if artifactStore == nil {
 		return 0, nil, nil
 	}
-	if err := os.MkdirAll(generatedContentStore.Dir(), dirPerm); err != nil {
-		return 0, nil, fmt.Errorf("创建生成内容目录失败：%w", err)
+	if err := os.MkdirAll(artifactStore.Dir(), dirPerm); err != nil {
+		return 0, nil, fmt.Errorf("创建制品目录失败：%w", err)
 	}
 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
@@ -1211,18 +1214,18 @@ func restoreGeneratedContents(stageDir string, generatedContentStore *store.Gene
 		}
 		origID := ent.Name()
 		srcDir := filepath.Join(srcRoot, origID)
-		var meta protocol.GeneratedContentMeta
-		if err := readJSONFile(filepath.Join(srcDir, store.GeneratedContentMetaFileName), &meta); err != nil {
-			return restored, mapping, fmt.Errorf("%w：读取生成内容 %s 元数据失败：%v", ErrInvalidArchive, origID, err)
+		var meta protocol.ArtifactMeta
+		if err := readJSONFile(filepath.Join(srcDir, store.ArtifactMetaFileName), &meta); err != nil {
+			return restored, mapping, fmt.Errorf("%w：读取制品 %s 元数据失败：%v", ErrInvalidArchive, origID, err)
 		}
 
-		targetID := resolveTargetGeneratedContentID(generatedContentStore, origID, bot.ID, mode)
-		dstDir := filepath.Join(generatedContentStore.Dir(), targetID)
+		targetID := resolveTargetArtifactID(artifactStore, origID, bot.ID, mode)
+		dstDir := filepath.Join(artifactStore.Dir(), targetID)
 		if mode == ImportModeOverwrite && targetID == origID {
 			_ = os.RemoveAll(dstDir)
 		}
 		if err := copyDirectory(srcDir, dstDir); err != nil {
-			return restored, mapping, fmt.Errorf("恢复生成内容 %s 失败：%w", origID, err)
+			return restored, mapping, fmt.Errorf("恢复制品 %s 失败：%w", origID, err)
 		}
 
 		meta.ID = targetID
@@ -1235,7 +1238,7 @@ func restoreGeneratedContents(stageDir string, generatedContentStore *store.Gene
 			return restored, mapping, err
 		}
 		metaBytes = append(metaBytes, '\n')
-		if err := os.WriteFile(filepath.Join(dstDir, store.GeneratedContentMetaFileName), metaBytes, filePerm); err != nil {
+		if err := os.WriteFile(filepath.Join(dstDir, store.ArtifactMetaFileName), metaBytes, filePerm); err != nil {
 			return restored, mapping, err
 		}
 		if targetID != origID {
@@ -1249,9 +1252,9 @@ func restoreGeneratedContents(stageDir string, generatedContentStore *store.Gene
 	return restored, mapping, nil
 }
 
-func resolveTargetGeneratedContentID(generatedContentStore *store.GeneratedContentStore, origID, botID string, mode ImportMode) string {
+func resolveTargetArtifactID(artifactStore *store.ArtifactStore, origID, botID string, mode ImportMode) string {
 	canReuse := func(id string) bool {
-		existing, err := generatedContentStore.LoadMeta(id)
+		existing, err := artifactStore.LoadMeta(id)
 		if err != nil {
 			return true
 		}
@@ -1263,11 +1266,11 @@ func resolveTargetGeneratedContentID(generatedContentStore *store.GeneratedConte
 	for suffix := 2; ; suffix++ {
 		tail := "-" + strconv.Itoa(suffix)
 		base := origID
-		if len(base)+len(tail) > store.GeneratedContentMaxIDLength {
-			base = strings.TrimRight(base[:store.GeneratedContentMaxIDLength-len(tail)], "-")
+		if len(base)+len(tail) > store.ArtifactMaxIDLength {
+			base = strings.TrimRight(base[:store.ArtifactMaxIDLength-len(tail)], "-")
 		}
 		candidate := base + tail
-		if _, err := generatedContentStore.LoadMeta(candidate); err != nil {
+		if _, err := artifactStore.LoadMeta(candidate); err != nil {
 			return candidate
 		}
 	}

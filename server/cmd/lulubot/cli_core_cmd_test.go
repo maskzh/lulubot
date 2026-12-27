@@ -218,9 +218,9 @@ func TestCLICoreCommands(t *testing.T) {
 	}
 	assertCLIOK(t, "tailnet", "logout")
 
-	// 生成内容、服务控制与 MCP 调用
-	if out := assertCLIOK(t, "content", "list"); !strings.Contains(out, "没有生成内容") {
-		t.Fatalf("content list 输出不符: %q", out)
+	// 制品、服务控制与 MCP 调用
+	if out := assertCLIOK(t, "artifact", "list"); !strings.Contains(out, "没有制品") {
+		t.Fatalf("artifact list 输出不符: %q", out)
 	}
 	assertCLIOK(t, "reload")
 	assertCLIOK(t, "refresh")

@@ -42,7 +42,7 @@ const (
 	ToolGroupCore = "core"
 	// ToolGroupCards A2UI 交互卡片工具组。
 	ToolGroupCards = "cards"
-	// ToolGroupArtifacts 沙箱网页作品工具组。
+	// ToolGroupArtifacts 制品基础组：发布与管理（rawValue 保持不变）。
 	ToolGroupArtifacts = "artifacts"
 	// ToolGroupCollaboration Bot 间协作工具组。
 	ToolGroupCollaboration = "collaboration"
@@ -54,10 +54,10 @@ const (
 	ToolGroupMemory = "memory"
 	// ToolGroupAppleServices Apple 系统服务工具组。
 	ToolGroupAppleServices = "appleServices"
-	// ToolGroupMagpieImage Magpie 生图工具组。
-	ToolGroupMagpieImage = "magpieImage"
-	// ToolGroupMagpieVideo Magpie 生视频工具组。
-	ToolGroupMagpieVideo = "magpieVideo"
+	// ToolGroupArtifactImage 图片制品工具组（需开启 Magpie）。
+	ToolGroupArtifactImage = "artifactImage"
+	// ToolGroupArtifactVideo 视频制品工具组（需开启 Magpie）。
+	ToolGroupArtifactVideo = "artifactVideo"
 	// ToolGroupMagpieSearch Magpie 联网搜索工具组。
 	ToolGroupMagpieSearch = "magpieSearch"
 )
@@ -67,7 +67,7 @@ func IsOptionalToolGroup(name string) bool {
 	switch name {
 	case ToolGroupCards, ToolGroupArtifacts, ToolGroupCollaboration,
 		ToolGroupSchedules, ToolGroupSubagents, ToolGroupMemory, ToolGroupAppleServices,
-		ToolGroupMagpieImage, ToolGroupMagpieVideo, ToolGroupMagpieSearch:
+		ToolGroupArtifactImage, ToolGroupArtifactVideo, ToolGroupMagpieSearch:
 		return true
 	default:
 		return false
@@ -84,8 +84,8 @@ func AllOptionalToolGroups() []string {
 		ToolGroupSchedules,
 		ToolGroupSubagents,
 		ToolGroupAppleServices,
-		ToolGroupMagpieImage,
-		ToolGroupMagpieVideo,
+		ToolGroupArtifactImage,
+		ToolGroupArtifactVideo,
 		ToolGroupMagpieSearch,
 	}
 }
@@ -740,21 +740,21 @@ func DefaultServerSettings() ServerSettings {
 	return ServerSettings{SpeechToTextProvider: SpeechProviderDeepSeek, DeepSeekEnabled: true}
 }
 
-// 生成内容类型常量：kind 按开放字符串处理，新增类型只需约定新的标识即可复用统一存储与协议。
+// 制品类型常量：kind 按开放字符串处理，新增类型只需约定新的标识即可复用统一存储与协议。
 const (
-	// GeneratedContentKindWeb 网页（沙箱托管的可交互网页）。
-	GeneratedContentKindWeb = "web"
-	// GeneratedContentKindImage 图片。
-	GeneratedContentKindImage = "image"
-	// GeneratedContentKindVideo 视频。
-	GeneratedContentKindVideo = "video"
-	// generatedContentKindMaxLength kind 标识最大长度。
-	generatedContentKindMaxLength = 32
+	// ArtifactKindWeb 网页（沙箱托管的可交互网页）。
+	ArtifactKindWeb = "web"
+	// ArtifactKindImage 图片。
+	ArtifactKindImage = "image"
+	// ArtifactKindVideo 视频。
+	ArtifactKindVideo = "video"
+	// artifactKindMaxLength kind 标识最大长度。
+	artifactKindMaxLength = 32
 )
 
-// IsValidGeneratedContentKind 校验 kind 标识：非空、长度不超过上限，仅含小写字母、数字与连字符，以字母或数字开头。
-func IsValidGeneratedContentKind(kind string) bool {
-	if len(kind) == 0 || len(kind) > generatedContentKindMaxLength {
+// IsValidArtifactKind 校验 kind 标识：非空、长度不超过上限，仅含小写字母、数字与连字符，以字母或数字开头。
+func IsValidArtifactKind(kind string) bool {
+	if len(kind) == 0 || len(kind) > artifactKindMaxLength {
 		return false
 	}
 	first := kind[0]
@@ -770,16 +770,16 @@ func IsValidGeneratedContentKind(kind string) bool {
 	return true
 }
 
-// GeneratedContentSource 生成内容的来源信息（如生成工具、完整提示词与模型）。
-type GeneratedContentSource struct {
+// ArtifactSource 制品的来源信息（如生成工具、完整提示词与模型）。
+type ArtifactSource struct {
 	Type   string `json:"type"`
 	Tool   string `json:"tool,omitempty"`
 	Prompt string `json:"prompt,omitempty"`
 	Model  string `json:"model,omitempty"`
 }
 
-// GeneratedContentVersion 单个版本快照的元信息（所有内容类型通用的基础字段 + 媒体可选信息）。
-type GeneratedContentVersion struct {
+// ArtifactVersion 单个版本快照的元信息（所有内容类型通用的基础字段 + 媒体可选信息）。
+type ArtifactVersion struct {
 	Version    int       `json:"version"`
 	CreatedAt  Timestamp `json:"createdAt"`
 	EntryFile  string    `json:"entryFile"`
@@ -791,42 +791,42 @@ type GeneratedContentVersion struct {
 	DurationMs *int      `json:"durationMs,omitempty"`
 }
 
-// GeneratedContentMeta 持久化在 generated-content/<id>/meta.json 的生成内容元数据。
-type GeneratedContentMeta struct {
-	ID             string                    `json:"id"`
-	Kind           string                    `json:"kind"`
-	Title          string                    `json:"title"`
-	Description    *string                   `json:"description,omitempty"`
-	BotID          *string                   `json:"botId,omitempty"`
-	BotName        *string                   `json:"botName,omitempty"`
-	Source         *GeneratedContentSource   `json:"source,omitempty"`
-	CurrentVersion int                       `json:"currentVersion"`
-	Versions       []GeneratedContentVersion `json:"versions"`
-	CreatedAt      Timestamp                 `json:"createdAt"`
-	UpdatedAt      Timestamp                 `json:"updatedAt"`
+// ArtifactMeta 持久化在 artifacts/<id>/meta.json 的制品元数据。
+type ArtifactMeta struct {
+	ID             string            `json:"id"`
+	Kind           string            `json:"kind"`
+	Title          string            `json:"title"`
+	Description    *string           `json:"description,omitempty"`
+	BotID          *string           `json:"botId,omitempty"`
+	BotName        *string           `json:"botName,omitempty"`
+	Source         *ArtifactSource   `json:"source,omitempty"`
+	CurrentVersion int               `json:"currentVersion"`
+	Versions       []ArtifactVersion `json:"versions"`
+	CreatedAt      Timestamp         `json:"createdAt"`
+	UpdatedAt      Timestamp         `json:"updatedAt"`
 }
 
 // MarshalJSON 保证 versions 编码为 [] 而非 null。
-func (m GeneratedContentMeta) MarshalJSON() ([]byte, error) {
-	type alias GeneratedContentMeta
+func (m ArtifactMeta) MarshalJSON() ([]byte, error) {
+	type alias ArtifactMeta
 	a := alias(m)
 	if a.Versions == nil {
-		a.Versions = []GeneratedContentVersion{}
+		a.Versions = []ArtifactVersion{}
 	}
 	return json.Marshal(a)
 }
 
-// UnmarshalJSON 解码 GeneratedContentMeta 并保证 versions 非 nil。
-func (m *GeneratedContentMeta) UnmarshalJSON(data []byte) error {
-	type alias GeneratedContentMeta
+// UnmarshalJSON 解码 ArtifactMeta 并保证 versions 非 nil。
+func (m *ArtifactMeta) UnmarshalJSON(data []byte) error {
+	type alias ArtifactMeta
 	var a alias
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
 	if a.Versions == nil {
-		a.Versions = []GeneratedContentVersion{}
+		a.Versions = []ArtifactVersion{}
 	}
-	*m = GeneratedContentMeta(a)
+	*m = ArtifactMeta(a)
 	return nil
 }
 

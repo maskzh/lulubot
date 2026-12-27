@@ -260,7 +260,7 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 	ctx := context.Background()
 	backend := &stubBackend{}
 	mem := &stubMemory{}
-	artStore := store.NewGeneratedContentStore(t.TempDir())
+	artStore := store.NewArtifactStore(t.TempDir())
 	agents := []AgentOption{
 		{ID: "claude-code", Name: "Claude Code", IsInstalled: true},
 		{ID: "codex", Name: "Codex", IsInstalled: true},
@@ -269,11 +269,11 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 
 	// Lead 开启全量工具（含记忆、subagent_models、3 个 Lead 专属 Bot 管理工具与 6 个项目工具，共 49 个）
 	leadTB := NewToolbox(ToolboxConfig{
-		Caller:            sampleBot(true),
-		Agents:            agents,
-		Backend:           backend,
-		GeneratedContents: artStore,
-		Memory:            mem,
+		Caller:    sampleBot(true),
+		Agents:    agents,
+		Backend:   backend,
+		Artifacts: artStore,
+		Memory:    mem,
 	})
 	if len(leadTB.Tools()) != 49 {
 		t.Fatalf("Lead 全量工具数量预期 49，实际 %d", len(leadTB.Tools()))
@@ -307,11 +307,11 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 
 	// 普通 Bot 不包含 bot_create/update/delete，且 bot_memory_save 不包含 namespace 参数
 	workerTB := NewToolbox(ToolboxConfig{
-		Caller:            sampleBot(false, protocol.ToolGroupCards, protocol.ToolGroupAppleServices),
-		Agents:            agents,
-		Backend:           backend,
-		GeneratedContents: artStore,
-		Memory:            mem,
+		Caller:    sampleBot(false, protocol.ToolGroupCards, protocol.ToolGroupAppleServices),
+		Agents:    agents,
+		Backend:   backend,
+		Artifacts: artStore,
+		Memory:    mem,
 	})
 	for _, tool := range workerTB.Tools() {
 		if tool.Name == "bot_create" || tool.Name == "render" || tool.Name == "reminders_list" {
@@ -330,12 +330,12 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 
 	// 定时任务后台会话按白名单裁剪：只允许 core + artifacts + memory + appleServices（且与自身禁用项取交集）
 	schedTB := NewToolbox(ToolboxConfig{
-		Caller:            sampleBot(false, protocol.ToolGroupMemory),
-		ThreadKind:        protocol.ThreadKindSchedule,
-		Agents:            agents,
-		Backend:           backend,
-		GeneratedContents: artStore,
-		Memory:            mem,
+		Caller:     sampleBot(false, protocol.ToolGroupMemory),
+		ThreadKind: protocol.ThreadKindSchedule,
+		Agents:     agents,
+		Backend:    backend,
+		Artifacts:  artStore,
+		Memory:     mem,
 	})
 	names := make(map[string]bool)
 	for _, tool := range schedTB.Tools() {
@@ -434,16 +434,16 @@ func TestToolbox_Execution_SubagentModel_RenderValidation_Mac_Memory(t *testing.
 func TestToolbox_ArtifactCRUD(t *testing.T) {
 	ctx := context.Background()
 	tmpDir := t.TempDir()
-	artStore := store.NewGeneratedContentStore(tmpDir)
+	artStore := store.NewArtifactStore(tmpDir)
 	tb := NewToolbox(ToolboxConfig{
-		Caller:                  sampleBot(false),
-		GeneratedContents:       artStore,
-		GeneratedContentBaseURL: "http://127.0.0.1:7788",
+		Caller:          sampleBot(false),
+		Artifacts:       artStore,
+		ArtifactBaseURL: "http://127.0.0.1:7788",
 	})
 
 	// 初始为空
 	emptyList, err := tb.Call(ctx, "artifact_list", `{}`)
-	if err != nil || emptyList != "暂无已发布的生成内容。" {
+	if err != nil || emptyList != "暂无已发布的制品。" {
 		t.Fatalf("空列表输出不符合预期：%q, err=%v", emptyList, err)
 	}
 
@@ -452,7 +452,7 @@ func TestToolbox_ArtifactCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("artifact_publish v1 失败：%v", err)
 	}
-	if !strings.Contains(pub1, "[演示页](artifact://demo-app)") || !strings.Contains(pub1, "version: v1") || !strings.Contains(pub1, "http://127.0.0.1:7788/generated-content/demo-app/") {
+	if !strings.Contains(pub1, "[演示页](artifact://demo-app)") || !strings.Contains(pub1, "version: v1") || !strings.Contains(pub1, "http://127.0.0.1:7788/artifacts/demo-app/") {
 		t.Fatalf("artifact_publish v1 返回不符合预期：\n%s", pub1)
 	}
 
@@ -498,7 +498,7 @@ func TestToolbox_ArtifactCRUD(t *testing.T) {
 
 	// 5. artifact_delete
 	delOut, err := tb.Call(ctx, "artifact_delete", `{"id":"demo-app"}`)
-	if err != nil || !strings.Contains(delOut, "已删除生成内容：demo-app") {
+	if err != nil || !strings.Contains(delOut, "已删除制品：demo-app") {
 		t.Fatalf("artifact_delete 失败：%q, err=%v", delOut, err)
 	}
 	if _, err := tb.Call(ctx, "artifact_read", `{"id":"demo-app"}`); err == nil {

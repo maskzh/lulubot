@@ -140,8 +140,8 @@ func TestStageAArchiveExportIncludesArchivedHistory(t *testing.T) {
 
 	var buf bytes.Buffer
 	manifest, err := Export(context.Background(), Dependencies{
-		Store: src, GeneratedContentStore: src.GeneratedContentStore(),
-	}, bot.ID, &buf, ExportOptions{IncludeGeneratedContents: false})
+		Store: src, ArtifactStore: src.ArtifactStore(),
+	}, bot.ID, &buf, ExportOptions{IncludeArtifacts: false})
 	if err != nil {
 		t.Fatalf("Export 失败: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestStageAArchiveExportIncludesArchivedHistory(t *testing.T) {
 	}
 	mem := &fakeMemoryBackend{}
 	res, err := Import(context.Background(), Dependencies{
-		Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: mem,
+		Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: mem,
 	}, bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeRestore, InstalledAgentIDs: []string{"pi"}})
 	if err != nil {
 		t.Fatalf("导入 SQLStore 失败: %v", err)
@@ -288,7 +288,7 @@ func TestStageAOldPackageOverwritePreservesTopicsAndReverseExport(t *testing.T) 
 		}},
 	)
 	res, err := Import(context.Background(), Dependencies{
-		Store: st, GeneratedContentStore: st.GeneratedContentStore(), Memory: &fakeMemoryBackend{},
+		Store: st, ArtifactStore: st.ArtifactStore(), Memory: &fakeMemoryBackend{},
 	}, bytes.NewReader(archiveBytes), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 	if err != nil {
 		t.Fatalf("旧格式 Bot 包覆盖导入失败: %v", err)
@@ -334,8 +334,8 @@ func TestStageAOldPackageOverwritePreservesTopicsAndReverseExport(t *testing.T) 
 	// 反导校验：重新导出后包内应只有新数据且保持旧版布局
 	var out bytes.Buffer
 	manifest, err := Export(context.Background(), Dependencies{
-		Store: st, GeneratedContentStore: st.GeneratedContentStore(),
-	}, bot.ID, &out, ExportOptions{IncludeGeneratedContents: false})
+		Store: st, ArtifactStore: st.ArtifactStore(),
+	}, bot.ID, &out, ExportOptions{IncludeArtifacts: false})
 	if err != nil {
 		t.Fatalf("覆盖导入后反导失败: %v", err)
 	}
@@ -429,7 +429,7 @@ func TestStageAArchiveSameMillisecondRoundtripAndCloneRemap(t *testing.T) {
 
 	var buf bytes.Buffer
 	if _, err := Export(context.Background(), Dependencies{
-		Store: src, GeneratedContentStore: src.GeneratedContentStore(),
+		Store: src, ArtifactStore: src.ArtifactStore(),
 	}, bot.ID, &buf, ExportOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestStageAArchiveSameMillisecondRoundtripAndCloneRemap(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Import(context.Background(), Dependencies{
-		Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{},
+		Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{},
 	}, bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeRestore, InstalledAgentIDs: []string{"pi"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func TestStageAArchiveSameMillisecondRoundtripAndCloneRemap(t *testing.T) {
 	}
 
 	cloneRes, err := Import(context.Background(), Dependencies{
-		Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{},
+		Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{},
 	}, bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeClone})
 	if err != nil {
 		t.Fatal(err)
@@ -647,7 +647,7 @@ func TestStageAArchiveOverwriteBadPackagePreservesOldState(t *testing.T) {
 	}
 	for _, tasksJSON := range [][]byte{[]byte(`[{"id":"bad"`), []byte(`[{"id":""}]`), []byte(`[{"id":"new","createdAt":"not-a-time"}]`)} {
 		_, err := Import(context.Background(), Dependencies{
-			Store: st, GeneratedContentStore: st.GeneratedContentStore(), Memory: &fakeMemoryBackend{},
+			Store: st, ArtifactStore: st.ArtifactStore(), Memory: &fakeMemoryBackend{},
 		}, bytes.NewReader(buildBad(tasksJSON)), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 		if !errors.Is(err, ErrInvalidArchive) {
 			t.Fatalf("坏包应返回 ErrInvalidArchive，实际：%v", err)

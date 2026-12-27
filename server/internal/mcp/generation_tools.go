@@ -16,7 +16,7 @@ import (
 
 // 生成类工具常量。
 const (
-	// generationTitleMaxRunes 生成内容标题最大字数（约 24 字）。
+	// generationTitleMaxRunes 制品标题最大字数（约 24 字）。
 	generationTitleMaxRunes = 24
 	// generationKindUnknown 无法判断媒体类型时的兜底 kind。
 	generationKindUnknown = "file"
@@ -50,7 +50,7 @@ type GeneratedMedia struct {
 	DurationMs *int
 }
 
-// pendingGeneration 记在进程内的首次生成参数，供异步 generation_result 找回原始 prompt 等信息。
+// pendingGeneration 记在进程内的首次生成参数，供异步 artifact_generation_wait 找回原始 prompt 等信息。
 type pendingGeneration struct {
 	Kind     string
 	Tool     string
@@ -76,28 +76,32 @@ var taskIDPatterns = []*regexp.Regexp{
 // durationMsPattern 从返回文本中提取可选的时长毫秒值。
 var durationMsPattern = regexp.MustCompile(`(?i)"?duration_?ms"?\s*[:：=]\s*(\d+)`)
 
-// buildGenerationTools 构造 LuluBot 自身的生成工具（generate_image / generate_video / generation_result）。
-func buildGenerationTools(caller protocol.Bot, generatedContents *store.GeneratedContentStore, onChanged func(), provider GenerationProvider) []Tool {
+// buildGenerationTools 构造 LuluBot 自身的生成工具（artifact_image_generate / artifact_video_generate / artifact_generation_wait）。
+func buildGenerationTools(caller protocol.Bot, artifacts *store.ArtifactStore, onChanged func(), provider GenerationProvider) []Tool {
 	if provider == nil {
 		return nil
 	}
 	generate := func(toolName, kind string, call func(context.Context, map[string]any) (*GenerationOutcome, error)) func(context.Context, map[string]any) (string, error) {
 		return func(ctx context.Context, args map[string]any) (string, error) {
+			resolvedArgs, err := resolveGenerationMediaArgs(args, artifacts)
+			if err != nil {
+				return "", err
+			}
 			prompt := optionalTextArgValue(args, "prompt")
 			model := optionalTextArgValue(args, "model")
-			outcome, err := call(ctx, args)
+			outcome, err := call(ctx, resolvedArgs)
 			if err != nil {
 				return "", err
 			}
 			pending := pendingGeneration{Kind: kind, Tool: toolName, Prompt: prompt, Model: model, Provider: provider.Name()}
-			return finishGeneration(caller, generatedContents, onChanged, provider, pending, outcome, true, "")
+			return finishGeneration(caller, artifacts, onChanged, provider, pending, outcome, true, "")
 		}
 	}
 	return []Tool{
 		{
-			Name:        "generate_image",
-			Group:       protocol.ToolGroupMagpieImage,
-			Description: "根据文字提示生成图片（或用参考图编辑图片）。图片会保存到生成内容库并返回本地路径；约 20 秒未完成时返回任务 id，用 generation_result 继续等待。",
+			Name:        "artifact_image_generate",
+			Group:       protocol.ToolGroupArtifactImage,
+			Description: "根据文字提示生成图片（或用参考图编辑图片）。图片会保存到制品库并返回可直接粘贴到 reply 的 ![标题](artifact://<id>) 片段与本机路径（仅供文件操作）；约 20 秒未完成时返回任务 id，用 artifact_generation_wait 继续等待。",
 			Properties: map[string]map[string]any{
 				"prompt":           strProp("要画什么，或如何修改参考图"),
 				"size":             strProp("尺寸：WIDTHxHEIGHT（如 1024x1024）或比例（如 16:9）"),
@@ -105,33 +109,33 @@ func buildGenerationTools(caller protocol.Bot, generatedContents *store.Generate
 				"resolution":       {"type": "string", "enum": []string{"1K", "2K", "4K", "auto"}, "description": "长边分辨率"},
 				"n":                {"type": "integer", "minimum": 1, "maximum": 4, "description": "生成张数（默认 1）"},
 				"background":       strProp("可选 transparent / opaque / auto"),
-				"reference_images": {"type": "array", "items": map[string]any{"type": "string"}, "description": "参考图：http(s) URL、data URL 或本机绝对路径"},
+				"reference_images": {"type": "array", "items": map[string]any{"type": "string"}, "description": "参考图：artifact://<id> 制品引用、http(s) URL、data URL 或本机绝对路径"},
 				"model":            strProp("可选指定图片模型（provider/model），留空用当前设置"),
 				"complexity":       strProp("可选 low / medium / high"),
 			},
 			Required: []string{"prompt"},
-			Handler:  generate("generate_image", protocol.GeneratedContentKindImage, provider.GenerateImage),
+			Handler:  generate("artifact_image_generate", protocol.ArtifactKindImage, provider.GenerateImage),
 		},
 		{
-			Name:        "generate_video",
-			Group:       protocol.ToolGroupMagpieVideo,
-			Description: "根据文字提示生成短视频（可指定首帧图片）。耗时十秒到几分钟；未就绪时返回任务 id，用 generation_result 继续等待。",
+			Name:        "artifact_video_generate",
+			Group:       protocol.ToolGroupArtifactVideo,
+			Description: "根据文字提示生成短视频（可指定首帧图片）。视频会保存到制品库并返回可直接粘贴到 reply 的 [标题](artifact://<id>) 片段与本机路径（仅供文件操作）；耗时十秒到几分钟，未就绪时返回任务 id，用 artifact_generation_wait 继续等待。",
 			Properties: map[string]map[string]any{
 				"prompt":           strProp("视频内容：主体、动作与镜头"),
-				"image":            strProp("可选首帧图片：http(s) URL、data URL 或本机绝对路径"),
+				"image":            strProp("可选首帧图片：artifact://<id> 制品引用、http(s) URL、data URL 或本机绝对路径"),
 				"seconds":          {"type": "integer", "minimum": 1, "maximum": 15, "description": "视频时长（秒，1-15）"},
 				"size":             strProp("比例（16:9 / 9:16 / 1:1 等）或 WIDTHxHEIGHT"),
 				"model":            strProp("可选指定视频模型（provider/model）"),
-				"reference_images": {"type": "array", "items": map[string]any{"type": "string"}, "description": "参考图列表"},
+				"reference_images": {"type": "array", "items": map[string]any{"type": "string"}, "description": "参考图列表，支持 artifact://<id> 制品引用、http(s) URL、data URL 或本机绝对路径"},
 			},
 			Required: []string{"prompt"},
-			Handler:  generate("generate_video", protocol.GeneratedContentKindVideo, provider.GenerateVideo),
+			Handler:  generate("artifact_video_generate", protocol.ArtifactKindVideo, provider.GenerateVideo),
 		},
 		{
-			Name:        "generation_result",
-			Group:       protocol.ToolGroupMagpieImage,
-			AltGroups:   []string{protocol.ToolGroupMagpieVideo},
-			Description: "按 generate_image / generate_video 返回的 id 等待并获取生成结果；仍未就绪时继续用同一个 id 调用，不要重新生成。",
+			Name:        "artifact_generation_wait",
+			Group:       protocol.ToolGroupArtifactImage,
+			AltGroups:   []string{protocol.ToolGroupArtifactVideo},
+			Description: "按 artifact_image_generate / artifact_video_generate 返回的 id 等待并获取生成结果；仍未就绪时继续用同一个 id 调用，不要重新生成。",
 			Properties: map[string]map[string]any{
 				"id": strProp("生成任务 id"),
 			},
@@ -143,13 +147,13 @@ func buildGenerationTools(caller protocol.Bot, generatedContents *store.Generate
 				}
 				pending, ok := loadPendingGeneration(provider.Name(), id)
 				if !ok {
-					pending = pendingGeneration{Provider: provider.Name(), Tool: "generation_result"}
+					pending = pendingGeneration{Provider: provider.Name(), Tool: "artifact_generation_wait"}
 				}
 				outcome, err := provider.GenerationResult(ctx, id)
 				if err != nil {
 					return "", err
 				}
-				return finishGeneration(caller, generatedContents, onChanged, provider, pending, outcome, false, id)
+				return finishGeneration(caller, artifacts, onChanged, provider, pending, outcome, false, id)
 			},
 		},
 	}
@@ -158,7 +162,7 @@ func buildGenerationTools(caller protocol.Bot, generatedContents *store.Generate
 // finishGeneration 统一保存生成媒体到内容库、维护异步任务映射并拼接输出文本。
 func finishGeneration(
 	caller protocol.Bot,
-	generatedContents *store.GeneratedContentStore,
+	artifacts *store.ArtifactStore,
 	onChanged func(),
 	provider GenerationProvider,
 	pending pendingGeneration,
@@ -175,11 +179,16 @@ func finishGeneration(
 			taskID = id
 		}
 	}
-	var savedPaths []string
-	hasSavedImage := false
+	type savedArtifact struct {
+		id    string
+		kind  string
+		title string
+		path  string
+	}
+	var saved []savedArtifact
 	for _, media := range outcome.Media {
-		if generatedContents == nil {
-			return "", ToolError{Message: "生成内容存储未初始化"}
+		if artifacts == nil {
+			return "", ToolError{Message: "制品存储未初始化"}
 		}
 		kind := media.Kind
 		if kind == "" {
@@ -198,7 +207,7 @@ func finishGeneration(
 			descCopy := pending.Prompt
 			desc = &descCopy
 		}
-		source := &protocol.GeneratedContentSource{
+		source := &protocol.ArtifactSource{
 			Type:   provider.Name(),
 			Tool:   pending.Tool,
 			Prompt: pending.Prompt,
@@ -213,7 +222,7 @@ func finishGeneration(
 			botName := caller.Name
 			botNamePtr = &botName
 		}
-		meta, err := generatedContents.CreateSingleFile(kind, store.GeneratedContentMediaParams{
+		meta, err := artifacts.CreateSingleFile(kind, store.ArtifactMediaParams{
 			Data:        media.Data,
 			MimeType:    media.MIMEType,
 			Title:       title,
@@ -233,15 +242,15 @@ func finishGeneration(
 			entryFile = meta.Versions[len(meta.Versions)-1].EntryFile
 		}
 		if entryFile == "" {
-			entryFile = store.GeneratedContentEntryFileName
+			entryFile = store.ArtifactEntryFileName
 		}
-		if kind == protocol.GeneratedContentKindImage {
-			hasSavedImage = true
-		}
-		savedPaths = append(savedPaths, filepath.Join(generatedContents.Dir(), meta.ID, fmt.Sprintf("v%d", meta.CurrentVersion), entryFile))
+		saved = append(saved, savedArtifact{
+			id: meta.ID, kind: kind, title: meta.Title,
+			path: filepath.Join(artifacts.Dir(), meta.ID, fmt.Sprintf("v%d", meta.CurrentVersion), entryFile),
+		})
 	}
 
-	if len(savedPaths) > 0 {
+	if len(saved) > 0 {
 		if onChanged != nil {
 			onChanged()
 		}
@@ -257,21 +266,88 @@ func finishGeneration(
 	if text := strings.TrimSpace(outcome.Text); text != "" {
 		parts = append(parts, text)
 	}
-	if len(savedPaths) > 0 {
-		lines := make([]string, 0, len(savedPaths))
-		for _, path := range savedPaths {
-			lines = append(lines, "- `"+path+"`")
+	if len(saved) > 0 {
+		lines := make([]string, 0, len(saved))
+		for _, item := range saved {
+			link := fmt.Sprintf("[%s](artifact://%s)", item.title, item.id)
+			if item.kind == protocol.ArtifactKindImage {
+				link = fmt.Sprintf("![%s](artifact://%s)", item.title, item.id)
+			}
+			lines = append(lines, fmt.Sprintf("- %s（本机路径：`%s`，仅供文件操作）", link, item.path))
 		}
-		header := "已保存到本地："
-		if hasSavedImage {
-			header = "已保存到本地（如需展示图片，请使用本地绝对路径）："
-		}
-		parts = append(parts, header+"\n"+strings.Join(lines, "\n"))
+		parts = append(parts, "已生成制品（可直接放到 reply 中）：\n"+strings.Join(lines, "\n"))
 	}
 	if len(parts) == 0 {
 		return "完成", nil
 	}
 	return strings.Join(parts, "\n\n"), nil
+}
+
+// resolveGenerationMediaArgs 将 image / reference_images 中的 artifact:// 引用解析为本地制品文件路径。
+func resolveGenerationMediaArgs(args map[string]any, artifactStore *store.ArtifactStore) (map[string]any, error) {
+	resolved := make(map[string]any, len(args))
+	for key, value := range args {
+		resolved[key] = value
+	}
+	resolveOne := func(value string) (string, error) {
+		trimmed := strings.TrimSpace(value)
+		if !strings.HasPrefix(strings.ToLower(trimmed), store.ArtifactURLScheme+"://") {
+			return value, nil
+		}
+		if artifactStore == nil {
+			return "", ToolError{Message: "制品存储未初始化"}
+		}
+		localPath, err := artifactStore.ResolveArtifactURI(trimmed)
+		if err != nil {
+			return "", ToolError{Message: fmt.Sprintf("解析制品引用 %s 失败：%v", trimmed, err)}
+		}
+		return localPath, nil
+	}
+	if rawImage, ok := resolved["image"].(string); ok {
+		next, err := resolveOne(rawImage)
+		if err != nil {
+			return nil, err
+		}
+		resolved["image"] = next
+	}
+	resolveList := func(raw any) (any, error) {
+		switch list := raw.(type) {
+		case []any:
+			out := make([]any, len(list))
+			for i, item := range list {
+				if text, ok := item.(string); ok {
+					next, err := resolveOne(text)
+					if err != nil {
+						return nil, err
+					}
+					out[i] = next
+				} else {
+					out[i] = item
+				}
+			}
+			return out, nil
+		case []string:
+			out := make([]string, len(list))
+			for i, item := range list {
+				next, err := resolveOne(item)
+				if err != nil {
+					return nil, err
+				}
+				out[i] = next
+			}
+			return out, nil
+		default:
+			return raw, nil
+		}
+	}
+	if list, ok := resolved["reference_images"]; ok {
+		next, err := resolveList(list)
+		if err != nil {
+			return nil, err
+		}
+		resolved["reference_images"] = next
+	}
+	return resolved, nil
 }
 
 // extractGenerationTaskID 从服务返回文本中提取异步任务 id；提取不到返回空串。
@@ -297,7 +373,7 @@ func extractDurationMs(text string) *int {
 	return &value
 }
 
-// generationTitle 生成内容标题：优先取 prompt 截断约 24 字，留空时回退「图片/视频 · MM-DD HH:mm」默认标题。
+// generationTitle 制品标题：优先取 prompt 截断约 24 字，留空时回退「图片/视频 · MM-DD HH:mm」默认标题。
 func generationTitle(prompt, kind string, now time.Time) string {
 	collapsed := strings.Join(strings.Fields(strings.TrimSpace(prompt)), " ")
 	if collapsed != "" {
@@ -313,15 +389,15 @@ func generationTitle(prompt, kind string, now time.Time) string {
 // contentKindLabel 返回内容类型的中文展示名（未知类型原样展示标识）。
 func contentKindLabel(kind string) string {
 	switch kind {
-	case protocol.GeneratedContentKindWeb:
+	case protocol.ArtifactKindWeb:
 		return "网页"
-	case protocol.GeneratedContentKindImage:
+	case protocol.ArtifactKindImage:
 		return "图片"
-	case protocol.GeneratedContentKindVideo:
+	case protocol.ArtifactKindVideo:
 		return "视频"
 	default:
 		if strings.TrimSpace(kind) == "" {
-			return "生成内容"
+			return "制品"
 		}
 		return kind
 	}
@@ -332,9 +408,9 @@ func mediaKindFromMIME(mimeType string) string {
 	normalized := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
 	switch {
 	case strings.HasPrefix(normalized, "image/"):
-		return protocol.GeneratedContentKindImage
+		return protocol.ArtifactKindImage
 	case strings.HasPrefix(normalized, "video/"):
-		return protocol.GeneratedContentKindVideo
+		return protocol.ArtifactKindVideo
 	default:
 		return ""
 	}

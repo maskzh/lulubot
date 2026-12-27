@@ -131,20 +131,20 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, thread protocol.Thread)
 	}
 	isProjectLead := e.isProjectLeadBotLocked(caller.ID)
 	return mcp.NewToolbox(mcp.ToolboxConfig{
-		Caller:                     caller,
-		ThreadID:                   thread.ID,
-		TerminalName:               terminalName,
-		Generation:                 thread.Generation,
-		ThreadKind:                 thread.Kind,
-		ProjectID:                  projectID,
-		IsProjectLead:              isProjectLead,
-		Agents:                     agentOpts,
-		Backend:                    &engineMCPBackend{eng: e},
-		GeneratedContents:          e.store.GeneratedContentStore(),
-		GeneratedContentBaseURL:    e.currentGeneratedContentBaseURL(),
-		OnGeneratedContentsChanged: func() { e.broadcastGeneratedContents() },
-		Memory:                     memBackend,
-		Providers:                  providers,
+		Caller:             caller,
+		ThreadID:           thread.ID,
+		TerminalName:       terminalName,
+		Generation:         thread.Generation,
+		ThreadKind:         thread.Kind,
+		ProjectID:          projectID,
+		IsProjectLead:      isProjectLead,
+		Agents:             agentOpts,
+		Backend:            &engineMCPBackend{eng: e},
+		Artifacts:          e.store.ArtifactStore(),
+		ArtifactBaseURL:    e.currentArtifactBaseURL(),
+		OnArtifactsChanged: func() { e.broadcastArtifacts() },
+		Memory:             memBackend,
+		Providers:          providers,
 	})
 }
 

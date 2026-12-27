@@ -143,7 +143,7 @@ func TestImportOverwriteManifestMismatchPreservesOldState(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			data := buildRawTestArchive(t, manifestBase, archiveBot, tc.files)
-			_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+			_, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 				bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 			if !errors.Is(err, ErrInvalidArchive) {
 				t.Fatalf("坏清单包应返回 ErrInvalidArchive，实际：%v", err)
@@ -225,7 +225,7 @@ func TestImportOverwriteRejectsCrossBotIDConflictsAndRollsBack(t *testing.T) {
 			data := buildRawTestArchive(t, manifest, archiveBot, map[string][]byte{
 				memoriesEntryName: []byte("[]"), tasksEntryName: tasksJSON, surfacesEntryName: surfacesJSON, schedulesEntryName: schedulesJSON,
 			})
-			_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+			_, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 				bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 			if err == nil {
 				t.Fatal("跨 Bot 同 ID 记录应冲突失败")
@@ -313,7 +313,7 @@ func TestImportOverwriteAvatarStageFailureLeavesOldDataIntact(t *testing.T) {
 		schedulesEntryName:          []byte("[]"),
 		avatarDirPrefix + "pic.png": []byte("AVATAR-PNG"),
 	})
-	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	_, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 	if err == nil {
 		t.Fatal("avatars 为普通文件时导入应失败")
@@ -344,12 +344,12 @@ func TestImportPostCommitOptionalFailureReturnsPartialSuccessWarning(t *testing.
 	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{piCommandForTest()}, Integration: protocol.IntegrationPi}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(dst.GeneratedContentStore().Dir(), []byte("block-generated-content"), 0o644); err != nil {
+	if err := os.WriteFile(dst.ArtifactStore().Dir(), []byte("block-artifacts"), 0o644); err != nil {
 		if os.IsNotExist(err) {
-			if mkErr := os.MkdirAll(filepath.Dir(dst.GeneratedContentStore().Dir()), 0o755); mkErr != nil {
+			if mkErr := os.MkdirAll(filepath.Dir(dst.ArtifactStore().Dir()), 0o755); mkErr != nil {
 				t.Fatal(mkErr)
 			}
-			if writeErr := os.WriteFile(dst.GeneratedContentStore().Dir(), []byte("block-generated-content"), 0o644); writeErr != nil {
+			if writeErr := os.WriteFile(dst.ArtifactStore().Dir(), []byte("block-artifacts"), 0o644); writeErr != nil {
 				t.Fatal(writeErr)
 			}
 		} else {
@@ -357,18 +357,18 @@ func TestImportPostCommitOptionalFailureReturnsPartialSuccessWarning(t *testing.
 		}
 	}
 	bot := archiveTestBot("bot-partial", "Partial")
-	manifest := Manifest{FormatVersion: FormatVersion, BotID: bot.ID, BotName: bot.Name, Counts: ManifestCounts{Memories: 1, Tasks: 1, GeneratedContents: 1}}
+	manifest := Manifest{FormatVersion: FormatVersion, BotID: bot.ID, BotName: bot.Name, Counts: ManifestCounts{Memories: 1, Tasks: 1, Artifacts: 1}}
 	meta := []byte(`{"id":"gc-1","title":"GC","currentVersion":1,"versions":[{"version":1,"createdAt":"2026-12-24T09:00:00Z","entryFile":"index.html","fileCount":1,"totalBytes":5}],"createdAt":"2026-12-24T09:00:00Z","updatedAt":"2026-12-24T09:00:00Z"}`)
 	data := buildRawTestArchive(t, manifest, bot, map[string][]byte{
-		memoriesEntryName:                      []byte(`[{"id":"m1","namespace":"bot-bot-partial","title":"t","content":"c","tags":[]}]`),
-		tasksEntryName:                         []byte(`[{"id":"t-partial","botId":"bot-partial","botName":"Partial","prompt":"p","threadId":"bot-partial","createdAt":"2026-12-24T09:00:00Z","status":"completed"}]`),
-		surfacesEntryName:                      []byte("[]"),
-		schedulesEntryName:                     []byte("[]"),
-		"generatedContents/gc-1/meta.json":     meta,
-		"generatedContents/gc-1/v1/index.html": []byte("hello"),
+		memoriesEntryName:              []byte(`[{"id":"m1","namespace":"bot-bot-partial","title":"t","content":"c","tags":[]}]`),
+		tasksEntryName:                 []byte(`[{"id":"t-partial","botId":"bot-partial","botName":"Partial","prompt":"p","threadId":"bot-partial","createdAt":"2026-12-24T09:00:00Z","status":"completed"}]`),
+		surfacesEntryName:              []byte("[]"),
+		schedulesEntryName:             []byte("[]"),
+		"artifacts/gc-1/meta.json":     meta,
+		"artifacts/gc-1/v1/index.html": []byte("hello"),
 	})
 	mem := &failingMemoryBackend{fakeMemoryBackend: &fakeMemoryBackend{}}
-	res, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: mem},
+	res, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: mem},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeRestore, InstalledAgentIDs: []string{"pi"}})
 	if err != nil {
 		t.Fatalf("提交后可选步骤失败应返回部分成功而非整单失败: %v", err)
@@ -377,8 +377,8 @@ func TestImportPostCommitOptionalFailureReturnsPartialSuccessWarning(t *testing.
 		t.Fatalf("已提交数据计数异常: %+v", res)
 	}
 	joined := strings.Join(res.Warnings, "\n")
-	if !strings.Contains(joined, "恢复长期记忆") || !strings.Contains(joined, "恢复生成内容") {
-		t.Fatalf("应明确记录记忆/生成内容部分成功警告: %+v", res.Warnings)
+	if !strings.Contains(joined, "恢复长期记忆") || !strings.Contains(joined, "恢复制品") {
+		t.Fatalf("应明确记录记忆/制品部分成功警告: %+v", res.Warnings)
 	}
 	if len(dst.LoadTasks()) != 1 || dst.LoadTasks()[0].ID != "t-partial" {
 		t.Fatalf("SQL 已提交任务应保留: %+v", dst.LoadTasks())
@@ -426,7 +426,7 @@ func TestImportFinalEvictionBindsCardsAcrossSameSecondSubMillisecondTasks(t *tes
 	data := buildRawTestArchive(t, manifest, bot, map[string][]byte{
 		memoriesEntryName: []byte("[]"), tasksEntryName: tasksJSON, surfacesEntryName: surfacesJSON, schedulesEntryName: []byte("[]"),
 	})
-	if _, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	if _, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeRestore, InstalledAgentIDs: []string{"pi"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +509,7 @@ func TestImportOverwriteSurfaceConflictDetectedBeforePruning(t *testing.T) {
 	data := buildRawTestArchive(t, manifest, archiveTestBot(botB.ID, botB.Name), map[string][]byte{
 		memoriesEntryName: []byte("[]"), tasksEntryName: []byte("[]"), surfacesEntryName: surfacesJSON, schedulesEntryName: []byte("[]"),
 	})
-	_, err = Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	_, err = Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 	if !errors.Is(err, store.ErrPreconditionFailed) {
 		t.Fatalf("第二张同 ID 卡片应在裁剪前触发归属冲突，实际: %v", err)
@@ -568,7 +568,7 @@ func TestImportRoundtrip201CompletedTasksWithDismissedCardsKeepsArchivedCard(t *
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	manifest, err := Export(context.Background(), Dependencies{Store: src, GeneratedContentStore: src.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	manifest, err := Export(context.Background(), Dependencies{Store: src, ArtifactStore: src.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bot.ID, &buf, ExportOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -581,7 +581,7 @@ func TestImportRoundtrip201CompletedTasksWithDismissedCardsKeepsArchivedCard(t *
 	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	if _, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeRestore, InstalledAgentIDs: []string{"pi"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -634,7 +634,7 @@ func TestImportOverwriteDefaultThreadOwnershipConflictRollsBack(t *testing.T) {
 	data := buildRawTestArchive(t, manifest, archiveTestBot(botB.ID, "NewB"), map[string][]byte{
 		memoriesEntryName: []byte("[]"), tasksEntryName: []byte("[]"), surfacesEntryName: []byte("[]"), schedulesEntryName: []byte("[]"),
 	})
-	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	_, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 	if !errors.Is(err, store.ErrPreconditionFailed) {
 		t.Fatalf("默认话题被其他 Bot 占用时应报错回滚，实际: %v", err)
@@ -697,7 +697,7 @@ func TestImportRejectsDeclaredAvatarMissingFromArchive(t *testing.T) {
 		tasksEntryName:    []byte(`[{"id":"new-task","botId":"bot-old","botName":"NewName","prompt":"new","threadId":"bot-old","createdAt":"2026-12-24T09:00:00Z","status":"completed"}]`),
 		surfacesEntryName: []byte("[]"), schedulesEntryName: []byte("[]"),
 	})
-	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	_, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 	if !errors.Is(err, ErrInvalidArchive) {
 		t.Fatalf("声明头像缺失应返回 ErrInvalidArchive，实际: %v", err)
@@ -747,7 +747,7 @@ func TestImportWorkspaceSwitchConcurrentRecreatePreservesNewFile(t *testing.T) {
 		}
 		hookErr = os.WriteFile(filepath.Join(ws, "concurrent.txt"), []byte("CONCURRENT"), 0o644)
 	}
-	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	_, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 	if hookErr != nil {
 		t.Fatalf("并发注入失败: %v", hookErr)
@@ -802,7 +802,7 @@ func TestImportSQLCommitFailureRollsBackWorkspaceAndAvatar(t *testing.T) {
 	})
 	commitErr := errors.New("injected sql commit failure")
 	wrapped := commitFailStore{Store: dst, err: commitErr}
-	_, err := Import(context.Background(), Dependencies{Store: wrapped, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	_, err := Import(context.Background(), Dependencies{Store: wrapped, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 	if !errors.Is(err, commitErr) {
 		t.Fatalf("应返回 SQL 提交失败错误，实际: %v", err)
@@ -872,7 +872,7 @@ func TestImportAvatarSwitchFailureRollsBackWorkspaceAndSkipsSQL(t *testing.T) {
 		}
 		hookErr = os.WriteFile(filepath.Join(concurrentAvatarDir, "marker.txt"), []byte("CONCURRENT"), 0o644)
 	}
-	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	_, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 	if hookErr != nil {
 		t.Fatalf("并发注入失败: %v", hookErr)
@@ -930,7 +930,7 @@ func TestImportSQLCommitFailurePreservesConcurrentWriteInSwitchedWorkspace(t *te
 			writeErr = os.WriteFile(filepath.Join(ws, "concurrent.txt"), []byte("CONCURRENT-WRITE"), 0o644)
 		},
 	}
-	_, err := Import(context.Background(), Dependencies{Store: wrapped, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	_, err := Import(context.Background(), Dependencies{Store: wrapped, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 	if writeErr != nil {
 		t.Fatalf("注入并发写入失败: %v", writeErr)
@@ -987,7 +987,7 @@ func TestImportSwitchWorkspaceMissingStageRestoresBackup(t *testing.T) {
 			}
 		}
 	}
-	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+	_, err := Import(context.Background(), Dependencies{Store: dst, ArtifactStore: dst.ArtifactStore(), Memory: &fakeMemoryBackend{}},
 		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
 	if removedStage != 1 {
 		t.Fatalf("应精确移除 1 个暂存目录，实际 %d", removedStage)

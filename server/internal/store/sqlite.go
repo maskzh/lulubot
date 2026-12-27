@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -30,7 +31,7 @@ const (
 	sqliteJournalSizeLimitBytes = 67108864           // sqliteJournalSizeLimitBytes WAL 日志文件大小上限（64 MiB）。
 	sqliteMmapSizeBytes         = 268435456          // sqliteMmapSizeBytes 读连接 mmap 窗口大小（256 MiB）。
 	sqliteTaskLoadDecodeWorkers = 4                  // sqliteTaskLoadDecodeWorkers 并行解码任务记录的 worker 数。
-	currentSQLiteSchemaVersion  = 1                  // currentSQLiteSchemaVersion 当前 SQLite schema 版本号。
+	currentSQLiteSchemaVersion  = 2                  // currentSQLiteSchemaVersion 当前 SQLite schema 版本号。
 	sqliteDriverName            = "sqlite"           // sqliteDriverName database/sql 注册的 SQLite 驱动名。
 	storeDirPerm                = os.FileMode(0o755) // storeDirPerm 存储目录默认权限。
 	storeFilePerm               = os.FileMode(0o644) // storeFilePerm 存储文件默认权限。
@@ -184,7 +185,7 @@ func ensureSQLiteFile(dbPath string) error {
 
 type schemaMigration func(tx *sql.Tx) error
 
-var sqliteMigrations = []schemaMigration{migrateSQLiteV1}
+var sqliteMigrations = []schemaMigration{migrateSQLiteV1, migrateSQLiteV2}
 
 func migrateSQLiteSchema(db *sql.DB) error {
 	tx, err := db.BeginTx(context.Background(), nil)
@@ -260,6 +261,96 @@ func migrateSQLiteV1(tx *sql.Tx) error {
 	}
 	return nil
 }
+
+// legacyToolGroupRenames 旧工具组名到新制品工具组名的一次性映射。
+var legacyToolGroupRenames = map[string]string{
+	"magpieImage": protocol.ToolGroupArtifactImage,
+	"magpieVideo": protocol.ToolGroupArtifactVideo,
+}
+
+// migrateSQLiteV2 将 Bot disabledToolGroups 中的旧生图/生视频工具组名迁移为新名，防止升级后 fail-open。
+// 此一次性迁移按 ADR §7.1 约定，于所有 server 升级后的下个版本删除。
+func migrateSQLiteV2(tx *sql.Tx) error {
+	rows, err := tx.Query(`SELECT id, body FROM bots`)
+	if err != nil {
+		return err
+	}
+	type botRow struct{ id, body string }
+	var bots []botRow
+	for rows.Next() {
+		var row botRow
+		if err := rows.Scan(&row.id, &row.body); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		bots = append(bots, row)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, bot := range bots {
+		updated, changed, err := migrateLegacyToolGroupsBody(bot.body)
+		if err != nil {
+			return fmt.Errorf("迁移 Bot %s 工具组失败: %w", bot.id, err)
+		}
+		if !changed {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE bots SET body=? WHERE id=?`, updated, bot.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// migrateLegacyToolGroupsBody 替换并保序去重 disabledToolGroups 中的旧工具组名，其余字段原样保留。
+func migrateLegacyToolGroupsBody(body string) (string, bool, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &fields); err != nil {
+		return body, false, err
+	}
+	raw, ok := fields["disabledToolGroups"]
+	if !ok || len(raw) == 0 || string(raw) == "null" {
+		return body, false, nil
+	}
+	var groups []string
+	if err := json.Unmarshal(raw, &groups); err != nil {
+		return body, false, err
+	}
+	migrated := make([]string, 0, len(groups))
+	seen := make(map[string]struct{}, len(groups))
+	changed := false
+	for _, group := range groups {
+		next := group
+		if renamed, ok := legacyToolGroupRenames[group]; ok {
+			next = renamed
+			changed = true
+		}
+		if _, dup := seen[next]; dup {
+			changed = true
+			continue
+		}
+		seen[next] = struct{}{}
+		migrated = append(migrated, next)
+	}
+	if !changed {
+		return body, false, nil
+	}
+	encoded, err := json.Marshal(migrated)
+	if err != nil {
+		return body, false, err
+	}
+	fields["disabledToolGroups"] = encoded
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return body, false, err
+	}
+	return string(out), true, nil
+}
+
 func (s *SQLStore) RootDir() string     { return s.rootDir }
 func (s *SQLStore) RunDir() string      { return s.runDir }
 func (s *SQLStore) LogsDir() string     { return s.logsDir }
@@ -267,8 +358,8 @@ func (s *SQLStore) UploadsDir() string  { return s.uploadsDir }
 func (s *SQLStore) AvatarsDir() string  { return s.avatarsDir }
 func (s *SQLStore) ThreadsDir() string  { return s.threadsDir }
 func (s *SQLStore) ProjectsDir() string { return s.projectsDir }
-func (s *SQLStore) GeneratedContentStore() *GeneratedContentStore {
-	return NewGeneratedContentStore(s.rootDir)
+func (s *SQLStore) ArtifactStore() *ArtifactStore {
+	return NewArtifactStore(s.rootDir)
 }
 func (s *SQLStore) Bootstrap() error {
 	for _, dir := range []string{

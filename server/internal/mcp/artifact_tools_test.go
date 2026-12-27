@@ -1,0 +1,117 @@
+package mcp
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/store"
+)
+
+func TestArtifactToolsAltGroupsAndReadMediaMetadata(t *testing.T) {
+	artifacts := store.NewArtifactStore(t.TempDir())
+	width, height := 640, 480
+	prompt := "一只橘猫"
+	model := "test/image-model"
+	source := &protocol.ArtifactSource{Type: "magpie", Tool: "artifact_image_generate", Prompt: prompt, Model: model}
+	meta, err := artifacts.CreateSingleFile(protocol.ArtifactKindImage, store.ArtifactMediaParams{
+		Data:      []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff},
+		Extension: ".png", MimeType: "image/png", Title: "橘猫", Source: source, Width: &width, Height: &height,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 只开启图片制品组（关闭 artifacts 基础组）时，artifact_list / read / delete 仍可调用。
+	bot := protocol.Bot{ID: "bot-artifact-alt", Name: "Alt", DisabledToolGroups: []string{protocol.ToolGroupArtifacts}}
+	tb := NewToolbox(ToolboxConfig{Caller: bot, Artifacts: artifacts})
+	for _, name := range []string{"artifact_list", "artifact_read", "artifact_delete"} {
+		if !hasTool(tb, name) {
+			t.Fatalf("开启 artifactImage 时也应可用 %s: %v", name, toolNames(tb))
+		}
+	}
+	if hasTool(tb, "artifact_publish") {
+		t.Fatal("关闭 artifacts 基础组后 artifact_publish 不应可用")
+	}
+	if out, err := tb.Call(context.Background(), "artifact_list", `{}`); err != nil || !strings.Contains(out, meta.ID) {
+		t.Fatalf("artifact_list 失败: out=%q err=%v", out, err)
+	}
+
+	out, err := tb.Call(context.Background(), "artifact_read", `{"id":"`+meta.ID+`"}`)
+	if err != nil {
+		t.Fatalf("artifact_read 失败: %v", err)
+	}
+	for _, want := range []string{
+		"kind: image", "width: 640", "height: 480", "bytes: 10",
+		"prompt: " + prompt, "model: " + model,
+		"url: artifact://" + meta.ID, "localPath: ", "仅供本机文件操作",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("artifact_read 元信息缺少 %q: %s", want, out)
+		}
+	}
+}
+
+type artifactArgsCaptureProvider struct {
+	image          string
+	referencePaths []string
+}
+
+func (p *artifactArgsCaptureProvider) Name() string { return "capture" }
+
+func (p *artifactArgsCaptureProvider) GenerateImage(context.Context, map[string]any) (*GenerationOutcome, error) {
+	return &GenerationOutcome{Text: "ok"}, nil
+}
+
+func (p *artifactArgsCaptureProvider) GenerateVideo(_ context.Context, args map[string]any) (*GenerationOutcome, error) {
+	p.image, _ = args["image"].(string)
+	switch list := args["reference_images"].(type) {
+	case []string:
+		p.referencePaths = append([]string{}, list...)
+	case []any:
+		for _, item := range list {
+			if text, ok := item.(string); ok {
+				p.referencePaths = append(p.referencePaths, text)
+			}
+		}
+	}
+	return &GenerationOutcome{Text: "queued"}, nil
+}
+
+func (p *artifactArgsCaptureProvider) GenerationResult(context.Context, string) (*GenerationOutcome, error) {
+	return &GenerationOutcome{Text: "ok"}, nil
+}
+
+func TestGenerationArgsResolveArtifactURI(t *testing.T) {
+	artifacts := store.NewArtifactStore(t.TempDir())
+	meta, err := artifacts.CreateSingleFile(protocol.ArtifactKindImage, store.ArtifactMediaParams{
+		Data: []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}, Extension: ".png", MimeType: "image/png", Title: "参考图",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := filepath.Join(artifacts.Dir(), meta.ID, "v1", "content.png")
+	if resolved, err := filepath.EvalSymlinks(expected); err == nil {
+		expected = resolved
+	}
+	provider := &artifactArgsCaptureProvider{}
+	registry := NewProviderRegistry()
+	registry.RegisterGeneration(provider)
+	bot := protocol.Bot{ID: "bot-uri", Name: "URI"}
+	tb := NewToolbox(ToolboxConfig{Caller: bot, Artifacts: artifacts, Providers: registry})
+	if _, err := tb.Call(context.Background(), "artifact_video_generate",
+		`{"prompt":"p","image":"artifact://`+meta.ID+`","reference_images":["artifact://`+meta.ID+`/v1/content.png"]}`); err != nil {
+		t.Fatalf("生成调用不应因 artifact:// 引用失败: %v", err)
+	}
+	if provider.image != expected {
+		t.Fatalf("image 应解析为制品库本地路径 %s，实际 %q", expected, provider.image)
+	}
+	if len(provider.referencePaths) != 1 || provider.referencePaths[0] != expected {
+		t.Fatalf("reference_images 应解析为制品库本地路径 %s，实际 %v", expected, provider.referencePaths)
+	}
+	if _, err := tb.Call(context.Background(), "artifact_video_generate", `{"prompt":"p","image":"artifact://not-found-id"}`); err == nil {
+		t.Fatal("不存在的 artifact:// 引用应返回错误")
+	}
+}

@@ -14,8 +14,31 @@ import (
 
 var legacyStateFiles = []string{"bots.json", "threads.json", "tasks.json", "projects.json", "surfaces.json", "schedules.json", "read-cursors.json"} // legacyStateFiles 旧版 JSON 状态文件名清单。
 
+// legacyArtifactDirName 旧版制品库目录名，仅用于启动时一次性目录迁移。
+const legacyArtifactDirName = "generated-content"
+
+// migrateArtifactDir 在打开数据库前把旧版 generated-content/ 原子改名为 artifacts/；两目录并存时拒绝启动。
+func migrateArtifactDir(rootDir string) error {
+	legacyDir := filepath.Join(rootDir, legacyArtifactDirName)
+	targetDir := filepath.Join(rootDir, ArtifactsDirName)
+	legacyExists := fileExists(legacyDir)
+	targetExists := fileExists(targetDir)
+	if legacyExists && targetExists {
+		return fmt.Errorf("旧版 %s/ 与 %s/ 目录同时存在，拒绝启动（数据目录：%s）", legacyArtifactDirName, ArtifactsDirName, rootDir)
+	}
+	if legacyExists {
+		if err := os.Rename(legacyDir, targetDir); err != nil {
+			return fmt.Errorf("迁移 %s/ 到 %s/ 失败: %w", legacyArtifactDirName, ArtifactsDirName, err)
+		}
+	}
+	return nil
+}
+
 func Open(home string) (*SQLStore, error) {
 	paths := deriveSQLStorePaths(home)
+	if err := migrateArtifactDir(paths.rootDir); err != nil {
+		return nil, err
+	}
 	if fileExists(paths.dbPath) {
 		empty, err := validateExistingSQLite(paths.dbPath)
 		if err != nil {

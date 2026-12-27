@@ -47,7 +47,7 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	artBotID := "bot-demo-1"
 	artBotName := "DemoBot"
 	artHTML := "<html>ok</html>"
-	if _, err := srcStore.GeneratedContentStore().PublishGeneratedContent(store.GeneratedContentPublishParams{
+	if _, err := srcStore.ArtifactStore().PublishArtifact(store.ArtifactPublishParams{
 		ID:      "cli-art",
 		Title:   "CLI 作品",
 		BotID:   &artBotID,
@@ -64,8 +64,8 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	if code != exitCodeOK {
 		t.Fatalf("bot export 失败（code=%d）：%s", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), "生成内容：1") {
-		t.Fatalf("导出输出应包含生成内容计数：%s", out.String())
+	if !strings.Contains(out.String(), "制品：1") {
+		t.Fatalf("导出输出应包含制品计数：%s", out.String())
 	}
 
 	// 3. CLI 本地导入到目标数据目录
@@ -85,8 +85,8 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	if code != exitCodeOK {
 		t.Fatalf("bot import 失败（code=%d）：%s", code, errOut.String())
 	}
-	if _, err := dstStore.GeneratedContentStore().LoadMeta("cli-art"); err != nil {
-		t.Fatalf("本地导入后未恢复生成内容：%v", err)
+	if _, err := dstStore.ArtifactStore().LoadMeta("cli-art"); err != nil {
+		t.Fatalf("本地导入后未恢复制品：%v", err)
 	}
 
 	// 4. 启动带 Engine 的远程 HTTP 测试服务，验证 CLI --server 跨服导出与克隆导入
@@ -102,10 +102,10 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	defer eng.Stop()
 
 	srv := transport.NewServer(transport.ServerConfig{
-		Token:                 "tok-xyz",
-		GeneratedContentStore: dstSQL.GeneratedContentStore(),
-		ArchiveHandler:        eng,
-		Handler:               eng,
+		Token:          "tok-xyz",
+		ArtifactStore:  dstSQL.ArtifactStore(),
+		ArchiveHandler: eng,
+		Handler:        eng,
 	})
 	httpSrv := httptest.NewServer(srv.HTTPHandler())
 	defer httpSrv.Close()
@@ -127,7 +127,7 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	if !strings.Contains(out.String(), "DemoClone") || !strings.Contains(out.String(), "cli-art → cli-art-2") {
 		t.Fatalf("远程克隆导入输出不符合预期：%s", out.String())
 	}
-	if _, err := dstSQL.GeneratedContentStore().LoadMeta("cli-art-2"); err != nil {
-		t.Fatalf("远程克隆导入后未重映射生成内容 为 cli-art-2：%v", err)
+	if _, err := dstSQL.ArtifactStore().LoadMeta("cli-art-2"); err != nil {
+		t.Fatalf("远程克隆导入后未重映射制品 为 cli-art-2：%v", err)
 	}
 }

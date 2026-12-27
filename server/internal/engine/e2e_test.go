@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/maskzh/lulubot/server/internal/artifact"
 	"github.com/maskzh/lulubot/server/internal/engine"
-	"github.com/maskzh/lulubot/server/internal/generatedcontent"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/secrets"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -160,14 +160,14 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("UpsertTask 失败: %v", err)
 	}
 
-	// 发布一个生成内容
+	// 发布一个制品
 	html := "<html><body>hello artifact</body></html>"
-	if _, err := st.GeneratedContentStore().PublishGeneratedContent(store.GeneratedContentPublishParams{
+	if _, err := st.ArtifactStore().PublishArtifact(store.ArtifactPublishParams{
 		ID:    "demo",
 		Title: "Demo",
 		HTML:  &html,
 	}); err != nil {
-		t.Fatalf("发布生成内容失败: %v", err)
+		t.Fatalf("发布制品失败: %v", err)
 	}
 
 	eng := engine.New(st, engine.Options{
@@ -186,41 +186,41 @@ func TestE2E(t *testing.T) {
 
 	sockPath := filepath.Join(st.RunDir(), "server.sock")
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:            sockPath,
-		ListenAddr:            "127.0.0.1:0",
-		Build:                 "e2e-build",
-		GeneratedContentStore: st.GeneratedContentStore(),
-		Handler:               eng,
+		SocketPath:    sockPath,
+		ListenAddr:    "127.0.0.1:0",
+		Build:         "e2e-build",
+		ArtifactStore: st.ArtifactStore(),
+		Handler:       eng,
 	})
 	if err := srv.Start(); err != nil {
 		t.Fatalf("启动 Server 失败: %v", err)
 	}
 	defer srv.Close()
 
-	// 1. 验证同端口生成内容 HTTP（301 / 200+CSP / 405 / 426）
+	// 1. 验证同端口制品 HTTP（301 / 200+CSP / 405 / 426）
 	httpBase := "http://" + srv.WebSocketAddr()
 	noRedirectClient := &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	resp301, err := noRedirectClient.Get(httpBase + "/generated-content/demo")
+	resp301, err := noRedirectClient.Get(httpBase + "/artifacts/demo")
 	if err != nil {
-		t.Fatalf("GET /generated-content/demo 失败: %v", err)
+		t.Fatalf("GET /artifacts/demo 失败: %v", err)
 	}
 	_ = resp301.Body.Close()
-	if resp301.StatusCode != http.StatusMovedPermanently || resp301.Header.Get("Location") != "/generated-content/demo/" {
-		t.Fatalf("GET /generated-content/demo 应返回 301 -> /generated-content/demo/: code=%d loc=%q", resp301.StatusCode, resp301.Header.Get("Location"))
+	if resp301.StatusCode != http.StatusMovedPermanently || resp301.Header.Get("Location") != "/artifacts/demo/" {
+		t.Fatalf("GET /artifacts/demo 应返回 301 -> /artifacts/demo/: code=%d loc=%q", resp301.StatusCode, resp301.Header.Get("Location"))
 	}
 
-	resp200, err := http.Get(httpBase + "/generated-content/demo/")
+	resp200, err := http.Get(httpBase + "/artifacts/demo/")
 	if err != nil {
-		t.Fatalf("GET /generated-content/demo/ 失败: %v", err)
+		t.Fatalf("GET /artifacts/demo/ 失败: %v", err)
 	}
 	body200, _ := io.ReadAll(resp200.Body)
 	_ = resp200.Body.Close()
 	if resp200.StatusCode != http.StatusOK || string(body200) != html {
-		t.Fatalf("GET /generated-content/demo/ 内容异常: code=%d body=%q", resp200.StatusCode, body200)
+		t.Fatalf("GET /artifacts/demo/ 内容异常: code=%d body=%q", resp200.StatusCode, body200)
 	}
-	if resp200.Header.Get("Content-Security-Policy") != generatedcontent.SandboxCSP {
+	if resp200.Header.Get("Content-Security-Policy") != artifact.SandboxCSP {
 		t.Fatalf("CSP 头不匹配: %q", resp200.Header.Get("Content-Security-Policy"))
 	}
 
@@ -230,7 +230,7 @@ func TestE2E(t *testing.T) {
 	}
 	_ = resp426.Body.Close()
 	if resp426.StatusCode != http.StatusUpgradeRequired {
-		t.Fatalf("非 /generated-content/ 请求应返回 426, got %d", resp426.StatusCode)
+		t.Fatalf("非 /artifacts/ 请求应返回 426, got %d", resp426.StatusCode)
 	}
 
 	// 2. 通过 WebSocket 客户端完成 hello 与 snapshot 订阅
