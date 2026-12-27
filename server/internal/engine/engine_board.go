@@ -176,6 +176,10 @@ func (e *Engine) appendBoardReplyLocked(task protocol.DispatchTask, caller proto
 		entry.TargetName = e.botNameByID(entry.TargetBotID)
 	}
 	if project, ok := e.projectForTaskLocked(task); ok {
+		// 项目看板只承载协作总线事件：用户普通对话的面向用户回复不写入
+		if task.FromBotID == nil && task.SenderBotID == nil {
+			return nil
+		}
 		callerBot, exists := e.findBotLocked(caller.ID)
 		if project.Status == protocol.ProjectStatusActive && exists && isBotProjectMember(project, callerBot) {
 			_, _, err := e.appendBoardEntryLocked(project.ID, entry)
@@ -1176,6 +1180,8 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 		if err != nil {
 			continue
 		}
+		// 项目看板协调者以当前项目负责人实时为准，避免历史 CoordinatorBotID 过期
+		coordinatorID := e.boardCoordinatorBotIDLocked(rootID, state.CoordinatorBotID)
 		pendingRequester := ""
 		pendingTaskID := ""
 		_, _, _ = e.store.UpdateBoardState(rootID, func(st *store.BoardState) bool {
@@ -1196,7 +1202,7 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 			}
 			return changed
 		})
-		if state.CircuitBroken && botID != state.CoordinatorBotID {
+		if state.CircuitBroken && botID != coordinatorID {
 			continue
 		}
 		entries, err := e.store.LoadBoardEntries(rootID)
@@ -1212,10 +1218,13 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 			if entry.Kind == store.BoardEntryKindRead || entry.Kind == store.BoardEntryKindWake {
 				continue
 			}
+			if isProjectBoardKey(rootID) && !projectBoardEntryVisible(entry) {
+				continue
+			}
 			if entry.FromBotID == botID {
 				continue
 			}
-			if isIrrelevantBoardDispatch(entry, botID, state.CoordinatorBotID) {
+			if isIrrelevantBoardDispatch(entry, botID, coordinatorID) {
 				continue
 			}
 			unread = append(unread, entry)
@@ -1247,11 +1256,11 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 		}
 		var fromPtr *string
 		reqID := pendingRequester
-		if reqID == "" && botID != state.CoordinatorBotID {
+		if reqID == "" && botID != coordinatorID {
 			if latest.FromBotID != "" && latest.FromBotID != botID && latest.Kind != store.BoardEntryKindSubagent {
 				reqID = latest.FromBotID
-			} else if state.CoordinatorBotID != "" {
-				reqID = state.CoordinatorBotID
+			} else if coordinatorID != "" {
+				reqID = coordinatorID
 			}
 		}
 		if reqID != "" && reqID != botID {
@@ -1260,7 +1269,7 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 		}
 		senderID := latest.FromBotID
 		if senderID == "" {
-			senderID = state.CoordinatorBotID
+			senderID = coordinatorID
 		}
 		delivered, _ := e.enqueueOrDeliverBoardWakeLocked(
 			rootID,
@@ -1282,7 +1291,7 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 	}
 }
 
-func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient protocol.Bot, threadID, boardKey string, threadOwners, threadProjects map[string]string) (string, int) {
+func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient protocol.Bot, threadID, boardKey string, threadOwners, threadProjects map[string]string, coldStart bool) (string, int) {
 	if threadID == "" {
 		threadID = recipient.ID
 	}
@@ -1304,13 +1313,21 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 		maxSeq = entries[len(entries)-1].Seq
 	}
 	lastRead := state.ReadSeqByThread[threadID]
-	// 新项目话题首轮注入精简项目态势快照，替代从 seq=1 截尾的流水
-	if isProject && lastRead == 0 {
+	projectLeadID := ""
+	if isProject {
 		if project, ok := e.loadStoredProject(rootID); ok {
-			if section := e.projectBoardFirstRoundSection(project, recipient, task, entries, threadOwners, threadProjects); section != "" {
-				return section, maxSeq
+			projectLeadID = project.LeadBotID
+			// 项目话题冷启动投递时注入态势快照，热会话续聊只走增量 <board>
+			if coldStart {
+				if section := e.projectBoardSnapshotSection(project, recipient, task, entries, threadOwners, threadProjects); section != "" {
+					return section, maxSeq
+				}
 			}
 		}
+	}
+	coordinatorID := state.CoordinatorBotID
+	if isProject && projectLeadID != "" {
+		coordinatorID = projectLeadID
 	}
 	if len(entries) == 0 {
 		return "", maxSeq
@@ -1323,8 +1340,8 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 		if entry.Kind == store.BoardEntryKindRead || entry.Kind == store.BoardEntryKindWake {
 			continue
 		}
-		// 项目后续增量只保留高信号协作事件，过滤用户普通聊天原句（root）
-		if isProject && !isProjectHighSignalBoardKind(entry.Kind) {
+		// 项目看板只承载协作总线事件，历史遗留 root 与面向用户 reply 一律屏蔽
+		if isProject && !projectBoardEntryVisible(entry) {
 			continue
 		}
 		if entry.FromBotID == recipient.ID {
@@ -1333,7 +1350,7 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 		if isSelfPromptBoardEntry(entry, task) {
 			continue
 		}
-		if isIrrelevantBoardDispatch(entry, recipient.ID, state.CoordinatorBotID) {
+		if isIrrelevantBoardDispatch(entry, recipient.ID, coordinatorID) {
 			continue
 		}
 		unread = append(unread, entry)
@@ -1348,7 +1365,7 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 			if isSelfPromptBoardEntry(entry, task) {
 				continue
 			}
-			if isIrrelevantBoardDispatch(entry, recipient.ID, state.CoordinatorBotID) {
+			if isIrrelevantBoardDispatch(entry, recipient.ID, coordinatorID) {
 				continue
 			}
 			recall = append(recall, entry)
@@ -1360,7 +1377,7 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 	}
 	var pendingNames []string
 	if task.FromBotID == nil {
-		pendingNames = e.pendingBoardDownstreamNames(rootID, task.ID, recipient.ID, threadOwners, threadProjects)
+		pendingNames = e.pendingBoardDownstreamNames(rootID, task.ID, task.ThreadID, recipient.ID, threadOwners, threadProjects)
 	}
 	if len(unread) == 0 {
 		if len(pendingNames) > 0 {
@@ -1439,16 +1456,16 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 	return envelope.FormatElement(boardEnvelopeTag, boardAttrs, strings.Join(lines, "\n")), maxSeq
 }
 
-// isProjectHighSignalBoardKind 判断项目话题后续增量注入是否保留该看板条目类型：
-// 只保留 dispatch / reply / note / subagent / feedback / system 等高信号协作事件。
-func isProjectHighSignalBoardKind(kind string) bool {
-	switch kind {
-	case store.BoardEntryKindDispatch, store.BoardEntryKindReply, store.BoardEntryKindNote,
-		store.BoardEntryKindSubagent, store.BoardEntryKindFeedback, store.BoardEntryKindSystem:
-		return true
-	default:
+// projectBoardEntryVisible 判断项目看板条目对成员与 Lead 是否可见：
+// 项目看板只承载协作总线事件，历史遗留的 root 与无 TargetBotID 的面向用户 reply 一律屏蔽。
+func projectBoardEntryVisible(entry store.BoardEntry) bool {
+	if entry.Kind == store.BoardEntryKindRoot {
 		return false
 	}
+	if entry.Kind == store.BoardEntryKindReply && strings.TrimSpace(entry.TargetBotID) == "" {
+		return false
+	}
+	return true
 }
 
 // isIrrelevantBoardDispatch 判断一条板记录是否为发给其他 Bot 的无关派单（协调者视角保留全部派单以便全局统筹）。
@@ -1465,6 +1482,19 @@ func isIrrelevantBoardDispatch(entry store.BoardEntry, recipientID, coordinatorI
 	return true
 }
 
+// boardCoordinatorBotIDLocked 返回看板协调者 Bot ID：项目看板实时取当前项目负责人，非项目协作树沿用根协调者记录。
+func (e *Engine) boardCoordinatorBotIDLocked(boardKey, fallback string) string {
+	if isProjectBoardKey(boardKey) {
+		if project, ok := e.findProjectLocked(boardKey); ok && project.LeadBotID != "" {
+			return project.LeadBotID
+		}
+		if project, ok := e.loadStoredProject(boardKey); ok && project.LeadBotID != "" {
+			return project.LeadBotID
+		}
+	}
+	return fallback
+}
+
 func boardKeyForTaskSnapshot(task protocol.DispatchTask, threadProjects map[string]string) string {
 	threadID := task.ThreadID
 	if threadID == "" {
@@ -1476,7 +1506,18 @@ func boardKeyForTaskSnapshot(task protocol.DispatchTask, threadProjects map[stri
 	return ptrValue(task.RootTaskID)
 }
 
-func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID string, threadOwners, threadProjects map[string]string) []string {
+func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, currentThreadID, selfBotID string, threadOwners, threadProjects map[string]string) []string {
+	isProject := isProjectBoardKey(rootID)
+	tasks := e.store.LoadTasks()
+	var byID map[string]protocol.DispatchTask
+	var currentChain map[string]struct{}
+	if isProject {
+		byID = make(map[string]protocol.DispatchTask, len(tasks))
+		for _, tk := range tasks {
+			byID[tk.ID] = tk
+		}
+		currentChain = boardTaskTreeChain(excludeTaskID, byID)
+	}
 	seen := make(map[string]struct{})
 	names := make([]string, 0)
 	addName := func(name string) {
@@ -1490,7 +1531,7 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID st
 		seen[trimmed] = struct{}{}
 		names = append(names, trimmed)
 	}
-	for _, tk := range e.store.LoadTasks() {
+	for _, tk := range tasks {
 		if tk.ID == excludeTaskID || tk.BotID == selfBotID {
 			continue
 		}
@@ -1502,6 +1543,10 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID st
 			continue
 		}
 		if !protocol.IsPendingTaskStatus(tk.Status) {
+			continue
+		}
+		// 项目看板只统计与当前任务同派单树的未完成任务，避免同项目无关并行任务误报为下游
+		if isProject && !boardTaskTreeRelated(tk.ID, currentChain, byID) {
 			continue
 		}
 		name := tk.BotName
@@ -1516,10 +1561,16 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID st
 			if !pending || owner == selfBotID {
 				continue
 			}
+			if isProject && !e.projectPendingWakeRelatedLocked(rootID, state, tid, currentChain, byID) {
+				continue
+			}
 			addName(e.botNameByID(owner))
 		}
 		for id, watch := range state.Subagents {
 			if watch.Completed {
+				continue
+			}
+			if isProject && !projectSubagentBelongsToTask(watch, excludeTaskID, currentThreadID, currentChain, byID) {
 				continue
 			}
 			subID := watch.SubagentID
@@ -1533,6 +1584,83 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, selfBotID st
 	return names
 }
 
+// boardTaskTreeChain 返回任务及其全部祖先任务 ID 集合（沿 ParentTaskID 回溯，防环）。
+func boardTaskTreeChain(taskID string, byID map[string]protocol.DispatchTask) map[string]struct{} {
+	chain := make(map[string]struct{})
+	cur := strings.TrimSpace(taskID)
+	for cur != "" {
+		if _, seen := chain[cur]; seen {
+			break
+		}
+		chain[cur] = struct{}{}
+		tk, ok := byID[cur]
+		if !ok {
+			break
+		}
+		cur = ptrValue(tk.ParentTaskID)
+	}
+	return chain
+}
+
+// boardTaskTreeRelated 判断候选任务是否与当前任务同属派单树（祖先链有交集）。
+func boardTaskTreeRelated(taskID string, currentChain map[string]struct{}, byID map[string]protocol.DispatchTask) bool {
+	if len(currentChain) == 0 {
+		return false
+	}
+	for id := range boardTaskTreeChain(taskID, byID) {
+		if _, ok := currentChain[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// projectPendingWakeRelatedLocked 判断项目看板上的挂起唤醒是否属于当前任务派单树。
+func (e *Engine) projectPendingWakeRelatedLocked(rootID string, state store.BoardState, threadID string, currentChain map[string]struct{}, byID map[string]protocol.DispatchTask) bool {
+	pendingTaskID := strings.TrimSpace(state.PendingWakeTaskIDByThread[threadID])
+	if pendingTaskID != "" {
+		if _, exists := byID[pendingTaskID]; exists && boardTaskTreeRelated(pendingTaskID, currentChain, byID) {
+			return true
+		}
+		// 挂起唤醒任务可能尚未落盘，回查看板 wake 条目上的父任务关系
+		if entries, err := e.store.LoadBoardEntries(rootID); err == nil {
+			for i := len(entries) - 1; i >= 0; i-- {
+				entry := entries[i]
+				if entry.Kind != store.BoardEntryKindWake || entry.TaskID != pendingTaskID {
+					continue
+				}
+				if entry.ParentTaskID != "" && boardTaskTreeRelated(entry.ParentTaskID, currentChain, byID) {
+					return true
+				}
+				return false
+			}
+		}
+	}
+	// 兜底按线程归属：该线程上存在与当前任务同树的挂起任务
+	for _, tk := range byID {
+		if tk.ThreadID == threadID && protocol.IsPendingTaskStatus(tk.Status) && boardTaskTreeRelated(tk.ID, currentChain, byID) {
+			return true
+		}
+	}
+	return false
+}
+
+// projectSubagentBelongsToTask 判断未完成子代理是否归属当前任务/当前话题/同派单树。
+func projectSubagentBelongsToTask(watch store.SubagentWatch, taskID, currentThreadID string, currentChain map[string]struct{}, byID map[string]protocol.DispatchTask) bool {
+	if taskID != "" && strings.TrimSpace(watch.ParentTaskID) == taskID {
+		return true
+	}
+	if currentThreadID != "" && strings.TrimSpace(watch.ParentThreadID) == currentThreadID {
+		return true
+	}
+	if parentTaskID := strings.TrimSpace(watch.ParentTaskID); parentTaskID != "" {
+		if boardTaskTreeRelated(parentTaskID, currentChain, byID) {
+			return true
+		}
+	}
+	return false
+}
+
 // canSilentlyCompleteOnTurnEndLocked 判断协调者单聊任务在回合结束且未调用 reply 时是否允许静默收口：
 // 仅当协作板上仍有未完成的下游成员，或本板已有待合并回流给自己的挂起唤醒时放行；全部收口后仍保留 reminder 兜底。
 func (e *Engine) canSilentlyCompleteOnTurnEndLocked(task protocol.DispatchTask) bool {
@@ -1543,7 +1671,7 @@ func (e *Engine) canSilentlyCompleteOnTurnEndLocked(task protocol.DispatchTask) 
 	if rootID == "" {
 		return false
 	}
-	if len(e.pendingBoardDownstreamNames(rootID, task.ID, task.BotID, e.threadOwnerMapLocked(), nil)) > 0 {
+	if len(e.pendingBoardDownstreamNames(rootID, task.ID, task.ThreadID, task.BotID, e.threadOwnerMapLocked(), nil)) > 0 {
 		return true
 	}
 	threadID := task.ThreadID

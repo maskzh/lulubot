@@ -329,24 +329,6 @@ func (e *Engine) submitNewTask(task protocol.DispatchTask, bot protocol.Bot, aft
 			submitErr = err
 			return
 		}
-		if task.FromBotID == nil && task.SenderBotID == nil && task.Label == nil {
-			if project, ok := e.projectOfThreadLocked(th); ok && project.Status == protocol.ProjectStatusActive {
-				_, _, _ = e.appendBoardEntryLocked(project.ID, store.BoardEntry{
-					Timestamp:      task.CreatedAt,
-					Kind:           store.BoardEntryKindRoot,
-					TurnID:         task.TurnID,
-					TaskID:         task.ID,
-					FromBotID:      protocol.BoardUserActorID,
-					FromName:       boardUserSenderName,
-					FromThreadID:   task.ThreadID,
-					TargetBotID:    bot.ID,
-					TargetName:     bot.Name,
-					TargetThreadID: task.ThreadID,
-					Text:           truncateRunes(strings.TrimSpace(task.UserFacingPrompt()), projectBoardRootEventMaxRunes),
-					DedupKey:       "root-task:" + task.ID,
-				})
-			}
-		}
 		if afterStore != nil {
 			afterStore()
 		}
@@ -673,7 +655,6 @@ func (e *Engine) deliverTaskToRuntime(ctx context.Context, task protocol.Dispatc
 	if threadID == "" {
 		threadID = bot.ID
 	}
-	var boardSection string
 	var maxBoardSeq int
 	var boardKey string
 	var isProject bool
@@ -693,15 +674,20 @@ func (e *Engine) deliverTaskToRuntime(ctx context.Context, task protocol.Dispatc
 			threadProjects = e.threadProjectMapLocked()
 		}
 	})
-	if boardKey != "" {
-		boardSection, maxBoardSeq = e.formatBoardContextForTask(task, bot, threadID, boardKey, threadOwners, threadProjects)
-	}
-	msg := formatDispatchEnvelopeWithBoard(task, e.originAttrsForTask(task), boardSection)
-	if hint := e.sameTargetDirHintForThread(threadID); hint != "" {
-		msg = hint + "\n\n" + msg
-	}
 	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeDispatch, "")
-	_, err := e.sendForTask(ctx, msg, task.ID, threadID, history)
+	// 在确认本轮是否冷启动后再组装看板上下文：冷启动注入 <board_snapshot>，热会话续聊注入增量 <board>
+	buildMessage := func(coldStart bool) string {
+		var boardSection string
+		if boardKey != "" {
+			boardSection, maxBoardSeq = e.formatBoardContextForTask(task, bot, threadID, boardKey, threadOwners, threadProjects, coldStart)
+		}
+		msg := formatDispatchEnvelopeWithBoard(task, e.originAttrsForTask(task), boardSection)
+		if hint := e.sameTargetDirHintForThread(threadID); hint != "" {
+			msg = hint + "\n\n" + msg
+		}
+		return msg
+	}
+	_, err := e.sendForTask(ctx, buildMessage, task.ID, threadID, history)
 	if err == nil && maxBoardSeq > 0 {
 		e.doSync(func() {
 			if isProject {
@@ -730,7 +716,7 @@ func (e *Engine) deliverFollowUpToRuntime(ctx context.Context, fu protocol.TaskF
 	}
 	msg := formatFollowUpEnvelope(fu, task, e.originAttrsForTask(task))
 	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeFollowUp, fu.ID)
-	sent, err := e.sendForTask(ctx, msg, task.ID, threadID, history)
+	sent, err := e.sendForTask(ctx, fixedMessageBuilder(msg), task.ID, threadID, history)
 	if err != nil {
 		return err
 	}
@@ -755,7 +741,7 @@ func (e *Engine) deliverReplyReminderToRuntime(ctx context.Context, task protoco
 	}
 	msg := formatReplyReminderEnvelope(task, e.originAttrsForTask(task))
 	history := e.coldStartHistoryInputForSend(task, coldStartEnvelopeReminder, "")
-	_, err := e.sendForTask(ctx, msg, task.ID, threadID, history)
+	_, err := e.sendForTask(ctx, fixedMessageBuilder(msg), task.ID, threadID, history)
 	return err
 }
 
@@ -763,7 +749,7 @@ func (e *Engine) deliverDirectMessage(ctx context.Context, message, threadID str
 	if strings.TrimSpace(threadID) == "" {
 		threadID = target.ID
 	}
-	if _, err := e.dispatchMessageToRuntime(ctx, message, "", threadID, coldStartHistoryInput{}); err != nil {
+	if _, err := e.dispatchMessageToRuntime(ctx, fixedMessageBuilder(message), "", threadID, coldStartHistoryInput{}); err != nil {
 		return err
 	}
 	return nil
@@ -847,8 +833,13 @@ type deliveredMessage struct {
 	Agent   protocol.ExternalAgent
 }
 
-func (e *Engine) sendForTask(ctx context.Context, message, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
-	sent, err := e.dispatchMessageToRuntime(ctx, message, taskID, threadID, history)
+// fixedMessageBuilder 将固定消息包装为不区分冷启动的消息组装函数。
+func fixedMessageBuilder(message string) func(coldStart bool) string {
+	return func(bool) string { return message }
+}
+
+func (e *Engine) sendForTask(ctx context.Context, buildMessage func(coldStart bool) string, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
+	sent, err := e.dispatchMessageToRuntime(ctx, buildMessage, taskID, threadID, history)
 	if err != nil {
 		return deliveredMessage{}, err
 	}
@@ -870,15 +861,15 @@ func (e *Engine) sendForTask(ctx context.Context, message, taskID, threadID stri
 	return sent, nil
 }
 
-func (e *Engine) dispatchMessageToRuntime(ctx context.Context, message, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
-	sent, err := e.dispatchOnceToRuntime(ctx, message, taskID, threadID, history)
+func (e *Engine) dispatchMessageToRuntime(ctx context.Context, buildMessage func(coldStart bool) string, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
+	sent, err := e.dispatchOnceToRuntime(ctx, buildMessage, taskID, threadID, history)
 	if err != nil && rt.IsFinishedError(err) {
-		return e.dispatchOnceToRuntime(ctx, message, taskID, threadID, history)
+		return e.dispatchOnceToRuntime(ctx, buildMessage, taskID, threadID, history)
 	}
 	return sent, err
 }
 
-func (e *Engine) dispatchOnceToRuntime(ctx context.Context, message, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
+func (e *Engine) dispatchOnceToRuntime(ctx context.Context, buildMessage func(coldStart bool) string, taskID, threadID string, history coldStartHistoryInput) (deliveredMessage, error) {
 	lock := e.threadOpMutex(threadID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -897,6 +888,8 @@ func (e *Engine) dispatchOnceToRuntime(ctx context.Context, message, taskID, thr
 	}
 	cwd := adapter.ThreadCWD(thread, agent.Integration)
 	result := deliveredMessage{Thread: thread, Bot: bot, Agent: agent}
+	// 终端本轮需要启动（首次 / 离线重建 / 空闲回收后重建）即视为会话冷启动
+	message := buildMessage(outcome.DidStart)
 	if outcome.DidStart {
 		initialMessage := message
 		if outcome.ColdStart && history.Allowed {
