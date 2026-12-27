@@ -912,6 +912,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         ArtifactPreviewPresenter.present(
             reference: artifact,
             meta: mirror.artifact(id: artifact.id),
+            serverId: serverId,
             session: session,
             from: self,
             dynamicTypeSize: dynamicTypeSize

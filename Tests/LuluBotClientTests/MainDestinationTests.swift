@@ -145,6 +145,32 @@ struct MainDestinationTests {
         #expect(state.projectHomeOrContext == nil)
     }
 
+    @Test("非对话目的地（项目主页 / 制品页）不回退首会话，selectedConversationRef 必须为 nil")
+    func nonConversationDestinationResolvesNil() {
+        var state = MainNavigationState()
+        state.openArtifacts()
+        #expect(state.resolveConversationRef(selected: "s1", isAvailable: { _ in true }, fallback: { "fallback" }) == nil)
+        #expect(state.resolveConversationRef(selected: "gone", isAvailable: { _ in false }, fallback: { "fallback" }) == nil)
+
+        state.openProjectHome(local)
+        #expect(state.resolveConversationRef(selected: "s1", isAvailable: { _ in true }, fallback: { "fallback" }) == nil)
+        #expect(state.resolveConversationRef(selected: "gone", isAvailable: { _ in false }, fallback: { "fallback" }) == nil)
+
+        // 生效目的地为对话（如项目已删除回退）时：有效选中保留，失效选中回退首项
+        #expect(state.resolveConversationRef(
+            selected: "gone",
+            effectiveDestination: .conversation,
+            isAvailable: { _ in false },
+            fallback: { "fallback" }
+        ) == "fallback")
+        #expect(state.resolveConversationRef(
+            selected: "s1",
+            effectiveDestination: .conversation,
+            isAvailable: { _ in true },
+            fallback: { "fallback" }
+        ) == "s1")
+    }
+
     @Test("从项目主页进入制品页会清空项目上下文")
     func artifactsClearsProjectContext() {
         var state = MainNavigationState()

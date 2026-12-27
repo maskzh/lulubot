@@ -101,6 +101,40 @@ struct ArtifactRenderingTests {
         #expect(sizes["/img-1"] == nil)
     }
 
+    @Test("内联制品图片由镜像元数据驱动目标版本与入口文件，缺失或版本不存在返回 nil")
+    func inlineArtifactImageResolutionUsesMirrorMeta() {
+        let v1 = ArtifactVersion(
+            version: 1, entryFile: "content-v1.png", fileCount: 1, totalBytes: 10,
+            mimeType: "image/png", width: 800, height: 600
+        )
+        let v2 = ArtifactVersion(
+            version: 2, entryFile: "content-v2.png", fileCount: 1, totalBytes: 20,
+            mimeType: "image/png", width: 400, height: 300
+        )
+        let meta = ArtifactMeta(
+            id: "img-1", kind: ArtifactKind.image, title: "猫", currentVersion: 2,
+            versions: [v1, v2], updatedAt: Date(timeIntervalSince1970: 100)
+        )
+
+        let latest = ArtifactInlineImageResolver.resolve(reference: ArtifactReference(id: "img-1"), meta: meta)
+        #expect(latest?.reference == ArtifactReference(id: "img-1", version: 2, assetPath: "content-v2.png"))
+        #expect(latest?.pixelSize == CGSize(width: 400, height: 300))
+
+        let pinned = ArtifactInlineImageResolver.resolve(reference: ArtifactReference(id: "img-1", version: 1), meta: meta)
+        #expect(pinned?.reference == ArtifactReference(id: "img-1", version: 1, assetPath: "content-v1.png"))
+        #expect(pinned?.pixelSize == CGSize(width: 800, height: 600))
+
+        let withAsset = ArtifactInlineImageResolver.resolve(
+            reference: ArtifactReference(id: "img-1", assetPath: "assets/custom.png"),
+            meta: meta
+        )
+        #expect(withAsset?.reference == ArtifactReference(id: "img-1", version: 2, assetPath: "assets/custom.png"))
+
+        // 制品已删除（meta 缺失）或指定版本不存在时必须返回 nil，由视图清空旧图并展示缺失占位
+        #expect(ArtifactInlineImageResolver.resolve(reference: ArtifactReference(id: "img-1"), meta: nil) == nil)
+        #expect(ArtifactInlineImageResolver.resolve(reference: ArtifactReference(id: "img-1", version: 3), meta: meta) == nil)
+    }
+
     @Test("正文分段只保留图片制品内联，视频与网页转卡片；meta 缺失时保留图片占位")
     func replySegmentsFilterNonImageArtifacts() {
         let metas: [String: ArtifactMeta] = [

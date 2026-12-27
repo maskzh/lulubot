@@ -93,6 +93,22 @@ struct ArtifactProtocolTests {
         #expect(ArtifactReference.pixelSizeKey(for: URL(fileURLWithPath: "/tmp/a.png")) == "/tmp/a.png")
     }
 
+    @Test("extractLinks 屏蔽带可选标题的 Markdown 图片语法，避免裸链扫描重复收卡")
+    func extractLinksExcludesImageSyntaxWithOptionalTitle() throws {
+        let markdown = """
+        ![封面](artifact://img-1 "标题")
+        ![封面](artifact://img-1 '标题')
+        ![封面](artifact://img-1 (标题))
+        [视频](artifact://vid-1)
+        """
+        let links = ArtifactReference.extractLinks(from: markdown)
+        #expect(links.map(\.reference.id) == ["vid-1"])
+        #expect(links.first?.title == "视频")
+        #expect(ArtifactReference.extractLinks(from: "![封面](artifact://img-1 \"标题\")").isEmpty)
+        #expect(ArtifactReference.extractLinks(from: "![封面](artifact://img-1 '标题')").isEmpty)
+        #expect(ArtifactReference.extractLinks(from: "![封面](artifact://img-1 (标题))").isEmpty)
+    }
+
     @Test("卡片时间副标题与时长格式化")
     func shortStampAndDurationFormatting() throws {
         var calendar = Calendar(identifier: .gregorian)

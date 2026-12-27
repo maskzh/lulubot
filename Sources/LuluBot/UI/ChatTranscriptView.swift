@@ -79,8 +79,9 @@ enum ChatTranscriptView {
                 return
             }
             let title = meta?.title ?? reference.id
+            let serverId = connection.id
             Task { @MainActor in
-                guard let localURL = await ArtifactMediaCache.localURL(for: url) else {
+                guard let localURL = await ArtifactMediaCache.localURL(for: url, serverId: serverId) else {
                     session.toast = L("无法打开「\(title)」", "Can't open \"\(title)\"")
                     return
                 }

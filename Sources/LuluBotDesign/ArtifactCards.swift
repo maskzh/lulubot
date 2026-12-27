@@ -95,7 +95,7 @@ public struct ArtifactCard: View {
     @ViewBuilder
     private var imageCover: some View {
         if let url = imageURL {
-            ArtifactImageCover(remoteURL: url)
+            ArtifactImageCover(remoteURL: url, serverId: entry.serverId)
         } else {
             placeholderCover(symbol: "photo", label: presentation.kindLabel)
         }
@@ -201,42 +201,48 @@ public struct ArtifactImageCover: View {
     private static let maxPixelSize = 600
 
     public let remoteURL: URL
+    /// 所属服务器的稳定 ID，用于按服务隔离缓存
+    public let serverId: String
 
-    public init(remoteURL: URL) {
+    public init(remoteURL: URL, serverId: String) {
         self.remoteURL = remoteURL
+        self.serverId = serverId
     }
 
     @State private var image: CGImage?
     @State private var didFail = false
 
     public var body: some View {
-        ZStack {
-            if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .scaledToFill()
-            } else if didFail {
-                Image(systemName: "photo")
-                    .font(.title2)
-                    .foregroundStyle(.tertiary)
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(.secondary)
+        // 用 Color.clear 承接网格给定的正方形尺寸，overlay 内容严格裁切在格子内，避免 scaledToFill 溢出遮挡相邻卡片
+        Color.clear
+            .overlay {
+                ZStack {
+                    if let image {
+                        Image(decorative: image, scale: 1)
+                            .resizable()
+                            .scaledToFill()
+                    } else if didFail {
+                        Image(systemName: "photo")
+                            .font(.title2)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.secondary)
+                    }
+                }
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(DS.Surface.artifactCoverFill)
-        .clipped()
-        .task(id: remoteURL) {
-            await load()
-        }
+            .background(DS.Surface.artifactCoverFill)
+            .clipped()
+            .task(id: "\(serverId)|\(remoteURL.absoluteString)") {
+                await load()
+            }
     }
 
     private func load() async {
         didFail = false
         image = nil
-        guard let localURL = await ArtifactMediaCache.localURL(for: remoteURL) else {
+        guard let localURL = await ArtifactMediaCache.localURL(for: remoteURL, serverId: serverId) else {
             didFail = true
             return
         }

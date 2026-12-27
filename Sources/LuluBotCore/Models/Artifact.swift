@@ -376,7 +376,8 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
 
     /// 匹配 `![alt](artifact://...)` 图片语法的原文范围
     private static func imageSyntaxRanges(in markdown: String, fullRange: NSRange) -> [NSRange] {
-        guard let regex = try? NSRegularExpression(pattern: #"!\[[^\]\n]*\]\(artifact://[^\s)]+\)"#) else { return [] }
+        // 支持 Markdown 图片可选标题：`![alt](artifact://id "title")` / `'title'` / `(title)`
+        guard let regex = try? NSRegularExpression(pattern: #"!\[[^\]\n]*\]\(\s*artifact://[^\s)]+(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)"#) else { return [] }
         return regex.matches(in: markdown, range: fullRange).map(\.range)
     }
 }

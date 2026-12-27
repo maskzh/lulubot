@@ -11,6 +11,7 @@ enum ArtifactPreviewPresenter {
     static func present(
         reference: ArtifactReference,
         meta: ArtifactMeta? = nil,
+        serverId: String,
         session: EngineSession,
         from presenter: UIViewController,
         dynamicTypeSize: DynamicTypeSize
@@ -20,11 +21,11 @@ enum ArtifactPreviewPresenter {
         case .web:
             presentWeb(reference: reference, meta: resolvedMeta, session: session, from: presenter, dynamicTypeSize: dynamicTypeSize)
         case .image:
-            presentImage(reference: reference, meta: resolvedMeta, session: session)
+            presentImage(reference: reference, meta: resolvedMeta, serverId: serverId, session: session)
         case .video:
             presentVideo(reference: reference, meta: resolvedMeta, session: session, from: presenter, dynamicTypeSize: dynamicTypeSize)
         case .file:
-            presentFileFallback(reference: reference, meta: resolvedMeta, session: session)
+            presentFileFallback(reference: reference, meta: resolvedMeta, serverId: serverId, session: session)
         }
     }
 
@@ -57,6 +58,7 @@ enum ArtifactPreviewPresenter {
     private static func presentImage(
         reference: ArtifactReference,
         meta: ArtifactMeta?,
+        serverId: String,
         session: EngineSession
     ) {
         let target = resolvedFileReference(reference, meta: meta)
@@ -66,7 +68,7 @@ enum ArtifactPreviewPresenter {
         }
         let title = meta?.title ?? reference.id
         RemoteMedia.presentImagePreview(
-            items: [ImagePreviewItem(id: reference.canonicalURLString, url: url, title: title)],
+            items: [ImagePreviewItem(id: reference.canonicalURLString, url: url, title: title, serverId: serverId)],
             startIndex: 0,
             remoteFiles: session.remoteFiles
         )
@@ -102,6 +104,7 @@ enum ArtifactPreviewPresenter {
     private static func presentFileFallback(
         reference: ArtifactReference,
         meta: ArtifactMeta?,
+        serverId: String,
         session: EngineSession
     ) {
         let target = resolvedFileReference(reference, meta: meta)
@@ -111,7 +114,7 @@ enum ArtifactPreviewPresenter {
         }
         let title = meta?.title ?? reference.id
         Task { @MainActor in
-            guard let localURL = await ArtifactMediaCache.localURL(for: url) else {
+            guard let localURL = await ArtifactMediaCache.localURL(for: url, serverId: serverId) else {
                 session.toast = L("无法打开「\(title)」", "Can't open \"\(title)\"")
                 return
             }

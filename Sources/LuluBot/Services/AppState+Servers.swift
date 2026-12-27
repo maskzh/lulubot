@@ -48,11 +48,14 @@ extension AppState {
         updateClientPreferences(updated)
     }
 
-    /// 当前有效的选中会话引用（存量值失效时：停留在项目主页则不回退，否则回退到排序后的第一项）
+    /// 当前有效的选中会话引用（非对话目的地如项目主页 / 制品页一律返回 nil，不回退首会话；对话内失效时回退排序首项）
     var selectedConversationRef: ConversationRef? {
-        if let selected = selectedConversation, isConversationAvailable(selected) { return selected }
-        if mainProjectHome != nil { return nil }
-        return sortedConversationItems.first?.ref
+        mainNavigation.resolveConversationRef(
+            selected: selectedConversation,
+            effectiveDestination: mainDestination,
+            isAvailable: isConversationAvailable,
+            fallback: { sortedConversationItems.first?.ref }
+        )
     }
 
     /// 当前选中的跨服会话条目

@@ -10,11 +10,14 @@ struct ImagePreviewItem: Identifiable, Equatable {
     let id: String
     let url: URL
     let title: String
+    /// 制品远程图片所属服务器稳定 ID，用于缓存分区；本机文件预览为 nil
+    let serverId: String?
 
-    init(id: String? = nil, url: URL, title: String) {
+    init(id: String? = nil, url: URL, title: String, serverId: String? = nil) {
         self.id = id ?? url.absoluteString
         self.url = url
         self.title = title
+        self.serverId = serverId
     }
 }
 
@@ -156,7 +159,7 @@ struct ImageFilePreviewSheet: View {
         guard loadedImages[item.id] == nil, !failedIDs.contains(item.id), !loadingIDs.contains(item.id) else { return }
         loadingIDs.insert(item.id)
         Task { @MainActor in
-            let result = await RemoteMedia.loadFullImage(url: item.url, remoteFiles: remoteFiles)
+            let result = await RemoteMedia.loadFullImage(url: item.url, remoteFiles: remoteFiles, serverId: item.serverId)
             loadingIDs.remove(item.id)
             if let result {
                 loadedImages[item.id] = result.image

@@ -28,6 +28,7 @@ struct ArtifactsView: View {
     /// 网页预览弹窗目标（支持指定历史版本）
     private struct WebPreviewTarget: Identifiable {
         let id: String
+        let serverId: String
         let reference: ArtifactReference
         let url: URL
     }
@@ -35,6 +36,7 @@ struct ArtifactsView: View {
     /// 视频播放弹窗目标
     private struct VideoPreviewTarget: Identifiable {
         let id: String
+        let serverId: String
         let url: URL
         let title: String
     }
@@ -108,6 +110,13 @@ struct ArtifactsView: View {
                 filter.selectedServerId = nil
             }
             model.selectedServerId = activeServerFilterId
+            // 当前预览制品所属服务器已移除时自动关闭弹窗，避免保留失效连接
+            if let target = webPreviewTarget, !ids.contains(target.serverId) {
+                webPreviewTarget = nil
+            }
+            if let target = videoTarget, !ids.contains(target.serverId) {
+                videoTarget = nil
+            }
         }
         .onChange(of: filter.selectedServerId, initial: true) { _, _ in
             model.selectedServerId = activeServerFilterId
@@ -282,7 +291,7 @@ struct ArtifactsView: View {
             entry.connection.session.toast = L("无法打开预览：服务端地址未就绪", "Can't open preview: server address unavailable")
             return
         }
-        webPreviewTarget = WebPreviewTarget(id: "\(entry.id)::\(version ?? 0)", reference: ref, url: url)
+        webPreviewTarget = WebPreviewTarget(id: "\(entry.id)::\(version ?? 0)", serverId: entry.serverId, reference: ref, url: url)
     }
 
     /// 图片卡：复用原生多图预览，传当前列表中同一批图片支持左右翻页
@@ -298,7 +307,7 @@ struct ArtifactsView: View {
             if candidate.id == entry.id {
                 startIndex = items.count
             }
-            items.append(ImagePreviewItem(id: candidate.id, url: url, title: candidate.meta.title))
+            items.append(ImagePreviewItem(id: candidate.id, url: url, title: candidate.meta.title, serverId: candidate.serverId))
         }
         guard let startIndex, !items.isEmpty else {
             entry.connection.session.toast = L("无法打开图片：服务端地址未就绪", "Can't open image: server address unavailable")
@@ -318,7 +327,7 @@ struct ArtifactsView: View {
             entry.connection.session.toast = L("无法播放视频：服务端地址未就绪", "Can't play video: server address unavailable")
             return
         }
-        videoTarget = VideoPreviewTarget(id: entry.id, url: url, title: entry.meta.title)
+        videoTarget = VideoPreviewTarget(id: entry.id, serverId: entry.serverId, url: url, title: entry.meta.title)
     }
 
     /// 未知类型兜底：下载到本地缓存后用现有系统预览 / 分享打开
@@ -330,8 +339,9 @@ struct ArtifactsView: View {
         }
         let title = entry.meta.title
         let session = entry.connection.session
+        let serverId = entry.serverId
         Task { @MainActor in
-            guard let localURL = await ArtifactMediaCache.localURL(for: url) else {
+            guard let localURL = await ArtifactMediaCache.localURL(for: url, serverId: serverId) else {
                 session.toast = L("无法打开「\(title)」", "Can't open \"\(title)\"")
                 return
             }

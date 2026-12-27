@@ -568,6 +568,7 @@ final class ConversationStackContainerController: UIViewController {
         ArtifactPreviewPresenter.present(
             reference: ArtifactReference(id: entry.meta.id),
             meta: entry.meta,
+            serverId: entry.serverId,
             session: entry.connection.session,
             from: self,
             dynamicTypeSize: dynamicTypeSize

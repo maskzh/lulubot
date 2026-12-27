@@ -320,6 +320,8 @@ struct InlineMarkdownImageView: View {
     @State private var isHovering = false
     @Environment(\.remoteFiles) private var remoteFiles
     @Environment(\.artifactURLResolver) private var artifactURLResolver
+    @Environment(\.artifactMetaProvider) private var artifactMetaProvider
+    @Environment(\.artifactServerId) private var artifactServerId
 
     /// 图片最大显示宽度
     private static let maxWidth: CGFloat = 360
@@ -338,10 +340,27 @@ struct InlineMarkdownImageView: View {
         ArtifactReference.parse(url)
     }
 
-    /// 按所属连接解析的制品 HTTP 地址
+    /// 由镜像元数据驱动的内联图目标引用与版本信息（meta 缺失或版本不存在时为 nil）
+    private var artifactResolution: ArtifactInlineImageResolution? {
+        guard let ref = artifactReference, let provider = artifactMetaProvider else { return nil }
+        return ArtifactInlineImageResolver.resolve(reference: ref, meta: provider(ref.id))
+    }
+
+    /// 按所属连接解析的制品 HTTP 地址（由目标版本入口文件驱动）
     private var resolvedArtifactURL: URL? {
-        guard let ref = artifactReference else { return nil }
-        return artifactURLResolver.flatMap { $0(ref) }
+        guard let resolution = artifactResolution else { return nil }
+        return artifactURLResolver?(resolution.reference)
+    }
+
+    /// 制品已删除 / 元数据缺失 / 目标版本不存在时为 true，应停止加载并展示缺失占位
+    private var isArtifactMissing: Bool {
+        artifactReference != nil && (artifactResolution == nil || resolvedArtifactURL == nil)
+    }
+
+    /// 已知宽高时按 ImagePixelSize.fitSize 等比计算占位与展示尺寸，加载前即锁定行高
+    private var artifactExpectedDisplaySize: CGSize? {
+        guard let pixelSize = artifactResolution?.pixelSize else { return nil }
+        return ImagePixelSize.fitSize(pixelSize: pixelSize, maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
     }
 
     private func pixelSize(of image: NSImage) -> CGSize {
@@ -354,8 +373,9 @@ struct InlineMarkdownImageView: View {
     private func resolvedDisplaySize(loadedImage: NSImage?) -> CGSize? {
         let loadedPixelSize = loadedImage.map(pixelSize(of:))
         if artifactReference != nil {
+            if let expected = artifactExpectedDisplaySize { return expected }
             return ImageAttachmentGrid.resolvedSingleDisplaySize(
-                premeasuredPixelSize: pixelSize,
+                premeasuredPixelSize: nil,
                 cachedPixelSize: nil,
                 loadedImagePixelSize: loadedPixelSize,
                 maxWidth: Self.maxWidth,
@@ -375,9 +395,9 @@ struct InlineMarkdownImageView: View {
     /// 打开当前图片：制品经缓存下载后走 Quick Look，本地 / 远程文件沿用原路径
     private func open() {
         if artifactReference != nil {
-            guard let remote = resolvedArtifactURL else { return }
+            guard let remote = resolvedArtifactURL, let serverId = artifactServerId else { return }
             Task { @MainActor in
-                guard let localURL = await ArtifactMediaCache.localURL(for: remote) else { return }
+                guard let localURL = await ArtifactMediaCache.localURL(for: remote, serverId: serverId) else { return }
                 QuickLookPresenter.shared.preview(url: localURL, isLocal: true)
             }
             return
@@ -388,7 +408,7 @@ struct InlineMarkdownImageView: View {
     var body: some View {
         let isArtifact = artifactReference != nil
         let displayedImage = isArtifact
-            ? artifactImage
+            ? (isArtifactMissing ? nil : artifactImage)
             : (localImage ?? (url.isFileURL ? MediaAssetCache.shared.cachedImage(for: url, remoteFiles: remoteFiles) : nil))
         let displaySize = resolvedDisplaySize(loadedImage: displayedImage)
         VStack(alignment: .leading, spacing: DS.Spacing.xs) {
@@ -417,7 +437,7 @@ struct InlineMarkdownImageView: View {
                                     )
                             }
                         } else {
-                            artifactPlaceholder
+                            artifactPlaceholder(isMissing: isArtifactMissing)
                         }
                     } else if url.isFileURL {
                         // 已知尺寸时图片与占位共用完全相同的精确点尺寸，加载前后行高严格不变
@@ -499,12 +519,15 @@ struct InlineMarkdownImageView: View {
                     .lineLimit(2)
             }
         }
-        .task(id: "\(url.absoluteString)|\(resolvedArtifactURL?.absoluteString ?? "")") {
+        .task(id: "\(artifactServerId ?? "")|\(url.absoluteString)|\(artifactResolution?.reference.canonicalURLString ?? "missing")|\(resolvedArtifactURL?.absoluteString ?? "missing")") {
             if artifactReference != nil {
-                guard let remote = resolvedArtifactURL else { return }
-                if let cached = ArtifactMediaCache.cachedInlineImage(for: remote) {
+                artifactImage = nil
+                guard !isArtifactMissing, let remote = resolvedArtifactURL, let serverId = artifactServerId else { return }
+                if let cached = ArtifactMediaCache.cachedInlineImage(for: remote, serverId: serverId) {
+                    guard !Task.isCancelled else { return }
                     artifactImage = NSImage(data: cached.data)
-                } else if let loaded = await ArtifactMediaCache.loadInlineImage(for: remote) {
+                } else if let loaded = await ArtifactMediaCache.loadInlineImage(for: remote, serverId: serverId) {
+                    guard !Task.isCancelled else { return }
                     artifactImage = NSImage(data: loaded.data)
                 }
             } else {
@@ -518,17 +541,20 @@ struct InlineMarkdownImageView: View {
         }
     }
 
-    /// 制品图片未加载 / 元数据缺失时的固定高度占位，保持行高稳定
-    private var artifactPlaceholder: some View {
-        RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+    /// 制品图片加载中 / 元数据缺失时的占位：已知宽高按 fitSize 等比占位，缺失时固定高度占位保持行高稳定
+    private func artifactPlaceholder(isMissing: Bool) -> some View {
+        let size = artifactExpectedDisplaySize
+        return RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
             .fill(.fill.tertiary)
-            .frame(maxWidth: Self.maxWidth)
-            .frame(height: DS.Layout.imagePlaceholderHeight)
+            .frame(width: size?.width ?? Self.maxWidth, height: size?.height ?? DS.Layout.imagePlaceholderHeight)
             .overlay {
-                Label(alt.isEmpty ? L("图片", "Image") : alt, systemImage: "photo")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Label(
+                    alt.isEmpty ? L("图片", "Image") : alt,
+                    systemImage: isMissing ? "photo.badge.exclamationmark" : "photo"
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
             .hairlineBorder(
                 cornerRadius: DS.Radius.lg,

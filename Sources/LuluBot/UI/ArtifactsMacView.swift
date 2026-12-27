@@ -210,8 +210,9 @@ struct ArtifactsMacView: View {
             return
         }
         let title = entry.meta.title
+        let serverId = entry.serverId
         Task { @MainActor in
-            guard let localURL = await ArtifactMediaCache.localURL(for: url) else {
+            guard let localURL = await ArtifactMediaCache.localURL(for: url, serverId: serverId) else {
                 errorMessage = L("无法打开「\(title)」", "Can't open \"\(title)\"")
                 return
             }

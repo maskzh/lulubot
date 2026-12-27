@@ -546,6 +546,10 @@ final class ChatTranscriptCollectionController: UIViewController {
                     .environment(\.artifactURLResolver, ArtifactURLResolver { reference in
                         session.resolveArtifactHTTPURL(for: reference)
                     })
+                    .environment(\.artifactMetaProvider, ArtifactMetaProvider { [session = session] id in
+                        session.mirror.artifact(id: id)
+                    })
+                    .environment(\.artifactServerId, serverId)
             )
         }
     }
