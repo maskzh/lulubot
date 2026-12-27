@@ -32,6 +32,31 @@ struct ConversationNavigationHost: UIViewControllerRepresentable {
     }
 }
 
+/// 首页 Tab 稳定标识（同时用作 UITab identifier 与调试环境变量匹配键）
+private enum HomeTabID: String {
+    /// 对话 Tab
+    case chats
+    /// 项目 Tab
+    case projects
+    /// 全局搜索 Tab
+    case search
+}
+
+/// 首页 Tab 登记项：导航栈、根页、Tab 与字号刷新回调统一登记，新增 Tab 只在这里追加
+@MainActor
+private struct HomeTabEntry {
+    /// Tab 稳定标识（与 UITab identifier 一致）
+    let id: HomeTabID
+    /// 该 Tab 独立的导航栈
+    let navigationController: UINavigationController
+    /// Tab 根页控制器（SwiftUI host 或 UIKit VC）
+    let rootController: UIViewController
+    /// Tab 本体
+    let tab: UITab
+    /// 系统字号变化时刷新根页（SwiftUI host 重建 rootView；UIKit 根页调用自身的 updateDynamicTypeSize）
+    let updateDynamicTypeSize: (DynamicTypeSize) -> Void
+}
+
 @MainActor
 final class ConversationStackContainerController: UIViewController {
     /// 后台预挂载时等待 SwiftUI List / 图表完成首轮排版的停留时长
@@ -56,20 +81,13 @@ final class ConversationStackContainerController: UIViewController {
     private let stagingHost = UIViewController()
     private var stagingView: UIView { stagingHost.view }
     private let homeTabs = UITabBarController()
-    private let chatsNav = UINavigationController()
-    private let projectsNav = UINavigationController()
-    private let searchNav = UINavigationController()
-    private var chatsHost: UIHostingController<AnyView>!
-    private var projectsHost: UIHostingController<AnyView>!
-    private var searchHost: UIHostingController<AnyView>!
-    private var chatsTab: UITab!
-    private var projectsTab: UITab!
-    private var searchTab: UISearchTab!
+    /// 首页 Tab 注册表（顺序即底部 Tab Bar 顺序；导航栈遍历、选中识别与字号刷新都只读这里）
+    private var tabEntries: [HomeTabEntry] = []
     /// 搜索 Tab 的查询状态（UISearchController 与 SwiftUI 结果列表双向绑定）
     private let searchState = HomeSearchState()
-    /// 搜索 Tab 的原生搜索控制器（在 setupTabs 阶段就挂到 searchHost，首次点搜索即可激活）
+    /// 搜索 Tab 的原生搜索控制器（在 setupTabs 阶段就挂到搜索根页，首次点搜索即可激活）
     private var searchController: UISearchController?
-    /// 三个 Tab 共用的服务器筛选状态
+    /// 所有 Tab 共用的服务器筛选状态
     private let filterState = HomeFilterState()
 
     init(
@@ -103,52 +121,56 @@ final class ConversationStackContainerController: UIViewController {
         startObservingNavigationRequest()
     }
 
-    /// 搭建原生 Tab Bar：对话、项目两个内容 Tab 与独立原生搜索角色
+    /// 搭建原生 Tab Bar：对话、项目两个内容 Tab 与独立原生搜索角色，全部登记进 Tab 注册表
     private func setupTabs() {
-        chatsHost = UIHostingController(rootView: makeRootView(section: .chats))
-        projectsHost = UIHostingController(rootView: makeRootView(section: .projects))
-        searchHost = UIHostingController(rootView: makeSearchRootView())
-        chatsNav.viewControllers = [chatsHost]
-        projectsNav.viewControllers = [projectsHost]
-        searchNav.viewControllers = [searchHost]
-        for nav in allNavigationControllers {
-            nav.view.backgroundColor = DS.Surface.pageBackgroundUIColor
-            nav.navigationBar.tintColor = .label
-            nav.delegate = self
-        }
-        // 首页使用标准导航栏：标题左对齐且字号加大，右侧为独立「+」按钮与「服务器 + 筛选」按钮组
-        configureHomeRoot(chatsHost, title: L10n.appName, navigationBar: chatsNav.navigationBar)
-        configureHomeRoot(projectsHost, title: L("项目", "Projects"), navigationBar: projectsNav.navigationBar)
-        configureHomeRoot(searchHost, title: L("搜索", "Search"), navigationBar: searchNav.navigationBar)
+        let chats = registerHostingTab(
+            id: .chats,
+            rootTitle: L10n.appName,
+            makeTab: { nav in
+                UITab(
+                    title: L("对话", "Chats"),
+                    image: UIImage(systemName: "bubble.left.and.bubble.right"),
+                    identifier: HomeTabID.chats.rawValue
+                ) { _ in nav }
+            },
+            makeRoot: { [weak self] in self?.makeRootView(section: .chats) ?? AnyView(EmptyView()) }
+        )
+        let projects = registerHostingTab(
+            id: .projects,
+            rootTitle: L("项目", "Projects"),
+            makeTab: { nav in
+                UITab(
+                    title: L("项目", "Projects"),
+                    image: UIImage(systemName: "folder"),
+                    identifier: HomeTabID.projects.rawValue
+                ) { _ in nav }
+            },
+            makeRoot: { [weak self] in self?.makeRootView(section: .projects) ?? AnyView(EmptyView()) }
+        )
+        let search = registerHostingTab(
+            id: .search,
+            rootTitle: L("搜索", "Search"),
+            makeTab: { nav in
+                let tab = UISearchTab { _ in nav }
+                // 点击独立搜索按钮自动展开并聚焦搜索框，取消搜索自动回到之前选中的 Tab
+                tab.automaticallyActivatesSearch = true
+                return tab
+            },
+            makeRoot: { [weak self] in self?.makeSearchRootView() ?? AnyView(EmptyView()) }
+        )
+        tabEntries = [chats, projects, search]
         configureSearchController()
-
-        let chatsNav = self.chatsNav
-        let projectsNav = self.projectsNav
-        let searchNav = self.searchNav
-        chatsTab = UITab(
-            title: L("对话", "Chats"),
-            image: UIImage(systemName: "bubble.left.and.bubble.right"),
-            identifier: "chats"
-        ) { _ in chatsNav }
-        projectsTab = UITab(
-            title: L("项目", "Projects"),
-            image: UIImage(systemName: "folder"),
-            identifier: "projects"
-        ) { _ in projectsNav }
-        searchTab = UISearchTab { _ in searchNav }
-        // 点击独立搜索按钮自动展开并聚焦搜索框，取消搜索自动回到之前选中的 Tab
-        searchTab.automaticallyActivatesSearch = true
-        homeTabs.tabs = [chatsTab, projectsTab, searchTab]
+        homeTabs.tabs = tabEntries.map(\.tab)
         // 固定为底部 Tab Bar 模式，避免 iPad 上自动切换成侧栏
         homeTabs.mode = .tabBar
         homeTabs.tabBarMinimizeBehavior = .never
         homeTabs.delegate = self
         #if DEBUG
         switch ProcessInfo.processInfo.environment["LULUBOT_DEBUG_HOME_SECTION"] {
-        case "projects":
-            homeTabs.selectedTab = projectsTab
-        case "search":
-            homeTabs.selectedTab = searchTab
+        case HomeTabID.projects.rawValue:
+            homeTabs.selectedTab = projects.tab
+        case HomeTabID.search.rawValue:
+            homeTabs.selectedTab = search.tab
         default:
             break
         }
@@ -159,6 +181,35 @@ final class ConversationStackContainerController: UIViewController {
         homeTabs.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(homeTabs.view)
         homeTabs.didMove(toParent: self)
+    }
+
+    /// 登记一个 SwiftUI 根页 Tab：创建宿主与导航栈、配置首页导航栏与导航外观，并绑定字号刷新回调
+    private func registerHostingTab(
+        id: HomeTabID,
+        rootTitle: String,
+        makeTab: @escaping (UINavigationController) -> UITab,
+        makeRoot: @escaping () -> AnyView
+    ) -> HomeTabEntry {
+        let host = UIHostingController(rootView: makeRoot())
+        let nav = UINavigationController(rootViewController: host)
+        configureHomeRoot(host, title: rootTitle, navigationBar: nav.navigationBar)
+        nav.view.backgroundColor = DS.Surface.pageBackgroundUIColor
+        nav.navigationBar.tintColor = .label
+        nav.delegate = self
+        return HomeTabEntry(
+            id: id,
+            navigationController: nav,
+            rootController: host,
+            tab: makeTab(nav),
+            updateDynamicTypeSize: { [weak host] _ in
+                host?.rootView = makeRoot()
+            }
+        )
+    }
+
+    /// 按标识查找已登记的 Tab
+    private func tabEntry(_ id: HomeTabID) -> HomeTabEntry? {
+        tabEntries.first { $0.id == id }
     }
 
     /// 首页根页导航项：标题左对齐（browser 样式）、更大标题字号与图标返回
@@ -172,6 +223,7 @@ final class ConversationStackContainerController: UIViewController {
 
     /// 在 setupTabs 阶段就把搜索控制器挂到搜索 Tab 根页导航项，保证首次点击独立搜索按钮即可激活搜索框
     private func configureSearchController() {
+        guard let host = tabEntry(.search)?.rootController as? UIHostingController<AnyView> else { return }
         let controller = UISearchController(searchResultsController: nil)
         controller.searchResultsUpdater = self
         controller.delegate = self
@@ -180,8 +232,8 @@ final class ConversationStackContainerController: UIViewController {
         controller.searchBar.autocorrectionType = .no
         controller.searchBar.placeholder = HomeSearchView.placeholder
         controller.searchBar.text = searchState.query
-        searchHost.navigationItem.searchController = controller
-        searchHost.navigationItem.hidesSearchBarWhenScrolling = false
+        host.navigationItem.searchController = controller
+        host.navigationItem.hidesSearchBarWhenScrolling = false
         searchController = controller
     }
 
@@ -202,16 +254,19 @@ final class ConversationStackContainerController: UIViewController {
         item.scrollEdgeAppearance = adjusted(navigationBar.scrollEdgeAppearance)
     }
 
-    /// 全部 Tab 的导航栈
+    /// 全部已登记 Tab 的导航栈（顺序与注册表一致）
     private var allNavigationControllers: [UINavigationController] {
-        [chatsNav, projectsNav, searchNav]
+        tabEntries.map(\.navigationController)
     }
 
     /// 当前选中 Tab 的导航栈：推入聊天页 / 详情页 / 生成内容页都落在当前 Tab 的栈内
     private var activeNavigationController: UINavigationController {
-        if let selected = homeTabs.selectedTab, selected === projectsTab { return projectsNav }
-        if let selected = homeTabs.selectedTab, selected === searchTab { return searchNav }
-        return chatsNav
+        if let selected = homeTabs.selectedTab,
+           let entry = tabEntries.first(where: { $0.tab === selected }) {
+            return entry.navigationController
+        }
+        // 未选中任何 Tab 时回退到注册表首项（对话 Tab）
+        return tabEntries[0].navigationController
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -269,9 +324,9 @@ final class ConversationStackContainerController: UIViewController {
         }
 
         if typeSizeChanged {
-            chatsHost?.rootView = makeRootView(section: .chats)
-            projectsHost?.rootView = makeRootView(section: .projects)
-            searchHost?.rootView = makeSearchRootView()
+            for entry in tabEntries {
+                entry.updateDynamicTypeSize(dynamicTypeSize)
+            }
             for vc in cachedControllers.values where isInNavigationStack(vc) {
                 vc.updateDynamicTypeSize(dynamicTypeSize)
             }
