@@ -214,7 +214,10 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 
 	case protocol.MethodUpdateBot:
 		var params botOnlyParams
-		if err := frame.DecodeParams(&params); err != nil || params.Bot.ID == "" {
+		if err := frame.DecodeParams(&params); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, fmt.Sprintf("updateBot 参数不合法：%v", err))), transport.StopReasonNone
+		}
+		if params.Bot.ID == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "updateBot 缺少有效 bot")), transport.StopReasonNone
 		}
 		e.updateBot(params.Bot)

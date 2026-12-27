@@ -10,7 +10,6 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -115,11 +114,25 @@ var artifactIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 func IsValidArtifactID(id string) bool {
 	return len(id) > 0 && len(id) <= ArtifactMaxIDLength && artifactIDPattern.MatchString(id)
 }
+
+// IsSafeRelativePath 严格逐段校验制品相对路径：拒绝空段、`.`、`..`、反斜杠、空字节、绝对路径与 Windows 驱动器前缀。
 func IsSafeRelativePath(rel string) bool {
-	if rel == "" || rel == "." || strings.HasPrefix(rel, "/") || strings.ContainsAny(rel, "\\\x00") {
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.ContainsAny(rel, "\\\x00") {
 		return false
 	}
-	return path.Clean(rel) == rel && rel != ".."
+	if len(rel) >= 2 && isASCIIAlpha(rel[0]) && rel[1] == ':' {
+		return false
+	}
+	for _, segment := range strings.Split(rel, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 var artifactMIMETypes = map[string]string{
@@ -149,6 +162,103 @@ func (c *ArtifactStore) metaPath(id string) string {
 }
 func (c *ArtifactStore) versionDir(id string, version int) string {
 	return filepath.Join(c.contentPath(id), fmt.Sprintf("v%d", version))
+}
+
+// existingRoot 返回制品库可信根（EvalSymlinks 解析后的真实路径）。
+func (c *ArtifactStore) existingRoot() (string, error) {
+	realRoot, err := filepath.EvalSymlinks(c.artifactDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("%w：%s", ErrArtifactNotFound, c.artifactDir)
+		}
+		return "", fmt.Errorf("%w：%s", ErrInvalidArtifactPath, c.artifactDir)
+	}
+	info, err := os.Stat(realRoot)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%w：%s", ErrInvalidArtifactPath, c.artifactDir)
+	}
+	return realRoot, nil
+}
+
+// ensureRoot 按需创建制品库目录并返回可信根。
+func (c *ArtifactStore) ensureRoot() (string, error) {
+	if err := os.MkdirAll(c.artifactDir, storeDirPerm); err != nil {
+		return "", err
+	}
+	return c.existingRoot()
+}
+
+// cleanRelativeUnderRoot 校验目标路径严格位于可信根内并返回安全的相对路径。
+func cleanRelativeUnderRoot(root, target string) (string, error) {
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == "" || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("%w：%s", ErrInvalidArtifactPath, target)
+	}
+	rel = filepath.ToSlash(rel)
+	if !IsSafeRelativePath(rel) {
+		return "", fmt.Errorf("%w：%s", ErrInvalidArtifactPath, target)
+	}
+	return rel, nil
+}
+
+// validateDirUnderRoot 逐层校验目录位于可信根内且每层都不是软链；create=true 时安全创建缺失目录。
+func validateDirUnderRoot(root, dir string, create bool) error {
+	rel, err := cleanRelativeUnderRoot(root, dir)
+	if err != nil {
+		return err
+	}
+	cur := root
+	for _, segment := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, segment)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) && create {
+				if mkErr := os.Mkdir(cur, storeDirPerm); mkErr != nil {
+					return mkErr
+				}
+				continue
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("%w：%s", ErrInvalidArtifactPath, cur)
+		}
+	}
+	return nil
+}
+
+// validateRegularFileUnderRoot 逐层校验目标文件位于可信根内、路径各段都不是软链且最终为普通文件。
+func validateRegularFileUnderRoot(root, filePath string) error {
+	rel, err := cleanRelativeUnderRoot(root, filePath)
+	if err != nil {
+		return err
+	}
+	segments := strings.Split(rel, "/")
+	cur := root
+	for i, segment := range segments {
+		cur = filepath.Join(cur, segment)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w：%s", ErrInvalidArtifactPath, filePath)
+		}
+		if i < len(segments)-1 {
+			if !info.IsDir() {
+				return fmt.Errorf("%w：%s", ErrInvalidArtifactPath, filePath)
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%w：%s", ErrInvalidArtifactPath, filePath)
+		}
+	}
+	return nil
 }
 
 type ArtifactPublishParams struct {
@@ -301,9 +411,19 @@ func (c *ArtifactStore) CreateArtifact(params ArtifactCreateParams) (protocol.Ar
 	if totalBytes > maxBytes {
 		return protocol.ArtifactMeta{}, fmt.Errorf("%w：总体积超过上限", ErrArtifactLimitExceeded)
 	}
+	root, err := c.ensureRoot()
+	if err != nil {
+		return protocol.ArtifactMeta{}, err
+	}
+	idDir := filepath.Join(root, id)
+	if err := validateDirUnderRoot(root, idDir, true); err != nil {
+		return protocol.ArtifactMeta{}, err
+	}
 	var existing *protocol.ArtifactMeta
 	if loaded, err := c.LoadMeta(id); err == nil {
 		existing = &loaded
+	} else if !errors.Is(err, ErrArtifactNotFound) {
+		return protocol.ArtifactMeta{}, err
 	}
 	if existing != nil {
 		if existing.Kind != "" && existing.Kind != kind {
@@ -317,12 +437,22 @@ func (c *ArtifactStore) CreateArtifact(params ArtifactCreateParams) (protocol.Ar
 	if existing != nil && params.AppendVersion {
 		nextVersion = existing.CurrentVersion + 1
 	}
-	targetDir := c.versionDir(id, nextVersion)
-	if err := os.MkdirAll(targetDir, storeDirPerm); err != nil {
+	targetDir := filepath.Join(root, id, fmt.Sprintf("v%d", nextVersion))
+	if err := validateDirUnderRoot(root, targetDir, true); err != nil {
 		return protocol.ArtifactMeta{}, err
 	}
 	for rel, data := range payload {
 		filePath := filepath.Join(targetDir, filepath.FromSlash(rel))
+		if err := validateDirUnderRoot(root, filepath.Dir(filePath), true); err != nil {
+			return protocol.ArtifactMeta{}, err
+		}
+		if info, statErr := os.Lstat(filePath); statErr == nil {
+			if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+				return protocol.ArtifactMeta{}, fmt.Errorf("%w：%s", ErrInvalidArtifactPath, rel)
+			}
+		} else if !os.IsNotExist(statErr) {
+			return protocol.ArtifactMeta{}, statErr
+		}
 		if err := util.WriteFileAtomic(filePath, data, storeFilePerm); err != nil {
 			return protocol.ArtifactMeta{}, err
 		}
@@ -360,7 +490,15 @@ func (c *ArtifactStore) CreateArtifact(params ArtifactCreateParams) (protocol.Ar
 		meta.Versions = append(append([]protocol.ArtifactVersion{}, existing.Versions...), versionInfo)
 		meta.CreatedAt = existing.CreatedAt
 	}
-	if err := writeJSONAtomic(c.metaPath(id), meta, false); err != nil {
+	metaPath := filepath.Join(root, id, ArtifactMetaFileName)
+	if info, statErr := os.Lstat(metaPath); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return protocol.ArtifactMeta{}, fmt.Errorf("%w：%s", ErrInvalidArtifactPath, ArtifactMetaFileName)
+		}
+	} else if !os.IsNotExist(statErr) {
+		return protocol.ArtifactMeta{}, statErr
+	}
+	if err := writeJSONAtomic(metaPath, meta, false); err != nil {
 		return protocol.ArtifactMeta{}, err
 	}
 	return meta, nil
@@ -369,7 +507,28 @@ func (c *ArtifactStore) LoadMeta(id string) (protocol.ArtifactMeta, error) {
 	if !IsValidArtifactID(id) {
 		return protocol.ArtifactMeta{}, fmt.Errorf("%w：%s", ErrInvalidArtifactID, id)
 	}
-	data, err := os.ReadFile(c.metaPath(id))
+	root, err := c.existingRoot()
+	if err != nil {
+		if errors.Is(err, ErrArtifactNotFound) {
+			return protocol.ArtifactMeta{}, fmt.Errorf("%w：%s", ErrArtifactNotFound, id)
+		}
+		return protocol.ArtifactMeta{}, err
+	}
+	idDir := filepath.Join(root, id)
+	if err := validateDirUnderRoot(root, idDir, false); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return protocol.ArtifactMeta{}, fmt.Errorf("%w：%s", ErrArtifactNotFound, id)
+		}
+		return protocol.ArtifactMeta{}, err
+	}
+	metaPath := filepath.Join(idDir, ArtifactMetaFileName)
+	if err := validateRegularFileUnderRoot(root, metaPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return protocol.ArtifactMeta{}, fmt.Errorf("%w：%s", ErrArtifactNotFound, id)
+		}
+		return protocol.ArtifactMeta{}, err
+	}
+	data, err := os.ReadFile(metaPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return protocol.ArtifactMeta{}, fmt.Errorf("%w：%s", ErrArtifactNotFound, id)
@@ -422,38 +581,36 @@ func (c *ArtifactStore) ListFiles(id string, version *int) ([]string, error) {
 	if version != nil {
 		resolvedVersion = *version
 	}
-	dir := c.versionDir(id, resolvedVersion)
-	realRoot, err := filepath.EvalSymlinks(dir)
+	root, err := c.existingRoot()
 	if err != nil {
-		return nil, fmt.Errorf("%w：%s v%d", ErrArtifactVersionNotFound, id, resolvedVersion)
+		return nil, err
 	}
-	prefix := realRoot
-	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
-		prefix += string(filepath.Separator)
+	dir := filepath.Join(root, id, fmt.Sprintf("v%d", resolvedVersion))
+	if err := validateDirUnderRoot(root, dir, false); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w：%s v%d", ErrArtifactVersionNotFound, id, resolvedVersion)
+		}
+		return nil, err
 	}
 	paths := make([]string, 0)
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
-		if strings.HasPrefix(d.Name(), ".") && p != dir {
+		if p != dir && strings.HasPrefix(d.Name(), ".") {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if d.IsDir() {
+		if d.Type()&os.ModeSymlink != 0 || !d.Type().IsRegular() {
 			return nil
 		}
-		realPath, err := filepath.EvalSymlinks(p)
-		if err != nil || !strings.HasPrefix(realPath, prefix) {
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
 			return nil
 		}
-		info, err := os.Stat(realPath)
-		if err != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-		rel := filepath.ToSlash(strings.TrimPrefix(realPath, prefix))
+		rel = filepath.ToSlash(rel)
 		if IsSafeRelativePath(rel) {
 			paths = append(paths, rel)
 		}
@@ -474,9 +631,16 @@ func (c *ArtifactStore) ResolveFile(id string, version *int, relativePath string
 	if version != nil {
 		resolvedVersion = *version
 	}
-	dir := c.versionDir(id, resolvedVersion)
-	if _, err := os.Stat(dir); err != nil {
-		return "", "", fmt.Errorf("%w：%s v%d", ErrArtifactVersionNotFound, id, resolvedVersion)
+	root, err := c.existingRoot()
+	if err != nil {
+		return "", "", err
+	}
+	dir := filepath.Join(root, id, fmt.Sprintf("v%d", resolvedVersion))
+	if err := validateDirUnderRoot(root, dir, false); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", "", fmt.Errorf("%w：%s v%d", ErrArtifactVersionNotFound, id, resolvedVersion)
+		}
+		return "", "", err
 	}
 	targetRel := relativePath
 	entryFile, entryMime := artifactEntryInfo(meta, resolvedVersion)
@@ -489,34 +653,18 @@ func (c *ArtifactStore) ResolveFile(id string, version *int, relativePath string
 	if !IsSafeRelativePath(targetRel) {
 		return "", "", fmt.Errorf("%w：%s", ErrInvalidArtifactPath, targetRel)
 	}
-	realRoot, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", "", fmt.Errorf("%w：%s v%d", ErrArtifactVersionNotFound, id, resolvedVersion)
-	}
-	rootPrefix := realRoot
-	if !strings.HasSuffix(rootPrefix, string(filepath.Separator)) {
-		rootPrefix += string(filepath.Separator)
-	}
 	candidate := filepath.Join(dir, filepath.FromSlash(targetRel))
-	realTarget, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
+	if err := validateRegularFileUnderRoot(root, candidate); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", "", fmt.Errorf("%w：%s/v%d/%s", ErrArtifactNotFound, id, resolvedVersion, targetRel)
 		}
-		return "", "", fmt.Errorf("%w：%s", ErrInvalidArtifactPath, targetRel)
-	}
-	if !strings.HasPrefix(realTarget, rootPrefix) {
-		return "", "", fmt.Errorf("%w：%s", ErrInvalidArtifactPath, targetRel)
-	}
-	info, err := os.Stat(realTarget)
-	if err != nil || info.IsDir() {
-		return "", "", fmt.Errorf("%w：%s/v%d/%s", ErrArtifactNotFound, id, resolvedVersion, targetRel)
+		return "", "", err
 	}
 	mimeType := ArtifactMIMEType(targetRel)
 	if targetRel == entryFile && entryMime != "" {
 		mimeType = entryMime
 	}
-	return realTarget, mimeType, nil
+	return candidate, mimeType, nil
 }
 func artifactEntryInfo(meta protocol.ArtifactMeta, version int) (string, string) {
 	for _, v := range meta.Versions {
@@ -551,9 +699,19 @@ func (c *ArtifactStore) Delete(id string) error {
 	if !IsValidArtifactID(id) {
 		return fmt.Errorf("%w：%s", ErrInvalidArtifactID, id)
 	}
-	dir := c.contentPath(id)
-	if !fileExists(dir) {
-		return fmt.Errorf("%w：%s", ErrArtifactNotFound, id)
+	root, err := c.existingRoot()
+	if err != nil {
+		if errors.Is(err, ErrArtifactNotFound) {
+			return fmt.Errorf("%w：%s", ErrArtifactNotFound, id)
+		}
+		return err
+	}
+	dir := filepath.Join(root, id)
+	if err := validateDirUnderRoot(root, dir, false); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w：%s", ErrArtifactNotFound, id)
+		}
+		return err
 	}
 	return os.RemoveAll(dir)
 }

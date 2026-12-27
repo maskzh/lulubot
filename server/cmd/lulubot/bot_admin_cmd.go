@@ -189,7 +189,12 @@ func runBotUpdate(args []string, stdout, stderr io.Writer) int {
 		bot.Effort = optionalTrimmedString(*effort)
 	}
 	if visited["disabled-tool-groups"] {
-		bot.DisabledToolGroups = splitCommaList(*disabledToolGroups)
+		groups := splitCommaList(*disabledToolGroups)
+		if err := protocol.ValidateDisabledToolGroups(groups); err != nil {
+			_, _ = fmt.Fprintf(stderr, "禁用工具组不合法：%v\n", err)
+			return exitCodeErr
+		}
+		bot.DisabledToolGroups = groups
 	}
 	if _, err := callRPC(protocol.MethodUpdateBot, map[string]any{"bot": bot}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "更新 Bot 失败：%v\n", err)

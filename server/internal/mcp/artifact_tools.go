@@ -21,13 +21,17 @@ const (
 )
 
 func buildArtifactTools(caller protocol.Bot, artifacts *store.ArtifactStore, baseURL string, onChanged func()) []Tool {
-	formatURLs := func(id string, version *int) (canonical string, httpURL string) {
+	formatURLs := func(id string, version *int, assetPath string) (canonical string, httpURL string) {
 		canonical = ArtifactURLScheme + "://" + id
 		httpPath := protocol.ArtifactHTTPPrefix + id + "/"
 		if version != nil {
 			vSeg := "v" + strconv.Itoa(*version)
 			canonical += "/" + vSeg
 			httpPath += vSeg + "/"
+		}
+		if assetPath != "" {
+			canonical += "/" + assetPath
+			httpPath += assetPath
 		}
 		if baseURL != "" {
 			httpURL = strings.TrimRight(baseURL, "/") + httpPath
@@ -120,7 +124,7 @@ func buildArtifactTools(caller protocol.Bot, artifacts *store.ArtifactStore, bas
 					onChanged()
 				}
 
-				canonical, httpURL := formatURLs(meta.ID, nil)
+				canonical, httpURL := formatURLs(meta.ID, nil, "")
 				lines := []string{
 					fmt.Sprintf("已发布网页制品「%s」", meta.Title),
 					fmt.Sprintf("- id: %s", meta.ID),
@@ -160,7 +164,7 @@ func buildArtifactTools(caller protocol.Bot, artifacts *store.ArtifactStore, bas
 				}
 				lines := make([]string, 0, len(items))
 				for _, meta := range items {
-					canonical, _ := formatURLs(meta.ID, nil)
+					canonical, _ := formatURLs(meta.ID, nil, "")
 					desc := ""
 					if meta.Description != nil && *meta.Description != "" {
 						desc = " — " + *meta.Description
@@ -170,8 +174,8 @@ func buildArtifactTools(caller protocol.Bot, artifacts *store.ArtifactStore, bas
 						owner = " · by " + *meta.BotName
 					}
 					updatedAt := meta.UpdatedAt.Time.UTC().Format(time.RFC3339)
-					lines = append(lines, fmt.Sprintf("- `%s` (v%d) **%s**%s%s · %s · 更新于 %s",
-						meta.ID, meta.CurrentVersion, meta.Title, desc, owner, canonical, updatedAt))
+					lines = append(lines, fmt.Sprintf("- `%s` (v%d) **%s**%s%s · kind=%s · %s · 更新于 %s",
+						meta.ID, meta.CurrentVersion, meta.Title, desc, owner, meta.Kind, canonical, updatedAt))
 				}
 				return strings.Join(lines, "\n"), nil
 			},
@@ -203,15 +207,18 @@ func buildArtifactTools(caller protocol.Bot, artifacts *store.ArtifactStore, bas
 				if v, ok := intArg(args, "version"); ok {
 					version = v
 				}
-				file := store.ArtifactEntryFileName
+				entryFile := store.ArtifactEntryFileName
 				for _, v := range meta.Versions {
 					if v.Version == version && v.EntryFile != "" {
-						file = v.EntryFile
+						entryFile = v.EntryFile
 						break
 					}
 				}
+				file := entryFile
+				explicitFile := false
 				if f := optionalTextArg(args, "file"); f != nil {
 					file = *f
+					explicitFile = true
 				}
 				files, err := artifacts.ListFiles(id, &version)
 				if err != nil {
@@ -225,9 +232,17 @@ func buildArtifactTools(caller protocol.Bot, artifacts *store.ArtifactStore, bas
 				if version != meta.CurrentVersion {
 					refVersion = &version
 				}
-				canonical, _ := formatURLs(id, refVersion)
+				assetPath := ""
+				if file != entryFile || explicitFile {
+					assetPath = file
+				}
+				canonical, _ := formatURLs(id, refVersion, assetPath)
 				if !isTextArtifactMIME(mimeType) {
-					return formatArtifactMediaMeta(meta, version, canonical, resolvedPath, mimeType, files), nil
+					info, statErr := os.Stat(resolvedPath)
+					if statErr != nil {
+						return "", statErr
+					}
+					return formatArtifactMediaMeta(meta, version, canonical, resolvedPath, mimeType, files, info.Size()), nil
 				}
 				content, truncated, err := artifacts.ReadFileText(id, &version, file, store.ArtifactMaxReadTextBytes)
 				if err != nil {
@@ -293,7 +308,7 @@ func isTextArtifactMIME(mimeType string) bool {
 }
 
 // formatArtifactMediaMeta 生成图片 / 视频等非文本制品的结构化元信息文本。
-func formatArtifactMediaMeta(meta protocol.ArtifactMeta, version int, canonical, localPath, mimeType string, files []string) string {
+func formatArtifactMediaMeta(meta protocol.ArtifactMeta, version int, canonical, localPath, mimeType string, files []string, actualBytes int64) string {
 	var versionInfo protocol.ArtifactVersion
 	for _, v := range meta.Versions {
 		if v.Version == version {
@@ -307,7 +322,7 @@ func formatArtifactMediaMeta(meta protocol.ArtifactMeta, version int, canonical,
 		fmt.Sprintf("id: %s", meta.ID),
 		fmt.Sprintf("version: v%d", version),
 		fmt.Sprintf("mimeType: %s", mimeType),
-		fmt.Sprintf("bytes: %d", versionInfo.TotalBytes),
+		fmt.Sprintf("bytes: %d", actualBytes),
 	}
 	if versionInfo.Width != nil {
 		lines = append(lines, fmt.Sprintf("width: %d", *versionInfo.Width))

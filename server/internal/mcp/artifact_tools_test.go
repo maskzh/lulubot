@@ -54,6 +54,59 @@ func TestArtifactToolsAltGroupsAndReadMediaMetadata(t *testing.T) {
 	}
 }
 
+func TestArtifactToolsListKindAndReadWebBinarySubfile(t *testing.T) {
+	artifacts := store.NewArtifactStore(t.TempDir())
+	html := "<html><body>hi</body></html>"
+	meta, err := artifacts.PublishArtifact(store.ArtifactPublishParams{
+		ID: "web-bin", Title: "网页", HTML: &html,
+		Files: map[string][]byte{"assets/pic.bin": {1, 2, 3, 4, 5, 6, 7}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb := NewToolbox(ToolboxConfig{Caller: protocol.Bot{ID: "bot-web", Name: "Web"}, Artifacts: artifacts})
+
+	listOut, err := tb.Call(context.Background(), "artifact_list", `{}`)
+	if err != nil {
+		t.Fatalf("artifact_list 失败: %v", err)
+	}
+	if !strings.Contains(listOut, "kind=web") {
+		t.Fatalf("artifact_list 应输出 kind: %s", listOut)
+	}
+
+	readOut, err := tb.Call(context.Background(), "artifact_read", `{"id":"web-bin","file":"assets/pic.bin"}`)
+	if err != nil {
+		t.Fatalf("artifact_read 二进制子文件失败: %v", err)
+	}
+	for _, want := range []string{
+		"bytes: 7",
+		"url: artifact://" + meta.ID + "/assets/pic.bin",
+		"mimeType: application/octet-stream",
+	} {
+		if !strings.Contains(readOut, want) {
+			t.Fatalf("artifact_read 二进制子文件缺少 %q: %s", want, readOut)
+		}
+	}
+
+	// 发布新版本后读取旧版本子文件，资源 URL 应带版本号与 assetPath
+	htmlV2 := "<html><body>v2</body></html>"
+	if _, err := artifacts.PublishArtifact(store.ArtifactPublishParams{
+		ID: "web-bin", Title: "网页 v2", HTML: &htmlV2,
+		Files: map[string][]byte{"assets/pic.bin": {9, 9}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	oldOut, err := tb.Call(context.Background(), "artifact_read", `{"id":"web-bin","version":1,"file":"assets/pic.bin"}`)
+	if err != nil {
+		t.Fatalf("artifact_read 旧版本子文件失败: %v", err)
+	}
+	for _, want := range []string{"bytes: 7", "url: artifact://" + meta.ID + "/v1/assets/pic.bin"} {
+		if !strings.Contains(oldOut, want) {
+			t.Fatalf("artifact_read 旧版本子文件缺少 %q: %s", want, oldOut)
+		}
+	}
+}
+
 type artifactArgsCaptureProvider struct {
 	image          string
 	referencePaths []string

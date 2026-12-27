@@ -17,12 +17,36 @@ var legacyStateFiles = []string{"bots.json", "threads.json", "tasks.json", "proj
 // legacyArtifactDirName 旧版制品库目录名，仅用于启动时一次性目录迁移。
 const legacyArtifactDirName = "generated-content"
 
+// checkArtifactDirEntry 用 Lstat 校验目录项：不存在返回 false；符号链接（含悬空链接）或非目录一律拒绝。
+func checkArtifactDirEntry(path, label string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("%s 不能是符号链接，拒绝启动（%s）", label, path)
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("%s 不是目录，拒绝启动（%s）", label, path)
+	}
+	return true, nil
+}
+
 // migrateArtifactDir 在打开数据库前把旧版 generated-content/ 原子改名为 artifacts/；两目录并存时拒绝启动。
 func migrateArtifactDir(rootDir string) error {
 	legacyDir := filepath.Join(rootDir, legacyArtifactDirName)
 	targetDir := filepath.Join(rootDir, ArtifactsDirName)
-	legacyExists := fileExists(legacyDir)
-	targetExists := fileExists(targetDir)
+	legacyExists, err := checkArtifactDirEntry(legacyDir, legacyArtifactDirName+"/")
+	if err != nil {
+		return err
+	}
+	targetExists, err := checkArtifactDirEntry(targetDir, ArtifactsDirName+"/")
+	if err != nil {
+		return err
+	}
 	if legacyExists && targetExists {
 		return fmt.Errorf("旧版 %s/ 与 %s/ 目录同时存在，拒绝启动（数据目录：%s）", legacyArtifactDirName, ArtifactsDirName, rootDir)
 	}

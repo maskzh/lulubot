@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -234,11 +235,18 @@ func TestFramesAndForwardCompatibility(t *testing.T) {
 	}
 
 	var bot Bot
-	if err := json.Unmarshal([]byte(`{"id":"b1","name":"Lulu","agentId":"codex","workspacePath":"/tmp","herdrSessionName":"bot-lulu","memoryNamespace":"bot-lulu","enabledMCPs":[],"enabledSkills":[],"createdAt":"2026-12-15T09:40:01Z","isLead":true,"hasConversation":false,"disabledToolGroups":["core","memory","future_group"],"extra":true}`), &bot); err != nil {
+	if err := json.Unmarshal([]byte(`{"id":"b1","name":"Lulu","agentId":"codex","workspacePath":"/tmp","herdrSessionName":"bot-lulu","memoryNamespace":"bot-lulu","enabledMCPs":[],"enabledSkills":[],"createdAt":"2026-12-15T09:40:01Z","isLead":true,"hasConversation":false,"disabledToolGroups":["core","memory"],"extra":true}`), &bot); err != nil {
 		t.Fatalf("Bot 前向兼容解码失败: %v", err)
 	}
 	if len(bot.DisabledToolGroups) != 1 || bot.DisabledToolGroups[0] != ToolGroupMemory {
-		t.Fatalf("disabledToolGroups 应过滤 core 与未知项: got %v", bot.DisabledToolGroups)
+		t.Fatalf("disabledToolGroups 应过滤 core: got %v", bot.DisabledToolGroups)
+	}
+	for _, bad := range []string{"future_group", "magpieImage", "magpieVideo"} {
+		var invalid Bot
+		err := json.Unmarshal([]byte(`{"id":"b1","name":"Lulu","disabledToolGroups":["`+bad+`"]}`), &invalid)
+		if !errors.Is(err, ErrUnknownToolGroup) {
+			t.Fatalf("未知或旧名工具组 %q 应 fail-closed 拒绝, got %v", bad, err)
+		}
 	}
 
 	// 未知事件静默降级并保留 seq

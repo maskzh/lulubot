@@ -40,6 +40,8 @@ func (e *Engine) ImportBotArchive(ctx context.Context, r io.Reader, opts archive
 		e.reloadLocked(true)
 		e.syncIMChannels(e.bots)
 	})
+	// 导入的制品已落盘，广播最新全量制品列表让客户端刷新
+	e.broadcastArtifacts()
 	return result, nil
 }
 

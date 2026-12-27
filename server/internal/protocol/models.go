@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -111,7 +113,24 @@ func DefaultDisabledToolGroups() []string {
 	return disabled
 }
 
-// sanitizeDisabledToolGroups 过滤未知工具组与不可关闭的 core，去重并排序。
+// ErrUnknownToolGroup 表示 disabledToolGroups 中出现未知或已废弃的工具组名。
+var ErrUnknownToolGroup = errors.New("未知工具组")
+
+// ValidateDisabledToolGroups 在清洗前校验原始 disabledToolGroups：
+// core 始终开启可被清洗忽略，其余未知项（含旧名 magpieImage / magpieVideo）一律报错拒绝，避免 fail-open。
+func ValidateDisabledToolGroups(raw []string) error {
+	for _, group := range raw {
+		if group == ToolGroupCore {
+			continue
+		}
+		if !IsOptionalToolGroup(group) {
+			return fmt.Errorf("%w：%q", ErrUnknownToolGroup, group)
+		}
+	}
+	return nil
+}
+
+// sanitizeDisabledToolGroups 过滤不可关闭的 core，去重并排序。
 func sanitizeDisabledToolGroups(raw []string) []string {
 	seen := make(map[string]struct{}, len(raw))
 	out := make([]string, 0, len(raw))
@@ -167,8 +186,11 @@ type AgentModelOption struct {
 	Label string `json:"label,omitempty"`
 }
 
-// MarshalJSON 保证 Bot 的所有非可选数组编码为 [] 而非 null。
+// MarshalJSON 保证 Bot 的所有非可选数组编码为 [] 而非 null，并在写入前拒绝未知工具组。
 func (b Bot) MarshalJSON() ([]byte, error) {
+	if err := ValidateDisabledToolGroups(b.DisabledToolGroups); err != nil {
+		return nil, err
+	}
 	type alias Bot
 	a := alias(b)
 	if a.EnabledMCPs == nil {
@@ -184,7 +206,7 @@ func (b Bot) MarshalJSON() ([]byte, error) {
 	return json.Marshal(a)
 }
 
-// UnmarshalJSON 容错解码 Bot：缺失集合补空，disabledToolGroups 过滤未知项与 core，兼容旧版 thinkingLevel 字段。
+// UnmarshalJSON 解码 Bot：缺失集合补空，disabledToolGroups 遇到未知或已废弃工具组直接报错拒绝，兼容旧版 thinkingLevel 字段。
 func (b *Bot) UnmarshalJSON(data []byte) error {
 	type alias Bot
 	var raw struct {
@@ -195,6 +217,9 @@ func (b *Bot) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	a := raw.alias
+	if err := ValidateDisabledToolGroups(a.DisabledToolGroups); err != nil {
+		return err
+	}
 	if (a.Effort == nil || strings.TrimSpace(*a.Effort) == "") && raw.LegacyThinkingLevel != nil && strings.TrimSpace(*raw.LegacyThinkingLevel) != "" {
 		legacy := strings.TrimSpace(*raw.LegacyThinkingLevel)
 		a.Effort = &legacy

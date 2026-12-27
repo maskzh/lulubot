@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -170,6 +171,12 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 	if err != nil {
 		return ImportResult{}, err
 	}
+	// 6.1 在 SQL 事务提交前预计算制品 ID 映射，并把导入副本中的 artifact:// 引用重映射到新 ID
+	artifactPlans, artifactMapping, err := planArtifactImportMapping(stageDir, deps.ArtifactStore, newBot.ID, mode)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	remapImportedArtifactReferences(&decoded, artifactMapping)
 
 	// 7. 头像与工作区都在 SQL 提交前完成预校验、同父目录暂存与旧数据备份
 	var oldAvatar *string
@@ -242,8 +249,8 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		warnings = append(warnings, memWarn)
 	}
 
-	// 11. 恢复制品（统一按 meta.botId 过滤，覆盖所有 kind；失败按部分成功警告返回）
-	artifactCount, artifactMapping, genErr := restoreArtifacts(stageDir, deps.ArtifactStore, newBot, mode)
+	// 11. 恢复制品（统一按 meta.botId 过滤，覆盖所有 kind，严格按预计算映射落盘；失败按部分成功警告返回）
+	artifactCount, genErr := restoreArtifacts(stageDir, deps.ArtifactStore, newBot, artifactPlans)
 	if genErr != nil {
 		warnings = append(warnings, fmt.Sprintf("数据已提交但恢复制品部分失败（成功 %d 条）：%v", artifactCount, genErr))
 	}
@@ -664,6 +671,9 @@ func validateArtifactsArchive(stageDir string) (int, error) {
 	for _, ent := range entries {
 		if !ent.IsDir() {
 			continue
+		}
+		if !store.IsValidArtifactID(ent.Name()) {
+			return 0, fmt.Errorf("%w：非法制品 ID %q", ErrInvalidArchive, ent.Name())
 		}
 		count++
 		var meta protocol.ArtifactMeta
@@ -1188,46 +1198,165 @@ func restoreMemoriesRecords(ctx context.Context, records []memory.Record, mem me
 	return imported, "", nil
 }
 
-func restoreArtifacts(stageDir string, artifactStore *store.ArtifactStore, bot protocol.Bot, mode ImportMode) (int, map[string]string, error) {
+// artifactReferencePattern 匹配文本中的 artifact://<id> 引用（保留后续版本与子资源后缀）。
+var artifactReferencePattern = regexp.MustCompile(`(?i)artifact://([a-z0-9][a-z0-9-]*)`)
+
+// remapArtifactReferences 按制品 ID 映射替换文本中的 artifact:// 引用。
+func remapArtifactReferences(text string, mapping map[string]string) string {
+	if len(mapping) == 0 || !strings.Contains(strings.ToLower(text), "artifact://") {
+		return text
+	}
+	return artifactReferencePattern.ReplaceAllStringFunc(text, func(match string) string {
+		sub := artifactReferencePattern.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return match
+		}
+		mapped, ok := mapping[sub[1]]
+		if !ok {
+			return match
+		}
+		return match[:len("artifact://")] + mapped
+	})
+}
+
+// remapA2UIArtifactValue 递归替换 A2UI 值中的 artifact:// 引用。
+func remapA2UIArtifactValue(value *protocol.A2UIValue, mapping map[string]string) {
+	switch value.Kind {
+	case protocol.A2UIKindString:
+		value.Str = remapArtifactReferences(value.Str, mapping)
+	case protocol.A2UIKindArray:
+		for i := range value.Array {
+			remapA2UIArtifactValue(&value.Array[i], mapping)
+		}
+	case protocol.A2UIKindObject:
+		for key, child := range value.Object {
+			remapped := child
+			remapA2UIArtifactValue(&remapped, mapping)
+			value.Object[key] = remapped
+		}
+	}
+}
+
+// remapImportedArtifactReferences 把导入副本中的回复文本与 A2UI surface 引用重映射到目标制品 ID。
+func remapImportedArtifactReferences(data *importedArchiveData, mapping map[string]string) {
+	if data == nil || len(mapping) == 0 {
+		return
+	}
+	for i := range data.tasks {
+		task := &data.tasks[i]
+		if task.Reply != nil {
+			task.Reply.Text = remapArtifactReferences(task.Reply.Text, mapping)
+		}
+		for j := range task.PostReplies {
+			task.PostReplies[j].Text = remapArtifactReferences(task.PostReplies[j].Text, mapping)
+		}
+	}
+	for i := range data.surfaces {
+		surface := &data.surfaces[i]
+		if surface.Title != nil {
+			title := remapArtifactReferences(*surface.Title, mapping)
+			surface.Title = &title
+		}
+		if surface.IMReplyText != nil {
+			text := remapArtifactReferences(*surface.IMReplyText, mapping)
+			surface.IMReplyText = &text
+		}
+		for j := range surface.Components {
+			for key, value := range surface.Components[j] {
+				remapped := value
+				remapA2UIArtifactValue(&remapped, mapping)
+				surface.Components[j][key] = remapped
+			}
+		}
+		for key, value := range surface.Data {
+			remapped := value
+			remapA2UIArtifactValue(&remapped, mapping)
+			surface.Data[key] = remapped
+		}
+		if surface.LastAction != nil {
+			for key, value := range surface.LastAction.Context {
+				remapped := value
+				remapA2UIArtifactValue(&remapped, mapping)
+				surface.LastAction.Context[key] = remapped
+			}
+			for key, value := range surface.LastAction.Data {
+				remapped := value
+				remapA2UIArtifactValue(&remapped, mapping)
+				surface.LastAction.Data[key] = remapped
+			}
+		}
+	}
+}
+
+// artifactImportPlan 单个制品目录在导入时的源 ID 与目标 ID 映射计划。
+type artifactImportPlan struct {
+	origID   string
+	targetID string
+}
+
+// planArtifactImportMapping 在入库前预计算全部制品的冲突/克隆 ID 映射（reserved 防止同一批导入内互相撞号）。
+func planArtifactImportMapping(stageDir string, artifactStore *store.ArtifactStore, botID string, mode ImportMode) ([]artifactImportPlan, map[string]string, error) {
 	srcRoot := filepath.Join(stageDir, "artifacts")
 	entries, err := os.ReadDir(srcRoot)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return 0, nil, nil
+			return nil, nil, nil
 		}
-		return 0, nil, err
+		return nil, nil, err
 	}
 	if artifactStore == nil {
-		return 0, nil, nil
+		return nil, nil, nil
 	}
-	if err := os.MkdirAll(artifactStore.Dir(), dirPerm); err != nil {
-		return 0, nil, fmt.Errorf("创建制品目录失败：%w", err)
-	}
-
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	plans := make([]artifactImportPlan, 0, len(entries))
 	mapping := make(map[string]string)
-	restored := 0
-
+	reserved := make(map[string]struct{}, len(entries))
 	for _, ent := range entries {
 		if !ent.IsDir() {
 			continue
 		}
 		origID := ent.Name()
+		if !store.IsValidArtifactID(origID) {
+			return nil, nil, fmt.Errorf("%w：非法制品 ID %q", ErrInvalidArchive, origID)
+		}
+		var meta protocol.ArtifactMeta
+		if err := readJSONFile(filepath.Join(srcRoot, origID, store.ArtifactMetaFileName), &meta); err != nil {
+			return nil, nil, fmt.Errorf("%w：读取制品 %s 元数据失败：%v", ErrInvalidArchive, origID, err)
+		}
+		targetID := resolveTargetArtifactID(artifactStore, origID, botID, mode, reserved)
+		reserved[targetID] = struct{}{}
+		plans = append(plans, artifactImportPlan{origID: origID, targetID: targetID})
+		if targetID != origID {
+			mapping[origID] = targetID
+		}
+	}
+	if len(mapping) == 0 {
+		mapping = nil
+	}
+	return plans, mapping, nil
+}
+
+func restoreArtifacts(stageDir string, artifactStore *store.ArtifactStore, bot protocol.Bot, plans []artifactImportPlan) (int, error) {
+	if artifactStore == nil || len(plans) == 0 {
+		return 0, nil
+	}
+	srcRoot := filepath.Join(stageDir, "artifacts")
+	if err := os.MkdirAll(artifactStore.Dir(), dirPerm); err != nil {
+		return 0, fmt.Errorf("创建制品目录失败：%w", err)
+	}
+	restored := 0
+	for _, plan := range plans {
+		origID, targetID := plan.origID, plan.targetID
 		srcDir := filepath.Join(srcRoot, origID)
 		var meta protocol.ArtifactMeta
 		if err := readJSONFile(filepath.Join(srcDir, store.ArtifactMetaFileName), &meta); err != nil {
-			return restored, mapping, fmt.Errorf("%w：读取制品 %s 元数据失败：%v", ErrInvalidArchive, origID, err)
+			return restored, fmt.Errorf("%w：读取制品 %s 元数据失败：%v", ErrInvalidArchive, origID, err)
 		}
-
-		targetID := resolveTargetArtifactID(artifactStore, origID, bot.ID, mode)
 		dstDir := filepath.Join(artifactStore.Dir(), targetID)
-		if mode == ImportModeOverwrite && targetID == origID {
-			_ = os.RemoveAll(dstDir)
-		}
+		_ = os.RemoveAll(dstDir)
 		if err := copyDirectory(srcDir, dstDir); err != nil {
-			return restored, mapping, fmt.Errorf("恢复制品 %s 失败：%w", origID, err)
+			return restored, fmt.Errorf("恢复制品 %s 失败：%w", origID, err)
 		}
-
 		meta.ID = targetID
 		botIDCopy := bot.ID
 		botNameCopy := bot.Name
@@ -1235,28 +1364,25 @@ func restoreArtifacts(stageDir string, artifactStore *store.ArtifactStore, bot p
 		meta.BotName = &botNameCopy
 		metaBytes, err := json.MarshalIndent(meta, "", "  ")
 		if err != nil {
-			return restored, mapping, err
+			return restored, err
 		}
 		metaBytes = append(metaBytes, '\n')
 		if err := os.WriteFile(filepath.Join(dstDir, store.ArtifactMetaFileName), metaBytes, filePerm); err != nil {
-			return restored, mapping, err
-		}
-		if targetID != origID {
-			mapping[origID] = targetID
+			return restored, err
 		}
 		restored++
 	}
-	if len(mapping) == 0 {
-		mapping = nil
-	}
-	return restored, mapping, nil
+	return restored, nil
 }
 
-func resolveTargetArtifactID(artifactStore *store.ArtifactStore, origID, botID string, mode ImportMode) string {
+func resolveTargetArtifactID(artifactStore *store.ArtifactStore, origID, botID string, mode ImportMode, reserved map[string]struct{}) string {
 	canReuse := func(id string) bool {
+		if _, used := reserved[id]; used {
+			return false
+		}
 		existing, err := artifactStore.LoadMeta(id)
 		if err != nil {
-			return true
+			return errors.Is(err, store.ErrArtifactNotFound)
 		}
 		return mode == ImportModeOverwrite && existing.BotID != nil && *existing.BotID == botID
 	}
@@ -1270,6 +1396,9 @@ func resolveTargetArtifactID(artifactStore *store.ArtifactStore, origID, botID s
 			base = strings.TrimRight(base[:store.ArtifactMaxIDLength-len(tail)], "-")
 		}
 		candidate := base + tail
+		if _, used := reserved[candidate]; used {
+			continue
+		}
 		if _, err := artifactStore.LoadMeta(candidate); err != nil {
 			return candidate
 		}
@@ -1281,11 +1410,17 @@ func copyDirectory(srcDir, dstDir string) error {
 		if walkErr != nil {
 			return walkErr
 		}
+		if d.Type()&os.ModeSymlink != 0 || (!d.IsDir() && !d.Type().IsRegular()) {
+			return fmt.Errorf("%w：制品目录含非普通文件：%s", ErrInvalidArchive, p)
+		}
 		rel, err := filepath.Rel(srcDir, p)
 		if err != nil {
 			return err
 		}
 		dstPath := filepath.Join(dstDir, rel)
+		if !isPathWithin(dstDir, dstPath) {
+			return fmt.Errorf("%w：制品路径越界：%s", ErrInvalidArchive, rel)
+		}
 		if d.IsDir() {
 			return os.MkdirAll(dstPath, dirPerm)
 		}
