@@ -28,8 +28,12 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
     public let hasWaitingConfirmation: Bool
     public let isBusy: Bool
     public let unreadCount: Int
-    /// 列表第二行动态摘要（活跃话题状态/最新消息 → 项目目录）
-    public let latestActivityText: String?
+    /// 开放且有消息的非系统后台话题数（已归档项目为 0）
+    public let openThreadCount: Int
+    /// 活跃项目中处于等你确认的话题数（非活跃项目为 0）
+    public let waitingConfirmationCount: Int
+    /// 活跃项目中处于工作中的话题数（非活跃项目为 0）
+    public let workingThreadCount: Int
     public var id: String { project.id }
     public init(
         project: Project,
@@ -38,7 +42,9 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
         hasWaitingConfirmation: Bool = false,
         isBusy: Bool,
         unreadCount: Int,
-        latestActivityText: String? = nil
+        openThreadCount: Int = 0,
+        waitingConfirmationCount: Int = 0,
+        workingThreadCount: Int = 0
     ) {
         self.project = project
         self.leadName = leadName
@@ -46,7 +52,9 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
         self.hasWaitingConfirmation = hasWaitingConfirmation
         self.isBusy = isBusy
         self.unreadCount = unreadCount
-        self.latestActivityText = latestActivityText
+        self.openThreadCount = openThreadCount
+        self.waitingConfirmationCount = waitingConfirmationCount
+        self.workingThreadCount = workingThreadCount
     }
 }
 
@@ -68,11 +76,11 @@ public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
     /// 派单发起方（为空表示用户话题，或发起方即负责成员）
     public let dispatcher: Bot?
     public let statusLevel: ProjectHomeRowStatus
-    /// 实时状态文案：等你确认 / 工作中 / 空闲 / 已完成
+    /// 实时状态文案：等你确认（阻塞消息 / 卡片标题，回退「等你确认」） / 工作中（会话实时动态） / 空闲 / 已完成
     public let statusText: String
     /// 第二行前缀：成员名，或「派单方 → 成员」
     public let prefixText: String
-    /// 最新消息摘要
+    /// 最新消息摘要（单行折叠）
     public let summary: String
     public let unreadCount: Int
     public let isClosed: Bool
@@ -214,7 +222,7 @@ extension EngineMirror {
         }
         let ownerName = bot?.name ?? thread.botId
         let prefix = dispatcher.map { "\($0.name) → \(ownerName)" } ?? ownerName
-        let summary = ConversationPreview.text(for: tasks(for: thread.id), fallback: "")
+        let summary = Self.singleLine(ConversationPreview.text(for: tasks(for: thread.id), fallback: ""))
         if isClosed {
             return ProjectHomeRow(
                 thread: thread,
@@ -230,15 +238,31 @@ extension EngineMirror {
             )
         }
         let status = status(of: thread, bot: bot)
-        let waitingSurfaces = !pendingBlockingSurfaces(forThread: thread.id).isEmpty
+        let waitingSurfaces = pendingBlockingSurfaces(forThread: thread.id)
         let level: ProjectHomeRowStatus
         let statusText: String
-        if status.state == .blocked || waitingSurfaces {
+        if status.state == .blocked || !waitingSurfaces.isEmpty {
             level = .waitingConfirmation
-            statusText = L("等你确认", "Needs Input")
+            let blockedMessage = status.state == .blocked
+                ? (status.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+                : ""
+            let surfaceTitle = waitingSurfaces.first?.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !blockedMessage.isEmpty {
+                statusText = Self.singleLine(blockedMessage)
+            } else if !surfaceTitle.isEmpty {
+                statusText = L("等你确认：\(Self.singleLine(surfaceTitle))", "Needs Input: \(Self.singleLine(surfaceTitle))")
+            } else {
+                statusText = L("等你确认", "Needs Input")
+            }
+        } else if let blockedSummary = subagentBlockedSummary(forThread: thread.id) {
+            level = .waitingConfirmation
+            statusText = blockedSummary
         } else if status.state == .working || status.state == .running || earliestPendingByThread[thread.id] != nil {
             level = .working
-            statusText = L("工作中", "Working")
+            statusText = Self.singleLine(status.thinkingLabel(agentName: bot.flatMap(agent(for:))?.name))
+        } else if let workingSummary = subagentWorkingSummary(forThread: thread.id) {
+            level = .working
+            statusText = workingSummary
         } else {
             level = .idle
             statusText = L("空闲", "Idle")
@@ -265,7 +289,9 @@ extension EngineMirror {
     /// 项目是否存在等你确认的话题（侧栏项目图标橙点）
     public func hasWaitingConfirmation(projectId: String) -> Bool {
         guard project(id: projectId)?.status == .active else { return false }
-        return projectThreads(projectId: projectId).contains { isWaitingForUser(threadId: $0.id) }
+        return projectThreads(projectId: projectId).contains {
+            isWaitingForUser(threadId: $0.id) || !blockedSubagents(forThread: $0.id).isEmpty
+        }
     }
 
     /// 项目未读数：仅活跃项目的开放话题计入
@@ -274,9 +300,11 @@ extension EngineMirror {
         return projectThreads(projectId: projectId).reduce(0) { $0 + unreadCount(for: $1.id) }
     }
 
-    /// 项目概览摘要（Lead 名、成员数、等你确认、忙闲与未读）
+    /// 项目概览摘要（Lead 名、成员数、话题汇总计数、等你确认、忙闲与未读）
     public func projectOverview(projectId: String) -> ProjectOverview? {
         guard let project = project(id: projectId) else { return nil }
+        let rows = projectHomeRows(projectId: projectId)
+        let isActive = project.status == .active
         return ProjectOverview(
             project: project,
             leadName: bots.first { $0.id == project.leadBotId }?.name,
@@ -284,35 +312,10 @@ extension EngineMirror {
             hasWaitingConfirmation: hasWaitingConfirmation(projectId: projectId),
             isBusy: isProjectBusy(projectId: projectId),
             unreadCount: projectUnreadCount(projectId: projectId),
-            latestActivityText: latestActivityText(for: project)
+            openThreadCount: project.status == .archived ? 0 : rows.count,
+            waitingConfirmationCount: isActive ? rows.filter { $0.statusLevel == .waitingConfirmation }.count : 0,
+            workingThreadCount: isActive ? rows.filter { $0.statusLevel == .working }.count : 0
         )
-    }
-
-    /// 项目列表第二行摘要：优先活跃话题的实时状态或最新消息，最后项目目录
-    private func latestActivityText(for project: Project) -> String? {
-        let sorted = projectThreads(projectId: project.id).sorted { lhs, rhs in
-            lhs.lastActiveAt != rhs.lastActiveAt ? lhs.lastActiveAt > rhs.lastActiveAt : lhs.id < rhs.id
-        }
-        // 1a. 阻塞或工作中（有进行中任务）的开放话题，取最近活跃的一条
-        for thread in sorted {
-            guard let bot = bots.first(where: { $0.id == thread.botId }) else { continue }
-            let status = status(of: thread, bot: bot)
-            let isActive = status.state == .blocked
-                || (status.state == .working && earliestPendingByThread[thread.id] != nil)
-            guard isActive else { continue }
-            let preview = ConversationPreview.subtitle(for: bot, thread: thread, status: status, mirror: self)
-            return Self.singleLine("\(bot.name)\(L("：", ": "))\(preview)")
-        }
-        // 1b. 否则按最近活跃倒序取第一条有可展示消息的开放话题
-        for thread in sorted {
-            guard let bot = bots.first(where: { $0.id == thread.botId }) else { continue }
-            let preview = Self.singleLine(ConversationPreview.text(for: tasks(for: thread.id)))
-            guard !preview.isEmpty else { continue }
-            return Self.singleLine("\(bot.name)\(L("：", ": "))\(preview)")
-        }
-        // 2. 无对话消息时展示项目目录
-        if let dir = project.dir.map(Self.singleLine), !dir.isEmpty { return dir }
-        return nil
     }
 
     /// 折叠换行符与连续空白为单行纯文本

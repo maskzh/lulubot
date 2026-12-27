@@ -201,8 +201,11 @@ struct ProjectHomeTests {
         let rows = mirror.projectHomeRows(projectId: "prj-1")
         #expect(rows.map(\.id) == ["t-waiting", "t-working", "t-idle-new", "t-idle-old", "t-self", "t-dispatch"])
         #expect(rows[0].statusLevel == .waitingConfirmation)
-        #expect(rows[0].statusText == L("等你确认", "Needs Input"))
+        // 阻塞时展示会话上报的阻塞消息
+        #expect(rows[0].statusText == "等待确认")
         #expect(rows[1].statusLevel == .working)
+        // 工作中无自报状态、工具活动与前台命令时回退「思考中」
+        #expect(rows[1].statusText == L("思考中", "Thinking"))
         #expect(rows[2].statusLevel == .idle)
         #expect(rows[2].detailText == "最新空闲回复")
         #expect(rows[2].previewText == "Lumi\(L("：", ": "))最新空闲回复")
@@ -529,5 +532,264 @@ struct ProjectHomeTests {
         let missing = await session.reopenThread(threadId: "missing")
         #expect(missing == nil)
         #expect(session.toast?.contains("话题不存在") == true)
+    }
+
+    // MARK: - 话题行实时动态文案
+
+    @Test("工作中话题行依次展示自报状态、工具活动、前台命令、离线启动与默认「思考中」")
+    func workingRowsShowRealtimeActivity() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        let role = makeBot("role", name: "Claude", projectId: "prj-1")
+        mirror.apply(.bots([lead, role]))
+        mirror.apply(.agents([
+            ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)
+        ]))
+        mirror.apply(.projects([makeProject()]))
+        let thread = makeThread("t-working", botId: "role", lastActiveAt: 2)
+        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+        mirror.apply(.tasks([
+            replyTask("old", bot: "role", thread: "t-working", at: 1, text: "旧回复"),
+            pendingTask("pending", bot: "role", thread: "t-working", at: 2)
+        ]))
+
+        func row() -> ProjectHomeRow {
+            mirror.projectHomeRows(projectId: "prj-1").first { $0.id == "t-working" }!
+        }
+
+        // 1. 自报状态优先
+        mirror.apply(.threadStatuses(["t-working": BotRuntimeStatus(state: .working, message: "正在写代码")]))
+        #expect(row().statusLevel == .working)
+        #expect(row().statusText == "正在写代码")
+        #expect(row().detailText == "正在写代码")
+
+        // 2. 无自报状态时展示钩子上报的工具活动
+        mirror.apply(.threadActivities([
+            "t-working": BotActivity(
+                botId: "role", kind: .editingFile, detail: "App.swift",
+                updatedAt: baseDate.addingTimeInterval(2)
+            )
+        ]))
+        mirror.apply(.threadStatuses(["t-working": BotRuntimeStatus(state: .working)]))
+        #expect(row().statusText == L("编辑 App.swift", "Editing App.swift"))
+
+        // 3. 无自报状态与工具活动时展示前台命令
+        mirror.apply(.threadActivities([:]))
+        mirror.apply(.threadStatuses([
+            "t-working": BotRuntimeStatus(state: .working, foregroundCommand: "swift test")
+        ]))
+        #expect(row().statusText == L("运行 swift test", "Running swift test"))
+
+        // 4. 离线状态下有进行中任务时展示启动 Agent
+        mirror.apply(.threadStatuses([:]))
+        #expect(row().statusLevel == .working)
+        #expect(row().statusText == L("启动 Codex", "Starting Codex"))
+
+        // 5. 无任何动态时回退「思考中」
+        mirror.apply(.threadStatuses(["t-working": BotRuntimeStatus(state: .working)]))
+        #expect(row().statusText == L("思考中", "Thinking"))
+    }
+
+    @Test("等你确认话题行展示阻塞消息、阻塞卡片标题，空时回退「等你确认」")
+    func waitingRowsShowBlockingContext() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        let role = makeBot("role", name: "Claude", projectId: "prj-1")
+        mirror.apply(.bots([lead, role]))
+        mirror.apply(.projects([makeProject()]))
+        let thread = makeThread("t-wait", botId: "role", lastActiveAt: 2)
+        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+        mirror.apply(.tasks([replyTask("old", bot: "role", thread: "t-wait", at: 1, text: "旧回复")]))
+
+        func row() -> ProjectHomeRow {
+            mirror.projectHomeRows(projectId: "prj-1").first { $0.id == "t-wait" }!
+        }
+        func surface(title: String?) -> BotSurface {
+            BotSurface(
+                id: "s-1", botId: "role", threadId: "t-wait",
+                mode: .blocking, status: .active, title: title, components: []
+            )
+        }
+
+        // 1. 阻塞消息折叠换行与多余空白，且优先于阻塞卡片标题
+        mirror.apply(.surfaces([surface(title: "确认部署")]))
+        mirror.apply(.threadStatuses([
+            "t-wait": BotRuntimeStatus(state: .blocked, message: "等待确认\n\n  授权 ")
+        ]))
+        #expect(row().statusLevel == .waitingConfirmation)
+        #expect(row().statusText == "等待确认 授权")
+
+        // 2. 阻塞消息为空时回退阻塞卡片标题
+        mirror.apply(.threadStatuses(["t-wait": BotRuntimeStatus(state: .blocked, message: "   ")]))
+        #expect(row().statusText == L("等你确认：确认部署", "Needs Input: 确认部署"))
+
+        // 3. 仅无阻塞消息的阻塞卡片标题也按同样格式展示，并折叠标题换行
+        mirror.apply(.surfaces([surface(title: "确认部署\n方案")]))
+        mirror.apply(.threadStatuses([:]))
+        #expect(row().statusLevel == .waitingConfirmation)
+        #expect(row().statusText == L("等你确认：确认部署 方案", "Needs Input: 确认部署 方案"))
+
+        // 4. 卡片标题为空回退「等你确认」
+        mirror.apply(.surfaces([surface(title: "   ")]))
+        #expect(row().statusText == L("等你确认", "Needs Input"))
+
+        // 5. 阻塞消息与卡片标题都为空回退「等你确认」
+        mirror.apply(.surfaces([]))
+        mirror.apply(.threadStatuses(["t-wait": BotRuntimeStatus(state: .blocked, message: "\n ")]))
+        #expect(row().statusText == L("等你确认", "Needs Input"))
+    }
+
+    @Test("空闲话题行摘要折叠换行与连续空白，已完成行同样折叠")
+    func idleSummaryCollapsesWhitespace() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        mirror.apply(.bots([lead]))
+        mirror.apply(.projects([makeProject()]))
+        let idleThread = makeThread("t-idle", botId: "lead", lastActiveAt: 10)
+        let closedThread = makeThread("t-closed", botId: "lead", status: .closed, lastActiveAt: 5)
+        mirror.apply(.threads(ThreadDelta(upserted: [idleThread], removedIds: [])))
+        mirror.apply(.tasks([
+            replyTask("idle", bot: "lead", thread: "t-idle", at: 9, text: "  第一行\n\n第二行\t 第三行  "),
+            replyTask("closed", bot: "lead", thread: "t-closed", at: 4, text: "已\n完成   回复")
+        ]))
+        mirror.applyClosedThreads(projectId: "prj-1", threads: [closedThread], nextCursor: nil, append: false)
+
+        let idleRow = mirror.projectHomeRows(projectId: "prj-1").first { $0.id == "t-idle" }!
+        #expect(idleRow.statusLevel == .idle)
+        #expect(idleRow.summary == "第一行 第二行 第三行")
+        #expect(idleRow.detailText == "第一行 第二行 第三行")
+        #expect(idleRow.previewText == "Lumi\(L("：", ": "))第一行 第二行 第三行")
+
+        let closedRow = mirror.closedProjectRows(projectId: "prj-1").first!
+        #expect(closedRow.summary == "已 完成 回复")
+    }
+
+    // MARK: - 活跃子代理纳入项目话题行
+
+    private func makeSubagent(
+        _ name: String = "sub-1",
+        state: BotRuntimeState,
+        isLive: Bool = true,
+        message: String? = nil,
+        foregroundCommand: String? = nil,
+        blockedMessage: String? = nil,
+        turn: Int? = nil
+    ) -> SubagentTerminalInfo {
+        SubagentTerminalInfo(
+            name: name,
+            agentId: "codex",
+            cwd: "/tmp",
+            isLive: isLive,
+            status: BotRuntimeStatus(
+                state: state,
+                blocked: blockedMessage.map { BotBlockedPrompt(kind: .permission, message: $0) },
+                message: message,
+                turn: turn,
+                foregroundCommand: foregroundCommand
+            )
+        )
+    }
+
+    @Test("主 Bot 空闲但存在活跃子代理时项目话题行按等你确认 > 工作中排序并展示摘要，概览与侧栏橙点联动")
+    func projectRowsIncludeActiveSubagents() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        let role = makeBot("role", name: "Claude", projectId: "prj-1")
+        mirror.apply(.bots([lead, role]))
+        mirror.apply(.projects([makeProject()]))
+
+        let threads: [(String, TimeInterval)] = [
+            ("t-sub-blocked", 10),
+            ("t-sub-blocked-multi", 11),
+            ("t-sub-blocked-plain", 12),
+            ("t-sub-msg", 20),
+            ("t-sub-cmd", 21),
+            ("t-sub-start", 22),
+            ("t-sub-running", 23),
+            ("t-sub-multi", 24),
+            ("t-sub-done", 30),
+            ("t-sub-offline", 31)
+        ]
+        mirror.apply(.threads(ThreadDelta(
+            upserted: threads.map { makeThread($0.0, botId: "role", lastActiveAt: $0.1) },
+            removedIds: []
+        )))
+        mirror.apply(.tasks(threads.map {
+            replyTask("r-\($0.0)", bot: "role", thread: $0.0, at: $0.1, text: "旧回复")
+        }))
+        mirror.apply(.subagents([
+            "t-sub-blocked": [makeSubagent(state: .blocked, blockedMessage: "需要授权\n\n  执行 rm ")],
+            "t-sub-blocked-multi": [
+                makeSubagent("sub-1", state: .blocked, message: "确认一"),
+                makeSubagent("sub-2", state: .blocked, message: "确认二")
+            ],
+            "t-sub-blocked-plain": [makeSubagent(state: .blocked, blockedMessage: "  ")],
+            "t-sub-msg": [makeSubagent(state: .working, message: "正在改代码\n第二行")],
+            "t-sub-cmd": [makeSubagent(state: .working, foregroundCommand: "swift test")],
+            "t-sub-start": [makeSubagent(state: .idle)],
+            "t-sub-running": [makeSubagent(state: .running)],
+            "t-sub-multi": [
+                makeSubagent("sub-1", state: .working, message: "思考一"),
+                makeSubagent("sub-2", state: .running)
+            ],
+            "t-sub-done": [makeSubagent(state: .idle, turn: 1)],
+            "t-sub-offline": [makeSubagent(state: .working, isLive: false, message: "已退出")]
+        ]))
+
+        let rows = mirror.projectHomeRows(projectId: "prj-1")
+        #expect(rows.map(\.id) == [
+            "t-sub-blocked-plain", "t-sub-blocked-multi", "t-sub-blocked",
+            "t-sub-multi", "t-sub-running", "t-sub-start", "t-sub-cmd", "t-sub-msg",
+            "t-sub-offline", "t-sub-done"
+        ])
+        let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+
+        #expect(byId["t-sub-blocked"]?.statusLevel == .waitingConfirmation)
+        #expect(byId["t-sub-blocked"]?.statusText == L("子代理等你确认：需要授权 执行 rm", "Subagent needs input: 需要授权 执行 rm"))
+        #expect(byId["t-sub-blocked-multi"]?.statusLevel == .waitingConfirmation)
+        #expect(byId["t-sub-blocked-multi"]?.statusText == L("2 个子代理等你确认", "2 subagents need input"))
+        #expect(byId["t-sub-blocked-plain"]?.statusLevel == .waitingConfirmation)
+        #expect(byId["t-sub-blocked-plain"]?.statusText == L("子代理等你确认", "Subagent needs input"))
+
+        #expect(byId["t-sub-msg"]?.statusLevel == .working)
+        #expect(byId["t-sub-msg"]?.statusText == L("子代理：正在改代码 第二行", "Subagent: 正在改代码 第二行"))
+        #expect(byId["t-sub-msg"]?.detailText == L("子代理：正在改代码 第二行", "Subagent: 正在改代码 第二行"))
+        #expect(byId["t-sub-cmd"]?.statusLevel == .working)
+        #expect(byId["t-sub-cmd"]?.statusText == L("子代理：运行 swift test", "Subagent: Running swift test"))
+        #expect(byId["t-sub-start"]?.statusLevel == .working)
+        #expect(byId["t-sub-start"]?.statusText == L("子代理：启动中…", "Subagent: Starting…"))
+        #expect(byId["t-sub-running"]?.statusLevel == .working)
+        #expect(byId["t-sub-running"]?.statusText == L("子代理：运行中", "Subagent: Running"))
+        #expect(byId["t-sub-multi"]?.statusLevel == .working)
+        #expect(byId["t-sub-multi"]?.statusText == L("2 个子代理工作中", "2 subagents working"))
+
+        // 已完成空闲子代理与离线子代理不算活跃
+        #expect(byId["t-sub-done"]?.statusLevel == .idle)
+        #expect(byId["t-sub-offline"]?.statusLevel == .idle)
+
+        // 主 Bot 语义保持不变：空闲主 Bot 不因仅子代理工作而显示等你确认 / 忙态
+        #expect(!mirror.isWaitingForUser(threadId: "t-sub-blocked"))
+        #expect(mirror.isThreadBusy("t-sub-msg"))
+        #expect(mirror.isThreadBusy("t-sub-blocked"))
+        #expect(!mirror.isThreadBusy("t-sub-done"))
+        #expect(!mirror.isThreadBusy("t-sub-offline"))
+
+        // 概览与侧栏橙点同步纳入阻塞子代理
+        #expect(mirror.hasWaitingConfirmation(projectId: "prj-1"))
+        let overview = mirror.projectOverview(projectId: "prj-1")!
+        #expect(overview.waitingConfirmationCount == 3)
+        #expect(overview.workingThreadCount == 5)
+        #expect(overview.openThreadCount == 10)
+        #expect(mirror.isProjectBusy(projectId: "prj-1"))
+
+        // 仅剩空闲 / 离线子代理时不再显示橙点
+        mirror.apply(.subagents([
+            "t-sub-done": [makeSubagent(state: .idle, turn: 1)],
+            "t-sub-offline": [makeSubagent(state: .working, isLive: false)]
+        ]))
+        #expect(!mirror.hasWaitingConfirmation(projectId: "prj-1"))
+        #expect(mirror.projectOverview(projectId: "prj-1")?.waitingConfirmationCount == 0)
+        #expect(mirror.projectOverview(projectId: "prj-1")?.workingThreadCount == 0)
+        #expect(!mirror.isProjectBusy(projectId: "prj-1"))
     }
 }

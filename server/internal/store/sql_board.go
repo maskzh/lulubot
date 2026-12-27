@@ -12,11 +12,24 @@ import (
 	"strings"
 )
 
-func isProjectBoardKeySQL(boardKey string) bool {
+// IsProjectBoardKey 判断看板键是否为项目看板（prj- 前缀），与旧按根任务看板区分。
+func IsProjectBoardKey(boardKey string) bool {
 	return strings.HasPrefix(boardKey, protocol.ProjectIDPrefix)
 }
+
+// IsProjectBoardEntryVisible 判断项目看板条目是否对成员与 Lead 可见：
+// 项目看板只承载协作总线事件，历史遗留 root 与无有效 TargetBotID 的面向用户 reply 一律屏蔽。
+func IsProjectBoardEntryVisible(entry BoardEntry) bool {
+	if entry.Kind == BoardEntryKindRoot {
+		return false
+	}
+	if entry.Kind == BoardEntryKindReply && strings.TrimSpace(entry.TargetBotID) == "" {
+		return false
+	}
+	return true
+}
 func (s *SQLStore) boardDirSQL(boardKey string) string {
-	if isProjectBoardKeySQL(boardKey) {
+	if IsProjectBoardKey(boardKey) {
 		return filepath.Join(s.projectsDir, boardKey)
 	}
 	return filepath.Join(s.botsSharedDir, boardKey)
@@ -115,11 +128,11 @@ func foldBoardEntrySQL(state *BoardState, entry BoardEntry, boardKey string) {
 			state.ReadSeqByThread[threadID] = entry.ReadSeq
 		}
 	case BoardEntryKindWake:
-		if entry.TurnID != "" && isProjectBoardKeySQL(boardKey) {
+		if entry.TurnID != "" && IsProjectBoardKey(boardKey) {
 			state.WakeCountByTurn[entry.TurnID]++
 		}
 	case BoardEntryKindSystem:
-		if isProjectBoardKeySQL(boardKey) && strings.HasPrefix(entry.DedupKey, protocol.BoardCircuitBreakDedupPrefix) {
+		if IsProjectBoardKey(boardKey) && strings.HasPrefix(entry.DedupKey, protocol.BoardCircuitBreakDedupPrefix) {
 			if turnID := strings.TrimPrefix(entry.DedupKey, protocol.BoardCircuitBreakDedupPrefix); turnID != "" {
 				state.CircuitBrokenByTurn[turnID] = true
 			}

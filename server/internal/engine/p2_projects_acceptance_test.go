@@ -215,7 +215,7 @@ func TestP2ProjectArchiveStopsOnlyProjectThreads(t *testing.T) {
 		t.Fatalf("项目层指令绝不能复制外部目录文件内容:\n%s", string(instr))
 	}
 	for _, want := range []string{
-		"board_post 记录协作要点，board_snapshot 查看项目开放话题与未读；不要手改",
+		"board_post 的 note 只记协作要点，长期结论写进项目记忆（namespace=\"project\"），事项进度一律从话题派生；冷启动注入 <board_snapshot> 态势快照、后续增量走 <board> 事件流，board_snapshot 可查看项目开放话题与未读；不要手改",
 		"派单话题完成并回传后，用 reply(close=true) 关闭；用户话题由用户自己关闭。",
 		"建议用户在项目主页新建话题；不要擅自转到别的话题回复。",
 	} {

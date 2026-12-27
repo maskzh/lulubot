@@ -53,8 +53,14 @@ public enum ConversationPreview {
         if status.state == .blocked {
             return status.message ?? status.state.title
         }
+        if let blocked = mirror.subagentBlockedSummary(forThread: threadId) {
+            return blocked
+        }
         if status.state == .working && mirror.earliestPendingByThread[threadId] != nil {
             return status.thinkingLabel(agentName: mirror.agent(for: bot)?.name)
+        }
+        if let working = mirror.subagentWorkingSummary(forThread: threadId) {
+            return working
         }
         return text(for: mirror.tasks(for: threadId), fallback: fallback)
     }

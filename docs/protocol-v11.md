@@ -2,6 +2,8 @@
 
 本文档定义 Lulu Bot 客户端（macOS App、iOS App、CLI、MCP/Hook 工具）与服务端（`lulubot server`）之间的 **Protocol v11** 线协议规范。Protocol v11 在 v10 显式 JSON-RPC 2.0 风格帧结构基础上，将网页 / 图片 / 视频及扩展类型的生成内容统一为 `generatedContents` 快照与事件、`deleteGeneratedContent` 方法与开放 `kind` 的 `GeneratedContentMeta` 模型，确保 Swift 与 Go 跨语言 100% 互通。
 
+> 术语更新（2026-12-27）：界面「话题」已改称「会话」，「默认话题」改称「主会话」，见 [adr-session-terminology.md](adr-session-terminology.md)；本文正文保留原词。
+
 ---
 
 ## 1. 传输层与帧边界

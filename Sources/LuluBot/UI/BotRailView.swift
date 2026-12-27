@@ -134,7 +134,7 @@ struct BotRail: View {
         } label: {
             SidebarBotItem(
                 bot: bot,
-                state: mirror.status(of: bot).state,
+                state: mirror.listBadgeState(for: bot),
                 unreadCount: mirror.unreadCount(forBot: bot),
                 isSelected: isSelected
             )

@@ -666,3 +666,65 @@ func TestClaudeThreadTrustUsesSettingsPermissions(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderProjectInstructionsConventionPointers(t *testing.T) {
+	base := ProjectContext{ID: "prj-ctx-test", Name: "规范项目", LeadName: "Lead", BoardPath: "/tmp/board.jsonl"}
+
+	// 只有 AGENTS.md：只输出 AGENTS.md 指针
+	agentsOnly := t.TempDir()
+	agentsPath := filepath.Join(agentsOnly, DefaultInstructionsFileName)
+	if err := os.WriteFile(agentsPath, []byte("# 规范\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := RenderProjectInstructions(ProjectContext{ID: base.ID, Name: base.Name, LeadName: base.LeadName, Dir: agentsOnly})
+	if !strings.Contains(out, "开工前请先阅读以下项目约定") || !strings.Contains(out, agentsPath) {
+		t.Fatalf("存在 AGENTS.md 时应输出其指针:\n%s", out)
+	}
+	if strings.Contains(out, ProjectContextFileName) {
+		t.Fatalf("不存在 CONTEXT.md 时不应输出死链:\n%s", out)
+	}
+	if !strings.Contains(out, "namespace=\"project\"") {
+		t.Fatalf("项目上下文应包含项目记忆归属指引:\n%s", out)
+	}
+
+	// 只有 CONTEXT.md：只输出 CONTEXT.md 指针
+	contextOnly := t.TempDir()
+	contextPath := filepath.Join(contextOnly, ProjectContextFileName)
+	if err := os.WriteFile(contextPath, []byte("# 上下文\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out = RenderProjectInstructions(ProjectContext{ID: base.ID, Name: base.Name, LeadName: base.LeadName, Dir: contextOnly})
+	if !strings.Contains(out, contextPath) {
+		t.Fatalf("存在 CONTEXT.md 时应输出其指针:\n%s", out)
+	}
+	if strings.Contains(out, DefaultInstructionsFileName) {
+		t.Fatalf("不存在 AGENTS.md 时不应输出死链:\n%s", out)
+	}
+
+	// 两者都不存在（或 CONTEXT.md 是目录）：省略整个项目约定条目
+	emptyDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(emptyDir, ProjectContextFileName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out = RenderProjectInstructions(ProjectContext{ID: base.ID, Name: base.Name, LeadName: base.LeadName, Dir: emptyDir})
+	if strings.Contains(out, "开工前请先阅读以下项目约定") || strings.Contains(out, DefaultInstructionsFileName) || strings.Contains(out, ProjectContextFileName) {
+		t.Fatalf("规范文件均不存在时不应输出约定指针条目:\n%s", out)
+	}
+	if !strings.Contains(out, "记忆归属") {
+		t.Fatalf("即使没有规范文件也应保留记忆归属指引:\n%s", out)
+	}
+
+	// 两者都存在：都输出
+	bothDir := t.TempDir()
+	bothAgents := filepath.Join(bothDir, DefaultInstructionsFileName)
+	bothContext := filepath.Join(bothDir, ProjectContextFileName)
+	for _, p := range []string{bothAgents, bothContext} {
+		if err := os.WriteFile(p, []byte("内容\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out = RenderProjectInstructions(ProjectContext{ID: base.ID, Name: base.Name, LeadName: base.LeadName, Dir: bothDir})
+	if !strings.Contains(out, bothAgents) || !strings.Contains(out, bothContext) {
+		t.Fatalf("AGENTS.md 与 CONTEXT.md 都存在时应都输出:\n%s", out)
+	}
+}

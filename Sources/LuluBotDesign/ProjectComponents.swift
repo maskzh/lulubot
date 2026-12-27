@@ -152,7 +152,7 @@ public enum ProjectArchivePrompt {
     public static let confirmTitle = L("归档", "Archive")
 }
 
-/// 项目摘要副标题文案（负责人、成员数与动态摘要）
+/// 项目摘要副标题文案（负责人、成员数与项目级话题汇总）
 public enum ProjectSubtitle {
     /// 活跃项目列表第一行副标题：负责人 + 成员数
     public static func forOverview(_ overview: ProjectOverview) -> String {
@@ -161,19 +161,41 @@ public enum ProjectSubtitle {
         parts.append(L("\(overview.memberCount) 位成员", "\(overview.memberCount) members"))
         return parts.joined(separator: " · ")
     }
-    /// 已归档项目列表用
+    /// 已归档项目列表第一行副标题：已归档 + 负责人 + 服务器名
     public static func forArchived(overview: ProjectOverview, serverName: String?) -> String {
         var parts: [String] = [L("已归档", "Archived")]
         if let lead = overview.leadName { parts.append(L("负责人：\(lead)", "Lead: \(lead)")) }
         if let serverName, !serverName.isEmpty { parts.append(serverName) }
         return parts.joined(separator: " · ")
     }
-    /// 活跃项目第二行：优先最新动态，空项目回退占位文案
+    /// 活跃项目第二行：纯项目级话题汇总（等你确认 / 工作中的话题数与开放话题数），不展示单个会话动态
     public static func secondaryForOverview(_ overview: ProjectOverview) -> String {
-        overview.latestActivityText ?? L("暂无动态", "No activity yet")
+        let open = overview.openThreadCount
+        let waiting = overview.waitingConfirmationCount
+        let working = overview.workingThreadCount
+        if overview.project.status == .archiving {
+            return L("正在归档", "Archiving")
+        }
+        if waiting > 0 && working > 0 {
+            return L("\(waiting) 个等你确认 · \(working) 个工作中", "\(waiting) needs input · \(working) working")
+        }
+        if waiting > 0 {
+            return open > waiting
+                ? L("\(open) 个话题 · \(waiting) 个等你确认", "\(open) topics · \(waiting) needs input")
+                : L("\(waiting) 个等你确认", "\(waiting) needs input")
+        }
+        if working > 0 {
+            return open > working
+                ? L("\(open) 个话题 · \(working) 个工作中", "\(open) topics · \(working) working")
+                : L("\(working) 个工作中", "\(working) working")
+        }
+        if open > 0 {
+            return L("\(open) 个话题", open == 1 ? "1 topic" : "\(open) topics")
+        }
+        return L("暂无话题", "No topics yet")
     }
-    /// 已归档项目第二行：优先最新动态，回退成员数
+    /// 已归档项目第二行：纯项目级成员数
     public static func secondaryForArchived(_ overview: ProjectOverview) -> String {
-        overview.latestActivityText ?? L("\(overview.memberCount) 位成员", "\(overview.memberCount) members")
+        L("\(overview.memberCount) 位成员", "\(overview.memberCount) members")
     }
 }

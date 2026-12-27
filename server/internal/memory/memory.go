@@ -56,6 +56,9 @@ func (e *Error) Error() string {
 	return e.Message
 }
 
+// ProjectAccessFunc 判定调用方对项目记忆命名空间（project-<id>）的读写权限，由引擎按项目实时状态注入。
+type ProjectAccessFunc func(caller protocol.Bot, namespace string) (canRead, canWrite bool)
+
 // Record 表示单条长期记忆记录。
 type Record struct {
 	ID        string   `json:"id"`
@@ -440,6 +443,8 @@ type Client struct {
 	backend  Backend
 	location Location
 	binary   string
+	// projectAccess 项目记忆命名空间权限回调，nil 时所有项目命名空间一律拒绝。
+	projectAccess ProjectAccessFunc
 }
 
 // NewClient 基于 ai-memory 命令行与标准目录布局构造记忆客户端。
@@ -488,8 +493,25 @@ func (c *Client) Backend() Backend {
 	return c.backend
 }
 
+// SetProjectAccess 注入项目记忆命名空间的实时权限判定回调（引擎构造完成后设置一次）。
+func (c *Client) SetProjectAccess(fn ProjectAccessFunc) {
+	if c == nil {
+		return
+	}
+	c.projectAccess = fn
+}
+
 // Search 按关键词搜索记忆：普通 Bot 查自己的与共享的；Lead 可指定任意 namespace 或 "all"。
 func (c *Client) Search(ctx context.Context, caller protocol.Bot, query, namespace string, limit int) ([]Record, error) {
+	return c.search(ctx, caller, query, namespace, "", limit)
+}
+
+// SearchWithDefaultScopes 在默认搜索范围（自己的与共享的）外额外附带项目命名空间，供项目话题默认搜索使用。
+func (c *Client) SearchWithDefaultScopes(ctx context.Context, caller protocol.Bot, query, projectNamespace string, limit int) ([]Record, error) {
+	return c.search(ctx, caller, query, "", projectNamespace, limit)
+}
+
+func (c *Client) search(ctx context.Context, caller protocol.Bot, query, namespace, extraProjectNamespace string, limit int) ([]Record, error) {
 	terms := splitTerms(query)
 	if len(terms) == 0 {
 		return nil, &Error{Message: "缺少搜索词"}
@@ -497,7 +519,7 @@ func (c *Client) Search(ctx context.Context, caller protocol.Bot, query, namespa
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
-	scopes, err := readScopes(caller, namespace)
+	scopes, err := c.readScopes(caller, namespace, extraProjectNamespace)
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +570,7 @@ func (c *Client) Search(ctx context.Context, caller protocol.Bot, query, namespa
 	return out, nil
 }
 
-// List 列出记忆：默认列自己的；普通 Bot 可列共享记忆，Lead 可列任意命名空间或 "all"。
+// List 列出记忆：默认列自己的；普通 Bot 可列共享记忆与所属项目记忆，Lead 可列任意命名空间或 "all"。
 func (c *Client) List(ctx context.Context, caller protocol.Bot, namespace string, limit int) ([]Record, error) {
 	if limit <= 0 {
 		limit = DefaultLimit
@@ -563,19 +585,19 @@ func (c *Client) List(ctx context.Context, caller protocol.Bot, namespace string
 		}
 		return c.backend.List(ctx, "", limit)
 	}
-	if err := checkReadable(caller, scope); err != nil {
+	if err := c.checkReadable(caller, scope); err != nil {
 		return nil, err
 	}
 	return c.backend.List(ctx, scope, limit)
 }
 
-// Save 写入一条记忆：默认写自己；只有 Lead 能写 shared 或其他 Bot 的命名空间。
+// Save 写入一条记忆：默认写自己；只有 Lead 能写 shared 或其他 Bot 的命名空间，项目命名空间走项目权限回调。
 func (c *Client) Save(ctx context.Context, caller protocol.Bot, title, content string, tags []string, namespace string) (Record, error) {
 	scope := strings.TrimSpace(namespace)
 	if scope == "" {
 		scope = caller.MemoryNamespace
 	}
-	if err := checkWritable(caller, scope); err != nil {
+	if err := c.checkWritable(caller, scope); err != nil {
 		return Record{}, err
 	}
 	return c.backend.Save(ctx, scope, title, content, tags, caller.MemoryNamespace)
@@ -587,7 +609,7 @@ func (c *Client) Update(ctx context.Context, caller protocol.Bot, id string, tit
 	if err != nil {
 		return Record{}, err
 	}
-	if err := checkWritable(caller, existing.Namespace); err != nil {
+	if err := c.checkWritable(caller, existing.Namespace); err != nil {
 		return Record{}, err
 	}
 	return c.backend.Update(ctx, id, title, content, tags)
@@ -599,19 +621,19 @@ func (c *Client) Delete(ctx context.Context, caller protocol.Bot, id string) err
 	if err != nil {
 		return err
 	}
-	if err := checkWritable(caller, existing.Namespace); err != nil {
+	if err := c.checkWritable(caller, existing.Namespace); err != nil {
 		return err
 	}
 	return c.backend.Delete(ctx, id)
 }
 
-// ClearNamespace 清空指定 Bot 专属命名空间的全部记忆（永不触碰共享命名空间与通配命名空间）。
+// ClearNamespace 清空指定 Bot 专属命名空间的全部记忆（永不触碰共享、项目与通配命名空间）。
 func (c *Client) ClearNamespace(ctx context.Context, namespace string) (int, error) {
 	if !c.Available() {
 		return 0, nil
 	}
 	scope := strings.TrimSpace(namespace)
-	if scope == "" || scope == SharedNamespace || scope == AllNamespaces {
+	if scope == "" || scope == SharedNamespace || scope == AllNamespaces || strings.HasPrefix(scope, protocol.ProjectMemoryNamespacePrefix) {
 		return 0, nil
 	}
 	deleted := 0
@@ -663,10 +685,20 @@ func splitTerms(query string) []string {
 	return fields
 }
 
-func readScopes(caller protocol.Bot, namespace string) ([]string, error) {
+// isProjectMemoryNamespace 判断命名空间是否为项目共享记忆命名空间（project-<id>）。
+func isProjectMemoryNamespace(namespace string) bool {
+	return strings.HasPrefix(namespace, protocol.ProjectMemoryNamespacePrefix)
+}
+
+func (c *Client) readScopes(caller protocol.Bot, namespace, extraProjectNamespace string) ([]string, error) {
 	scope := strings.TrimSpace(namespace)
 	if scope == "" {
-		return []string{caller.MemoryNamespace, SharedNamespace}, nil
+		scopes := []string{caller.MemoryNamespace}
+		if extra := strings.TrimSpace(extraProjectNamespace); extra != "" && c.canRead(caller, extra) {
+			scopes = appendUniqueScope(scopes, extra)
+		}
+		scopes = appendUniqueScope(scopes, SharedNamespace)
+		return scopes, nil
 	}
 	if scope == AllNamespaces {
 		if !caller.IsLead {
@@ -674,20 +706,60 @@ func readScopes(caller protocol.Bot, namespace string) ([]string, error) {
 		}
 		return []string{""}, nil
 	}
-	if err := checkReadable(caller, scope); err != nil {
+	if err := c.checkReadable(caller, scope); err != nil {
 		return nil, err
 	}
 	return []string{scope}, nil
 }
 
-func checkReadable(caller protocol.Bot, namespace string) error {
+// appendUniqueScope 将非空命名空间去重追加到搜索范围列表。
+func appendUniqueScope(scopes []string, namespace string) []string {
+	if namespace == "" {
+		return scopes
+	}
+	for _, existing := range scopes {
+		if existing == namespace {
+			return scopes
+		}
+	}
+	return append(scopes, namespace)
+}
+
+func (c *Client) canRead(caller protocol.Bot, namespace string) bool {
+	return c.checkReadable(caller, namespace) == nil
+}
+
+func (c *Client) checkReadable(caller protocol.Bot, namespace string) error {
+	if isProjectMemoryNamespace(namespace) {
+		// 项目记忆一律由命名空间级回调判定，绝不落入全局 Lead 或“自己的命名空间”短路放行
+		if c == nil || c.projectAccess == nil {
+			return &Error{Message: "项目记忆不可读：未配置项目权限判定"}
+		}
+		if canRead, _ := c.projectAccess(caller, namespace); canRead {
+			return nil
+		}
+		return &Error{Message: "无权查看该项目记忆：只有项目成员或 lead 可读"}
+	}
 	if caller.IsLead || namespace == caller.MemoryNamespace || namespace == SharedNamespace {
 		return nil
 	}
 	return &Error{Message: fmt.Sprintf("只能查看自己（%s）与共享（%s）的记忆", caller.MemoryNamespace, SharedNamespace)}
 }
 
-func checkWritable(caller protocol.Bot, namespace string) error {
+func (c *Client) checkWritable(caller protocol.Bot, namespace string) error {
+	if isProjectMemoryNamespace(namespace) {
+		if c == nil || c.projectAccess == nil {
+			return &Error{Message: "项目记忆不可写：未配置项目权限判定"}
+		}
+		canRead, canWrite := c.projectAccess(caller, namespace)
+		if canWrite {
+			return nil
+		}
+		if canRead {
+			return &Error{Message: "项目记忆只读：归档或归档中的项目不可写"}
+		}
+		return &Error{Message: "无权修改该项目记忆：只有项目成员或 lead 可写"}
+	}
 	if caller.IsLead || namespace == caller.MemoryNamespace {
 		return nil
 	}

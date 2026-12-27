@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -50,6 +51,16 @@ func (s *SQLStore) syncBoard(boardKey string) error {
 	}
 	var buf bytes.Buffer
 	for _, line := range lines {
+		// 项目看板的派生副本与读取端共用同一可见性规则，不导出历史用户普通对话条目
+		if IsProjectBoardKey(boardKey) {
+			var entry BoardEntry
+			if err := json.Unmarshal([]byte(line), &entry); err != nil {
+				return fmt.Errorf("看板日志损坏：无法解析 board_events 条目: %w", err)
+			}
+			if !IsProjectBoardEntryVisible(entry) {
+				continue
+			}
+		}
 		buf.WriteString(line)
 		buf.WriteByte('\n')
 	}

@@ -735,7 +735,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 
 	// 长期记忆工具组（仅在提供 MemoryBackend 时暴露）
 	if cfg.Memory != nil {
-		allTools = append(allTools, buildMemoryTools(caller, cfg.Memory)...)
+		allTools = append(allTools, buildMemoryTools(caller, cfg.Memory, cfg.ProjectMemoryNamespace, cfg.ProjectMemoryWritable)...)
 	}
 
 	// Lead 专属 Bot 管理工具（归属 core 工具组）：全局 Lead 或项目 lead

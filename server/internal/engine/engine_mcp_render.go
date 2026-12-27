@@ -14,9 +14,11 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// memoryBackendAdapter 将 memory.Client 适配为 mcp.MemoryBackend。
+// memoryBackendAdapter 将 memory.Client 适配为 mcp.MemoryBackend（项目权限由 memory.Client 命名空间级回调兜底）。
 type memoryBackendAdapter struct {
 	client *memory.Client
+	// defaultProjectNamespace 当前话题所属项目的记忆命名空间，用于默认搜索附带本项目范围。
+	defaultProjectNamespace string
 }
 
 func (a *memoryBackendAdapter) Search(ctx context.Context, caller protocol.Bot, query string, namespace *string, limit int) ([]mcp.MemoryRecord, error) {
@@ -24,7 +26,15 @@ func (a *memoryBackendAdapter) Search(ctx context.Context, caller protocol.Bot, 
 	if namespace != nil {
 		ns = *namespace
 	}
-	records, err := a.client.Search(ctx, caller, query, ns, limit)
+	var (
+		records []memory.Record
+		err     error
+	)
+	if ns == "" {
+		records, err = a.client.SearchWithDefaultScopes(ctx, caller, query, a.defaultProjectNamespace, limit)
+	} else {
+		records, err = a.client.Search(ctx, caller, query, ns, limit)
+	}
 	if err != nil {
 		return nil, err
 	}

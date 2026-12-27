@@ -236,20 +236,22 @@ type MemoryBackend interface {
 
 // ToolboxConfig 构造 MCPToolbox 所需的全部依赖配置。
 type ToolboxConfig struct {
-	Caller             protocol.Bot
-	ThreadID           string
-	TerminalName       string
-	Generation         int
-	ThreadKind         string
-	ProjectID          string
-	IsProjectLead      bool
-	Agents             []AgentOption
-	Backend            Backend
-	Artifacts          *store.ArtifactStore
-	ArtifactBaseURL    string
-	OnArtifactsChanged func()
-	Memory             MemoryBackend
-	Providers          *ProviderRegistry
+	Caller                 protocol.Bot
+	ThreadID               string
+	TerminalName           string
+	Generation             int
+	ThreadKind             string
+	ProjectID              string
+	IsProjectLead          bool
+	ProjectMemoryNamespace string
+	ProjectMemoryWritable  bool // 当前项目记忆是否可写（活跃项目为 true，归档/归档中只读）
+	Agents                 []AgentOption
+	Backend                Backend
+	Artifacts              *store.ArtifactStore
+	ArtifactBaseURL        string
+	OnArtifactsChanged     func()
+	Memory                 MemoryBackend
+	Providers              *ProviderRegistry
 }
 
 // AllOptionalToolGroups 返回全部允许在 Bot 级别开关的可选工具组（按展示顺序）。
