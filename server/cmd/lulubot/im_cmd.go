@@ -105,6 +105,11 @@ func runBotIMSet(args []string, stdout, stderr io.Writer) int {
 		if id == "" {
 			id = selectKind
 		}
+		for _, ch := range bot.IMChannels {
+			if ch.ID == id {
+				return failCLI(stderr, "渠道 ID「%s」已被其他类型「%s」的渠道占用，请用 --id 指定新 ID", id, ch.Kind)
+			}
+		}
 		cfg = protocol.IMChannelConfig{ID: id, Kind: selectKind, Enabled: true, Policy: protocol.DefaultIMChannelPolicy()}
 	}
 	if visited["app-id"] {

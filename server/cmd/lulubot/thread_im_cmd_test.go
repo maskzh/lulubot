@@ -397,4 +397,27 @@ func TestCLIBotIM(t *testing.T) {
 	}
 	mustThreadCLI(t, "bot", "im", "remove", "小助手", "--id", "ch-a")
 	mustThreadCLI(t, "bot", "im", "remove", "小助手", "--id", "ch-b")
+
+	// 省略 --id 自动生成的 ID 与已有其他类型渠道碰撞时拒绝覆盖，原配置与密钥完整保留
+	mustThreadCLI(t, "bot", "im", "set", "小助手", "--platform", "feishu", "--id", "lark", "--app-id", "demo", "--app-secret", "fake", "--enabled=false")
+	if code, out, errOut := runThreadCLI(t, "bot", "im", "set", "小助手", "--platform", "lark", "--enabled=false"); code == exitCodeOK || !strings.Contains(errOut, "--id") {
+		t.Fatalf("自动生成 ID 碰撞应报错并提示指定 --id: code=%d out=%q err=%q", code, out, errOut)
+	}
+	snap, err = fetchSnapshot("")
+	if err != nil {
+		t.Fatalf("fetchSnapshot 失败: %v", err)
+	}
+	configured = protocol.Bot{}
+	for _, b := range snap.Bots {
+		if b.ID == "bot-2" {
+			configured = b
+		}
+	}
+	if len(configured.IMChannels) != 1 {
+		t.Fatalf("ID 碰撞后原渠道应完整保留: %+v", configured.IMChannels)
+	}
+	kept := configured.IMChannels[0]
+	if kept.ID != "lark" || kept.Kind != "feishu" || kept.Enabled || kept.Feishu == nil || kept.Feishu.AppID != "demo" || kept.Feishu.AppSecret != "fake" {
+		t.Fatalf("原飞书渠道配置或密钥被覆盖: %+v", kept)
+	}
 }

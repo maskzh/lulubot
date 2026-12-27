@@ -474,7 +474,9 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 	}
 
 	reply, err := callUnixRPC("", cliConnectTimeout, protocol.MethodDispatchUserMessage, dispatchSendParams{
-		ThreadID: targetThreadID, Prompt: message, DisplayPrompt: message,
+		ThreadID:      targetThreadID,
+		Prompt:        message,
+		DisplayPrompt: message,
 	})
 	if err != nil {
 		return failCLI(stderr, "发送失败：%v", err)

@@ -584,8 +584,8 @@ func (b *engineMCPBackend) CreateBot(_ context.Context, caller mcp.Caller, param
 			pid := project.ID
 			projectID = &pid
 			projectRef = project.Name
-		} else if err := b.requireLead(caller.Bot); err != nil {
-			actionErr = err
+		} else if !b.eng.isGlobalLeadLocked(caller.Bot.ID) {
+			actionErr = mcp.ToolError{Message: "只有 lead Bot 可以管理其他 Bot"}
 			return
 		}
 		if params.TemplateBot != nil && strings.TrimSpace(*params.TemplateBot) != "" {

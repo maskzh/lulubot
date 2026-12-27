@@ -146,3 +146,70 @@ func projectFromEngine(t *testing.T, e *Engine, projectID string) protocol.Proje
 	}
 	return p
 }
+
+func TestProjectMCPCreateBotLockedLeadCheckNoDeadlock(t *testing.T) {
+	e, st := newAuditEngine(t)
+	lead, err := e.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatalf("创建全局 Lead 失败: %v", err)
+	}
+	projectLead, err := e.createBotRecord("项目Lead", nil, "claude-code", nil, "proj-lead")
+	if err != nil {
+		t.Fatalf("创建项目 Lead 失败: %v", err)
+	}
+	if !e.doSync(func() { e.reloadLocked(true) }) {
+		t.Fatal("刷新 Bot 状态失败")
+	}
+	projectLead, _ = e.findBotByIDForTest(t, projectLead.ID)
+	created, err := e.createProject(createProjectParams{Name: "Lead 死锁回归项目", LeadBotID: &projectLead.ID})
+	if err != nil {
+		t.Fatalf("创建项目失败: %v", err)
+	}
+	backend := &engineMCPBackend{eng: e}
+	ctx := context.Background()
+	leadCaller := mcp.Caller{Bot: lead, ThreadID: lead.ID}
+	projectLeadCaller := mcp.Caller{Bot: projectLead, ThreadID: projectLead.ID}
+	callWithTimeout := func(label string, fn func() (string, error)) (string, error) {
+		t.Helper()
+		type result struct {
+			text string
+			err  error
+		}
+		ch := make(chan result, 1)
+		go func() {
+			text, err := fn()
+			ch <- result{text: text, err: err}
+		}()
+		select {
+		case r := <-ch:
+			return r.text, r.err
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s 超时（疑似主循环死锁）", label)
+			return "", nil
+		}
+	}
+
+	text, err := callWithTimeout("全局 Lead bot_create", func() (string, error) {
+		return backend.CreateBot(ctx, leadCaller, mcp.CreateBotParams{Name: "普通新Bot", AgentID: "claude-code"})
+	})
+	if err != nil || !strings.Contains(text, "已创建「普通新Bot」") {
+		t.Fatalf("全局 Lead 创建普通 Bot 失败: text=%q err=%v", text, err)
+	}
+	_, err = callWithTimeout("项目 Lead bot_create", func() (string, error) {
+		return backend.CreateBot(ctx, projectLeadCaller, mcp.CreateBotParams{Name: "不应创建", AgentID: "claude-code"})
+	})
+	if err == nil || !strings.Contains(err.Error(), "只有 lead Bot 可以管理其他 Bot") {
+		t.Fatalf("项目 Lead 调用 bot_create（无 project）应被拒绝: %v", err)
+	}
+	text, err = callWithTimeout("项目列表", func() (string, error) {
+		return backend.ListProjects(ctx, leadCaller)
+	})
+	if err != nil || !strings.Contains(text, created.Project.ID) {
+		t.Fatalf("操作后引擎应仍可立即响应: text=%q err=%v", text, err)
+	}
+	for _, bot := range st.LoadBots() {
+		if bot.Name == "不应创建" {
+			t.Fatalf("项目 Lead 不应成功创建 Bot: %+v", bot)
+		}
+	}
+}
