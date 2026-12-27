@@ -88,8 +88,8 @@ func (t *taskTxImpl) PutTask(task protocol.DispatchTask) (TaskRecord, error) {
 		return TaskRecord{}, err
 	}
 	var existingSeq int64
-	var existingStatus string
-	err := t.tx.QueryRow(`SELECT seq, status FROM tasks WHERE id=?`, task.ID).Scan(&existingSeq, &existingStatus)
+	var existingStatus, existingBotID string
+	err := t.tx.QueryRow(`SELECT seq, status, bot_id FROM tasks WHERE id=?`, task.ID).Scan(&existingSeq, &existingStatus, &existingBotID)
 	exists := true
 	if errors.Is(err, sql.ErrNoRows) {
 		exists = false
@@ -98,6 +98,9 @@ func (t *taskTxImpl) PutTask(task protocol.DispatchTask) (TaskRecord, error) {
 	}
 	seq := existingSeq
 	if exists {
+		if existingBotID != task.BotID {
+			return TaskRecord{}, fmt.Errorf("%w: tasks %s 已归属其他 Bot %s", ErrPreconditionFailed, task.ID, existingBotID)
+		}
 		warnIllegalTransition(task.ID, existingStatus, task.Status)
 	} else if seq, err = nextTaskSeqTx(t.tx); err != nil {
 		return TaskRecord{}, err
@@ -244,10 +247,11 @@ func (t *taskTxImpl) finalize() error {
 			}
 			linkedIDs := referencedSurfaceIDsSQL(task)
 			for _, sc := range surfaces {
-				if sc.archived || sc.taskID != nil && *sc.taskID != task.ID {
-					continue
+				matched := sc.taskID != nil && *sc.taskID == task.ID
+				if sc.taskID == nil {
+					_, matched = linkedIDs[sc.id]
 				}
-				if _, linked := linkedIDs[sc.id]; !linked {
+				if sc.archived || !matched {
 					continue
 				}
 				if _, err := t.tx.Exec(`UPDATE surfaces SET archived=1, archived_task_id=? WHERE id=?`, task.ID, sc.id); err != nil {

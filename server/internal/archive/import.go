@@ -62,6 +62,9 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 	if strings.TrimSpace(srcBot.ID) == "" || strings.TrimSpace(srcBot.Name) == "" {
 		return ImportResult{}, fmt.Errorf("%w：bot.json 缺少 id 或 name", ErrInvalidArchive)
 	}
+	if manifest.BotID != srcBot.ID || manifest.BotName != srcBot.Name {
+		return ImportResult{}, fmt.Errorf("%w：manifest 与 bot.json 的 Bot 身份不一致", ErrInvalidArchive)
+	}
 
 	var warnings []string
 	existingBots := deps.Store.LoadBots()
@@ -160,50 +163,79 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 	}
 
 	// 6. 预检解码全部归档数据与元数据，坏包在改动目标状态前直接拒绝
-	decoded, err := decodeImportedArchive(stageDir, newBot)
+	decoded, err := decodeImportedArchive(stageDir, newBot, manifest)
 	if err != nil {
 		return ImportResult{}, err
 	}
-	avatar := prepareImportedAvatar(stageDir, deps.Store.AvatarsDir(), &newBot)
 
-	// 7. 在目标同父目录暂存并校验新工作区，暂不切换
+	// 7. 头像与工作区都在 SQL 提交前完成预校验、同父目录暂存与旧数据备份
+	var oldAvatar *string
+	if existsOnTarget {
+		oldAvatar = existingBot.Avatar
+	}
+	avatar, err := stageImportedAvatar(stageDir, deps.Store.AvatarsDir(), &newBot, oldAvatar)
+	if err != nil {
+		return ImportResult{}, err
+	}
 	stageWorkspaceDir, wsCount, err := stageWorkspace(stageDir, newBot.WorkspacePath, mode == ImportModeOverwrite && existsOnTarget)
 	if err != nil {
+		avatar.rollback()
 		return ImportResult{}, err
 	}
 	defer os.RemoveAll(stageWorkspaceDir)
+	if err := avatar.backupExisting(); err != nil {
+		_ = os.RemoveAll(stageWorkspaceDir)
+		return ImportResult{}, err
+	}
+	backupWorkspaceDir, err := backupWorkspace(stageWorkspaceDir, newBot.WorkspacePath)
+	if err != nil {
+		avatar.rollback()
+		_ = os.RemoveAll(stageWorkspaceDir)
+		return ImportResult{}, err
+	}
+	rollbackBeforeCommit := func() {
+		restoreWorkspaceBackup(backupWorkspaceDir, newBot.WorkspacePath)
+		avatar.rollback()
+		_ = os.RemoveAll(stageWorkspaceDir)
+	}
 
 	// 8. 覆盖清理与 Bot/话题/任务/卡片/定时任务恢复放进同一事务提交
 	disabledSchedules, err := restoreBotStateTx(deps.Store, newBot, mode == ImportModeOverwrite && existsOnTarget, decoded, mode == ImportModeClone, opts.EnableSchedules)
 	if err != nil {
+		rollbackBeforeCommit()
 		return ImportResult{}, err
 	}
 	if disabledSchedules > 0 {
 		warnings = append(warnings, fmt.Sprintf("已将 %d 条定时任务默认暂停，请在确认无双服重复执行后手动开启", disabledSchedules))
 	}
 
-	// 9. SQL 提交成功后再切换工作区并安装头像
-	if err := swapWorkspace(stageWorkspaceDir, newBot.WorkspacePath); err != nil {
+	// 9. SQL 提交成功后再原子切换暂存到目标位置，切换失败则恢复旧备份
+	if err := switchWorkspace(stageWorkspaceDir, newBot.WorkspacePath, backupWorkspaceDir); err != nil {
+		avatar.rollback()
 		return ImportResult{}, err
 	}
-	if err := avatar.install(); err != nil {
+	if err := avatar.switchIn(); err != nil {
+		rollbackSwitchedWorkspace(newBot.WorkspacePath, backupWorkspaceDir)
 		return ImportResult{}, err
+	}
+	avatar.finish()
+	if backupWorkspaceDir != "" {
+		_ = os.RemoveAll(backupWorkspaceDir)
 	}
 	taskCount, surfaceCount, scheduleCount := len(decoded.tasks), len(decoded.surfaces), len(decoded.schedules)
 
-	// 10. 恢复长期记忆
-	memCount, memWarn, err := restoreMemoriesRecords(ctx, decoded.memories, deps.Memory, newBot)
-	if err != nil {
-		return ImportResult{}, err
-	}
-	if memWarn != "" {
+	// 10. 恢复长期记忆（提交后的可选步骤失败按部分成功警告返回）
+	memCount, memWarn, memErr := restoreMemoriesRecords(ctx, decoded.memories, deps.Memory, newBot)
+	if memErr != nil {
+		warnings = append(warnings, fmt.Sprintf("数据已提交但恢复长期记忆部分失败（成功 %d 条）：%v", memCount, memErr))
+	} else if memWarn != "" {
 		warnings = append(warnings, memWarn)
 	}
 
-	// 11. 恢复生成内容（统一按 meta.botId 过滤，覆盖所有 kind）
-	generatedContentCount, generatedContentMapping, err := restoreGeneratedContents(stageDir, deps.GeneratedContentStore, newBot, mode)
-	if err != nil {
-		return ImportResult{}, err
+	// 11. 恢复生成内容（统一按 meta.botId 过滤，覆盖所有 kind；失败按部分成功警告返回）
+	generatedContentCount, generatedContentMapping, genErr := restoreGeneratedContents(stageDir, deps.GeneratedContentStore, newBot, mode)
+	if genErr != nil {
+		warnings = append(warnings, fmt.Sprintf("数据已提交但恢复生成内容部分失败（成功 %d 条）：%v", generatedContentCount, genErr))
 	}
 
 	return ImportResult{
@@ -484,13 +516,13 @@ type importedArchiveData struct {
 	memories  []memory.Record
 }
 
-func decodeImportedArchive(stageDir string, bot protocol.Bot) (importedArchiveData, error) {
+func decodeImportedArchive(stageDir string, bot protocol.Bot, manifest Manifest) (importedArchiveData, error) {
 	var out importedArchiveData
-	readOptional := func(name string, rewrite bool, dst any) error {
+	readRequired := func(name string, rewrite bool, dst any) error {
 		raw, err := os.ReadFile(filepath.Join(stageDir, name))
 		if err != nil {
 			if os.IsNotExist(err) {
-				return nil
+				return fmt.Errorf("%w：缺少必需文件 %s", ErrInvalidArchive, name)
 			}
 			return err
 		}
@@ -502,85 +534,272 @@ func decodeImportedArchive(stageDir string, bot protocol.Bot) (importedArchiveDa
 		}
 		return nil
 	}
-	if err := readOptional(tasksEntryName, true, &out.tasks); err != nil {
+	if err := readRequired(tasksEntryName, true, &out.tasks); err != nil {
 		return out, err
 	}
-	for _, tk := range out.tasks {
-		if strings.TrimSpace(tk.ID) == "" {
-			return out, fmt.Errorf("%w：tasks.json 存在空任务 ID", ErrInvalidArchive)
+	if err := readRequired(surfacesEntryName, true, &out.surfaces); err != nil {
+		return out, err
+	}
+	if err := readRequired(schedulesEntryName, false, &out.schedules); err != nil {
+		return out, err
+	}
+	if err := readRequired(memoriesEntryName, false, &out.memories); err != nil {
+		return out, err
+	}
+	checkIDs := func(kind string, ids []string) error {
+		seen := make(map[string]struct{}, len(ids))
+		for _, id := range ids {
+			if strings.TrimSpace(id) == "" {
+				return fmt.Errorf("%w：%s 存在空 ID", ErrInvalidArchive, kind)
+			}
+			if _, exists := seen[id]; exists {
+				return fmt.Errorf("%w：%s 存在重复 ID %s", ErrInvalidArchive, kind, id)
+			}
+			seen[id] = struct{}{}
+		}
+		return nil
+	}
+	taskIDs := make([]string, len(out.tasks))
+	for i := range out.tasks {
+		taskIDs[i] = out.tasks[i].ID
+	}
+	surfaceIDs := make([]string, len(out.surfaces))
+	for i := range out.surfaces {
+		surfaceIDs[i] = out.surfaces[i].ID
+	}
+	scheduleIDs := make([]string, len(out.schedules))
+	for i := range out.schedules {
+		scheduleIDs[i] = out.schedules[i].ID
+	}
+	for _, check := range []struct {
+		kind string
+		ids  []string
+	}{
+		{"tasks.json", taskIDs}, {"surfaces.json", surfaceIDs}, {"schedules.json", scheduleIDs},
+	} {
+		if err := checkIDs(check.kind, check.ids); err != nil {
+			return out, err
 		}
 	}
-	if err := readOptional(surfacesEntryName, true, &out.surfaces); err != nil {
+	wsCount, err := countWorkspaceArchiveFiles(filepath.Join(stageDir, "workspace"))
+	if err != nil {
 		return out, err
 	}
-	for _, sf := range out.surfaces {
-		if strings.TrimSpace(sf.ID) == "" {
-			return out, fmt.Errorf("%w：surfaces.json 存在空卡片 ID", ErrInvalidArchive)
-		}
-	}
-	if err := readOptional(schedulesEntryName, false, &out.schedules); err != nil {
+	generatedCount, err := validateGeneratedContentArchive(stageDir)
+	if err != nil {
 		return out, err
 	}
-	for _, sc := range out.schedules {
-		if strings.TrimSpace(sc.ID) == "" {
-			return out, fmt.Errorf("%w：schedules.json 存在空定时任务 ID", ErrInvalidArchive)
-		}
-	}
-	if err := readOptional(memoriesEntryName, false, &out.memories); err != nil {
-		return out, err
-	}
-	srcRoot := filepath.Join(stageDir, "generatedContents")
-	entries, err := os.ReadDir(srcRoot)
-	if err != nil && !os.IsNotExist(err) {
-		return out, err
-	}
-	for _, ent := range entries {
-		if !ent.IsDir() {
-			continue
-		}
-		var meta protocol.GeneratedContentMeta
-		if err := readJSONFile(filepath.Join(srcRoot, ent.Name(), store.GeneratedContentMetaFileName), &meta); err != nil {
-			return out, fmt.Errorf("%w：读取生成内容 %s 元数据失败：%v", ErrInvalidArchive, ent.Name(), err)
+	for _, check := range []struct {
+		name      string
+		got, want int
+	}{
+		{"tasks", len(out.tasks), manifest.Counts.Tasks},
+		{"surfaces", len(out.surfaces), manifest.Counts.Surfaces},
+		{"schedules", len(out.schedules), manifest.Counts.Schedules},
+		{"memories", len(out.memories), manifest.Counts.Memories},
+		{"workspaceFiles", wsCount, manifest.Counts.WorkspaceFiles},
+		{"generatedContents", generatedCount, manifest.Counts.GeneratedContents},
+	} {
+		if check.got != check.want {
+			return out, fmt.Errorf("%w：%s 实际 %d 与 manifest 声明 %d 不一致", ErrInvalidArchive, check.name, check.got, check.want)
 		}
 	}
 	return out, nil
 }
 
-type importedAvatar struct {
-	dstPath string
-	data    []byte
+func countWorkspaceArchiveFiles(srcWorkspace string) (int, error) {
+	info, err := os.Stat(srcWorkspace)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	if !info.IsDir() {
+		return 0, fmt.Errorf("%w：workspace 不是目录", ErrInvalidArchive)
+	}
+	count := 0
+	err = filepath.WalkDir(srcWorkspace, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == srcWorkspace {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w：workspace 含符号链接：%s", ErrInvalidArchive, p)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%w：workspace 含非普通文件：%s", ErrInvalidArchive, p)
+		}
+		count++
+		return nil
+	})
+	return count, err
 }
 
-func prepareImportedAvatar(stageDir, avatarsDir string, bot *protocol.Bot) *importedAvatar {
+func validateGeneratedContentArchive(stageDir string) (int, error) {
+	srcRoot := filepath.Join(stageDir, "generatedContents")
+	entries, err := os.ReadDir(srcRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	count := 0
+	for _, ent := range entries {
+		if !ent.IsDir() {
+			continue
+		}
+		count++
+		var meta protocol.GeneratedContentMeta
+		if err := readJSONFile(filepath.Join(srcRoot, ent.Name(), store.GeneratedContentMetaFileName), &meta); err != nil {
+			return 0, fmt.Errorf("%w：读取生成内容 %s 元数据失败：%v", ErrInvalidArchive, ent.Name(), err)
+		}
+	}
+	return count, nil
+}
+
+type artifactBackup struct {
+	orig   string
+	backup string
+}
+
+type importedAvatar struct {
+	dstPath   string
+	oldPath   string
+	stagePath string
+	backups   []artifactBackup
+	switched  bool
+}
+
+func stageImportedAvatar(stageDir, avatarsDir string, bot *protocol.Bot, oldAvatar *string) (*importedAvatar, error) {
 	if bot.Avatar == nil || !strings.HasPrefix(*bot.Avatar, avatarPlaceholderPrefix) {
-		return nil
+		return nil, nil
 	}
 	name := strings.TrimPrefix(*bot.Avatar, avatarPlaceholderPrefix)
 	if name == "" || strings.Contains(name, "/") || strings.Contains(name, "..") {
 		bot.Avatar = nil
-		return nil
+		return nil, nil
 	}
 	data, err := os.ReadFile(filepath.Join(stageDir, avatarDirPrefix, name))
 	if err != nil {
 		bot.Avatar = nil
-		return nil
+		return nil, nil
+	}
+	if err := os.MkdirAll(avatarsDir, dirPerm); err != nil {
+		return nil, fmt.Errorf("创建头像目录失败：%w", err)
+	}
+	tmp, err := os.CreateTemp(avatarsDir, ".lulubot-import-avatar-*")
+	if err != nil {
+		return nil, fmt.Errorf("暂存头像文件失败：%w", err)
+	}
+	tmpPath := tmp.Name()
+	fail := func(err error) (*importedAvatar, error) {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return nil, err
+	}
+	if err := tmp.Chmod(filePerm); err != nil {
+		return fail(fmt.Errorf("设置头像暂存权限失败：%w", err))
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fail(fmt.Errorf("写入头像暂存文件失败：%w", err))
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return nil, fmt.Errorf("关闭头像暂存文件失败：%w", err)
+	}
+	info, err := os.Stat(tmpPath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(data)) {
+		_ = os.Remove(tmpPath)
+		return nil, fmt.Errorf("校验头像暂存文件失败：%w", err)
 	}
 	dstPath := filepath.Join(avatarsDir, bot.ID+filepath.Ext(name))
+	oldPath := ""
+	if oldAvatar != nil && strings.TrimSpace(*oldAvatar) != "" {
+		cleanOld := filepath.Clean(*oldAvatar)
+		if filepath.Dir(cleanOld) == filepath.Clean(avatarsDir) && cleanOld != filepath.Clean(dstPath) {
+			oldPath = cleanOld
+		}
+	}
 	bot.Avatar = &dstPath
-	return &importedAvatar{dstPath: dstPath, data: data}
+	return &importedAvatar{dstPath: dstPath, oldPath: oldPath, stagePath: tmpPath}, nil
 }
 
-func (a *importedAvatar) install() error {
+func (a *importedAvatar) backupExisting() error {
 	if a == nil {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(a.dstPath), dirPerm); err != nil {
-		return fmt.Errorf("创建头像目录失败：%w", err)
+	candidates := []string{a.dstPath}
+	if a.oldPath != "" {
+		candidates = append(candidates, a.oldPath)
 	}
-	if err := os.WriteFile(a.dstPath, a.data, filePerm); err != nil {
-		return fmt.Errorf("写入头像文件失败：%w", err)
+	for i, cand := range candidates {
+		if _, err := os.Lstat(cand); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			a.rollback()
+			return fmt.Errorf("检查旧头像失败：%w", err)
+		}
+		backup := fmt.Sprintf("%s.old%d", a.stagePath, i)
+		if err := os.Rename(cand, backup); err != nil {
+			a.rollback()
+			return fmt.Errorf("备份旧头像失败：%w", err)
+		}
+		a.backups = append(a.backups, artifactBackup{orig: cand, backup: backup})
 	}
 	return nil
+}
+
+func (a *importedAvatar) switchIn() error {
+	if a == nil {
+		return nil
+	}
+	if err := os.Rename(a.stagePath, a.dstPath); err != nil {
+		a.rollback()
+		return fmt.Errorf("切换头像失败：%w", err)
+	}
+	a.stagePath = ""
+	a.switched = true
+	return nil
+}
+
+func (a *importedAvatar) finish() {
+	if a == nil {
+		return
+	}
+	for _, b := range a.backups {
+		_ = os.Remove(b.backup)
+	}
+	a.backups = nil
+}
+
+func (a *importedAvatar) rollback() {
+	if a == nil {
+		return
+	}
+	if a.stagePath != "" {
+		_ = os.Remove(a.stagePath)
+		a.stagePath = ""
+	}
+	if a.switched {
+		_ = os.Remove(a.dstPath)
+		a.switched = false
+	}
+	for i := len(a.backups) - 1; i >= 0; i-- {
+		b := a.backups[i]
+		if _, err := os.Lstat(b.backup); err == nil {
+			_ = os.Remove(b.orig)
+			_ = os.Rename(b.backup, b.orig)
+		}
+	}
+	a.backups = nil
 }
 
 func stageWorkspace(stageDir, dstWorkspace string, preserveExcluded bool) (string, int, error) {
@@ -710,26 +929,36 @@ func copyPath(src, dst string) error {
 	return copyRegularFile(src, dst)
 }
 
-func swapWorkspace(stagePath, dstWorkspace string) error {
-	backup := ""
+func backupWorkspace(stagePath, dstWorkspace string) (string, error) {
 	if _, err := os.Lstat(dstWorkspace); err == nil {
-		backup = stagePath + ".old"
+		backup := stagePath + ".old"
 		if err := os.Rename(dstWorkspace, backup); err != nil {
-			return fmt.Errorf("备份原工作区失败：%w", err)
+			return "", fmt.Errorf("备份原工作区失败：%w", err)
 		}
+		return backup, nil
 	} else if !os.IsNotExist(err) {
-		return err
+		return "", err
 	}
+	return "", nil
+}
+
+func restoreWorkspaceBackup(backup, dstWorkspace string) {
+	if backup != "" {
+		_ = os.RemoveAll(dstWorkspace)
+		_ = os.Rename(backup, dstWorkspace)
+	}
+}
+
+func switchWorkspace(stagePath, dstWorkspace, backup string) error {
 	if err := os.Rename(stagePath, dstWorkspace); err != nil {
-		if backup != "" {
-			_ = os.Rename(backup, dstWorkspace)
-		}
+		restoreWorkspaceBackup(backup, dstWorkspace)
 		return fmt.Errorf("切换工作区失败：%w", err)
 	}
-	if backup != "" {
-		_ = os.RemoveAll(backup)
-	}
 	return nil
+}
+
+func rollbackSwitchedWorkspace(dstWorkspace, backup string) {
+	restoreWorkspaceBackup(backup, dstWorkspace)
 }
 
 func remapTaskSurfaceIDs(task *protocol.DispatchTask, mapping map[string]string) {
@@ -746,55 +975,6 @@ func remapTaskSurfaceIDs(task *protocol.DispatchTask, mapping map[string]string)
 	for i := range task.PostReplies {
 		remap(task.PostReplies[i].SurfaceIDs)
 	}
-}
-
-func collectTaskSurfaceIDs(task protocol.DispatchTask) []string {
-	seen := make(map[string]struct{})
-	var ids []string
-	add := func(list []string) {
-		for _, id := range list {
-			if _, ok := seen[id]; !ok {
-				seen[id] = struct{}{}
-				ids = append(ids, id)
-			}
-		}
-	}
-	if task.Reply != nil {
-		add(task.Reply.SurfaceIDs)
-	}
-	for _, pr := range task.PostReplies {
-		add(pr.SurfaceIDs)
-	}
-	return ids
-}
-
-func computeArchivedTaskOwners(tasks []protocol.DispatchTask) map[string]string {
-	owners := make(map[string]string)
-	order := make([]int, len(tasks))
-	for i := range order {
-		order[i] = i
-	}
-	sort.SliceStable(order, func(i, j int) bool {
-		a, b := order[i], order[j]
-		ma := tasks[a].CreatedAt.Time.UnixMilli()
-		mb := tasks[b].CreatedAt.Time.UnixMilli()
-		if ma != mb {
-			return ma > mb
-		}
-		return a < b
-	})
-	counts := make(map[string]int)
-	for _, idx := range order {
-		tk := tasks[idx]
-		if tk.Status == protocol.TaskStatusQueued || tk.Status == protocol.TaskStatusRunning {
-			continue
-		}
-		counts[tk.ThreadID]++
-		if counts[tk.ThreadID] > store.MaxPersistedTasksPerConversation {
-			owners[tk.ID] = tk.ID
-		}
-	}
-	return owners
 }
 
 func importedDefaultThread(bot protocol.Bot, now time.Time) protocol.Thread {
@@ -888,19 +1068,6 @@ func restoreBotStateTx(st store.Store, bot protocol.Bot, overwrite bool, data im
 		}
 	}
 
-	archivedOwners := computeArchivedTaskOwners(tasks)
-	surfaceOwners := make(map[string]string)
-	for i := range tasks {
-		owner, archived := archivedOwners[tasks[i].ID]
-		if !archived {
-			continue
-		}
-		for _, sid := range collectTaskSurfaceIDs(tasks[i]) {
-			if _, exists := surfaceOwners[sid]; !exists {
-				surfaceOwners[sid] = owner
-			}
-		}
-	}
 	thread := importedDefaultThread(bot, time.Now().UTC())
 	_, err := st.CommitTasks(func(tx store.TaskTx) error {
 		if overwrite {
@@ -920,21 +1087,7 @@ func restoreBotStateTx(st store.Store, bot protocol.Bot, overwrite bool, data im
 			}
 		}
 		for i := range surfaces {
-			sf := surfaces[i]
-			var archivedTaskID *string
-			if sf.TaskID != nil {
-				if owner, ok := archivedOwners[*sf.TaskID]; ok {
-					v := owner
-					archivedTaskID = &v
-				}
-			}
-			if archivedTaskID == nil {
-				if owner, ok := surfaceOwners[sf.ID]; ok {
-					v := owner
-					archivedTaskID = &v
-				}
-			}
-			if err := tx.PutSurface(sf, archivedTaskID); err != nil {
+			if err := tx.PutSurface(surfaces[i], nil); err != nil {
 				return fmt.Errorf("恢复卡片失败：%w", err)
 			}
 		}

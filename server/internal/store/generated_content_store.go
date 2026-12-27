@@ -10,6 +10,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -58,15 +59,10 @@ func IsValidGeneratedContentID(id string) bool {
 	return len(id) > 0 && len(id) <= GeneratedContentMaxIDLength && generatedContentIDPattern.MatchString(id)
 }
 func IsSafeRelativePath(rel string) bool {
-	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\\") || strings.ContainsRune(rel, '\x00') {
+	if rel == "" || rel == "." || strings.HasPrefix(rel, "/") || strings.ContainsAny(rel, "\\\x00") {
 		return false
 	}
-	for _, seg := range strings.Split(rel, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return false
-		}
-	}
-	return true
+	return path.Clean(rel) == rel && rel != ".."
 }
 
 var generatedContentMIMETypes = map[string]string{

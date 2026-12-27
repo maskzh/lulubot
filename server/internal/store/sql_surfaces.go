@@ -16,9 +16,12 @@ func surfaceArgs(sf protocol.BotSurface) (body string, threadID, taskID any, upd
 	if err != nil {
 		return
 	}
-	return body, nullableText(sf.ThreadID), nullableTextPtr(sf.TaskID), timestampMillis(sf.UpdatedAt), nil
+	return body, nullableText(sf.ThreadID), nullableTextPtr(sf.TaskID), TimestampMillis(sf.UpdatedAt), nil
 }
 func upsertSurfaceOrdTx(tx *sql.Tx, sf protocol.BotSurface, archivedTaskID *string) error {
+	if err := ensureRowOwnerTx(tx, "surfaces", sf.ID, sf.BotID); err != nil {
+		return err
+	}
 	body, threadID, taskID, updatedMS, err := surfaceArgs(sf)
 	if err != nil {
 		return err
@@ -50,12 +53,9 @@ func pruneActiveSurfacesTx(tx *sql.Tx) error {
 		protocol.SurfaceStatusActive, protocol.SurfaceStatusActive, max(0, MaxPersistedSurfaces-activeCount))
 	return err
 }
-func validateSurfaceOwnershipTx(tx *sql.Tx, surface protocol.BotSurface) error {
-	return validateBotThreadRefs(tx, surface.BotID, surface.ThreadID)
-}
 func (s *SQLStore) UpsertSurface(surface protocol.BotSurface) error {
 	return s.withWriteTx(func(tx *sql.Tx) error {
-		if err := validateSurfaceOwnershipTx(tx, surface); err != nil {
+		if err := validateBotThreadRefs(tx, surface.BotID, surface.ThreadID); err != nil {
 			return err
 		}
 		if err := upsertSurfaceOrdTx(tx, surface, nil); err != nil {

@@ -59,12 +59,9 @@ func queryStrings(q queryer, query string, args ...any) ([]string, error) {
 }
 func encodeBody(v any) (string, error) {
 	body, err := json.Marshal(v)
-	if err != nil {
-		return "", err
-	}
-	return string(body), nil
+	return string(body), err
 }
-func timestampMillis(ts protocol.Timestamp) int64 {
+func TimestampMillis(ts protocol.Timestamp) int64 {
 	return ts.Time.UTC().Round(time.Millisecond).UnixMilli()
 }
 func nullableText(v string) any {
@@ -106,21 +103,18 @@ func metaInt64(q interface {
 	}
 	return n, nil
 }
-func nextTaskSeqTx(tx *sql.Tx) (int64, error) {
-	current, err := metaInt64(tx, metaKeyNextTaskSeq)
+func nextMetaSeqTx(tx *sql.Tx, key string) (int64, error) {
+	current, err := metaInt64(tx, key)
 	if err != nil {
 		return 0, err
 	}
 	next := current + 1
-	return next, metaSetTx(tx, metaKeyNextTaskSeq, strconv.FormatInt(next, 10))
+	return next, metaSetTx(tx, key, strconv.FormatInt(next, 10))
 }
+func nextTaskSeqTx(tx *sql.Tx) (int64, error) { return nextMetaSeqTx(tx, metaKeyNextTaskSeq) }
 func nextCommitSeqTx(tx *sql.Tx) (uint64, error) {
-	current, err := metaInt64(tx, metaKeyCommitSeq)
-	if err != nil {
-		return 0, err
-	}
-	next := current + 1
-	return uint64(next), metaSetTx(tx, metaKeyCommitSeq, strconv.FormatInt(next, 10))
+	next, err := nextMetaSeqTx(tx, metaKeyCommitSeq)
+	return uint64(next), err
 }
 
 type taskRow struct {
@@ -142,7 +136,7 @@ func taskRowOf(task protocol.DispatchTask, seq int64, archived bool) (taskRow, e
 	return taskRow{
 		id: task.ID, seq: seq, threadID: task.ConversationID(), botID: task.BotID, status: task.Status,
 		parentTaskID: nullableTextPtr(task.ParentTaskID), rootTaskID: nullableTextPtr(task.RootTaskID),
-		createdMS: timestampMillis(task.CreatedAt), archived: archivedInt, body: body,
+		createdMS: TimestampMillis(task.CreatedAt), archived: archivedInt, body: body,
 	}, nil
 }
 func scheduleRowOf(sc protocol.BotSchedule) (id, botID, body string, threadID any, createdMS int64, err error) {
@@ -150,9 +144,23 @@ func scheduleRowOf(sc protocol.BotSchedule) (id, botID, body string, threadID an
 	if err != nil {
 		return
 	}
-	return sc.ID, sc.BotID, body, nullableText(sc.ThreadID), timestampMillis(sc.CreatedAt), nil
+	return sc.ID, sc.BotID, body, nullableText(sc.ThreadID), TimestampMillis(sc.CreatedAt), nil
 }
 
+func ensureRowOwnerTx(tx *sql.Tx, table, id, botID string) error {
+	var existingBot string
+	err := tx.QueryRow(`SELECT bot_id FROM `+table+` WHERE id=?`, id).Scan(&existingBot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if existingBot != botID {
+		return fmt.Errorf("%w: %s %s 已归属其他 Bot %s", ErrPreconditionFailed, table, id, existingBot)
+	}
+	return nil
+}
 func validateBotThreadRefs(tx *sql.Tx, botID, threadID string) error {
 	checks := []struct{ table, id, label string }{{"bots", botID, "Bot"}, {"threads", threadID, "话题"}}
 	for _, c := range checks {

@@ -47,6 +47,32 @@ def file_sig(path):
 def track_candidate(candidates, path):
     sig = file_sig(path)
     if sig is not None: candidates[os.path.abspath(path)] = sig
+def has_symlink_component(home, path):
+    root, ap = os.path.abspath(home), os.path.abspath(path)
+    if not within(root, ap): return True
+    rel = os.path.relpath(ap, root)
+    if rel in ("", "."): return False
+    cur = root
+    for part in rel.split(os.sep):
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur): return True
+    return False
+def cleanup_whitelist(home, state_dir, bot_raw_by_id, thread_ids, board_dirs):
+    allowed = {os.path.abspath(os.path.join(state_dir, n)) for n in LEGACY_STATE_FILES + ["agent-sessions.json"]}
+    bots_root = os.path.abspath(os.path.join(home, "bots"))
+    for b in bot_raw_by_id.values():
+        wp = b.get("workspacePath") if isinstance(b, dict) else None
+        if not isinstance(wp, str) or not wp.strip(): continue
+        ap = os.path.abspath(wp if os.path.isabs(wp) else os.path.join(home, wp))
+        if os.path.dirname(ap) == bots_root and os.path.basename(ap): allowed.add(os.path.join(ap, "history.jsonl"))
+    threads_root = os.path.abspath(os.path.join(home, "threads"))
+    for tid in thread_ids:
+        if isinstance(tid, str) and tid and "/" not in tid and tid not in (".", ".."): allowed.add(os.path.join(threads_root, tid, "history.jsonl"))
+    shared_root, projects_root = os.path.abspath(os.path.join(home, "bots", "shared")), os.path.abspath(os.path.join(home, "projects"))
+    for key, d in board_dirs.items():
+        ep = os.path.abspath(d)
+        if os.path.dirname(ep) in (shared_root, projects_root) and os.path.basename(ep) == key: allowed.add(os.path.join(ep, "board-state.json"))
+    return allowed
 def within(root, path):
     try: return os.path.commonpath([root, path]) == root
     except ValueError: return False
@@ -66,27 +92,33 @@ def read_json(home, path, default, strict=False, label=""):
     try: return json.loads(data.decode("utf-8"))
     except Exception as e: raise SystemExit(f"解析 {path} 失败: {e}")
 def lossy_list(home, path, label, anoms):
-    if not os.path.exists(path): return 0, []
+    if not os.path.exists(path): return 0, [], False
     safe_path(home, path, label)
     raw = open(path, "rb").read()
-    if not raw.strip(): return 0, []
+    if not raw.strip():
+        anoms.append(("empty_json_file", label, path, "JSON 文件为空（零字节或纯空白），已按损坏处理"))
+        return 0, [], True
     try: data = json.loads(raw.decode("utf-8"))
     except Exception as e: raise SystemExit(f"解析 {path} 失败: {e}")
-    if data is None: return 0, []
+    if data is None: return 0, [], False
     if not isinstance(data, list): raise SystemExit(f"解析 {path} 失败: 顶层不是数组")
     out = []
     for i, x in enumerate(data):
         if isinstance(x, dict): out.append(x)
         else: anoms.append(("invalid_record", label, f"#{i+1}", "记录不是 JSON 对象，已跳过"))
-    return len(data), out
+    return len(data), out, False
 def skip(anoms, entity, rid, detail, cat="orphan"): anoms.append((cat, entity, rid, detail))
 def main():
     ap = argparse.ArgumentParser(description="LuluBot 旧版 JSON 状态一次性迁移到 SQLite")
     ap.add_argument("--home", default=None, help="数据目录（默认 LULUBOT_HOME 或 ~/.lulubot）")
     ap.add_argument("--cleanup", action="store_true", help="迁移后仅删除本次迁移精确记录且 mtime/size 未变的托管源文件")
     ap.add_argument("--strict", action="store_true", help="存在任一非无损规范化异常时直接报错退出")
-    ap.add_argument("--verify-bin", default=None, help="切换前调用该 lulubot 二进制执行 store-check --db 做 Go 全表解码核验")
+    ap.add_argument("--verify-bin", required=True, help="必填：切换前调用该 lulubot 二进制执行 store-check --db 做 Go 全表解码核验")
     args = ap.parse_args()
+    if not str(args.verify_bin).strip(): raise SystemExit("--verify-bin 必填且必须指向可执行二进制")
+    verify_bin = os.path.abspath(args.verify_bin)
+    if not (os.path.isfile(verify_bin) and os.access(verify_bin, os.X_OK)):
+        raise SystemExit(f"Go 全表解码核验失败：--verify-bin 不可执行: {verify_bin}")
     home = os.path.abspath(args.home or os.environ.get("LULUBOT_HOME") or os.path.join(os.path.expanduser("~"), ".lulubot"))
     state_dir, run_dir = os.path.join(home, "state"), os.path.join(home, "run")
     db_path, tmp_path, schema_path = os.path.join(state_dir, "lulubot.db"), os.path.join(state_dir, "lulubot.db.tmp"), os.path.join(state_dir, "schema.json")
@@ -105,16 +137,25 @@ def main():
         if path: dirty.add(os.path.abspath(path))
     def strict_list(name):
         path = os.path.join(state_dir, name)
-        v = read_json(home, path, [], strict=True, label=name)
+        safe_path(home, path, name)
+        if not os.path.exists(path): return []
+        raw = open(path, "rb").read()
+        if not raw.strip():
+            anoms.append(("empty_json_file", name, path, "JSON 文件为空（零字节或纯空白），已按损坏处理")); mark_dirty(path); return []
+        try: v = json.loads(raw.decode("utf-8"))
+        except Exception as e: raise SystemExit(f"解析 {name} 失败: {e}")
         track_candidate(candidates, path)
         if v is None: v = []
         if not isinstance(v, list): raise SystemExit(f"解析 {name} 失败: 顶层不是数组")
         return v
     def lossy_state(name, label):
         path = os.path.join(state_dir, name)
-        src, raw = lossy_list(home, path, label, anoms)
-        track_candidate(candidates, path)
-        if src != len(raw): mark_dirty(path)
+        src, raw, empty_corrupt = lossy_list(home, path, label, anoms)
+        if empty_corrupt:
+            mark_dirty(path)
+        else:
+            track_candidate(candidates, path)
+            if src != len(raw): mark_dirty(path)
         return src, raw
     bots_path, projects_path, threads_path = (os.path.join(state_dir, n) for n in ("bots.json", "projects.json", "threads.json"))
     tasks_path, surfaces_path, schedules_path = (os.path.join(state_dir, n) for n in ("tasks.json", "surfaces.json", "schedules.json"))
@@ -248,12 +289,21 @@ def main():
         if bot_id not in bot_ids: skip(anoms, "surface", sid, f"卡片所属 Bot {bot_id} 不存在"); mark_dirty(surfaces_path); continue
         if th and th not in thread_ids: skip(anoms, "surface", sid, f"卡片所属话题 {th} 不存在"); mark_dirty(surfaces_path); continue
         active_surfaces.append({"surface": sf, "id": sid, "ord": len(active_surfaces), "updated_ms": ms})
-    filtered_archived = []
+    filtered_archived, promoted_surfaces = [], []
     for entry in archived_surfaces:
         sid = entry["surface"]["id"]
         if sid in active_map:
             anoms.append(("surface_active_wins", "surface", sid, "活跃卡片与归档卡片 ID 冲突，以活跃卡片为准"))
             mark_dirty(surfaces_path); mark_dirty(entry.get("src")); continue
+        if entry["archived_task_id"] in seen_active_out:
+            sf = copy.deepcopy(entry["surface"])
+            sf["taskId"] = entry["archived_task_id"]
+            bot_id, th = sf.get("botId") or "", sf.get("threadId") or ""
+            if bot_id not in bot_ids: skip(anoms, "surface", sid, f"原历史卡片所属 Bot {bot_id} 不存在"); mark_dirty(entry.get("src")); continue
+            if th and th not in thread_ids: skip(anoms, "surface", sid, f"原历史卡片所属话题 {th} 不存在"); mark_dirty(entry.get("src")); continue
+            validate_ts(sf, f"promoted surface {sid}")
+            promoted_surfaces.append({"surface": sf, "id": sid, "ord": len(active_surfaces) + len(promoted_surfaces), "updated_ms": now_ms(sf.get("updatedAt"))})
+            continue
         filtered_archived.append(entry)
     archived_final = []
     for entry in filtered_archived:
@@ -264,7 +314,10 @@ def main():
         if th and th not in thread_ids: skip(anoms, "surface", sid, f"归档卡片所属话题 {th} 不存在"); mark_dirty(entry.get("src")); continue
         entry["ord"], entry["updated_ms"] = len(archived_final), now_ms(sf.get("updatedAt")); archived_final.append(entry)
     archived_surfaces = archived_final
-    counts["active_surfaces"], counts["archived_surfaces"][1] = [surfaces_src, len(active_surfaces)], len(archived_surfaces)
+    if promoted_surfaces: active_surfaces.extend(promoted_surfaces)
+    promoted_count = len(promoted_surfaces)
+    counts["active_surfaces"] = [surfaces_src + promoted_count, len(active_surfaces)]
+    counts["archived_surfaces"] = [max(0, archived_surface_total - promoted_count), len(archived_surfaces)]
     schedules, seen_sched = [], set()
     for i, sc in enumerate(schedules_raw):
         sid = sc.get("id")
@@ -304,7 +357,8 @@ def main():
         track_candidate(candidates, asp)
         try:
             raw_a = open(asp, "rb").read()
-            sess = json.loads(raw_a.decode("utf-8")) if raw_a.strip() else {}
+            if not raw_a.strip(): raise ValueError("JSON 文件为空（零字节或纯空白）")
+            sess = json.loads(raw_a.decode("utf-8"))
             if not isinstance(sess, (dict, list)): raise ValueError("顶层类型非法")
         except Exception as e:
             anoms.append(("agent_sessions_corrupt", "agent_sessions", asp, str(e))); mark_dirty(asp)
@@ -422,7 +476,8 @@ def main():
     if args.strict:
         blocking = [a for a in anoms if a[0] not in BENIGN_ANOMS]
         if blocking: raise SystemExit(f"--strict 模式下存在坏记录/非法时间戳/孤儿/冲突，已中止迁移（共 {len(blocking)} 条异常）")
-    managed = {p: sig for p, sig in candidates.items() if p not in dirty}
+    allowed_cleanup = cleanup_whitelist(home, state_dir, bot_raw_by_id, thread_ids, board_dirs)
+    managed = {p: sig for p, sig in candidates.items() if p in allowed_cleanup and p not in dirty and not has_symlink_component(home, p)}
     ts = time.strftime("%Y%m%d-%H%M%S"); backup, suffix = home.rstrip("/") + f".pre-sqlite-{ts}", 1
     while os.path.exists(backup): backup, suffix = home.rstrip("/") + f".pre-sqlite-{ts}-{suffix}", suffix + 1
     subprocess.run(["cp", "-c", "-R", home, backup] if sys.platform == "darwin" else ["cp", "-a", home, backup], check=True); print(f"backup: {backup}")
@@ -477,18 +532,16 @@ def main():
             if conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE {where}").fetchone()[0] != table_want.pop(key): raise SystemExit(f"自检失败：{key} 计数不符")
         if conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]: raise SystemExit("自检失败：integrity_check 非 ok")
         if conn.execute("PRAGMA foreign_key_check").fetchall(): raise SystemExit("自检失败：foreign_key_check 非空")
+        if conn.execute("SELECT COUNT(*) FROM surfaces s JOIN tasks t ON t.id=s.archived_task_id WHERE s.archived=1 AND t.archived=0").fetchone()[0]:
+            raise SystemExit("自检失败：存在 archived=1 指向活跃任务的卡片")
     finally: conn.close()
     os.chmod(tmp_path, 0o600); fd = os.open(tmp_path, os.O_RDONLY)
     try: os.fsync(fd)
     finally: os.close(fd)
-    if args.verify_bin:
-        verify_bin = os.path.abspath(args.verify_bin)
-        if not (os.path.isfile(verify_bin) and os.access(verify_bin, os.X_OK)):
-            remove_tmp(); raise SystemExit(f"Go 全表解码核验失败：--verify-bin 不可执行: {verify_bin}")
-        proc = subprocess.run([verify_bin, "store-check", "--db", tmp_path], capture_output=True, text=True)
-        if proc.returncode != 0:
-            remove_tmp(); raise SystemExit(f"Go 全表解码核验失败，已中止切换：{(proc.stderr or proc.stdout).strip()}")
-        print(proc.stdout.strip())
+    proc = subprocess.run([verify_bin, "store-check", "--db", tmp_path], capture_output=True, text=True)
+    if proc.returncode != 0:
+        remove_tmp(); raise SystemExit(f"Go 全表解码核验失败，已中止切换：{(proc.stderr or proc.stdout).strip()}")
+    print(proc.stdout.strip())
     os.replace(tmp_path, db_path)
     for sfx in ("-wal", "-shm"):
         if os.path.exists(tmp_path + sfx): os.unlink(tmp_path + sfx)
@@ -505,6 +558,8 @@ def main():
     if args.cleanup:
         removed, skipped = 0, 0
         for p, sig in sorted(managed.items()):
+            if p not in allowed_cleanup or has_symlink_component(home, p):
+                skipped += 1; continue
             try: st = os.lstat(p)
             except FileNotFoundError: continue
             if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or (st.st_mtime_ns, st.st_size) != sig:

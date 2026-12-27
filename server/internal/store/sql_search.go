@@ -37,7 +37,6 @@ func (s *SQLStore) LoadSearchableMessages() []SearchableMessage {
 		seen[key] = struct{}{}
 		messages = append(messages, msg)
 	}
-	appendTask := func(task protocol.DispatchTask) { appendTaskMessagesSQL(task, appendMessage) }
 	tx, err := s.readDB.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return messages
@@ -46,7 +45,7 @@ func (s *SQLStore) LoadSearchableMessages() []SearchableMessage {
 	active, err := queryBodies[protocol.DispatchTask](tx, `SELECT body FROM tasks WHERE archived=0 ORDER BY created_ms DESC, seq DESC`)
 	if err == nil {
 		for _, task := range active {
-			appendTask(task)
+			appendTaskMessagesSQL(task, appendMessage)
 		}
 	}
 	if threads, err := loadThreadsFromQuery(tx); err == nil {
@@ -59,7 +58,7 @@ func (s *SQLStore) LoadSearchableMessages() []SearchableMessage {
 				if task.ThreadID == "" {
 					task.ThreadID = th.ID
 				}
-				appendTask(task)
+				appendTaskMessagesSQL(task, appendMessage)
 			}
 		}
 	}

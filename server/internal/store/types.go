@@ -6,6 +6,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -131,19 +132,10 @@ func ResolveHomeDir() string {
 	}
 	return filepath.Join(home, DefaultRootFolderName)
 }
-func isSafeBoardName(name string) bool {
-	if name == "" || name == "." || name == ".." {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		if !isAlphaNum && c != '-' && c != '_' {
-			return false
-		}
-	}
-	return true
-}
+
+var boardNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+func isSafeBoardName(name string) bool { return boardNamePattern.MatchString(name) }
 func ValidateBoardRootTaskID(rootTaskID string) error {
 	if rootTaskID == "" || rootTaskID == "." || rootTaskID == ".." {
 		return ErrInvalidBoardRootTaskID

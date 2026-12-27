@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/maskzh/lulubot/server/internal/protocol"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,24 +77,21 @@ func ensureBoardStateSQL(st *BoardState, boardKey string) {
 	if st.PendingWakeTaskIDByThread == nil {
 		st.PendingWakeTaskIDByThread = map[string]string{}
 	}
+	if st.Subagents == nil {
+		st.Subagents = map[string]SubagentWatch{}
+	}
 }
 func cloneBoardStateSQL(src BoardState, boardKey string) BoardState {
 	out := src
 	out.RootTaskID = boardKey
-	out.ReadSeqByThread = cloneMapSQL(src.ReadSeqByThread)
-	out.WakeCountByTurn = cloneMapSQL(src.WakeCountByTurn)
-	out.CircuitBrokenByTurn = cloneMapSQL(src.CircuitBrokenByTurn)
-	out.PendingWakeByThread = cloneMapSQL(src.PendingWakeByThread)
-	out.PendingWakeRequesterByThread = cloneMapSQL(src.PendingWakeRequesterByThread)
-	out.PendingWakeTaskIDByThread = cloneMapSQL(src.PendingWakeTaskIDByThread)
-	out.Subagents = cloneMapSQL(src.Subagents)
-	return out
-}
-func cloneMapSQL[K comparable, V any](in map[K]V) map[K]V {
-	out := make(map[K]V, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	out.ReadSeqByThread = maps.Clone(src.ReadSeqByThread)
+	out.WakeCountByTurn = maps.Clone(src.WakeCountByTurn)
+	out.CircuitBrokenByTurn = maps.Clone(src.CircuitBrokenByTurn)
+	out.PendingWakeByThread = maps.Clone(src.PendingWakeByThread)
+	out.PendingWakeRequesterByThread = maps.Clone(src.PendingWakeRequesterByThread)
+	out.PendingWakeTaskIDByThread = maps.Clone(src.PendingWakeTaskIDByThread)
+	out.Subagents = maps.Clone(src.Subagents)
+	ensureBoardStateSQL(&out, boardKey)
 	return out
 }
 func cloneBoardEntrySQL(entry BoardEntry) BoardEntry {

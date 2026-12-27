@@ -10,12 +10,9 @@ import (
 func (s *SQLStore) LoadSchedules() []protocol.BotSchedule {
 	return orEmpty(queryBodies[protocol.BotSchedule](s.readDB, `SELECT body FROM schedules ORDER BY created_ms ASC, ord ASC`))
 }
-func validateScheduleOwnershipTx(tx *sql.Tx, schedule protocol.BotSchedule) error {
-	return validateBotThreadRefs(tx, schedule.BotID, schedule.ThreadID)
-}
 func (s *SQLStore) CreateSchedule(schedule protocol.BotSchedule) error {
 	return s.withWriteTx(func(tx *sql.Tx) error {
-		if err := validateScheduleOwnershipTx(tx, schedule); err != nil {
+		if err := validateBotThreadRefs(tx, schedule.BotID, schedule.ThreadID); err != nil {
 			return err
 		}
 		id, botID, body, threadID, createdMS, err := scheduleRowOf(schedule)
@@ -49,11 +46,14 @@ func (s *SQLStore) UpdateSchedule(schedule protocol.BotSchedule) error {
 	})
 }
 func upsertScheduleRowTx(tx *sql.Tx, schedule protocol.BotSchedule) error {
-	if err := validateScheduleOwnershipTx(tx, schedule); err != nil {
+	if err := validateBotThreadRefs(tx, schedule.BotID, schedule.ThreadID); err != nil {
 		return err
 	}
 	id, botID, body, threadID, createdMS, err := scheduleRowOf(schedule)
 	if err != nil {
+		return err
+	}
+	if err := ensureRowOwnerTx(tx, "schedules", id, botID); err != nil {
 		return err
 	}
 	_, err = tx.Exec(`INSERT INTO schedules(id, bot_id, thread_id, created_ms, ord, body)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -86,3 +87,17 @@ func TestStoreCheckVerifiesValidAndRejectsCorruptedTaskBody(t *testing.T) {
 }
 
 func strPtrMain(s string) *string { return &s }
+
+func TestStoreCheckRejectsZeroByteAndUninitializedDatabase(t *testing.T) {
+	emptyPath := filepath.Join(t.TempDir(), "empty.db")
+	if err := os.WriteFile(emptyPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyStoreDatabase(emptyPath, &bytes.Buffer{}); err == nil {
+		t.Fatal("零字节数据库应被 store-check 拒绝")
+	}
+	var out, errOut bytes.Buffer
+	if code := runStoreCheck([]string{"--db", emptyPath}, &out, &errOut); code != exitCodeErr {
+		t.Fatalf("store-check 对零字节数据库应返回非 0，实际 code=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+}

@@ -274,3 +274,95 @@ func TestOpenConcurrentFreshInitializationSingleSchema(t *testing.T) {
 		t.Fatalf("并发初始化后 tasks 表异常: count=%d err=%v", tables, err)
 	}
 }
+
+func TestValidateExistingSQLiteReadsVersionAndTablesInOneReadTx(t *testing.T) {
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "state")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(stateDir, SQLiteDBFileName)
+	if err := ensureSQLiteFile(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open(sqliteDriverName, "file:"+dbPath+"?mode=rw&_txlock=immediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`CREATE TABLE tasks (id TEXT PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`PRAGMA user_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := validateExistingSQLite(dbPath)
+	if err != nil {
+		t.Fatalf("未提交建表不应导致误判损坏: %v", err)
+	}
+	if !empty {
+		t.Fatal("未提交 schema 应视为空库")
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	empty, err = validateExistingSQLite(dbPath)
+	if err != nil || empty {
+		t.Fatalf("提交后应识别为已初始化库: empty=%v err=%v", empty, err)
+	}
+}
+
+func TestValidateExistingSQLiteConcurrentSchemaInitNeverReportsCorruption(t *testing.T) {
+	for iter := 0; iter < 20; iter++ {
+		root := t.TempDir()
+		stateDir := filepath.Join(root, "state")
+		if err := os.MkdirAll(stateDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dbPath := filepath.Join(stateDir, SQLiteDBFileName)
+		if err := ensureSQLiteFile(dbPath); err != nil {
+			t.Fatal(err)
+		}
+		stop := make(chan struct{})
+		errCh := make(chan error, 4)
+		var wg sync.WaitGroup
+		for r := 0; r < 4; r++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					if _, err := validateExistingSQLite(dbPath); err != nil {
+						select {
+						case errCh <- err:
+						default:
+						}
+						return
+					}
+				}
+			}()
+		}
+		writeDB, err := openSQLiteWriteDB(dbPath)
+		if err != nil {
+			t.Fatalf("初始化写入失败: %v", err)
+		}
+		if err := writeDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		close(stop)
+		wg.Wait()
+		select {
+		case err := <-errCh:
+			t.Fatalf("并发初始化 reader 校验误判: %v", err)
+		default:
+		}
+	}
+}

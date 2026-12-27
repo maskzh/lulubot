@@ -59,7 +59,7 @@ func (t *taskTxImpl) PurgeBotStateForOverwrite(botID string) error {
 	return t.markChanged(purgeBotStateForOverwriteTx(t.tx, botID))
 }
 func (t *taskTxImpl) PutSurface(surface protocol.BotSurface, archivedTaskID *string) error {
-	if err := validateSurfaceOwnershipTx(t.tx, surface); err != nil {
+	if err := validateBotThreadRefs(t.tx, surface.BotID, surface.ThreadID); err != nil {
 		return err
 	}
 	if err := upsertSurfaceOrdTx(t.tx, surface, archivedTaskID); err != nil {

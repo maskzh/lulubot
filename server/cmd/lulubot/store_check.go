@@ -64,6 +64,9 @@ func verifyStoreDatabase(sourceDBPath string, stdout io.Writer) error {
 			}
 		}
 	}
+	if err := verifyInitializedDatabase(tmpDB); err != nil {
+		return err
+	}
 	if err := os.WriteFile(filepath.Join(stateDir, "schema.json"), []byte(storeCheckSchemaMarker), 0o644); err != nil {
 		return err
 	}
@@ -171,6 +174,45 @@ func verifyStoreDatabase(sourceDBPath string, stdout io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(stdout, "store-check ok: bots=%d projects=%d threads=%d tasks=%d active=%d surfaces=%d schedules=%d boards=%d board_events=%d\n",
 		botCount, projectCount, threadCount, taskCount, len(activeRecords), surfaceCount, scheduleCount, boardCount, boardEventCount)
+	return nil
+}
+
+func verifyInitializedDatabase(dbPath string) error {
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return fmt.Errorf("只读打开数据库失败：%w", err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("读取 user_version 失败：%w", err)
+	}
+	if version <= 0 {
+		return fmt.Errorf("数据库未初始化或损坏：user_version=%d", version)
+	}
+	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+	if err != nil {
+		return fmt.Errorf("读取数据库表清单失败：%w", err)
+	}
+	have := make(map[string]struct{})
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		have[name] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, table := range []string{"meta", "bots", "projects", "threads", "tasks", "surfaces", "schedules", "read_cursors", "board_state", "board_events"} {
+		if _, ok := have[table]; !ok {
+			return fmt.Errorf("数据库缺少必需表：%s", table)
+		}
+	}
 	return nil
 }
 

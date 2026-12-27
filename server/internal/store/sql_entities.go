@@ -42,7 +42,7 @@ func upsertBotRowTx(tx *sql.Tx, bot protocol.Bot) (*string, error) {
 	_, err = tx.Exec(`INSERT INTO bots(id, is_lead, created_ms, ord, body)
 		VALUES(?,?,?, COALESCE((SELECT ord FROM bots WHERE id=?), (SELECT IFNULL(MAX(ord)+1, 0) FROM bots)), ?)
 		ON CONFLICT(id) DO UPDATE SET is_lead=excluded.is_lead, created_ms=excluded.created_ms, body=excluded.body`,
-		bot.ID, isLead, timestampMillis(bot.CreatedAt), bot.ID, body)
+		bot.ID, isLead, TimestampMillis(bot.CreatedAt), bot.ID, body)
 	return oldAvatar, err
 }
 func (s *SQLStore) UpsertBot(bot protocol.Bot) error {
@@ -275,17 +275,17 @@ func (s *SQLStore) ProjectDir(projectID string) string {
 	}
 	return filepath.Join(s.projectsDir, projectID)
 }
-func (s *SQLStore) ProjectDocsDir(projectID string) string {
+func (s *SQLStore) projectSubDir(projectID, name string) string {
 	if dir := s.ProjectDir(projectID); dir != "" {
-		return filepath.Join(dir, ProjectDocsDirName)
+		return filepath.Join(dir, name)
 	}
 	return ""
 }
+func (s *SQLStore) ProjectDocsDir(projectID string) string {
+	return s.projectSubDir(projectID, ProjectDocsDirName)
+}
 func (s *SQLStore) ProjectFilesDir(projectID string) string {
-	if dir := s.ProjectDir(projectID); dir != "" {
-		return filepath.Join(dir, ProjectFilesDirName)
-	}
-	return ""
+	return s.projectSubDir(projectID, ProjectFilesDirName)
 }
 func (s *SQLStore) ProjectBoardPath(projectID string) string { return s.BoardFilePath(projectID) }
 func (s *SQLStore) EnsureProjectDirs(project protocol.Project) error {
@@ -326,17 +326,13 @@ func readConfigJSON[T any](path string, fallback T) T {
 func (s *SQLStore) LoadAgents() []protocol.ExternalAgent {
 	custom := readConfigJSON[[]protocol.ExternalAgent](s.agentsFile, []protocol.ExternalAgent{})
 	builtins := protocol.BuiltinAgents()
-	builtinIDs := make(map[string]struct{}, len(builtins))
-	for _, b := range builtins {
-		builtinIDs[b.ID] = struct{}{}
-	}
 	customByID := make(map[string]protocol.ExternalAgent, len(custom))
 	extra := make([]protocol.ExternalAgent, 0)
 	for _, a := range custom {
 		if _, ok := customByID[a.ID]; !ok {
 			customByID[a.ID] = a
 		}
-		if _, ok := builtinIDs[a.ID]; !ok {
+		if !slices.ContainsFunc(builtins, func(b protocol.ExternalAgent) bool { return b.ID == a.ID }) {
 			extra = append(extra, a)
 		}
 	}

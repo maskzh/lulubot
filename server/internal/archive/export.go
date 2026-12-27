@@ -283,7 +283,7 @@ func collectBotArchiveTasksAndSurfaces(st store.Store, botID string) ([]protocol
 			continue
 		}
 		seenTasks[tk.ID] = struct{}{}
-		entries = append(entries, orderedTask{rec: rec, createdMS: tk.CreatedAt.Time.UnixMilli(), seq: rec.Seq})
+		entries = append(entries, orderedTask{rec: rec, createdMS: store.TimestampMillis(tk.CreatedAt), seq: rec.Seq})
 	}
 	surfaces := append([]protocol.BotSurface(nil), filterBotSurfaces(st.LoadSurfaces(), botID)...)
 	seenSurfaces := make(map[string]struct{}, len(surfaces))
@@ -303,7 +303,7 @@ func collectBotArchiveTasksAndSurfaces(st store.Store, botID string) ([]protocol
 			continue
 		}
 		seenTasks[tk.ID] = struct{}{}
-		entries = append(entries, orderedTask{rec: rec, createdMS: tk.CreatedAt.Time.UnixMilli(), seq: rec.Seq})
+		entries = append(entries, orderedTask{rec: rec, createdMS: store.TimestampMillis(tk.CreatedAt), seq: rec.Seq})
 	}
 	for _, sf := range archivedSurfaces {
 		if sf.BotID != botID {
