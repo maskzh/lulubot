@@ -391,7 +391,7 @@ func (s *FileStore) DismissActiveBlockingSurfaces(predicate func(protocol.BotSur
 	changed := false
 	err := s.withLock(func() error {
 		surfaces := s.LoadSurfaces()
-		now := protocol.NowTimestamp()
+		now := s.nowTimestamp()
 		for i := range surfaces {
 			if surfaces[i].Mode == protocol.SurfaceModeBlocking &&
 				surfaces[i].Status == protocol.SurfaceStatusActive &&

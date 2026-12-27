@@ -238,3 +238,6 @@ type Store interface {
 
 // 编译期断言：旧 JSON 文件实现满足 Store 接口。
 var _ Store = (*legacyjson.FileStore)(nil)
+
+// 编译期断言：SQLStore 满足 Store 接口（A0–A2 期间旧接口签名保持不变）。
+var _ Store = (*SQLStore)(nil)

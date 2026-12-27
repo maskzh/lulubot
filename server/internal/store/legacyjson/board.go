@@ -456,7 +456,7 @@ func (s *FileStore) AppendBoardEntry(rootTaskID string, entry BoardEntry) (Board
 		entry = cloneBoardEntry(entry)
 		entry.Seq = cache.state.LastSeq + 1
 		if entry.Timestamp.IsZero() {
-			entry.Timestamp = protocol.NowTimestamp()
+			entry.Timestamp = s.nowTimestamp()
 		}
 		if err := os.MkdirAll(s.boardDir(rootTaskID), dirPerm); err != nil {
 			return err
@@ -511,7 +511,7 @@ func (s *FileStore) AppendSubagentBoardReport(rootTaskID string, entry BoardEntr
 			entry = cloneBoardEntry(entry)
 			entry.Seq = working.LastSeq + 1
 			if entry.Timestamp.IsZero() {
-				entry.Timestamp = protocol.NowTimestamp()
+				entry.Timestamp = s.nowTimestamp()
 			}
 			if err := os.MkdirAll(s.boardDir(rootTaskID), dirPerm); err != nil {
 				return err

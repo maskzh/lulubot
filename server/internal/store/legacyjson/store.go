@@ -162,6 +162,9 @@ type FileStore struct {
 	agentSessionsFile  string
 	sharedMCPsFile     string
 
+	// now 可注入时钟（差分测试使用固定时钟；默认为 protocol.NowTimestamp）。
+	now func() protocol.Timestamp
+
 	mu           sync.Mutex
 	historyMu    sync.Mutex
 	historyCache map[string]historyCacheEntry
@@ -221,6 +224,20 @@ func NewFileStore(rootDir string) *FileStore {
 		historyCache:       make(map[string]historyCacheEntry),
 		boardsCache:        make(map[string]*boardCache),
 	}
+}
+
+// SetNowFunc 注入测试时钟（默认 protocol.NowTimestamp），供固定时钟差分测试使用。
+func (s *FileStore) SetNowFunc(fn func() protocol.Timestamp) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.now = fn
+}
+
+func (s *FileStore) nowTimestamp() protocol.Timestamp {
+	if s.now != nil {
+		return s.now()
+	}
+	return protocol.NowTimestamp()
 }
 
 func (s *FileStore) RootDir() string     { return s.rootDir }
