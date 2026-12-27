@@ -1292,21 +1292,39 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 	rootID := boardKey
 	isProject := isProjectBoardKey(boardKey)
 	entries, err := e.store.LoadBoardEntries(rootID)
-	if err != nil || len(entries) == 0 {
+	if err != nil {
 		return "", 0
 	}
 	state, err := e.store.LoadBoardState(rootID)
 	if err != nil {
 		return "", 0
 	}
-	maxSeq := entries[len(entries)-1].Seq
+	maxSeq := 0
+	if len(entries) > 0 {
+		maxSeq = entries[len(entries)-1].Seq
+	}
 	lastRead := state.ReadSeqByThread[threadID]
+	// 新项目话题首轮注入精简项目态势快照，替代从 seq=1 截尾的流水
+	if isProject && lastRead == 0 {
+		if project, ok := e.loadStoredProject(rootID); ok {
+			if section := e.projectBoardFirstRoundSection(project, recipient, task, entries, threadOwners, threadProjects); section != "" {
+				return section, maxSeq
+			}
+		}
+	}
+	if len(entries) == 0 {
+		return "", maxSeq
+	}
 	unread := make([]store.BoardEntry, 0, len(entries))
 	for _, entry := range entries {
 		if entry.Seq <= lastRead {
 			continue
 		}
 		if entry.Kind == store.BoardEntryKindRead || entry.Kind == store.BoardEntryKindWake {
+			continue
+		}
+		// 项目后续增量只保留高信号协作事件，过滤用户普通聊天原句（root）
+		if isProject && !isProjectHighSignalBoardKind(entry.Kind) {
 			continue
 		}
 		if entry.FromBotID == recipient.ID {
@@ -1419,6 +1437,18 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 		boardAttrs = append(boardAttrs, envelope.AttrString(boardAttrPending, strings.Join(pendingNames, ", ")))
 	}
 	return envelope.FormatElement(boardEnvelopeTag, boardAttrs, strings.Join(lines, "\n")), maxSeq
+}
+
+// isProjectHighSignalBoardKind 判断项目话题后续增量注入是否保留该看板条目类型：
+// 只保留 dispatch / reply / note / subagent / feedback / system 等高信号协作事件。
+func isProjectHighSignalBoardKind(kind string) bool {
+	switch kind {
+	case store.BoardEntryKindDispatch, store.BoardEntryKindReply, store.BoardEntryKindNote,
+		store.BoardEntryKindSubagent, store.BoardEntryKindFeedback, store.BoardEntryKindSystem:
+		return true
+	default:
+		return false
+	}
 }
 
 // isIrrelevantBoardDispatch 判断一条板记录是否为发给其他 Bot 的无关派单（协调者视角保留全部派单以便全局统筹）。

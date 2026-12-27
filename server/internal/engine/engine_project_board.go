@@ -7,9 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/maskzh/lulubot/server/internal/envelope"
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
+	"unicode/utf8"
 )
 
 // 项目看板快照与状态展示常量。
@@ -28,6 +30,20 @@ const (
 	projectBoardStateWorkingLabel = "工作中"
 	// projectBoardStateIdleLabel 空闲话题状态标签。
 	projectBoardStateIdleLabel = "空闲"
+	// projectBoardFirstRoundTopicLimit 新项目话题首轮态势快照最多展示的开放话题条数。
+	projectBoardFirstRoundTopicLimit = 15
+	// projectBoardFirstRoundNoteLimit 新项目话题首轮态势快照最多展示的最近协作要点条数。
+	projectBoardFirstRoundNoteLimit = 5
+	// projectBoardFirstRoundNoteRunes 首轮态势快照单条协作要点截断的字符上限。
+	projectBoardFirstRoundNoteRunes = 200
+	// projectBoardFirstRoundLineRunes 首轮态势快照单条开放话题行截断的字符上限。
+	projectBoardFirstRoundLineRunes = 240
+	// projectBoardFirstRoundHeaderFmt 首轮态势快照开放话题标题格式。
+	projectBoardFirstRoundHeaderFmt = "项目态势快照（开放话题 %d）："
+	// projectBoardFirstRoundNotesHeader 首轮态势快照协作要点分节标题。
+	projectBoardFirstRoundNotesHeader = "最近协作要点："
+	// projectBoardFirstRoundOverflowFmt 首轮态势快照开放话题超出上限时的省略提示格式。
+	projectBoardFirstRoundOverflowFmt = "另有 %d 条开放话题（可用 board_snapshot 查看全部）"
 )
 
 // threadBoardState 看板派生的话题状态档位（数值越小排序越靠前）。
@@ -56,6 +72,58 @@ func (e *Engine) projectBoardCallerLocked(caller mcp.Caller) (protocol.Thread, p
 		return th, project, mcp.ToolError{Message: fmt.Sprintf("「%s」不是项目「%s」成员", caller.Bot.Name, project.Name)}
 	}
 	return th, project, nil
+}
+
+// projectBoardTopicLine 项目看板派生出的单条开放话题摘要。
+type projectBoardTopicLine struct {
+	// thread 话题快照（排序与展示用）。
+	thread protocol.Thread
+	// state 话题在看板中的三档状态。
+	state threadBoardState
+	// line 展示给 Agent 的完整话题行。
+	line string
+}
+
+// projectOpenTopicLinesLocked 从运行时话题派生指定观察者可见的项目开放话题行（已排序、未截断）。
+// 遵循 ADR 不变量 5：Lead 看本项目全部非系统开放话题，成员只看自己的话题；用户话题只露标题与状态。
+func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBotID string, now time.Time) []projectBoardTopicLine {
+	isLead := viewerBotID == project.LeadBotID
+	items := make([]projectBoardTopicLine, 0)
+	for _, cur := range e.threads {
+		if ptrValue(cur.ProjectID) != project.ID || !cur.IsOpen() || cur.IsSystemBackground() {
+			continue
+		}
+		if !isLead && cur.BotID != viewerBotID {
+			continue
+		}
+		memberName := e.botNameByID(cur.BotID)
+		who := memberName
+		if cur.Kind == protocol.ThreadKindDispatch {
+			dispatcherID := strings.TrimSpace(ptrValue(cur.DispatchedByBotID))
+			if dispatcherID != "" && dispatcherID != cur.BotID {
+				who = e.botNameByID(dispatcherID) + " → " + memberName
+			}
+		}
+		state := e.threadBoardStateLocked(cur)
+		line := fmt.Sprintf("- [%s] %s｜%s｜%s｜%s",
+			threadBoardStateLabel(state), cur.Title, who, cur.ID, formatBoardRelativeTime(now, cur.LastActiveAt.Time))
+		if cur.Kind == protocol.ThreadKindDispatch {
+			if reply := e.latestThreadReplyTextLocked(cur.ID); reply != "" {
+				line += "｜最近回复：" + truncateRunesToBudget(reply, projectBoardReplySummaryWidth)
+			}
+		}
+		items = append(items, projectBoardTopicLine{thread: cloneThread(cur), state: state, line: line})
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].state != items[j].state {
+			return items[i].state < items[j].state
+		}
+		if !items[i].thread.LastActiveAt.Equal(items[j].thread.LastActiveAt) {
+			return items[i].thread.LastActiveAt.After(items[j].thread.LastActiveAt.Time)
+		}
+		return items[i].thread.ID < items[j].thread.ID
+	})
+	return items
 }
 
 // threadBoardStateLocked 从运行时状态与排队任务派生话题在看板中的三档状态。
@@ -177,45 +245,7 @@ func (b *engineMCPBackend) BoardSnapshot(_ context.Context, caller mcp.Caller) (
 		isLead := caller.Bot.ID == project.LeadBotID
 		now := b.eng.clock().UTC()
 
-		type topicItem struct {
-			thread protocol.Thread
-			state  threadBoardState
-			line   string
-		}
-		items := make([]topicItem, 0)
-		for _, cur := range b.eng.threads {
-			if ptrValue(cur.ProjectID) != project.ID || !cur.IsOpen() || cur.IsSystemBackground() {
-				continue
-			}
-			if !isLead && cur.BotID != caller.Bot.ID {
-				continue
-			}
-			memberName := b.eng.botNameByID(cur.BotID)
-			who := memberName
-			if cur.Kind == protocol.ThreadKindDispatch {
-				dispatcherID := strings.TrimSpace(ptrValue(cur.DispatchedByBotID))
-				if dispatcherID != "" && dispatcherID != cur.BotID {
-					who = b.eng.botNameByID(dispatcherID) + " → " + memberName
-				}
-			}
-			line := fmt.Sprintf("- [%s] %s｜%s｜%s｜%s",
-				threadBoardStateLabel(b.eng.threadBoardStateLocked(cur)), cur.Title, who, cur.ID, formatBoardRelativeTime(now, cur.LastActiveAt.Time))
-			if cur.Kind == protocol.ThreadKindDispatch {
-				if reply := b.eng.latestThreadReplyTextLocked(cur.ID); reply != "" {
-					line += "｜最近回复：" + truncateRunesToBudget(reply, projectBoardReplySummaryWidth)
-				}
-			}
-			items = append(items, topicItem{thread: cloneThread(cur), state: b.eng.threadBoardStateLocked(cur), line: line})
-		}
-		sort.SliceStable(items, func(i, j int) bool {
-			if items[i].state != items[j].state {
-				return items[i].state < items[j].state
-			}
-			if !items[i].thread.LastActiveAt.Equal(items[j].thread.LastActiveAt) {
-				return items[i].thread.LastActiveAt.After(items[j].thread.LastActiveAt.Time)
-			}
-			return items[i].thread.ID < items[j].thread.ID
-		})
+		items := b.eng.projectOpenTopicLinesLocked(project, caller.Bot.ID, now)
 		totalTopics := len(items)
 		shown := items
 		overflow := 0
@@ -272,4 +302,116 @@ func (b *engineMCPBackend) BoardSnapshot(_ context.Context, caller mcp.Caller) (
 		return "", mcp.ToolError{Message: "引擎正在停止"}
 	}
 	return result, actionErr
+}
+
+// projectBoardFirstRoundSection 在新项目话题首轮投递时生成精简项目态势快照的 <board> 片段。
+func (e *Engine) projectBoardFirstRoundSection(project protocol.Project, recipient protocol.Bot, task protocol.DispatchTask, entries []store.BoardEntry, threadOwners, threadProjects map[string]string) string {
+	var section string
+	if !e.doSync(func() {
+		section = e.projectBoardFirstRoundSectionLocked(project, recipient, task, entries, threadOwners, threadProjects, e.clock().UTC())
+	}) {
+		return ""
+	}
+	return section
+}
+
+// projectBoardFirstRoundSectionLocked 在引擎主循环内派生首轮项目态势快照并控制总字符预算（调用方持锁）。
+func (e *Engine) projectBoardFirstRoundSectionLocked(project protocol.Project, recipient protocol.Bot, task protocol.DispatchTask, entries []store.BoardEntry, threadOwners, threadProjects map[string]string, now time.Time) string {
+	topicLines := e.projectOpenTopicLinesLocked(project, recipient.ID, now)
+	header := fmt.Sprintf(projectBoardFirstRoundHeaderFmt, len(topicLines))
+	shownTopics := len(topicLines)
+	if shownTopics > projectBoardFirstRoundTopicLimit {
+		shownTopics = projectBoardFirstRoundTopicLimit
+	}
+	topicDisplay := make([]string, 0, shownTopics)
+	for i := 0; i < shownTopics; i++ {
+		topicDisplay = append(topicDisplay, truncateRunes(topicLines[i].line, projectBoardFirstRoundLineRunes))
+	}
+	topicOverflow := len(topicLines) - shownTopics
+	// 最近显式 board_post 写入的 note 要点，从最新向前取至上限
+	noteDisplay := make([]string, 0, projectBoardFirstRoundNoteLimit)
+	for i := len(entries) - 1; i >= 0 && len(noteDisplay) < projectBoardFirstRoundNoteLimit; i-- {
+		entry := entries[i]
+		if entry.Kind != store.BoardEntryKindNote {
+			continue
+		}
+		text := strings.TrimSpace(entry.Text)
+		if text == "" {
+			continue
+		}
+		fromName := entry.FromName
+		if fromName == "" {
+			fromName = projectBoardSystemSenderName
+		}
+		noteDisplay = append(noteDisplay, fmt.Sprintf("- [note] %s：%s", fromName, truncateRunes(text, projectBoardFirstRoundNoteRunes)))
+	}
+	// 逆序还原为时间正序，便于阅读
+	for i, j := 0, len(noteDisplay)-1; i < j; i, j = i+1, j-1 {
+		noteDisplay[i], noteDisplay[j] = noteDisplay[j], noteDisplay[i]
+	}
+	var pendingNames []string
+	if task.FromBotID == nil {
+		pendingNames = e.pendingBoardDownstreamNames(project.ID, task.ID, recipient.ID, threadOwners, threadProjects)
+	}
+	attrs := []envelope.Attr{
+		envelope.AttrString("root", project.ID),
+		envelope.AttrString("path", e.store.BoardFilePath(project.ID)),
+	}
+	if len(pendingNames) > 0 {
+		attrs = append(attrs, envelope.AttrString(boardAttrPending, strings.Join(pendingNames, ", ")))
+	}
+	// 预留外层 <board> 标签开销，保证整个片段不超过 maxBoardEnvelopeRunes
+	wrapperOverhead := utf8.RuneCountInString(envelope.FormatElement(boardEnvelopeTag, attrs, "x")) - 1
+	bodyBudget := maxBoardEnvelopeRunes - wrapperOverhead - 2
+	if bodyBudget < 0 {
+		bodyBudget = 0
+	}
+	body := fitProjectSnapshotBody(header, topicDisplay, topicOverflow, noteDisplay, bodyBudget)
+	return envelope.FormatElement(boardEnvelopeTag, attrs, escapeBoardClosingTags(body))
+}
+
+// fitProjectSnapshotBody 按总字符预算拼装首轮态势快照正文：开放话题优先，其后从最新开始保留协作要点。
+func fitProjectSnapshotBody(header string, topicLines []string, topicOverflow int, noteLines []string, budget int) string {
+	lines := []string{header}
+	used := utf8.RuneCountInString(header)
+	omittedTopics := 0
+	for i, line := range topicLines {
+		cost := utf8.RuneCountInString(line) + 1
+		if used+cost > budget {
+			omittedTopics = len(topicLines) - i
+			break
+		}
+		lines = append(lines, line)
+		used += cost
+	}
+	overflow := topicOverflow + omittedTopics
+	if overflow > 0 {
+		overflowLine := fmt.Sprintf(projectBoardFirstRoundOverflowFmt, overflow)
+		if cost := utf8.RuneCountInString(overflowLine) + 1; used+cost <= budget {
+			lines = append(lines, overflowLine)
+			used += cost
+		}
+	}
+	if len(noteLines) > 0 {
+		headerCost := utf8.RuneCountInString(projectBoardFirstRoundNotesHeader) + 1
+		if used+headerCost < budget {
+			remaining := budget - used - headerCost
+			kept := make([]string, 0, len(noteLines))
+			for i := len(noteLines) - 1; i >= 0; i-- {
+				cost := utf8.RuneCountInString(noteLines[i]) + 1
+				if cost > remaining {
+					break
+				}
+				kept = append(kept, noteLines[i])
+				remaining -= cost
+			}
+			if len(kept) > 0 {
+				lines = append(lines, projectBoardFirstRoundNotesHeader)
+				for i := len(kept) - 1; i >= 0; i-- {
+					lines = append(lines, kept[i])
+				}
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
