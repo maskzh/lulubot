@@ -461,10 +461,14 @@ func TestImportFinalEvictionBindsCardsAcrossSameSecondSubMillisecondTasks(t *tes
 
 type commitFailStore struct {
 	store.Store
-	err error
+	err        error
+	beforeFail func()
 }
 
 func (s commitFailStore) CommitTasks(func(store.TaskTx) error) (store.TaskCommitResult, error) {
+	if s.beforeFail != nil {
+		s.beforeFail()
+	}
 	return store.TaskCommitResult{}, s.err
 }
 
@@ -893,5 +897,108 @@ func TestImportAvatarSwitchFailureRollsBackWorkspaceAndSkipsSQL(t *testing.T) {
 	}
 	if bots := dst.LoadBots(); len(bots) != 1 || bots[0].Name != "OldName" {
 		t.Fatalf("旧 Bot 配置应完好: %+v", bots)
+	}
+}
+
+func TestImportSQLCommitFailurePreservesConcurrentWriteInSwitchedWorkspace(t *testing.T) {
+	root := t.TempDir()
+	dst := mustOpenTestStore(t, root)
+	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
+		t.Fatal(err)
+	}
+	bot, ws, base := seedTestBotAndThread(t, dst, root, "bot-old", "OldName")
+	if err := os.WriteFile(filepath.Join(ws, "old.txt"), []byte("OLD-FILE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.UpsertTask(protocol.DispatchTask{ID: "old-task", BotID: bot.ID, BotName: bot.Name, Prompt: "old", ThreadID: bot.ID, CreatedAt: protocol.NewTimestamp(base), Status: protocol.TaskStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	archiveBot := archiveTestBot(bot.ID, "NewName")
+	manifest := Manifest{FormatVersion: FormatVersion, BotID: bot.ID, BotName: "NewName", Counts: ManifestCounts{Tasks: 1, WorkspaceFiles: 1}}
+	data := buildRawTestArchive(t, manifest, archiveBot, map[string][]byte{
+		memoriesEntryName: []byte("[]"),
+		tasksEntryName:    []byte(`[{"id":"new-task","botId":"bot-old","botName":"NewName","prompt":"new","threadId":"bot-old","createdAt":"2026-12-24T09:00:00Z","status":"completed"}]`),
+		surfacesEntryName: []byte("[]"), schedulesEntryName: []byte("[]"),
+		workspaceDirPrefix + "new.txt": []byte("NEW-FILE"),
+	})
+	commitErr := errors.New("injected sql commit failure")
+	var writeErr error
+	wrapped := commitFailStore{
+		Store: dst,
+		err:   commitErr,
+		beforeFail: func() {
+			writeErr = os.WriteFile(filepath.Join(ws, "concurrent.txt"), []byte("CONCURRENT-WRITE"), 0o644)
+		},
+	}
+	_, err := Import(context.Background(), Dependencies{Store: wrapped, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
+	if writeErr != nil {
+		t.Fatalf("注入并发写入失败: %v", writeErr)
+	}
+	if !errors.Is(err, commitErr) {
+		t.Fatalf("应返回 SQL 提交失败错误，实际: %v", err)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(ws, "old.txt")); readErr != nil || string(data) != "OLD-FILE" {
+		t.Fatalf("旧工作区应恢复: err=%v data=%q", readErr, string(data))
+	}
+	matches, globErr := filepath.Glob(ws + ".failed-*")
+	if globErr != nil || len(matches) != 1 {
+		t.Fatalf("失败切换目录应保留为独立路径: matches=%v err=%v", matches, globErr)
+	}
+	if !strings.Contains(err.Error(), matches[0]) {
+		t.Fatalf("错误应包含保留路径 %s，实际: %v", matches[0], err)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(matches[0], "concurrent.txt")); readErr != nil || string(data) != "CONCURRENT-WRITE" {
+		t.Fatalf("并发写入文件应在保留路径中可找回: err=%v data=%q", readErr, string(data))
+	}
+}
+
+func TestImportSwitchWorkspaceMissingStageRestoresBackup(t *testing.T) {
+	root := t.TempDir()
+	dst := mustOpenTestStore(t, root)
+	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
+		t.Fatal(err)
+	}
+	bot, ws, base := seedTestBotAndThread(t, dst, root, "bot-old", "OldName")
+	if err := os.WriteFile(filepath.Join(ws, "old.txt"), []byte("OLD-FILE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.UpsertTask(protocol.DispatchTask{ID: "old-task", BotID: bot.ID, BotName: bot.Name, Prompt: "old", ThreadID: bot.ID, CreatedAt: protocol.NewTimestamp(base), Status: protocol.TaskStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	archiveBot := archiveTestBot(bot.ID, "NewName")
+	manifest := Manifest{FormatVersion: FormatVersion, BotID: bot.ID, BotName: "NewName", Counts: ManifestCounts{Tasks: 1, WorkspaceFiles: 1}}
+	data := buildRawTestArchive(t, manifest, archiveBot, map[string][]byte{
+		memoriesEntryName: []byte("[]"),
+		tasksEntryName:    []byte(`[{"id":"new-task","botId":"bot-old","botName":"NewName","prompt":"new","threadId":"bot-old","createdAt":"2026-12-24T09:00:00Z","status":"completed"}]`),
+		surfacesEntryName: []byte("[]"), schedulesEntryName: []byte("[]"),
+		workspaceDirPrefix + "new.txt": []byte("NEW-FILE"),
+	})
+	origHook := importBeforeFileSwitchHook
+	t.Cleanup(func() { importBeforeFileSwitchHook = origHook })
+	removedStage := 0
+	importBeforeFileSwitchHook = func() {
+		entries, _ := filepath.Glob(filepath.Join(filepath.Dir(ws), ".lulubot-import-ws-*"))
+		for _, p := range entries {
+			if !strings.HasSuffix(p, ".old") {
+				if err := os.RemoveAll(p); err == nil {
+					removedStage++
+				}
+			}
+		}
+	}
+	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
+	if removedStage != 1 {
+		t.Fatalf("应精确移除 1 个暂存目录，实际 %d", removedStage)
+	}
+	if err == nil {
+		t.Fatal("暂存目录缺失时切换应失败")
+	}
+	if data, readErr := os.ReadFile(filepath.Join(ws, "old.txt")); readErr != nil || string(data) != "OLD-FILE" {
+		t.Fatalf("切换失败后旧工作区应从 .old 恢复: err=%v data=%q", readErr, string(data))
+	}
+	if olds, _ := filepath.Glob(filepath.Join(filepath.Dir(ws), "*.old")); len(olds) != 0 {
+		t.Fatalf("不应遗留未恢复的 .old 目录: %v", olds)
 	}
 }

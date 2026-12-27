@@ -204,16 +204,22 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		return ImportResult{}, err
 	}
 	if err := avatar.switchIn(); err != nil {
-		rollbackSwitchedWorkspace(newBot.WorkspacePath, backupWorkspaceDir, workspaceInfo)
+		preserved := rollbackSwitchedWorkspace(newBot.WorkspacePath, backupWorkspaceDir, workspaceInfo)
 		avatar.rollback()
+		if preserved != "" {
+			return ImportResult{}, fmt.Errorf("%w（切换后的临时工作区已保留在 %s）", err, preserved)
+		}
 		return ImportResult{}, err
 	}
 
 	// 9. 单笔 SQL 事务提交；失败时回滚已切换的工作区、头像与旧备份
 	disabledSchedules, err := restoreBotStateTx(deps.Store, newBot, mode == ImportModeOverwrite && existsOnTarget, decoded, mode == ImportModeClone, opts.EnableSchedules)
 	if err != nil {
-		rollbackSwitchedWorkspace(newBot.WorkspacePath, backupWorkspaceDir, workspaceInfo)
+		preserved := rollbackSwitchedWorkspace(newBot.WorkspacePath, backupWorkspaceDir, workspaceInfo)
 		avatar.rollback()
+		if preserved != "" {
+			return ImportResult{}, fmt.Errorf("%w（切换后的临时工作区已保留在 %s）", err, preserved)
+		}
 		return ImportResult{}, err
 	}
 	if disabledSchedules > 0 {
@@ -969,30 +975,41 @@ func restoreWorkspaceBackup(backup, dstWorkspace string) {
 }
 
 func switchWorkspace(stagePath, dstWorkspace, backup string) (os.FileInfo, error) {
+	switched := false
+	defer func() {
+		if !switched {
+			restoreWorkspaceBackup(backup, dstWorkspace)
+		}
+	}()
 	info, err := os.Stat(stagePath)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := os.Lstat(dstWorkspace); err == nil {
-		restoreWorkspaceBackup(backup, dstWorkspace)
 		return nil, fmt.Errorf("切换工作区失败：目标路径已存在 %s", dstWorkspace)
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
 	if err := os.Rename(stagePath, dstWorkspace); err != nil {
-		restoreWorkspaceBackup(backup, dstWorkspace)
 		return nil, fmt.Errorf("切换工作区失败：%w", err)
 	}
+	switched = true
 	return info, nil
 }
 
-func rollbackSwitchedWorkspace(dstWorkspace, backup string, placed os.FileInfo) {
+func rollbackSwitchedWorkspace(dstWorkspace, backup string, placed os.FileInfo) string {
+	var preserved string
 	if placed != nil {
 		if cur, err := os.Lstat(dstWorkspace); err == nil && os.SameFile(placed, cur) {
-			_ = os.RemoveAll(dstWorkspace)
+			// 将失败目录移到独立保留路径而非直接 RemoveAll，避免误删切换后到回滚前的并发写入
+			candidate := fmt.Sprintf("%s.failed-%s", dstWorkspace, shortID(util.NewUUID()))
+			if err := os.Rename(dstWorkspace, candidate); err == nil {
+				preserved = candidate
+			}
 		}
 	}
 	restoreWorkspaceBackup(backup, dstWorkspace)
+	return preserved
 }
 
 func remapTaskSurfaceIDs(task *protocol.DispatchTask, mapping map[string]string) {
