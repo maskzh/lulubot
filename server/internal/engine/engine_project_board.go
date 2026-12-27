@@ -103,6 +103,14 @@ type projectBoardTopicLine struct {
 // 遵循 ADR 不变量 5：Lead 看本项目全部非系统开放话题，成员只看自己的话题；用户话题只露标题与状态。
 func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBotID string, now time.Time, limit int) ([]projectBoardTopicLine, int) {
 	isLead := viewerBotID == project.LeadBotID
+	// 单次扫描任务构建有待处理任务的话题集合，避免逐话题全扫任务
+	pendingThreads := make(map[string]struct{})
+	for i := range e.tasks {
+		tk := e.tasks[i]
+		if tk.ThreadID != "" && protocol.IsPendingTaskStatus(tk.Status) {
+			pendingThreads[tk.ThreadID] = struct{}{}
+		}
+	}
 	items := make([]projectBoardTopicItem, 0)
 	for i := range e.threads {
 		cur := e.threads[i]
@@ -112,7 +120,8 @@ func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBot
 		if !isLead && cur.BotID != viewerBotID {
 			continue
 		}
-		items = append(items, projectBoardTopicItem{thread: cloneThread(cur), state: e.threadBoardStateLocked(cur)})
+		_, hasPending := pendingThreads[cur.ID]
+		items = append(items, projectBoardTopicItem{thread: cloneThread(cur), state: e.threadBoardStateWithPendingLocked(cur, hasPending)})
 	}
 	total := len(items)
 	sort.SliceStable(items, func(i, j int) bool {
@@ -140,6 +149,10 @@ func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBot
 		bestReply := make(map[string]time.Time, len(dispatchThreads))
 		for i := range e.tasks {
 			tk := e.tasks[i]
+			// 派单摘要只取有实际跨 Bot 回传目标的任务回复，过滤用户在派单话题内直接发问产生的回复
+			if tk.FromBotID == nil || strings.TrimSpace(*tk.FromBotID) == "" {
+				continue
+			}
 			if tk.Reply == nil {
 				continue
 			}
@@ -197,11 +210,16 @@ func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBot
 
 // threadBoardStateLocked 从运行时状态与排队任务派生话题在看板中的三档状态。
 func (e *Engine) threadBoardStateLocked(th protocol.Thread) threadBoardState {
+	return e.threadBoardStateWithPendingLocked(th, e.hasPendingThreadTaskLocked(th.ID))
+}
+
+// threadBoardStateWithPendingLocked 按已预计算的待处理任务标记派生话题看板状态。
+func (e *Engine) threadBoardStateWithPendingLocked(th protocol.Thread, hasPending bool) threadBoardState {
 	st, hasStatus := e.threadStatuses[th.ID]
 	if hasStatus && st.State == protocol.BotStateBlocked {
 		return threadBoardStateBlocked
 	}
-	if (hasStatus && (st.State == protocol.BotStateWorking || st.State == protocol.BotStateRunning)) || e.hasPendingThreadTaskLocked(th.ID) {
+	if (hasStatus && (st.State == protocol.BotStateWorking || st.State == protocol.BotStateRunning)) || hasPending {
 		return threadBoardStateWorking
 	}
 	return threadBoardStateIdle
@@ -304,7 +322,7 @@ func (b *engineMCPBackend) BoardSnapshot(_ context.Context, caller mcp.Caller) (
 				continue
 			}
 			// 项目看板条目统一走可见性判定：历史遗留 root 与面向用户 reply 对所有成员和 Lead 屏蔽
-			if !projectBoardEntryVisible(entry) {
+			if !store.IsProjectBoardEntryVisible(entry) {
 				continue
 			}
 			if !isLead && entry.TargetBotID != caller.Bot.ID && entry.Kind != store.BoardEntryKindSystem {

@@ -176,8 +176,8 @@ func (e *Engine) appendBoardReplyLocked(task protocol.DispatchTask, caller proto
 		entry.TargetName = e.botNameByID(entry.TargetBotID)
 	}
 	if project, ok := e.projectForTaskLocked(task); ok {
-		// 项目看板只承载协作总线事件：用户普通对话的面向用户回复不写入
-		if task.FromBotID == nil && task.SenderBotID == nil {
+		// 项目看板只承载协作总线事件：无有效跨 Bot 接收方（面向用户回复）一律不写入
+		if strings.TrimSpace(entry.TargetBotID) == "" {
 			return nil
 		}
 		callerBot, exists := e.findBotLocked(caller.ID)
@@ -1055,7 +1055,8 @@ func (e *Engine) markBoardPendingWakeLocked(rootID, threadID, requesterBotID, ta
 	_, _, _ = e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
 		changed := !state.PendingWakeByThread[threadID]
 		state.PendingWakeByThread[threadID] = true
-		if req != "" && state.PendingWakeRequesterByThread[threadID] != req {
+		// 始终写入回传对象键：空字符串表示明确无上游（面向用户/无需回传），与旧数据缺字段区分
+		if prev, exists := state.PendingWakeRequesterByThread[threadID]; !exists || prev != req {
 			state.PendingWakeRequesterByThread[threadID] = req
 			changed = true
 		}
@@ -1183,6 +1184,7 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 		// 项目看板协调者以当前项目负责人实时为准，避免历史 CoordinatorBotID 过期
 		coordinatorID := e.boardCoordinatorBotIDLocked(rootID, state.CoordinatorBotID)
 		pendingRequester := ""
+		pendingRequesterRecorded := false
 		pendingTaskID := ""
 		_, _, _ = e.store.UpdateBoardState(rootID, func(st *store.BoardState) bool {
 			changed := false
@@ -1192,6 +1194,7 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 			}
 			if req, exists := st.PendingWakeRequesterByThread[threadID]; exists {
 				pendingRequester = strings.TrimSpace(req)
+				pendingRequesterRecorded = true
 				delete(st.PendingWakeRequesterByThread, threadID)
 				changed = true
 			}
@@ -1209,6 +1212,18 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 		if err != nil || len(entries) == 0 {
 			continue
 		}
+		// 项目看板挂起唤醒优先匹配原始 wake 条目独立恢复，不受冷启动快照推进 lastRead 影响
+		var matchedWake *store.BoardEntry
+		if isProjectBoardKey(rootID) && pendingTaskID != "" {
+			for i := range entries {
+				entry := entries[i]
+				if entry.Kind == store.BoardEntryKindWake && entry.TaskID == pendingTaskID {
+					cp := entry
+					matchedWake = &cp
+					break
+				}
+			}
+		}
 		lastRead := state.ReadSeqByThread[threadID]
 		unread := make([]store.BoardEntry, 0)
 		for _, entry := range entries {
@@ -1218,7 +1233,7 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 			if entry.Kind == store.BoardEntryKindRead || entry.Kind == store.BoardEntryKindWake {
 				continue
 			}
-			if isProjectBoardKey(rootID) && !projectBoardEntryVisible(entry) {
+			if isProjectBoardKey(rootID) && !store.IsProjectBoardEntryVisible(entry) {
 				continue
 			}
 			if entry.FromBotID == botID {
@@ -1229,47 +1244,67 @@ func (e *Engine) flushPendingBoardWakesLocked(threadID string) {
 			}
 			unread = append(unread, entry)
 		}
-		if len(unread) == 0 {
+		if len(unread) == 0 && matchedWake == nil {
 			continue
 		}
-		latest := unread[len(unread)-1]
-		var prompt string
-		parentTaskID := latest.TaskID
-		turnID, dedupKey, relayDepth := latest.TurnID, "", latest.Depth+1
-		if len(unread) == 1 {
-			prompt = latest.Text
-		} else {
-			prompt = fmt.Sprintf(boardMergedWakePromptFmt, len(unread))
-			parentTaskID = ""
+		var latest store.BoardEntry
+		if len(unread) > 0 {
+			latest = unread[len(unread)-1]
 		}
-		if isProjectBoardKey(rootID) && pendingTaskID != "" {
-			for _, entry := range entries {
-				if entry.Kind == store.BoardEntryKindWake && entry.TaskID == pendingTaskID {
-					prompt, parentTaskID = entry.Text, entry.ParentTaskID
-					turnID, dedupKey, relayDepth = entry.TurnID, entry.DedupKey, entry.Depth
-					break
-				}
+		var prompt string
+		var parentTaskID string
+		var turnID, dedupKey string
+		relayDepth := 0
+		if matchedWake != nil {
+			prompt, parentTaskID = matchedWake.Text, matchedWake.ParentTaskID
+			turnID, dedupKey, relayDepth = matchedWake.TurnID, matchedWake.DedupKey, matchedWake.Depth
+		} else {
+			parentTaskID = latest.TaskID
+			turnID, dedupKey, relayDepth = latest.TurnID, "", latest.Depth+1
+			if len(unread) == 1 {
+				prompt = latest.Text
+			} else {
+				prompt = fmt.Sprintf(boardMergedWakePromptFmt, len(unread))
+				parentTaskID = ""
 			}
 		}
 		if isProjectBoardKey(rootID) && turnID != "" && state.CircuitBrokenByTurn[turnID] {
 			continue
 		}
-		var fromPtr *string
-		reqID := pendingRequester
-		if reqID == "" && botID != coordinatorID {
-			if latest.FromBotID != "" && latest.FromBotID != botID && latest.Kind != store.BoardEntryKindSubagent {
-				reqID = latest.FromBotID
-			} else if coordinatorID != "" {
-				reqID = coordinatorID
+		senderID := ""
+		if matchedWake != nil {
+			// 发送方沿用 wake 条目记录的原始 FromBotID，不被后来的 note 等 unread 覆盖
+			senderID = strings.TrimSpace(matchedWake.FromBotID)
+			if senderID == protocol.BoardUserActorID {
+				senderID = ""
+			}
+		} else {
+			senderID = latest.FromBotID
+			if senderID == "" {
+				senderID = coordinatorID
 			}
 		}
-		if reqID != "" && reqID != botID {
-			r := reqID
-			fromPtr = &r
-		}
-		senderID := latest.FromBotID
-		if senderID == "" {
-			senderID = coordinatorID
+		var fromPtr *string
+		if pendingRequesterRecorded {
+			// 新登记挂起唤醒明确记录了回传对象：空值表示明确无上游（面向用户/无需回传）
+			if pendingRequester != "" && pendingRequester != botID {
+				r := pendingRequester
+				fromPtr = &r
+			}
+		} else {
+			// 旧数据缺字段回退：沿用原有按最新未读 / 协调者推断回传对象的规则
+			reqID := ""
+			if botID != coordinatorID {
+				if latest.FromBotID != "" && latest.FromBotID != botID && latest.Kind != store.BoardEntryKindSubagent {
+					reqID = latest.FromBotID
+				} else if coordinatorID != "" {
+					reqID = coordinatorID
+				}
+			}
+			if reqID != "" && reqID != botID {
+				r := reqID
+				fromPtr = &r
+			}
 		}
 		delivered, _ := e.enqueueOrDeliverBoardWakeLocked(
 			rootID,
@@ -1341,7 +1376,7 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 			continue
 		}
 		// 项目看板只承载协作总线事件，历史遗留 root 与面向用户 reply 一律屏蔽
-		if isProject && !projectBoardEntryVisible(entry) {
+		if isProject && !store.IsProjectBoardEntryVisible(entry) {
 			continue
 		}
 		if entry.FromBotID == recipient.ID {
@@ -1454,18 +1489,6 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 		boardAttrs = append(boardAttrs, envelope.AttrString(boardAttrPending, strings.Join(pendingNames, ", ")))
 	}
 	return envelope.FormatElement(boardEnvelopeTag, boardAttrs, strings.Join(lines, "\n")), maxSeq
-}
-
-// projectBoardEntryVisible 判断项目看板条目对成员与 Lead 是否可见：
-// 项目看板只承载协作总线事件，历史遗留的 root 与无 TargetBotID 的面向用户 reply 一律屏蔽。
-func projectBoardEntryVisible(entry store.BoardEntry) bool {
-	if entry.Kind == store.BoardEntryKindRoot {
-		return false
-	}
-	if entry.Kind == store.BoardEntryKindReply && strings.TrimSpace(entry.TargetBotID) == "" {
-		return false
-	}
-	return true
 }
 
 // isIrrelevantBoardDispatch 判断一条板记录是否为发给其他 Bot 的无关派单（协调者视角保留全部派单以便全局统筹）。
@@ -1729,7 +1752,7 @@ func (e *Engine) findTaskLockedByID(taskID string) (protocol.DispatchTask, bool)
 }
 
 func isProjectBoardKey(boardKey string) bool {
-	return strings.HasPrefix(boardKey, protocol.ProjectIDPrefix)
+	return store.IsProjectBoardKey(boardKey)
 }
 
 func nonEmptyStringPtr(v string) *string {
