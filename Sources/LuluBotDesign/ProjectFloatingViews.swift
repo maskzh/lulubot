@@ -2,12 +2,10 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目信息（共享）：原生分组表单展示绑定目录、成员（每人可发起新话题）、邀请 / 移除、「已完成」话题与归档预检 → 原生确认弹窗 → 确认归档
+/// 项目信息（共享）：原生分组表单展示绑定目录、成员（头像、名称、角色徽标与移除）、邀请 / 移除、「已完成」话题与归档预检 → 原生确认弹窗 → 确认归档
 public struct ProjectInfoView: View {
     let session: EngineSession
     let projectId: String
-    /// 点击成员行「新话题」时回调：调用方据此进入该成员的懒创建草稿话题
-    let onNewTopic: ((Bot) -> Void)?
     /// 点击「已完成」话题行时回调：调用方据此关闭浮层并进入对应话题聊天页
     let onOpenThread: ((BotThread) -> Void)?
     @State private var pendingArchive: ProjectResult?
@@ -18,12 +16,10 @@ public struct ProjectInfoView: View {
     public init(
         session: EngineSession,
         projectId: String,
-        onNewTopic: ((Bot) -> Void)? = nil,
         onOpenThread: ((BotThread) -> Void)? = nil
     ) {
         self.session = session
         self.projectId = projectId
-        self.onNewTopic = onNewTopic
         self.onOpenThread = onOpenThread
     }
 
@@ -102,19 +98,6 @@ public struct ProjectInfoView: View {
                             .lineLimit(1)
                         Spacer(minLength: DS.Spacing.sm)
                         ProjectRoleBadge(role: member.role)
-                        if project.status == .active, let onNewTopic {
-                            Button {
-                                onNewTopic(member.bot)
-                            } label: {
-                                Label(L("新话题", "New Topic"), systemImage: "plus.bubble")
-                                    .labelStyle(.titleAndIcon)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(BrandTheme.accent)
-                                    .fixedSize()
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(L("为「\(member.bot.name)」新建话题", "New topic for \(member.bot.name)"))
-                        }
                         if member.role == .invited, project.status == .active {
                             Button {
                                 Task { _ = await session.removeProjectMember(projectId: projectId, botId: member.bot.id) }

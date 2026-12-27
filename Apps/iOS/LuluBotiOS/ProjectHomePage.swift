@@ -21,8 +21,6 @@ struct ProjectHomePage: View {
     let onNewTopic: (Bot) -> Void
     @Bindable var headerModel: ProjectHomeHeaderModel
 
-    /// 项目信息 sheet 里点成员「新话题」后暂存，等 sheet 收起再进入懒创建草稿页
-    @State private var pendingNewTopicBot: Bot?
     /// 项目信息 sheet 里点「已完成」话题后暂存，等 sheet 收起再进入对应话题聊天页
     @State private var pendingOpenThread: BotThread?
 
@@ -46,10 +44,6 @@ struct ProjectHomePage: View {
                 }
             }
             .sheet(isPresented: $headerModel.isInfoPresented, onDismiss: {
-                if let bot = pendingNewTopicBot {
-                    pendingNewTopicBot = nil
-                    onNewTopic(bot)
-                }
                 if let thread = pendingOpenThread {
                     pendingOpenThread = nil
                     onOpenThread(thread)
@@ -59,10 +53,6 @@ struct ProjectHomePage: View {
                     ProjectInfoView(
                         session: session,
                         projectId: projectId,
-                        onNewTopic: { bot in
-                            pendingNewTopicBot = bot
-                            headerModel.isInfoPresented = false
-                        },
                         onOpenThread: { thread in
                             pendingOpenThread = thread
                             headerModel.isInfoPresented = false

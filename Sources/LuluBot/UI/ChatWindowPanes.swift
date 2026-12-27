@@ -382,17 +382,11 @@ struct ChatTopBarPane: View {
         .help(project.name)
     }
 
-    /// 项目信息浮层（成员行「新话题」关闭浮层后进入懒创建草稿页；「已完成」话题关闭浮层后进入对应话题聊天页）
+    /// 项目信息浮层（「已完成」话题关闭浮层后进入对应话题聊天页）
     private func projectInfoPopover(project: Project, connection: MacConnection) -> some View {
         ProjectInfoView(
             session: connection.session,
             projectId: project.id,
-            onNewTopic: { bot in
-                isProjectInfoPresented = false
-                DispatchQueue.main.async {
-                    state.startProjectDraft(projectId: project.id, botId: bot.id, on: connection)
-                }
-            },
             onOpenThread: { thread in
                 isProjectInfoPresented = false
                 state.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
