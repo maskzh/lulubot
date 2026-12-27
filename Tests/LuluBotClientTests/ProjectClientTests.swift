@@ -355,6 +355,49 @@ struct ProjectClientTests {
         #expect(mirror.shouldStartNewTopic(from: "lead"))
     }
 
+    @Test("长期 Bot 的项目话题子代理不影响私聊头像徽标、忙闲判定与列表摘要")
+    func projectThreadSubagentsDoNotLeakIntoPrivateViews() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lead", isLead: true)
+        let project = makeProject("prj-1", leadBotId: "lead")
+        mirror.apply(.bots([lead]))
+        mirror.apply(.projects([project]))
+        let privateThread = makeThread("lead", botId: "lead", kind: .default)
+        let projectThread = makeThread("t-lead", botId: "lead", projectId: "prj-1")
+        mirror.apply(.threads(ThreadDelta(upserted: [privateThread, projectThread], removedIds: [])))
+        mirror.apply(.tasks([task("p1", bot: "lead", thread: "t-lead", at: 1)]))
+        mirror.apply(.threadStatuses(["lead": BotRuntimeStatus(state: .idle)]))
+        let blocked = SubagentTerminalInfo(
+            name: "sub-blocked",
+            agentId: "codex",
+            cwd: "/tmp",
+            isLive: true,
+            status: BotRuntimeStatus(
+                state: .blocked,
+                blocked: BotBlockedPrompt(kind: .permission, message: "确认部署")
+            )
+        )
+        let working = SubagentTerminalInfo(
+            name: "sub-working",
+            agentId: "codex",
+            cwd: "/tmp",
+            isLive: true,
+            status: BotRuntimeStatus(state: .working, message: "正在写代码")
+        )
+        mirror.apply(.subagents(["t-lead": [blocked, working]]))
+
+        // 私聊视角完全隔离：徽标仍为空闲，不忙，摘要不显示子代理文案
+        #expect(mirror.listBadgeState(for: lead) == .idle)
+        #expect(!mirror.isBotBusy(lead))
+        #expect(!mirror.isWaitingForUser(threadId: "t-lead"))
+        #expect(ConversationPreview.subtitle(for: lead, mirror: mirror) == "")
+        // 项目话题仍按子代理状态展示
+        let row = mirror.projectHomeRows(projectId: "prj-1").first { $0.id == "t-lead" }
+        #expect(row?.statusLevel == .waitingConfirmation)
+        #expect(row?.statusText == L("子代理等你确认：确认部署", "Subagent needs input: 确认部署"))
+        #expect(mirror.isProjectBusy(projectId: "prj-1"))
+    }
+
     @Test("快照缓存往返保留 projects")
     func snapshotRoundTripKeepsProjects() {
         let mirror = EngineMirror()

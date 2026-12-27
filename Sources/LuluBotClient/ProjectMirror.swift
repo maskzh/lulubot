@@ -254,9 +254,15 @@ extension EngineMirror {
             } else {
                 statusText = L("等你确认", "Needs Input")
             }
+        } else if let blockedSummary = subagentBlockedSummary(forThread: thread.id) {
+            level = .waitingConfirmation
+            statusText = blockedSummary
         } else if status.state == .working || status.state == .running || earliestPendingByThread[thread.id] != nil {
             level = .working
             statusText = Self.singleLine(status.thinkingLabel(agentName: bot.flatMap(agent(for:))?.name))
+        } else if let workingSummary = subagentWorkingSummary(forThread: thread.id) {
+            level = .working
+            statusText = workingSummary
         } else {
             level = .idle
             statusText = L("空闲", "Idle")
@@ -283,7 +289,9 @@ extension EngineMirror {
     /// 项目是否存在等你确认的话题（侧栏项目图标橙点）
     public func hasWaitingConfirmation(projectId: String) -> Bool {
         guard project(id: projectId)?.status == .active else { return false }
-        return projectThreads(projectId: projectId).contains { isWaitingForUser(threadId: $0.id) }
+        return projectThreads(projectId: projectId).contains {
+            isWaitingForUser(threadId: $0.id) || !blockedSubagents(forThread: $0.id).isEmpty
+        }
     }
 
     /// 项目未读数：仅活跃项目的开放话题计入

@@ -468,7 +468,6 @@ struct BotListView: View {
     }
 
     private func row(_ bot: Bot, mirror: EngineMirror) -> some View {
-        let status = mirror.status(of: bot)
         let agent = mirror.agent(for: bot)
         let modelSummary = mirror.modelSummary(for: bot)
         return ConversationRow(
@@ -478,7 +477,7 @@ struct BotListView: View {
             isPinned: bot.isPinned,
             unreadCount: mirror.unreadCount(forBot: bot)
         ) {
-            BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
+            BotAvatar(bot: bot, size: Self.avatarSize, status: mirror.listBadgeState(for: bot))
         } titleAccessory: {
             if let agent {
                 AgentBrandIcon(agent: agent, size: BotListRowMetrics.agentIconSize)
