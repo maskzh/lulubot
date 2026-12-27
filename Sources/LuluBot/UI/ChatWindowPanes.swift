@@ -649,7 +649,7 @@ struct ChatTopBarPane: View {
         NativeMenuPresenter.present(moreMenuModel(for: target, ref: ref), from: moreMenuAnchor, placement: .belowTrailing)
     }
 
-    /// 项目会话「更多」菜单：项目进展（含数量摘要）、开启新话题、项目信息、查看生成内容、用 Rex 打开等
+    /// 项目会话「更多」菜单：项目进展（含数量摘要）、项目信息、查看生成内容、用 Rex 打开等（开启新话题仍可用 ⌥⌘N）
     private func projectMoreMenuModel(for target: ChatTarget, project: Project, connection: MacConnection) -> MenuModel {
         let counts = connection.session.mirror.projectProgressCounts(projectId: project.id)
         let openModifiers: MenuKeyModifiers = [.command, .option]
@@ -660,14 +660,6 @@ struct ChatTopBarPane: View {
                 icon: .systemImage("chart.bar.doc.horizontal")
             ) {
                 DispatchQueue.main.async { self.isProjectProgressPresented = true }
-            },
-            .action(
-                title: L("开启新话题", "New Topic"),
-                icon: .systemImage("plus.bubble"),
-                keyEquivalent: "n",
-                keyEquivalentModifiers: openModifiers
-            ) {
-                self.state.startNewTopic(for: target.bot, from: target.thread.id, on: connection)
             },
             .action(
                 title: L("项目信息", "Project Info"),

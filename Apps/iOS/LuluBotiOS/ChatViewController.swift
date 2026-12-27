@@ -837,9 +837,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         navigationItem.rightBarButtonItem = item
     }
 
-    /// 顶栏「话题列表 / 成员与话题」菜单项图标
-    private static let topicSymbolName = "text.bubble"
-
     // MARK: - 项目顶栏与底部 sheet
 
     private static let progressSymbolName = "chart.bar.doc.horizontal"
@@ -893,29 +890,12 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         ])
     }
 
-    /// 项目会话「更多」菜单：成员与话题、开启新话题、项目进展（含数量摘要）、查看生成内容、用 Rex 打开
+    /// 项目会话「更多」菜单：项目进展（含数量摘要）、查看生成内容、用 Rex 打开（成员与话题仍可长按顶栏胶囊打开）
     private func projectMoreMenuModel(target: ChatTarget, project: Project) -> MenuModel {
         let counts = mirror.projectProgressCounts(projectId: project.id)
         let liveProject = mirror.project(id: project.id) ?? project
         let status = ServerConnectionStatus(session: session)
         var elements: [MenuElement] = [
-            .action(
-                title: L("成员与话题", "Members & Topics"),
-                icon: .systemImage(Self.topicSymbolName)
-            ) { [weak self] in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    let current = self.mirror.project(id: liveProject.id) ?? liveProject
-                    let liveTarget = self.mirror.target(for: self.conversationId) ?? target
-                    self.presentProjectMembersSheet(target: liveTarget, project: current)
-                }
-            },
-            .action(
-                title: L("开启新话题", "New Topic"),
-                icon: .systemImage("plus.bubble")
-            ) { [weak self] in
-                self?.startNewTopic()
-            },
             .action(
                 title: ProjectProgressMenuText.title,
                 subtitle: ProjectProgressMenuText.subtitle(for: counts),
