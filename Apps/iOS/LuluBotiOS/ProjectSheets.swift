@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// iOS 顶栏项目标题胶囊：项目名 +「成员 · 话题」，短按打开项目信息页（push 到导航栈），长按弹出成员与话题
+/// iOS 顶栏项目标题胶囊：项目名 + 当前对话成员名，短按打开项目信息页（push 到导航栈），长按弹出成员与话题
 struct ProjectHeaderCapsuleView: View {
     let mirror: EngineMirror
     let project: Project
@@ -26,7 +26,7 @@ struct ProjectHeaderCapsuleView: View {
             }
         )
         .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
-        .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
+        .padding(.trailing, DS.Spacing.md)
         .frame(height: DS.Control.capsuleHeight)
         .contentShape(.capsule)
         .glassEffect(.regular.interactive(), in: .capsule)
