@@ -72,20 +72,22 @@ type Thread struct {
 	ProjectID *string `json:"projectId,omitempty"`
 	Title     string  `json:"title"`
 	// TitleAuto 表示标题由系统自动生成且尚未被用户手工重命名，可被更精炼的标题升级。
-	TitleAuto    bool          `json:"titleAuto,omitempty"`
-	Kind         string        `json:"kind"`
-	Status       string        `json:"status"`
-	RunDir       string        `json:"runDir"`
-	TargetDir    *string       `json:"targetDir,omitempty"`
-	LaunchMode   string        `json:"launchMode"`
-	AgentID      string        `json:"agentId"`
-	Session      ThreadSession `json:"session"`
-	Generation   int           `json:"generation"`
-	Run          *ThreadRun    `json:"run,omitempty"`
-	ScheduleID   *string       `json:"scheduleId,omitempty"`
-	CreatedAt    Timestamp     `json:"createdAt"`
-	UpdatedAt    Timestamp     `json:"updatedAt"`
-	LastActiveAt Timestamp     `json:"lastActiveAt"`
+	TitleAuto  bool          `json:"titleAuto,omitempty"`
+	Kind       string        `json:"kind"`
+	Status     string        `json:"status"`
+	RunDir     string        `json:"runDir"`
+	TargetDir  *string       `json:"targetDir,omitempty"`
+	LaunchMode string        `json:"launchMode"`
+	AgentID    string        `json:"agentId"`
+	Session    ThreadSession `json:"session"`
+	Generation int           `json:"generation"`
+	Run        *ThreadRun    `json:"run,omitempty"`
+	ScheduleID *string       `json:"scheduleId,omitempty"`
+	// DispatchedByBotID 派单话题的发起 Bot（Kind=dispatch 创建时写入，用于界面显示「派单方 → 成员」；其余种类为空）。
+	DispatchedByBotID *string   `json:"dispatchedByBotId,omitempty"`
+	CreatedAt         Timestamp `json:"createdAt"`
+	UpdatedAt         Timestamp `json:"updatedAt"`
+	LastActiveAt      Timestamp `json:"lastActiveAt"`
 }
 
 // ThreadSession 话题外部引擎会话绑定。

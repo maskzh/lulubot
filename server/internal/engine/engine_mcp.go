@@ -247,8 +247,8 @@ func taskBelongsToCaller(task protocol.DispatchTask, caller mcp.Caller) error {
 	return nil
 }
 
-// Reply 完成任务并回传结论；支持单聊带追发覆盖归档前回复与 Bot 协作补充转交。
-func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, text, title string) (string, error) {
+// Reply 完成任务并回传结论；支持单聊带追发覆盖归档前回复、Bot 协作补充转交与派单话题 close。
+func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, text, title string, closeThread bool) (string, error) {
 	if err := b.validateCaller(caller); err != nil {
 		return "", err
 	}
@@ -378,13 +378,73 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 		b.eng.tryUpgradeTitleFromClaudeSession(titleThreadID)
 	}
 
+	closeNotice := ""
+	if closeThread {
+		closeNotice = "\n" + b.eng.closeDispatchThreadAfterReply(caller, *task)
+	}
 	if requester != nil {
-		return fmt.Sprintf("已回传给「%s」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。", requester.Name), nil
+		return fmt.Sprintf("已回传给「%s」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。", requester.Name) + closeNotice, nil
 	}
 	if len(task.FollowUps) > 0 {
-		return "已送达用户。如还有尚未处理的补充消息，处理完后再调用一次 reply。", nil
+		return "已送达用户。如还有尚未处理的补充消息，处理完后再调用一次 reply。" + closeNotice, nil
 	}
-	return "已送达用户，任务已完成。不需要再次调用 reply。", nil
+	return "已送达用户，任务已完成。不需要再次调用 reply。" + closeNotice, nil
+}
+
+// closeDispatchThreadAfterReply 在 reply 已落盘后按 ADR §5.2 四条件校验并关闭派单话题：
+// 不取消任务、不停止终端，仅置 Status=closed 并广播 threads.removedIds；条件不满足时返回忽略提示。
+func (e *Engine) closeDispatchThreadAfterReply(caller mcp.Caller, task protocol.DispatchTask) string {
+	var result string
+	if !e.doSync(func() {
+		result = e.closeDispatchThreadAfterReplyLocked(caller, task)
+	}) {
+		return "本话题不满足关闭条件，已忽略 close：引擎正在停止"
+	}
+	return result
+}
+
+func (e *Engine) closeDispatchThreadAfterReplyLocked(caller mcp.Caller, task protocol.DispatchTask) string {
+	ignore := func(reason string) string {
+		return "本话题不满足关闭条件，已忽略 close：" + reason
+	}
+	if task.FromBotID == nil || strings.TrimSpace(*task.FromBotID) == "" {
+		return ignore("用户发起的任务不能被 Bot 关闭")
+	}
+	threadID := strings.TrimSpace(task.ThreadID)
+	if threadID == "" {
+		threadID = caller.Bot.ID
+	}
+	th, _, ok := e.findThreadLocked(threadID)
+	if !ok {
+		return ignore("话题不存在")
+	}
+	if th.Kind != protocol.ThreadKindDispatch {
+		return ignore("只有派单话题可以由 Bot 关闭")
+	}
+	if th.BotID != caller.Bot.ID {
+		return ignore("只能关闭自己的派单话题")
+	}
+	if !th.IsOpen() {
+		return ignore("话题不是开放状态")
+	}
+	if !e.projectThreadActiveLocked(th) {
+		return ignore("话题所属项目已归档或正在归档")
+	}
+	for _, tk := range e.tasks {
+		if tk.ThreadID == threadID && tk.ID != task.ID && protocol.IsPendingTaskStatus(tk.Status) {
+			return ignore("话题上还有其他未完成任务")
+		}
+	}
+	if _, _, err := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+		if !cur.IsOpen() {
+			return false
+		}
+		cur.Status = protocol.ThreadStatusClosed
+		return true
+	}); err != nil {
+		return ignore("关闭话题失败：" + err.Error())
+	}
+	return "已关闭本话题。"
 }
 
 // Post 发送不结束任务的过程消息（带 task_id）或主动推送（不带 task_id）。

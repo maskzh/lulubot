@@ -66,7 +66,7 @@ func TestP2SiblingSubagentReportsWakeIndependently(t *testing.T) {
 			state.CoordinatorBotID = lead.ID
 			return true
 		})
-		th, threadErr := e.createThreadRecordLocked(lead, "项目话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+		th, threadErr := e.createThreadRecordLocked(lead, "项目话题", protocol.ThreadKindUser, nil, nil, &project.ID, nil)
 		if threadErr != nil {
 			reportErr = threadErr
 			return
@@ -127,7 +127,7 @@ func TestP2ResumeArchivingOnStartup(t *testing.T) {
 	var threadID string
 	e.doSync(func() {
 		e.reloadProjectsLocked(false)
-		th, createErr := e.createThreadRecordLocked(lead, "残留项目话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+		th, createErr := e.createThreadRecordLocked(lead, "残留项目话题", protocol.ThreadKindUser, nil, nil, &project.ID, nil)
 		if createErr != nil {
 			t.Errorf("创建项目话题失败: %v", createErr)
 			return
@@ -180,7 +180,7 @@ func TestP2BusySubagentWakePreservesTurnAndArchivedRejectsReport(t *testing.T) {
 	var th protocol.Thread
 	e.doSync(func() {
 		e.reloadProjectsLocked(false)
-		th, err = e.createThreadRecordLocked(lead, "子代理父话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+		th, err = e.createThreadRecordLocked(lead, "子代理父话题", protocol.ThreadKindUser, nil, nil, &project.ID, nil)
 		e.tasks = append(e.tasks, protocol.DispatchTask{ID: "parent", Status: protocol.TaskStatusRunning, ThreadID: th.ID, BotID: lead.ID, TurnID: "original-turn"})
 	})
 	if err != nil {
@@ -274,7 +274,7 @@ func TestP2PendingWakeCircuitUsesOriginalTurn(t *testing.T) {
 			var th protocol.Thread
 			e.doSync(func() {
 				e.reloadProjectsLocked(false)
-				th, err = e.createThreadRecordLocked(lead, "待唤醒话题", protocol.ThreadKindUser, nil, nil, &project.ID)
+				th, err = e.createThreadRecordLocked(lead, "待唤醒话题", protocol.ThreadKindUser, nil, nil, &project.ID, nil)
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -339,22 +339,28 @@ func TestP2ReclaimSkipsArchivedProjectReadOnlyThreads(t *testing.T) {
 		}
 	}
 	staleAt := protocol.NewTimestamp(time.Now().Add(-2 * time.Hour))
-	var activeThreadID, archivedThreadID string
+	var activeThreadID, archivedThreadID, privateThreadID string
 	e.doSync(func() {
 		e.reloadProjectsLocked(false)
-		thActive, err := e.createThreadRecordLocked(lead, "活跃派单", protocol.ThreadKindDispatch, nil, nil, &active.ID)
+		thActive, err := e.createThreadRecordLocked(lead, "活跃派单", protocol.ThreadKindDispatch, nil, nil, &active.ID, nil)
 		if err != nil {
 			t.Errorf("创建活跃派单话题失败: %v", err)
 			return
 		}
-		thArchived, err := e.createThreadRecordLocked(lead, "归档派单", protocol.ThreadKindDispatch, nil, nil, &archived.ID)
+		thArchived, err := e.createThreadRecordLocked(lead, "归档派单", protocol.ThreadKindDispatch, nil, nil, &archived.ID, nil)
 		if err != nil {
 			t.Errorf("创建归档派单话题失败: %v", err)
 			return
 		}
+		thPrivate, err := e.createThreadRecordLocked(lead, "非项目派单", protocol.ThreadKindDispatch, nil, nil, nil, nil)
+		if err != nil {
+			t.Errorf("创建非项目派单话题失败: %v", err)
+			return
+		}
 		activeThreadID, archivedThreadID = thActive.ID, thArchived.ID
+		privateThreadID = thPrivate.ID
 		for i := range e.threads {
-			if e.threads[i].ID == activeThreadID || e.threads[i].ID == archivedThreadID {
+			if e.threads[i].ID == activeThreadID || e.threads[i].ID == archivedThreadID || e.threads[i].ID == privateThreadID {
 				e.threads[i].LastActiveAt = staleAt
 			}
 		}
@@ -362,11 +368,11 @@ func TestP2ReclaimSkipsArchivedProjectReadOnlyThreads(t *testing.T) {
 		e.reclaimOrphanDispatchThreadsLocked(time.Now())
 	})
 	for _, th := range st.LoadThreads() {
-		if th.ID == activeThreadID && th.IsOpen() {
-			t.Fatalf("活跃项目的空闲派单话题应被回收关闭: %+v", th)
+		if (th.ID == activeThreadID || th.ID == archivedThreadID) && !th.IsOpen() {
+			t.Fatalf("项目派单话题不应被空闲/孤儿回收自动关闭（应由 reply(close=true) 或用户关闭）: %+v", th)
 		}
-		if th.ID == archivedThreadID && !th.IsOpen() {
-			t.Fatalf("已归档项目的只读话题不应被空闲回收关闭: %+v", th)
+		if th.ID == privateThreadID && th.IsOpen() {
+			t.Fatalf("非项目派单话题应保持空闲回收自动关闭: %+v", th)
 		}
 	}
 }
@@ -386,7 +392,7 @@ func TestP2InactiveProjectThreadRejectsRenameAndClose(t *testing.T) {
 			projectID := created.Project.ID
 			var th protocol.Thread
 			e.doSync(func() {
-				th, err = e.createThreadRecordLocked(lead, "before", protocol.ThreadKindUser, nil, nil, &projectID)
+				th, err = e.createThreadRecordLocked(lead, "before", protocol.ThreadKindUser, nil, nil, &projectID, nil)
 			})
 			if err != nil {
 				t.Fatal(err)

@@ -181,6 +181,10 @@ const (
 	MethodCloseThread = "closeThread"
 	// MethodRenameThread 重命名指定话题方法。
 	MethodRenameThread = "renameThread"
+	// MethodReopenThread 重新打开已关闭话题方法。
+	MethodReopenThread = "reopenThread"
+	// MethodListClosedThreads 分页列出项目已关闭话题方法。
+	MethodListClosedThreads = "listClosedThreads"
 	// MethodRunScheduleNow 立即触发一次定时任务方法。
 	MethodRunScheduleNow = "runScheduleNow"
 	// MethodToggleScheduleEnabled 切换定时任务启用状态方法。

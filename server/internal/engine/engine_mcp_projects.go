@@ -95,24 +95,26 @@ func (b *engineMCPBackend) ListProjects(_ context.Context, caller mcp.Caller) (s
 			return
 		}
 		global := b.eng.isGlobalLeadLocked(caller.Bot.ID)
-		projects, boards := b.eng.projectSnapshotLocked()
 		botNames := make(map[string]string, len(b.eng.bots))
 		for _, bot := range b.eng.bots {
 			botNames[bot.ID] = bot.Name
 		}
-		openThreads := make(map[string]int)
-		for _, th := range b.eng.threads {
-			if pid := ptrValue(th.ProjectID); pid != "" && th.IsOpen() {
-				openThreads[pid]++
-			}
-		}
-		for _, p := range projects {
+		for _, p := range b.eng.projects {
 			if !b.eng.canManageProjectLocked(global, caller.Bot.ID, p) {
 				continue
 			}
-			counts := map[string]int{}
-			for _, card := range boards[p.ID].Cards {
-				counts[card.Status]++
+			openCount, workingCount, blockedCount := 0, 0, 0
+			for _, th := range b.eng.threads {
+				if ptrValue(th.ProjectID) != p.ID || !th.IsOpen() || th.IsSystemBackground() {
+					continue
+				}
+				openCount++
+				switch b.eng.threadBoardStateLocked(th) {
+				case threadBoardStateBlocked:
+					blockedCount++
+				case threadBoardStateWorking:
+					workingCount++
+				}
 			}
 			leadName := botNames[p.LeadBotID]
 			if leadName == "" {
@@ -131,9 +133,8 @@ func (b *engineMCPBackend) ListProjects(_ context.Context, caller mcp.Caller) (s
 			if v := ptrValue(p.Dir); v != "" {
 				dir = v
 			}
-			lines = append(lines, fmt.Sprintf("- %s｜%s｜状态=%s｜Lead=%s｜成员=%s｜目录=%s｜开放话题=%d｜看板=待办%d/进行中%d/阻塞%d/完成%d",
-				p.ID, p.Name, p.Status, leadName, members, dir, openThreads[p.ID],
-				counts[protocol.BoardCardTodo], counts[protocol.BoardCardDoing], counts[protocol.BoardCardBlocked], counts[protocol.BoardCardDone]))
+			lines = append(lines, fmt.Sprintf("- %s｜%s｜状态=%s｜Lead=%s｜成员=%s｜目录=%s｜开放话题=%d｜工作中=%d｜等确认=%d",
+				p.ID, p.Name, p.Status, leadName, members, dir, openCount, workingCount, blockedCount))
 		}
 		if !global && len(lines) == 0 {
 			actionErr = mcp.ToolError{Message: "只有全局 Lead 或活跃项目 Lead 可以查看项目"}

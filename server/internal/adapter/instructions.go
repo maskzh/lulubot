@@ -264,7 +264,10 @@ func RenderProjectInstructions(project ProjectContext) string {
 		lines = append(lines, "- 项目目录："+baseDir)
 	}
 	if project.BoardPath != "" {
-		lines = append(lines, "- 共享看板："+project.BoardPath+"（用 board_post / board_snapshot 协作，不要手改）")
+		lines = append(lines,
+			"- 共享看板："+project.BoardPath+"（board_post 记录协作要点，board_snapshot 查看项目开放话题与未读；不要手改）",
+			"- 派单话题完成并回传后，用 reply(close=true) 关闭；用户话题由用户自己关闭。",
+			"- 用户在旧话题里提出与之无关的新事时，建议用户在项目主页新建话题；不要擅自转到别的话题回复。")
 	}
 	if project.FilesDir != "" {
 		lines = append(lines, "- 共享文件目录："+project.FilesDir+"（只放共享产物与大文件，禁止写入状态或进度文件）")

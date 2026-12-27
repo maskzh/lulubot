@@ -269,13 +269,17 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 	if !e.hasLoadedInitialRuntimeStates || e.runtime == nil || !e.runtime.IsAvailable() {
 		return
 	}
-	// 0. 重试此前停止失败的 stopping 话题，以及已关闭话题的立即回收
+	// 0. 重试此前停止失败的 stopping 话题；已关闭但仍运行的话题等本轮结束（idle / 离线）后再回收，避免打断当前轮
 	for _, th := range e.threads {
 		if th.Run == nil || th.Run.TerminalName == "" {
 			continue
 		}
-		if th.Run.State == protocol.ThreadRunStopping || !th.IsOpen() {
+		if th.Run.State == protocol.ThreadRunStopping {
 			e.spawnStopThreadRun(th.ID, th.Run.Generation)
+			continue
+		}
+		if !th.IsOpen() {
+			e.spawnStopClosedThreadWhenIdle(th.ID, th.Run.Generation, th.Run.TerminalName)
 		}
 	}
 
@@ -315,10 +319,10 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 					if err := e.stopThreadRunLocked(ctx, threadID, gen); err != nil {
 						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", termName, err)
 					} else {
-						// 派单话题在空闲回收成功后顺带关闭，保留任务历史；非活跃项目话题保持只读可查
+						// 仅非项目派单话题在空闲回收后顺带关闭；项目派单话题只停终端、保持 open 等 reply(close=true) 或用户关闭
 						e.doSync(func() {
 							cur, _, ok := e.findThreadLocked(threadID)
-							if !ok || !cur.IsOpen() || cur.Kind != protocol.ThreadKindDispatch || e.isThreadBusyLocked(threadID) || len(e.subagentsByThread[threadID]) > 0 || !e.projectThreadActiveLocked(cur) {
+							if !ok || !cur.IsOpen() || cur.Kind != protocol.ThreadKindDispatch || ptrValue(cur.ProjectID) != "" || e.isThreadBusyLocked(threadID) || len(e.subagentsByThread[threadID]) > 0 || !e.projectThreadActiveLocked(cur) {
 								return
 							}
 							if _, stopGen, err := e.closeThreadLocked(threadID); err != nil {
@@ -344,7 +348,7 @@ func (e *Engine) reclaimOrphanDispatchThreadsLocked(now time.Time) {
 	}
 	var stale []string
 	for _, th := range e.threads {
-		if !th.IsOpen() || th.Run != nil || th.Kind != protocol.ThreadKindDispatch || !e.projectThreadActiveLocked(th) {
+		if !th.IsOpen() || th.Run != nil || th.Kind != protocol.ThreadKindDispatch || ptrValue(th.ProjectID) != "" || !e.projectThreadActiveLocked(th) {
 			continue
 		}
 		if e.hasPendingThreadTaskLocked(th.ID) || len(e.subagentsByThread[th.ID]) > 0 {
@@ -366,6 +370,37 @@ func (e *Engine) reclaimOrphanDispatchThreadsLocked(now time.Time) {
 			e.spawnStopThreadRun(thID, stopGen)
 		}
 	}
+}
+
+// spawnStopClosedThreadWhenIdle 兜底回收已关闭但仍有 Run 的话题：仅当终端实际处于 idle / 离线（本轮结束）时停止，不打断进行中的回合。
+func (e *Engine) spawnStopClosedThreadWhenIdle(threadID string, generation int, terminalName string) {
+	e.spawn(func(ctx context.Context) {
+		if e.runtime == nil || !e.runtime.IsAvailable() {
+			return
+		}
+		latest, err := e.runtime.QueryTerminalStatusChecked(ctx, terminalName)
+		if err != nil {
+			return
+		}
+		if latest.State != protocol.BotStateIdle && latest.State != protocol.BotStateOffline {
+			return
+		}
+		lock := e.threadOpMutex(threadID)
+		lock.Lock()
+		shouldStop := false
+		if e.doSync(func() {
+			cur, _, ok := e.findThreadLocked(threadID)
+			shouldStop = ok && !cur.IsOpen() && cur.Run != nil && cur.Run.Generation == generation && cur.Run.State != protocol.ThreadRunStopping
+		}) && shouldStop {
+			if stopErr := e.stopThreadRunLocked(ctx, threadID, generation); stopErr != nil {
+				log.Printf("[reclaim] 回收已关闭话题 %s 终端 %s 失败，将在下次检查重试：%v", threadID, terminalName, stopErr)
+			} else {
+				e.refreshBotStates(ctx, terminalName)
+			}
+		}
+		lock.Unlock()
+		e.cleanupClosedThreadMutex(threadID)
+	})
 }
 
 func (e *Engine) canReclaimThreadLocked(thread protocol.Thread, status protocol.BotRuntimeStatus, now time.Time) bool {

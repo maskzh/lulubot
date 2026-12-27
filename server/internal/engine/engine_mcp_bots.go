@@ -295,7 +295,8 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 			if targetInProject {
 				projectPtr = &targetProject.ID
 			}
-			created, createErr := b.eng.createThreadRecordLocked(target, dispatchThreadTitle(body), protocol.ThreadKindDispatch, inheritedTarget, nil, projectPtr)
+			dispatchedBy := callerBot.ID
+			created, createErr := b.eng.createThreadRecordLocked(target, dispatchThreadTitle(body), protocol.ThreadKindDispatch, inheritedTarget, nil, projectPtr, &dispatchedBy)
 			if createErr != nil {
 				actionErr = createErr
 				return

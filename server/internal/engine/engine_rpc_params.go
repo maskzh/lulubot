@@ -87,6 +87,12 @@ type renameThreadParams struct {
 	Title    string `json:"title"`
 }
 
+type listClosedThreadsParams struct {
+	ProjectID string `json:"projectId"`
+	Cursor    string `json:"cursor,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
 type scheduleOnlyParams struct {
 	Schedule protocol.BotSchedule `json:"schedule"`
 }

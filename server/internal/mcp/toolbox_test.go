@@ -19,6 +19,7 @@ type stubBackend struct {
 	lastReplyTaskID    string
 	lastReplyText      string
 	lastReplyTitle     string
+	lastReplyClose     bool
 	lastPostTaskID     string
 	lastPostLabel      string
 	lastRender         RenderCardParams
@@ -36,10 +37,11 @@ type stubBackend struct {
 	lastProjectArchive ProjectArchiveParams
 }
 
-func (b *stubBackend) Reply(_ context.Context, _ Caller, taskID, text, title string) (string, error) {
+func (b *stubBackend) Reply(_ context.Context, _ Caller, taskID, text, title string, closeThread bool) (string, error) {
 	b.lastReplyTaskID = taskID
 	b.lastReplyText = text
 	b.lastReplyTitle = title
+	b.lastReplyClose = closeThread
 	return "replied:" + taskID, nil
 }
 func (b *stubBackend) Post(_ context.Context, _ Caller, taskID, text, label string) (string, error) {
@@ -72,10 +74,7 @@ func (b *stubBackend) SendBotMessage(_ context.Context, _ Caller, targetBot, mes
 func (b *stubBackend) CancelBotMessage(_ context.Context, _ Caller, taskID, reason string) (string, error) {
 	return "cancelled:" + taskID + ":" + reason, nil
 }
-func (b *stubBackend) BoardPost(_ context.Context, _ Caller, text string, card *protocol.BoardCard) (string, error) {
-	if card != nil {
-		return "board-posted:" + card.ID + ":" + text, nil
-	}
+func (b *stubBackend) BoardPost(_ context.Context, _ Caller, text string) (string, error) {
 	return "board-posted:" + text, nil
 }
 func (b *stubBackend) BoardSnapshot(_ context.Context, _ Caller) (string, error) {
@@ -630,30 +629,27 @@ func TestToolbox_ProjectToolsExposureAndArgs(t *testing.T) {
 	}
 }
 
-func TestParseBoardCardArgStripsForgedDerivedFields(t *testing.T) {
-	card, err := parseBoardCardArg(map[string]any{
-		"id": "c-1", "rev": float64(1), "title": "事项", "status": protocol.BoardCardTodo,
-		"ownerBotId": "b1", "note": "伪造说明", "updatedAt": "1999-01-01T00:00:00.000Z",
-	})
-	if err != nil {
-		t.Fatalf("解析卡片参数失败: %v", err)
+func TestToolbox_BoardPostRejectsCardAndSchemaHasNoCard(t *testing.T) {
+	backend := &stubBackend{}
+	tb := NewToolbox(ToolboxConfig{Caller: sampleBot(false), ProjectID: "prj-1", Backend: backend})
+	var boardTool Tool
+	for _, tool := range tb.Tools() {
+		if tool.Name == "board_post" {
+			boardTool = tool
+		}
 	}
-	if card == nil || card.ID != "c-1" || card.Title != "事项" {
-		t.Fatalf("普通卡片字段应保留: %+v", card)
+	if boardTool.Name == "" {
+		t.Fatalf("项目内应暴露 board_post")
 	}
-	if card.Note != "" || card.UpdatedAt != "" {
-		t.Fatalf("应剥除 Agent 传入的 note/updatedAt: note=%q updatedAt=%q", card.Note, card.UpdatedAt)
+	if _, hasCard := boardTool.Properties["card"]; hasCard {
+		t.Fatalf("board_post schema 不应再包含 card 参数")
 	}
-	// 大小写变体同样应被忽略
-	card, err = parseBoardCardArg(map[string]any{
-		"id": "c-2", "title": "事项", "status": protocol.BoardCardTodo,
-		"ownerBotId": "b1", "Note": "伪造", "UpdatedAt": "1999-01-01T00:00:00.000Z",
-	})
-	if err != nil {
-		t.Fatalf("解析大小写变体失败: %v", err)
+	if _, err := tb.Call(context.Background(), "board_post", `{"text":"说明","card":{"id":"c-1"}}`); err == nil || err.Error() != "卡片已停用，事项请用话题承载" {
+		t.Fatalf("带 card 调用应直接拒绝并给出固定提示: %v", err)
 	}
-	if card.Note != "" || card.UpdatedAt != "" {
-		t.Fatalf("应忽略大小写变体的 note/updatedAt: note=%q updatedAt=%q", card.Note, card.UpdatedAt)
+	out, err := tb.Call(context.Background(), "board_post", `{"text":"  普通说明  "}`)
+	if err != nil || out != "board-posted:普通说明" {
+		t.Fatalf("board_post 只写 note 失败: out=%q err=%v", out, err)
 	}
 }
 
@@ -671,5 +667,14 @@ func TestToolbox_ReplyAcceptsOptionalTitle(t *testing.T) {
 	}
 	if backend.lastReplyTitle != "" {
 		t.Fatalf("未传 title 应为空: %q", backend.lastReplyTitle)
+	}
+	if backend.lastReplyClose {
+		t.Fatalf("未传 close 应为 false")
+	}
+	if _, err := tb.Call(context.Background(), "reply", `{"task_id":"t-3","text":"结论","close":true}`); err != nil {
+		t.Fatalf("reply 带 close 应成功: %v", err)
+	}
+	if !backend.lastReplyClose {
+		t.Fatalf("close=true 应透传给后端")
 	}
 }

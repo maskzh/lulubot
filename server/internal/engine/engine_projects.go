@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,15 +148,8 @@ func (e *Engine) projectSnapshotLocked() ([]protocol.Project, map[string]protoco
 	boards := make(map[string]protocol.ProjectBoardSummary, len(e.projects))
 	for i, p := range e.projects {
 		projects[i] = cloneProject(p)
-		summary := protocol.ProjectBoardSummary{ProjectID: p.ID, Cards: []protocol.BoardCard{}}
-		if state, err := e.store.LoadBoardState(p.ID); err == nil {
-			for _, id := range slices.Sorted(maps.Keys(state.Cards)) {
-				card := state.Cards[id]
-				card.Artifacts = append([]string(nil), card.Artifacts...)
-				summary.Cards = append(summary.Cards, card)
-			}
-		}
-		boards[p.ID] = summary
+		// projectBoards 已冻结（Step 1 起不再产生卡片投影），仅保留协议字段与空卡片列表。
+		boards[p.ID] = protocol.ProjectBoardSummary{ProjectID: p.ID, Cards: []protocol.BoardCard{}}
 	}
 	return projects, boards
 }
@@ -585,15 +577,6 @@ func (e *Engine) projectArchiveBlockersLocked(project protocol.Project) (blocker
 			blockers = append(blockers, fmt.Sprintf("话题「%s」(%s) 阻塞中", th.Title, th.ID))
 		} else if e.hasPendingThreadTaskLocked(th.ID) || st.State == protocol.BotStateWorking || st.State == protocol.BotStateRunning || th.Run != nil {
 			blockers = append(blockers, fmt.Sprintf("话题「%s」(%s) 运行中", th.Title, th.ID))
-		}
-	}
-	state, err := e.store.LoadBoardState(project.ID)
-	if err != nil {
-		return blockers
-	}
-	for _, card := range state.Cards {
-		if card.Status == protocol.BoardCardDoing || card.Status == protocol.BoardCardBlocked {
-			blockers = append(blockers, fmt.Sprintf("卡片 %s「%s」处于 %s", card.ID, card.Title, card.Status))
 		}
 	}
 	return blockers

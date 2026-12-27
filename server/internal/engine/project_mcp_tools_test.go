@@ -105,7 +105,7 @@ func TestProjectMCPToolsLeadChainAndArchive(t *testing.T) {
 	listText := mcpCallText(t, c, lead.ID, "project_list", map[string]any{})
 	for _, want := range []string{
 		project.ID, "MCP项目", "状态=active", "Lead=Lulu", "成员=WorkerLong", "目录=",
-		"开放话题=0", "看板=待办0/进行中0/阻塞0/完成0",
+		"开放话题=0", "工作中=0", "等确认=0",
 	} {
 		if !strings.Contains(listText, want) {
 			t.Fatalf("project_list 缺少 %q:\n%s", want, listText)

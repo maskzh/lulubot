@@ -309,6 +309,14 @@ func (e *Engine) refreshThreadStateByID(ctx context.Context, threadID string) {
 	e.refreshBotStates(ctx, terminal)
 }
 
+// threadNeedsRuntimeTrackingLocked 判断话题是否需要跟随终端运行态：开放话题，以及已关闭但非 stopping 的残留 Run 话题。
+func (e *Engine) threadNeedsRuntimeTrackingLocked(th protocol.Thread) bool {
+	if th.IsOpen() {
+		return true
+	}
+	return th.Run != nil && th.Run.TerminalName != "" && th.Run.State != protocol.ThreadRunStopping
+}
+
 // refreshBotStates 并发查询话题终端与子代理状态，推进任务结束判定与阻塞通知（terminalName 为空时刷新全部）。
 func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
@@ -349,7 +357,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 		}
 		if terminalName == "" {
 			for _, th := range e.threads {
-				if th.IsOpen() {
+				if e.threadNeedsRuntimeTrackingLocked(th) {
 					targets = append(targets, cloneThread(th))
 				}
 			}
@@ -357,7 +365,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 			return
 		}
 		for _, th := range e.threads {
-			if !th.IsOpen() {
+			if !e.threadNeedsRuntimeTrackingLocked(th) {
 				continue
 			}
 			st := e.threadStatuses[th.ID]
@@ -369,7 +377,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 		if len(targets) == 0 {
 			// 未知终端：刷新子代理与全量话题状态
 			for _, th := range e.threads {
-				if th.IsOpen() {
+				if e.threadNeedsRuntimeTrackingLocked(th) {
 					targets = append(targets, cloneThread(th))
 				}
 			}
@@ -398,6 +406,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 	}
 	wg.Wait()
 
+	var stopClosed []projectThreadStop
 	e.doSync(func() {
 		statusesChanged := false
 		titlesChanged := false
@@ -410,6 +419,17 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 			}
 			threadID := th.ID
 			st := r.status
+			if !th.IsOpen() {
+				// 已关闭但仍运行的话题：只跟踪本轮是否结束，结束后交由回收流程停止终端
+				if _, ok := e.threadActivities[threadID]; ok {
+					delete(e.threadActivities, threadID)
+					activitiesChanged = true
+				}
+				if th.Run != nil && th.Run.Generation > 0 && (st.State == protocol.BotStateIdle || st.State == protocol.BotStateOffline) {
+					stopClosed = append(stopClosed, projectThreadStop{threadID: threadID, generation: th.Run.Generation})
+				}
+				continue
+			}
 			if st.Title != nil && *st.Title != "" {
 				if e.sessionTitles[threadID] != *st.Title {
 					e.sessionTitles[threadID] = *st.Title
@@ -498,6 +518,9 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 			e.hasLoadedInitialRuntimeStates = true
 		}
 	})
+	for _, stop := range stopClosed {
+		e.spawnStopThreadRun(stop.threadID, stop.generation)
+	}
 
 	if shouldRefreshSubagents {
 		e.refreshSubagents(ctx)

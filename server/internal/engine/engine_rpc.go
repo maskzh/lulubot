@@ -488,6 +488,28 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		}
 		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindThread, Thread: &thread}), transport.StopReasonNone
 
+	case protocol.MethodReopenThread:
+		var params threadIDOnlyParams
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ThreadID) == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "reopenThread 缺少有效 threadId")), transport.StopReasonNone
+		}
+		thread, err := e.reopenThread(params.ThreadID)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindThread, Thread: &thread}), transport.StopReasonNone
+
+	case protocol.MethodListClosedThreads:
+		var params listClosedThreadsParams
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ProjectID) == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "listClosedThreads 缺少有效 projectId")), transport.StopReasonNone
+		}
+		result, err := e.listClosedThreads(params.ProjectID, params.Cursor, params.Limit)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.ClosedThreadsReply(result)), transport.StopReasonNone
+
 	// --- M2：定时任务管理 ---
 
 	case protocol.MethodRunScheduleNow:

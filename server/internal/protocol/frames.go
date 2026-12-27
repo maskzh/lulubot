@@ -187,6 +187,27 @@ type ThreadResult struct {
 	Thread Thread `json:"thread"`
 }
 
+// ClosedThreadsResult listClosedThreads 分页应答：按 (updatedAt desc, id asc) 返回一页已关闭话题。
+type ClosedThreadsResult struct {
+	ClosedThreads []Thread `json:"closedThreads"`
+	NextCursor    *string  `json:"nextCursor,omitempty"`
+}
+
+// MarshalJSON 保证 closedThreads 恒为数组。
+func (r ClosedThreadsResult) MarshalJSON() ([]byte, error) {
+	type alias ClosedThreadsResult
+	a := alias(r)
+	if a.ClosedThreads == nil {
+		a.ClosedThreads = []Thread{}
+	}
+	return json.Marshal(a)
+}
+
+// ClosedThreadsReply 构造 listClosedThreads 成功应答。
+func ClosedThreadsReply(result ClosedThreadsResult) EngineReply {
+	return EngineReply{Kind: ReplyKindClosedThreads, ClosedThreads: &result}
+}
+
 type ProjectResult struct {
 	Project      Project  `json:"project"`
 	Blockers     []string `json:"blockers"`
@@ -259,6 +280,8 @@ const (
 	ReplyKindBot ReplyKind = "bot"
 	// ReplyKindThread 话题应答。
 	ReplyKindThread ReplyKind = "thread"
+	// ReplyKindClosedThreads 已关闭话题分页应答。
+	ReplyKindClosedThreads ReplyKind = "closedThreads"
 	// ReplyKindProject 项目操作应答。
 	ReplyKindProject ReplyKind = "project"
 	// ReplyKindIMTest IM 连通性测试应答。
@@ -289,6 +312,7 @@ type EngineReply struct {
 	FileChunk      *FileChunkResult
 	Bot            *Bot
 	Thread         *Thread
+	ClosedThreads  *ClosedThreadsResult
 	Project        *ProjectResult
 	IMTest         *IMTestResult
 	MCPSession     *MCPSession
@@ -371,6 +395,8 @@ func (r EngineReply) marshalResultPayload() (json.RawMessage, error) {
 		payload = BotResult{Bot: *r.Bot}
 	case ReplyKindThread:
 		payload = ThreadResult{Thread: *r.Thread}
+	case ReplyKindClosedThreads:
+		payload = *r.ClosedThreads
 	case ReplyKindProject:
 		payload = *r.Project
 	case ReplyKindIMTest:
@@ -444,6 +470,12 @@ func decodeReplyResult(raw json.RawMessage) (EngineReply, error) {
 			return EngineReply{}, err
 		}
 		return EngineReply{Kind: ReplyKindThread, Thread: &v.Thread}, nil
+	case hasKey(fields, "closedThreads"):
+		var v ClosedThreadsResult
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return EngineReply{}, err
+		}
+		return EngineReply{Kind: ReplyKindClosedThreads, ClosedThreads: &v}, nil
 	case hasKey(fields, "project"):
 		var v ProjectResult
 		if err := json.Unmarshal(raw, &v); err != nil {

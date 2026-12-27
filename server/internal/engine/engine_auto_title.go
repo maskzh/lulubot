@@ -17,8 +17,6 @@ const (
 	autoTitlePromptMaxRunes = 18
 	// autoTitleReplyMaxRunes reply 传入标题的最大字符数。
 	autoTitleReplyMaxRunes = 24
-	// autoTitleCardMaxRunes 项目进展卡标题复用时的最大字符数。
-	autoTitleCardMaxRunes = 32
 )
 
 // claudeProjectsRoot 返回 Claude Code 会话记录的项目根目录，测试可替换为 t.TempDir() 隔离。
