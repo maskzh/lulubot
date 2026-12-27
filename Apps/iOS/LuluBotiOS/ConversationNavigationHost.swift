@@ -40,6 +40,8 @@ final class ConversationStackContainerController: UIViewController {
     private static let stagingAlpha: CGFloat = 0.001
     /// 首页标题字号（对齐系统 Large Title 下一档 Title 1：28pt 加粗）
     private static let homeTitleFontSize: CGFloat = 28
+    /// Tab Bar 图标的 SF Symbol 配置（19pt 中等字重，对齐系统底部 Tab Bar 图标尺寸与线条粗细）
+    private static let tabIconSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
 
     private var state: MobileState
     private var dynamicTypeSize: DynamicTypeSize
@@ -126,12 +128,12 @@ final class ConversationStackContainerController: UIViewController {
         let searchNav = self.searchNav
         chatsTab = UITab(
             title: L("对话", "Chats"),
-            image: UIImage(systemName: "bubble.left.and.bubble.right"),
+            image: outlineTabImage(systemName: "bubble.left.and.bubble.right"),
             identifier: "chats"
         ) { _ in chatsNav }
         projectsTab = UITab(
             title: L("项目", "Projects"),
-            image: UIImage(systemName: "folder"),
+            image: outlineTabImage(systemName: "folder"),
             identifier: "projects"
         ) { _ in projectsNav }
         searchTab = UISearchTab { _ in searchNav }
@@ -157,6 +159,21 @@ final class ConversationStackContainerController: UIViewController {
         homeTabs.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(homeTabs.view)
         homeTabs.didMove(toParent: self)
+    }
+
+    /// 将 SF Symbol 空心图标光栅化为按屏幕倍率渲染的模板图：iOS 26 Tab Bar 会把符号图自动换成 `.fill` 变体，
+    /// 转成普通位图模板后由系统按选中态 / 深浅色统一着色，同时保持尺寸、字重与 @3x 清晰度
+    private func outlineTabImage(systemName: String) -> UIImage? {
+        let config = Self.tabIconSymbolConfiguration
+        guard let symbol = UIImage(systemName: systemName, withConfiguration: config) else { return nil }
+        let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : (view.window?.screen.scale ?? 3)
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.scale = scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: symbol.size, format: format)
+        return renderer.image { _ in
+            symbol.draw(in: CGRect(origin: .zero, size: symbol.size))
+        }.withRenderingMode(.alwaysTemplate)
     }
 
     /// 首页根页导航项：标题左对齐（browser 样式）、更大标题字号与图标返回
