@@ -111,17 +111,21 @@ public final class BotConversationModel {
     @ObservationIgnored private let showsReplyActions: Bool
     /// 当前连接所属 server 主目录读取闭包（多服按连接实例隔离，不再读全局静态变量）
     @ObservationIgnored private let homeDirectoryProvider: @Sendable () -> String?
+    /// 当前连接镜像里的制品元数据读取闭包（用于内联图片尺寸与卡片类型，严格按当前连接解析）
+    @ObservationIgnored private let artifactMetaProvider: @MainActor (String) -> ArtifactMeta?
 
     public init(
         botId: String,
         fileExists: @escaping @Sendable (String) -> Bool,
         homeDirectory: @escaping @Sendable () -> String? = { nil },
-        showsReplyActions: Bool = true
+        showsReplyActions: Bool = true,
+        artifactMetaProvider: @escaping @MainActor (String) -> ArtifactMeta? = { _ in nil }
     ) {
         self.botId = botId
         self.fileExists = fileExists
         self.homeDirectoryProvider = homeDirectory
         self.showsReplyActions = showsReplyActions
+        self.artifactMetaProvider = artifactMetaProvider
     }
 
     /// 当前展示范围：更早分页 + 推送窗口，按 id 去重
@@ -183,6 +187,21 @@ public final class BotConversationModel {
             showsReplyActions: showsReplyActions,
             homeDirectory: preparedHomeDirectory
         )
+    }
+
+    /// 制品镜像变化（.artifacts 事件）时刷新预编译：引用到的元数据有变的条目重算，其余直接复用
+    public func refreshArtifacts() {
+        guard !combinedTasks.isEmpty else { return }
+        rebuildPreparedItems()
+    }
+
+    /// 按当前文本里的 artifact:// 引用收集镜像元数据快照（已删除的制品不在结果中）
+    private func resolveArtifactMetas(for text: String) -> [String: ArtifactMeta] {
+        var metas: [String: ArtifactMeta] = [:]
+        for id in ArtifactReference.extractIDs(from: text) {
+            if let meta = artifactMetaProvider(id) { metas[id] = meta }
+        }
+        return metas
     }
 
     /// 展开更早一页历史消息：先展开本地窗口，本地用完后再向 server 分页
@@ -326,8 +345,17 @@ public final class BotConversationModel {
         var pendingJobs: [BackgroundPrepareJob] = []
 
         for item in timeline {
-            // 仅当同一条目的时间线数据未变且上次已完整预编译时才直接复用（未完成的占位项必须继续走预编译）
-            if let existing = existingById[item.id], existing.isFullyPrepared, existing.timelineItem == item {
+            let itemArtifactMetas: [String: ArtifactMeta]
+            if case .reply(_, let reply, _, _) = item.entry {
+                itemArtifactMetas = resolveArtifactMetas(for: reply.text)
+            } else {
+                itemArtifactMetas = [:]
+            }
+            // 仅当同一条目的时间线数据、引用的制品元数据均未变且上次已完整预编译时才直接复用（未完成的占位项必须继续走预编译）
+            if let existing = existingById[item.id],
+               existing.isFullyPrepared,
+               existing.timelineItem == item,
+               existing.artifactMetas == itemArtifactMetas {
                 immediateItems.append(existing)
                 continue
             }
@@ -339,7 +367,8 @@ public final class BotConversationModel {
                 if let blocks = cachedBlocks, let attachments = cachedAttachments {
                     let (pixelSizes, subtitles, missingImages, missingSubtitles) = collectCachedMedia(
                         blocks: blocks,
-                        attachments: attachments
+                        attachments: attachments,
+                        artifactMetas: itemArtifactMetas
                     )
                     let needsMediaJob = !missingImages.isEmpty || !missingSubtitles.isEmpty
                     immediateItems.append(PreparedTranscriptItem(
@@ -350,6 +379,7 @@ public final class BotConversationModel {
                         reachableFilePaths: Set(attachments.filter { $0.url.isFileURL }.map { $0.url.path }),
                         fileSubtitles: subtitles,
                         userAttributedTexts: [:],
+                        artifactMetas: itemArtifactMetas,
                         isFullyPrepared: !needsMediaJob
                     ))
                     if needsMediaJob {
@@ -370,9 +400,10 @@ public final class BotConversationModel {
                         reachableFilePaths: [],
                         fileSubtitles: [:],
                         userAttributedTexts: [:],
+                        artifactMetas: itemArtifactMetas,
                         isFullyPrepared: false
                     ))
-                    pendingJobs.append(.fullReply(itemId: item.id, markdown: reply.text))
+                    pendingJobs.append(.fullReply(itemId: item.id, markdown: reply.text, artifactMetas: itemArtifactMetas))
                 }
 
             case .user(let task):
@@ -482,7 +513,8 @@ public final class BotConversationModel {
 
     private func collectCachedMedia(
         blocks: [MarkdownBlock],
-        attachments: [MediaReference]
+        attachments: [MediaReference],
+        artifactMetas: [String: ArtifactMeta]
     ) -> (
         pixelSizes: [String: CGSize],
         subtitles: [String: String],
@@ -491,7 +523,7 @@ public final class BotConversationModel {
     ) {
         let imageURLs = ImagePixelSize.localImageURLs(in: blocks)
             + attachments.filter { $0.kind == .image && $0.url.isFileURL }.map(\.url)
-        var pixelSizes: [String: CGSize] = [:]
+        var pixelSizes = Self.artifactImagePixelSizes(in: blocks, artifactMetas: artifactMetas)
         var missingImages: [URL] = []
         for url in imageURLs {
             if let size = MediaMetadataCache.shared.cachedImageSize(for: url) {
@@ -530,7 +562,7 @@ public final class BotConversationModel {
                     ReplyAttachmentCache.store(attachments, for: markdown, homeDirectory: homeDirectory)
                 }
             }
-            for (path, size) in res.imagePixelSizes {
+            for (path, size) in res.imagePixelSizes where !path.contains("://") {
                 MediaMetadataCache.shared.storeImageSize(size, forPath: path)
             }
             for (path, exists) in res.reachabilityUpdates {
@@ -564,6 +596,7 @@ public final class BotConversationModel {
                 reachableFilePaths: mergedReachable,
                 fileSubtitles: mergedSubtitles,
                 userAttributedTexts: mergedUserTexts,
+                artifactMetas: item.artifactMetas,
                 isFullyPrepared: true
             )
             if nextItem != item {
@@ -638,13 +671,13 @@ public final class BotConversationModel {
     // MARK: - 后台纯计算与 I/O
 
     private enum BackgroundPrepareJob: Sendable {
-        case fullReply(itemId: String, markdown: String)
+        case fullReply(itemId: String, markdown: String, artifactMetas: [String: ArtifactMeta])
         case mediaOnly(itemId: String, markdown: String, imageURLs: [URL], fileURLs: [URL])
         case userMessage(itemId: String, paths: [String], textFragments: [String])
 
         var itemId: String {
             switch self {
-            case .fullReply(let itemId, _), .mediaOnly(let itemId, _, _, _), .userMessage(let itemId, _, _):
+            case .fullReply(let itemId, _, _), .mediaOnly(let itemId, _, _, _), .userMessage(let itemId, _, _):
                 return itemId
             }
         }
@@ -670,7 +703,7 @@ public final class BotConversationModel {
     ) -> [BackgroundPrepareResult] {
         jobs.map { job in
             switch job {
-            case .fullReply(let itemId, let markdown):
+            case .fullReply(let itemId, let markdown, let artifactMetas):
                 let blocks = MarkdownCache.parseAndStyle(markdown, codePointSize: codePointSize, homeDirectory: homeDirectory)
                 let inlineURLs = ImagePixelSize.localImageURLs(in: blocks)
                 let inlineSet = Set(inlineURLs.map(\.standardizedFileURL))
@@ -681,7 +714,7 @@ public final class BotConversationModel {
                     homeDirectory: homeDirectory
                 )
                 let allImages = Set(inlineURLs + attachments.filter { $0.kind == .image && $0.url.isFileURL }.map(\.url))
-                var pixelSizes: [String: CGSize] = [:]
+                var pixelSizes = Self.artifactImagePixelSizes(in: blocks, artifactMetas: artifactMetas)
                 for url in allImages {
                     if let size = ImagePixelSize.read(at: url) {
                         pixelSizes[url.path] = size
@@ -745,6 +778,37 @@ public final class BotConversationModel {
                 )
             }
         }
+    }
+
+    /// 从镜像元数据（meta.width / height）计算 artifact:// 内联图片像素尺寸，键为 canonicalURLString（防 url.path 撞 key）
+    nonisolated static func artifactImagePixelSizes(
+        in blocks: [MarkdownBlock],
+        artifactMetas: [String: ArtifactMeta]
+    ) -> [String: CGSize] {
+        func collect(_ blocks: [MarkdownBlock], into result: inout [String: CGSize]) {
+            for block in blocks {
+                switch block {
+                case .image(_, let url):
+                    guard let ref = ArtifactReference.parse(url),
+                          let meta = artifactMetas[ref.id],
+                          meta.kind == ArtifactKind.image,
+                          let info = meta.versionInfo(ref.version) ?? meta.currentVersionInfo,
+                          let width = info.width,
+                          let height = info.height,
+                          width > 0, height > 0 else { continue }
+                    result[ref.canonicalURLString] = CGSize(width: width, height: height)
+                case .blockQuote(let children):
+                    collect(children, into: &result)
+                case .list(_, _, let items):
+                    for item in items { collect(item.blocks, into: &result) }
+                default:
+                    break
+                }
+            }
+        }
+        var result: [String: CGSize] = [:]
+        collect(blocks, into: &result)
+        return result
     }
 
     nonisolated static func computeFileSubtitle(for url: URL, language: ResolvedLanguage) -> String {

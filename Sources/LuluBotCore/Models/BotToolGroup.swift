@@ -10,7 +10,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
     case collaboration
     /// A2UI 交互卡片与表格/图表（render）
     case cards
-    /// 沙箱网页（artifact_publish / artifact_list / artifact_read / artifact_delete）
+    /// 制品基础组：发布与管理网页等制品（artifact_publish / artifact_list / artifact_read / artifact_delete）
     case artifacts
     /// 原生持久化定时任务（schedule_*）
     case schedules
@@ -18,10 +18,10 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
     case subagents
     /// 苹果服务（提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接）
     case appleServices
-    /// Magpie 生图
-    case magpieImage
-    /// Magpie 生视频
-    case magpieVideo
+    /// 图片制品（需开启 Magpie，artifact_image_generate）
+    case artifactImage
+    /// 视频制品（需开启 Magpie，artifact_video_generate）
+    case artifactVideo
     /// Magpie 联网搜索
     case magpieSearch
 
@@ -46,7 +46,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
     /// 是否需要启用 Magpie 扩展才显示的能力组
     public var requiresMagpie: Bool {
         switch self {
-        case .magpieImage, .magpieVideo, .magpieSearch: return true
+        case .artifactImage, .artifactVideo, .magpieSearch: return true
         default: return false
         }
     }
@@ -60,14 +60,14 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         switch self {
         case .core: return L("核心通信", "Core Messaging")
         case .cards: return L("交互卡片", "Interactive Cards")
-        case .artifacts: return L("生成网页", "Generate Web Pages")
+        case .artifacts: return L("制品", "Artifacts")
         case .collaboration: return L("Bot 协作", "Bot Collaboration")
         case .schedules: return L("定时任务", "Scheduled Tasks")
         case .subagents: return L("编码子代理", "Coding Subagents")
         case .memory: return L("记忆", "Memory")
         case .appleServices: return L("苹果服务", "Apple Services")
-        case .magpieImage: return L("生成图片", "Generate Images")
-        case .magpieVideo: return L("生成视频", "Generate Videos")
+        case .artifactImage: return L("图片制品", "Image Artifacts")
+        case .artifactVideo: return L("视频制品", "Video Artifacts")
         case .magpieSearch: return L("搜索", "Web Search")
         }
     }
@@ -76,14 +76,14 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         switch self {
         case .core: return L("回复消息、过程汇报与资料更新", "Reply, progress updates, and profile editing")
         case .cards: return L("表单提问、表格与图表卡片", "Forms, tables, and chart cards")
-        case .artifacts: return L("发布可交互网页、原型与可视化报告", "Publish interactive HTML pages and visual reports")
+        case .artifacts: return L("发布与管理网页等制品", "Publish and manage web pages and other artifacts")
         case .collaboration: return L("查看其他 Bot 并跨 Bot 派发消息", "List other Bots and delegate tasks")
         case .schedules: return L("创建与管理持久化定时任务", "Create and manage persistent schedules")
         case .subagents: return L("在代码仓库启动并编排独立子代理", "Launch and orchestrate coding subagents")
         case .memory: return L("记住长期有用的事实，会话开始时自动召回", "Remember lasting facts and recall them when a session starts")
         case .appleServices: return L("提醒事项、日历、备忘录等系统能力", "Reminders, Calendar, Notes, and system tools")
-        case .magpieImage: return L("根据文字描述生成或编辑图片", "Generate or edit images from text prompts")
-        case .magpieVideo: return L("根据文字描述生成短视频", "Generate short videos from text prompts")
+        case .artifactImage: return L("根据文字描述生成或编辑图片制品", "Generate or edit image artifacts from text prompts")
+        case .artifactVideo: return L("根据文字描述生成视频制品", "Generate video artifacts from text prompts")
         case .magpieSearch: return L("联网搜索并抓取网页内容", "Search the web and fetch pages")
         }
     }
@@ -98,8 +98,8 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .subagents: return "terminal"
         case .memory: return "brain"
         case .appleServices: return "apple.logo"
-        case .magpieImage: return "photo.on.rectangle"
-        case .magpieVideo: return "video"
+        case .artifactImage: return "photo.on.rectangle"
+        case .artifactVideo: return "video"
         case .magpieSearch: return "magnifyingglass"
         }
     }

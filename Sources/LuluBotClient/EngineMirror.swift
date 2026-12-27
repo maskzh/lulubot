@@ -53,8 +53,13 @@ public final class EngineMirror {
     public private(set) var isRexInstalled: Bool?
     /// 语音识别是否可用（旧版 server 未上报时为 nil，按不可用处理）
     public private(set) var speechRecognitionAvailable: Bool?
-    /// 服务端同步过来的生成内容列表（覆盖所有 kind，按更新时间倒序）
-    public private(set) var generatedContents: [GeneratedContentMeta] = []
+    /// 服务端同步过来的制品列表（覆盖所有 kind，按更新时间倒序）
+    public private(set) var artifacts: [ArtifactMeta] = []
+
+    /// 按制品 ID 查找当前服务器同步到镜像的制品元数据（不存在或已删除返回 nil）
+    public func artifact(id: String) -> ArtifactMeta? {
+        artifacts.first { $0.id == id }
+    }
 
     /// 已拿到当前 server 的首份快照
     public internal(set) var hasLoadedSnapshot = false
@@ -104,7 +109,7 @@ public final class EngineMirror {
             agentModels: agentModels,
             botUsages: botUsages,
             speechRecognitionAvailable: speechRecognitionAvailable,
-            generatedContents: generatedContents,
+            artifacts: artifacts,
             projects: projects
         )
     }
@@ -198,9 +203,9 @@ public final class EngineMirror {
         case .speechRecognitionAvailable(let next):
             guard speechRecognitionAvailable != next else { return false }
             speechRecognitionAvailable = next
-        case .generatedContents(let next):
-            guard generatedContents != next else { return false }
-            generatedContents = next
+        case .artifacts(let next):
+            guard artifacts != next else { return false }
+            artifacts = next
         case .botModels(let next):
             guard botModels != next else { return false }
             botModels = next
@@ -533,7 +538,7 @@ extension EngineSnapshot {
             + (readCursors.map { [.readCursors($0)] } ?? [])
             + (isRexInstalled.map { [.rexInstalled($0)] } ?? [])
             + (speechRecognitionAvailable.map { [.speechRecognitionAvailable($0)] } ?? [])
-            + (generatedContents.map { [.generatedContents($0)] } ?? [])
+            + (artifacts.map { [.artifacts($0)] } ?? [])
             + (botModels.map { [.botModels($0)] } ?? [])
             + (agentModels.map { [.agentModels($0)] } ?? [])
             + (botUsages.map { [.botUsages($0)] } ?? [])

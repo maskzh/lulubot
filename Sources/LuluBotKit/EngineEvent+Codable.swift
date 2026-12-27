@@ -158,7 +158,7 @@ extension EngineSnapshot: Codable {
         case botUsages
         case homeDirectory
         case speechRecognitionAvailable
-        case generatedContents
+        case artifacts
     }
 
     public init(from decoder: Decoder) throws {
@@ -186,7 +186,7 @@ extension EngineSnapshot: Codable {
             botUsages: try c.decodeIfPresent([String: BotUsage].self, forKey: .botUsages),
             homeDirectory: try c.decodeIfPresent(String.self, forKey: .homeDirectory),
             speechRecognitionAvailable: try c.decodeIfPresent(Bool.self, forKey: .speechRecognitionAvailable),
-            generatedContents: try c.decodeIfPresent([GeneratedContentMeta].self, forKey: .generatedContents),
+            artifacts: try c.decodeIfPresent([ArtifactMeta].self, forKey: .artifacts),
             projects: try c.decodeIfPresent([Project].self, forKey: .projects) ?? []
         )
     }
@@ -215,7 +215,7 @@ extension EngineSnapshot: Codable {
         try c.encodeIfPresent(botUsages, forKey: .botUsages)
         try c.encodeIfPresent(homeDirectory, forKey: .homeDirectory)
         try c.encodeIfPresent(speechRecognitionAvailable, forKey: .speechRecognitionAvailable)
-        try c.encodeIfPresent(generatedContents, forKey: .generatedContents)
+        try c.encodeIfPresent(artifacts, forKey: .artifacts)
     }
 }
 
@@ -227,7 +227,7 @@ extension EngineEvent: Codable {
         case data
     }
 
-    /// 全部已知事件名（与 Protocol v13 规范一一对应）
+    /// 全部已知事件名（与 Protocol v14 规范一一对应）
     enum EventName: String {
         case bots
         case agents
@@ -249,7 +249,7 @@ extension EngineEvent: Codable {
         case readCursors
         case rexInstalled
         case speechRecognitionAvailable
-        case generatedContents
+        case artifacts
         case botModels
         case agentModels
         case botUsages
@@ -280,7 +280,7 @@ extension EngineEvent: Codable {
         case readCursors
         case isRexInstalled
         case speechRecognitionAvailable
-        case generatedContents
+        case artifacts
         case botModels
         case agentModels
         case botUsages
@@ -398,10 +398,10 @@ extension EngineEvent: Codable {
             try container.encode(EventName.speechRecognitionAvailable.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
             try d.encode(available, forKey: .speechRecognitionAvailable)
-        case .generatedContents(let list):
-            try container.encode(EventName.generatedContents.rawValue, forKey: eventKey)
+        case .artifacts(let list):
+            try container.encode(EventName.artifacts.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
-            try d.encode(list, forKey: .generatedContents)
+            try d.encode(list, forKey: .artifacts)
         case .botModels(let models):
             try container.encode(EventName.botModels.rawValue, forKey: eventKey)
             var d = container.nestedContainer(keyedBy: DataKey.self, forKey: dataKey)
@@ -488,8 +488,8 @@ extension EngineEvent: Codable {
             return .rexInstalled(try d.decode(Bool.self, forKey: .isRexInstalled))
         case .speechRecognitionAvailable:
             return .speechRecognitionAvailable(try d.decode(Bool.self, forKey: .speechRecognitionAvailable))
-        case .generatedContents:
-            return .generatedContents(try d.decode([GeneratedContentMeta].self, forKey: .generatedContents))
+        case .artifacts:
+            return .artifacts(try d.decode([ArtifactMeta].self, forKey: .artifacts))
         case .botModels:
             return .botModels(try d.decode([String: String].self, forKey: .botModels))
         case .agentModels:

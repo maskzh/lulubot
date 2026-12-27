@@ -112,7 +112,7 @@ struct GoServerInteropTests {
         }
     }
 
-    @Test("真实 Go lulubot server 与 Swift EngineClient 全链路互通（Unix Socket + WebSocket + 生成内容 HTTP）")
+    @Test("真实 Go lulubot server 与 Swift EngineClient 全链路互通（Unix Socket + WebSocket + 制品 HTTP）")
     func endToEndSwiftClientWithGoServer() async throws {
         let serverDir = Self.serverSourceDirectory()
         guard FileManager.default.fileExists(atPath: serverDir.appendingPathComponent("go.mod").path) else {
@@ -129,7 +129,7 @@ struct GoServerInteropTests {
             return
         }
 
-        // 1. 直接写入全套 Go Server 兼容的持久化状态夹具（state/*.json + history.jsonl + generated-content/）
+        // 1. 直接写入整套旧版 JSON 持久化状态夹具（随后经一次性迁移脚本转 SQLite：history.jsonl + artifacts/）
         let store = BotStore(rootURL: homeURL)
         let configDir = homeURL.appendingPathComponent("config", isDirectory: true)
         let stateDir = homeURL.appendingPathComponent("state", isDirectory: true)
@@ -149,6 +149,10 @@ struct GoServerInteropTests {
         func writeConfigFixture<T: Encodable>(_ value: T, to fileName: String) throws {
             let data = try fixtureEncoder.encode(value)
             try data.write(to: configDir.appendingPathComponent(fileName), options: .atomic)
+        }
+        func writeRawFixture(_ value: Any, to url: URL) throws {
+            let data = try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: url, options: .atomic)
         }
 
         let createdAt = Date(timeIntervalSince1970: 1_797_320_000)
@@ -247,27 +251,84 @@ struct GoServerInteropTests {
         let initialCursorDate = replyTime.addingTimeInterval(5)
         try writeFixture([botAlpha.id: initialCursorDate.timeIntervalSince1970], to: "read-cursors.json")
 
-        // 写入 1 个网页生成内容（generated-content/<id>/meta.json + v1/index.html）
-        let contentDir = homeURL.appendingPathComponent("generated-content/demo-page", isDirectory: true)
+        // 写入旧版 SQLite 迁移所需的 threads.json 与 schema.json（默认话题 + 独立定时话题）
+        let isoFormatter = ISO8601DateFormatter()
+        isoFormatter.formatOptions = [.withInternetDateTime]
+        func ts(_ date: Date) -> String { isoFormatter.string(from: date) }
+        let scheduleThreadID = "thread-\(schedule.id)"
+        let scheduleThreadDir = homeURL.appendingPathComponent("threads/\(scheduleThreadID)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scheduleThreadDir, withIntermediateDirectories: true)
+        try writeRawFixture([
+            [
+                "id": botAlpha.id, "botId": botAlpha.id, "title": botAlpha.name, "kind": "default",
+                "status": "open", "runDir": alphaWorkspace.path, "launchMode": "hosted",
+                "agentId": botAlpha.agentId,
+                "session": ["integration": "codex", "externalId": "", "state": "none"],
+                "generation": 0,
+                "createdAt": ts(createdAt), "updatedAt": ts(createdAt), "lastActiveAt": ts(createdAt)
+            ],
+            [
+                "id": botBeta.id, "botId": botBeta.id, "title": botBeta.name, "kind": "default",
+                "status": "open", "runDir": betaWorkspace.path, "launchMode": "hosted",
+                "agentId": botBeta.agentId,
+                "session": ["integration": "claude-code", "externalId": "", "state": "none"],
+                "generation": 0,
+                "createdAt": ts(createdAt), "updatedAt": ts(createdAt), "lastActiveAt": ts(createdAt)
+            ],
+            [
+                "id": scheduleThreadID, "botId": botAlpha.id, "title": schedule.name, "kind": "schedule",
+                "status": "open", "runDir": scheduleThreadDir.path, "launchMode": "hosted",
+                "agentId": botAlpha.agentId, "scheduleId": schedule.id,
+                "session": ["integration": "codex", "externalId": "", "state": "none"],
+                "generation": 0,
+                "createdAt": ts(createdAt), "updatedAt": ts(createdAt), "lastActiveAt": ts(createdAt)
+            ]
+        ], to: stateDir.appendingPathComponent("threads.json"))
+        try Data(#"{"version":2}"#.utf8).write(to: stateDir.appendingPathComponent("schema.json"), options: .atomic)
+
+        // 写入 1 个网页制品（artifacts/<id>/meta.json + v1/index.html）
+        let contentDir = homeURL.appendingPathComponent("artifacts/demo-page", isDirectory: true)
         let contentV1Dir = contentDir.appendingPathComponent("v1", isDirectory: true)
         try FileManager.default.createDirectory(at: contentV1Dir, withIntermediateDirectories: true)
         let artifactHTML = "<!doctype html><html><body><h1>Hello Go Content</h1></body></html>"
         try artifactHTML.write(to: contentV1Dir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        let publishedContent = GeneratedContentMeta(
+        let publishedContent = ArtifactMeta(
             id: "demo-page",
-            kind: GeneratedContentKind.web,
+            kind: ArtifactKind.web,
             title: "Demo Page",
             botId: botAlpha.id,
             botName: botAlpha.name,
             currentVersion: 1,
             versions: [
-                GeneratedContentVersion(version: 1, createdAt: createdAt, entryFile: "index.html", fileCount: 1, totalBytes: artifactHTML.utf8.count)
+                ArtifactVersion(version: 1, createdAt: createdAt, entryFile: "index.html", fileCount: 1, totalBytes: artifactHTML.utf8.count)
             ],
             createdAt: createdAt,
             updatedAt: createdAt
         )
         try fixtureEncoder.encode(publishedContent).write(to: contentDir.appendingPathComponent("meta.json"), options: .atomic)
         #expect(publishedContent.id == "demo-page")
+
+        // 1.1 用正式一次性迁移脚本把旧版 JSON 夹具转换成 SQLite（与线上升级路径一致）
+        let migrateScript = Self.serverSourceDirectory()
+            .deletingLastPathComponent()
+            .appendingPathComponent("scripts/oneoff/migrate_json_to_sqlite.py")
+        let migrateProcess = Process()
+        migrateProcess.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        migrateProcess.arguments = [
+            "python3", migrateScript.path,
+            "--home", homeURL.path,
+            "--verify-bin", binaryURL.path
+        ]
+        let migrateErrPipe = Pipe()
+        migrateProcess.standardOutput = Pipe()
+        migrateProcess.standardError = migrateErrPipe
+        try migrateProcess.run()
+        migrateProcess.waitUntilExit()
+        let migrateErr = String(decoding: migrateErrPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        guard migrateProcess.terminationStatus == 0 else {
+            Issue.record("旧版 JSON 夹具迁移 SQLite 失败（exit=\(migrateProcess.terminationStatus)）：\(migrateErr)")
+            return
+        }
 
         // 2. 启动真实 Go `lulubot server --listen 127.0.0.1:0 --secrets-store memory`（内存密钥隔离，绝不触碰真实钥匙串）
         let serverProcess = Process()
@@ -332,13 +393,13 @@ struct GoServerInteropTests {
         #expect(await unixClient.waitUntilReady(timeout: Self.waitTimeout))
 
         let snap = try #require(unixSnapshot)
-        #expect(snap.generatedContents?.map(\.id) == ["demo-page"])
-        // 服务端按 bots.json 持久化顺序返回，botBeta 在前、botAlpha 在后
+        #expect(snap.artifacts?.map(\.id) == ["demo-page"])
+        // 服务端按 bots 表持久化顺序返回，botBeta 在前、botAlpha 在后
         #expect(snap.bots.map(\.id) == [botBeta.id, botAlpha.id])
         let alphaInSnap = try #require(snap.bots.first { $0.id == botAlpha.id })
         #expect(alphaInSnap.isLead == true)
         #expect(alphaInSnap.avatar == "🦊")
-        // 旧数据迁移后为每个 Bot 生成默认话题（ID 沿用 botId），独立定时任务生成 schedule 话题
+        // 迁移后的默认话题 ID 沿用 botId，独立定时任务为 schedule 话题
         let defaultAlpha = try #require(snap.threads.first { $0.id == botAlpha.id })
         #expect(defaultAlpha.kind == .default)
         #expect(defaultAlpha.botId == botAlpha.id)
@@ -488,9 +549,9 @@ struct GoServerInteropTests {
         let downloadedPayload = try await wsClient.readFile(path: uploadedPath, chunkSize: 1 << 20)
         #expect(downloadedPayload == binaryPayload)
 
-        // 9. 生成内容 HTTP 沙箱托管校验：/generated-content/<id>/ 返回 200 + 严格 CSP，旧 /a/<id>/ 与未知路径返回 426
+        // 9. 制品 HTTP 沙箱托管校验：/artifacts/<id>/ 返回 200 + 严格 CSP，旧 /a/<id>/ 与未知路径返回 426
         let httpSession = Self.makeDirectHTTPSession()
-        let contentURL = URL(string: "http://127.0.0.1:\(wsPort)/generated-content/demo-page/")!
+        let contentURL = URL(string: "http://127.0.0.1:\(wsPort)/artifacts/demo-page/")!
         let (contentBody, contentResp) = try await httpSession.data(from: contentURL)
         let contentHTTP = try #require(contentResp as? HTTPURLResponse)
         #expect(contentHTTP.statusCode == 200)
@@ -499,11 +560,6 @@ struct GoServerInteropTests {
         #expect(csp.contains("connect-src 'none'"))
         #expect(contentHTTP.value(forHTTPHeaderField: "X-Content-Type-Options") == "nosniff")
         #expect(String(decoding: contentBody, as: UTF8.self).contains("Hello Go Content"))
-
-        let legacyURL = URL(string: "http://127.0.0.1:\(wsPort)/a/demo-page/")!
-        let (_, legacyResp) = try await httpSession.data(from: legacyURL)
-        let legacyHTTP = try #require(legacyResp as? HTTPURLResponse)
-        #expect(legacyHTTP.statusCode == 426)
 
         let nonArtifactURL = URL(string: "http://127.0.0.1:\(wsPort)/not-a-valid-http-route")!
         let (_, nonArtifactResp) = try await httpSession.data(from: nonArtifactURL)

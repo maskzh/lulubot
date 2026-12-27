@@ -26,11 +26,19 @@ private struct ArtifactLinkCard: View {
     @State private var isHovering = false
     @Environment(\.openURL) private var openURL
 
+    private var presentation: ArtifactPresentation {
+        ArtifactPresentation(kind: item.kind ?? "")
+    }
+
     private var subtitle: String {
-        if let version = item.reference.version {
-            return L("网页 · \(item.reference.id) · v\(version)", "Web · \(item.reference.id) · v\(version)")
+        var parts = [presentation.kindLabel, item.reference.id]
+        let version = item.reference.version ?? item.currentVersion
+        if presentation == .video, let durationMs = item.durationMs, durationMs > 0 {
+            parts.append(ArtifactTimeFormat.durationText(durationMs))
+        } else if let version {
+            parts.append("v\(version)")
         }
-        return L("网页 · \(item.reference.id)", "Web · \(item.reference.id)")
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -40,7 +48,7 @@ private struct ArtifactLinkCard: View {
             }
         } label: {
             HStack(spacing: DS.Spacing.lg) {
-                Image(systemName: "safari")
+                Image(systemName: presentation.symbolName)
                     .font(.body.weight(.medium))
                     .foregroundStyle(BrandTheme.accent)
                     .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
@@ -81,7 +89,7 @@ private struct ArtifactLinkCard: View {
         .onHover { hovering in
             withAnimation(DS.Motion.hover) { isHovering = hovering }
         }
-        .accessibilityLabel(L("打开网页 \(item.title)", "Open Web Page \(item.title)"))
+        .accessibilityLabel(L("打开\(presentation.kindLabel)：\(item.title)", "Open \(presentation.kindLabel): \(item.title)"))
         .help(L("打开 \(item.title)", "Open \(item.title)"))
     }
 }

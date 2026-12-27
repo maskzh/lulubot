@@ -1,12 +1,12 @@
 import Foundation
 
-/// 生成内容媒体文件缓存（Mac 与 iOS 共用）：远程内容 HTTP 地址按需下载到本地缓存，供图片封面、图片预览与未知类型兜底预览复用
+/// 制品媒体文件缓存（Mac 与 iOS 共用）：远程内容 HTTP 地址按需下载到本地缓存，供图片封面、图片预览与未知类型兜底预览复用
 @MainActor
-public enum GeneratedContentMediaCache {
+public enum ArtifactMediaCache {
     /// 内容缓存根目录（按 URL 路径稳定复用，隧道回环端口变化不影响缓存命中）
     private static var cacheRoot: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("LuluBot/generated-content", isDirectory: true)
+            .appendingPathComponent("LuluBot/artifacts", isDirectory: true)
     }
 
     /// 把远程 HTTP 内容地址下载到本地缓存；本地文件 URL 直接返回；失败或取消失败返回 nil

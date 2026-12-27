@@ -30,7 +30,7 @@ enum ChatTranscriptView {
     private static func handleOpenURL(_ url: URL, state: AppState, connection: MacConnection) -> OpenURLAction.Result {
         let remoteFiles = connection.session.remoteFiles
         if let artifact = ArtifactReference.parse(url),
-           let httpURL = connection.session.resolveGeneratedContentHTTPURL(for: artifact) {
+           let httpURL = connection.session.resolveArtifactHTTPURL(for: artifact) {
             ArtifactWindowController.shared.open(reference: artifact, url: httpURL)
             return .handled
         }

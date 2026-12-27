@@ -7,6 +7,8 @@ public enum MainDestination: Hashable, Sendable {
     case conversation
     /// 项目主页
     case projectHome(ProjectHomeRef)
+    /// 制品页（跨服务器制品网格）
+    case artifacts
 }
 
 public extension MainDestination {
@@ -47,6 +49,12 @@ public struct MainNavigationState: Equatable, Sendable {
     /// 进入项目主页（调用方负责确认项目存在）
     public mutating func openProjectHome(_ ref: ProjectHomeRef) {
         destination = .projectHome(ref)
+        projectContext = nil
+    }
+
+    /// 进入制品页（一级入口，不携带 Bot 过滤参数）
+    public mutating func openArtifacts() {
+        destination = .artifacts
         projectContext = nil
     }
 

@@ -2,20 +2,20 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 生成内容卡片（Mac 与 iOS 共用）：正方形圆角封面 + 标题（最多 2 行）+ 时间副标题
-public struct GeneratedContentCard: View {
-    public let entry: GeneratedContentEntry
+/// 制品卡片（Mac 与 iOS 共用）：正方形圆角封面 + 标题（最多 2 行）+ 时间副标题
+public struct ArtifactCard: View {
+    public let entry: ArtifactEntry
     public let showsServerName: Bool
     public let showsBotName: Bool
 
-    public init(entry: GeneratedContentEntry, showsServerName: Bool, showsBotName: Bool) {
+    public init(entry: ArtifactEntry, showsServerName: Bool, showsBotName: Bool) {
         self.entry = entry
         self.showsServerName = showsServerName
         self.showsBotName = showsBotName
     }
 
-    private var meta: GeneratedContentMeta { entry.meta }
-    private var presentation: GeneratedContentPresentation { GeneratedContentPresentation(kind: meta.kind) }
+    private var meta: ArtifactMeta { entry.meta }
+    private var presentation: ArtifactPresentation { ArtifactPresentation(kind: meta.kind) }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
@@ -44,7 +44,7 @@ public struct GeneratedContentCard: View {
 
     private var subtitle: String {
         let parts: [String] = [
-            GeneratedContentTimeFormat.shortStamp(meta.updatedAt),
+            ArtifactTimeFormat.shortStamp(meta.updatedAt),
             showsBotName ? meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
             showsServerName ? entry.serverName : nil,
         ].compactMap { $0 }.filter { !$0.isEmpty }
@@ -86,7 +86,7 @@ public struct GeneratedContentCard: View {
         }
         .overlay(alignment: .topTrailing) {
             if meta.versions.count > 1 {
-                badge("v\(meta.currentVersion)", background: DS.Surface.contentBadgeFill, foreground: .primary)
+                badge("v\(meta.currentVersion)", background: DS.Surface.artifactBadgeFill, foreground: .primary)
             }
         }
     }
@@ -95,7 +95,7 @@ public struct GeneratedContentCard: View {
     @ViewBuilder
     private var imageCover: some View {
         if let url = imageURL {
-            GeneratedContentImageCover(remoteURL: url)
+            ArtifactImageCover(remoteURL: url)
         } else {
             placeholderCover(symbol: "photo", label: presentation.kindLabel)
         }
@@ -116,7 +116,7 @@ public struct GeneratedContentCard: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if let durationMs = meta.currentVersionInfo?.durationMs, durationMs > 0 {
-                Text(Self.durationText(durationMs))
+                Text(ArtifactTimeFormat.durationText(durationMs))
                     .font(.caption2.monospacedDigit().weight(.medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, DS.Spacing.sm)
@@ -143,13 +143,13 @@ public struct GeneratedContentCard: View {
 
     private func placeholderCover(symbol: String, label: String) -> some View {
         ZStack {
-            DS.Surface.contentCoverFill
+            DS.Surface.artifactCoverFill
             Image(systemName: symbol)
                 .font(.largeTitle)
                 .foregroundStyle(.tertiary)
         }
         .overlay(alignment: .topLeading) {
-            badge(label, background: DS.Surface.contentBadgeFill, foreground: .secondary)
+            badge(label, background: DS.Surface.artifactBadgeFill, foreground: .secondary)
         }
     }
 
@@ -170,23 +170,13 @@ public struct GeneratedContentCard: View {
 
     private var imageURL: URL? {
         guard let ref = meta.fileReference() else { return nil }
-        return entry.connection.session.resolveGeneratedContentHTTPURL(for: ref)
+        return entry.connection.session.resolveArtifactHTTPURL(for: ref)
     }
 
-    private static func durationText(_ durationMs: Int) -> String {
-        let totalSeconds = max(0, durationMs / 1000)
-        let hours = totalSeconds / 3600
-        let minutes = (totalSeconds % 3600) / 60
-        let seconds = totalSeconds % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
-        }
-        return String(format: "%d:%02d", minutes, seconds)
-    }
 }
 
 /// 加载中的骨架卡片
-public struct GeneratedContentSkeletonCard: View {
+public struct ArtifactSkeletonCard: View {
     public init() {}
 
     public var body: some View {
@@ -205,8 +195,8 @@ public struct GeneratedContentSkeletonCard: View {
     }
 }
 
-/// 生成内容图片封面：按需下载可见卡片图片并后台降采样解码，加载中/失败显示占位而非坏图
-public struct GeneratedContentImageCover: View {
+/// 制品图片封面：按需下载可见卡片图片并后台降采样解码，加载中/失败显示占位而非坏图
+public struct ArtifactImageCover: View {
     /// 封面降采样最大长边像素
     private static let maxPixelSize = 600
 
@@ -236,7 +226,7 @@ public struct GeneratedContentImageCover: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(DS.Surface.contentCoverFill)
+        .background(DS.Surface.artifactCoverFill)
         .clipped()
         .task(id: remoteURL) {
             await load()
@@ -246,7 +236,7 @@ public struct GeneratedContentImageCover: View {
     private func load() async {
         didFail = false
         image = nil
-        guard let localURL = await GeneratedContentMediaCache.localURL(for: remoteURL) else {
+        guard let localURL = await ArtifactMediaCache.localURL(for: remoteURL) else {
             didFail = true
             return
         }

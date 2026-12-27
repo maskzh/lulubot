@@ -130,4 +130,28 @@ struct MainDestinationTests {
         #expect(state.destination == .conversation)
         #expect(state.projectHomeOrContext == nil)
     }
+
+    @Test("进入制品页目的地为 artifacts 且清空项目上下文，选中会话可回到对话")
+    func openArtifacts() {
+        var state = MainNavigationState()
+        state.openProjectHome(local)
+        state.openArtifacts()
+        #expect(state.destination == .artifacts)
+        #expect(state.projectHome == nil)
+        #expect(state.projectHomeOrContext == nil)
+
+        state.selectConversation(serverId: "local", conversationId: "t1", projectId: "prj-a")
+        #expect(state.destination == .conversation)
+        #expect(state.projectHomeOrContext == nil)
+    }
+
+    @Test("从项目主页进入制品页会清空项目上下文")
+    func artifactsClearsProjectContext() {
+        var state = MainNavigationState()
+        state.openProjectHome(local)
+        state.selectConversation(serverId: "local", conversationId: "t1", projectId: "prj-a")
+        state.openArtifacts()
+        #expect(state.destination == .artifacts)
+        #expect(state.projectHomeOrContext == nil)
+    }
 }

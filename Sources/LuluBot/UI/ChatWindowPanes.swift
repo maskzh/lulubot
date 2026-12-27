@@ -660,17 +660,12 @@ struct ChatTopBarPane: View {
                 state.resetBotContext(bot, on: connection)
             })
         }
-        if let connection {
-            elements.append(.action(
-                title: L("查看生成内容", "View Generated Content"),
-                icon: .systemImage("square.grid.2x2")
-            ) {
-                GeneratedContentWindowController.shared.open(
-                    state: state,
-                    filter: GeneratedContentBotFilter(serverId: connection.id, botId: bot.id, botName: bot.name)
-                )
-            })
-        }
+        elements.append(.action(
+            title: L("查看制品", "View Artifacts"),
+            icon: .systemImage("square.grid.2x2")
+        ) {
+            GeneratedContentWindowController.shared.open(state: state)
+        })
         return MenuModel(elements: elements)
     }
 }

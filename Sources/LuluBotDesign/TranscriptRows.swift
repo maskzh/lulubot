@@ -18,6 +18,8 @@ public struct PreparedTranscriptItem: Identifiable, Equatable {
     public let fileSubtitles: [String: String]
     /// 用户消息文本段的实体标注缓存（原文 -> 带链接样式的 AttributedString）
     public let userAttributedTexts: [String: AttributedString]
+    /// 本条回复引用到的制品元数据快照（按 artifactId 索引，来自所属服务器镜像）
+    public let artifactMetas: [String: ArtifactMeta]
     /// 是否已完成全部后台预编译（未完成的占位项不可在后续刷新中被直接复用）
     public let isFullyPrepared: Bool
 
@@ -31,6 +33,7 @@ public struct PreparedTranscriptItem: Identifiable, Equatable {
         reachableFilePaths: Set<String>,
         fileSubtitles: [String: String],
         userAttributedTexts: [String: AttributedString],
+        artifactMetas: [String: ArtifactMeta] = [:],
         isFullyPrepared: Bool
     ) {
         self.timelineItem = timelineItem
@@ -40,6 +43,7 @@ public struct PreparedTranscriptItem: Identifiable, Equatable {
         self.reachableFilePaths = reachableFilePaths
         self.fileSubtitles = fileSubtitles
         self.userAttributedTexts = userAttributedTexts
+        self.artifactMetas = artifactMetas
         self.isFullyPrepared = isFullyPrepared
     }
 }
@@ -254,7 +258,7 @@ public enum TranscriptRowBuilder {
                     ? nil
                     : ReplyProcessInfo(steps: steps, startedAt: task.createdAt, finishedAt: reply.createdAt)
                 let showsActions = !isPost && showsReplyActions
-                let artifacts = ArtifactReference.extractLinks(from: reply.text)
+                let artifacts = Self.enrichedArtifactLinks(from: reply.text, blocks: item.markdownBlocks, artifactMetas: item.artifactMetas)
                 let block = TranscriptBlock(
                     role: .reply,
                     entryId: item.id,
@@ -283,7 +287,12 @@ public enum TranscriptRowBuilder {
                     }
 
                     // 正文按分段出行：首行 ID 固定为 -b0，预编译前的整段占位与回填后原地更新，不整批换行（换行会让钉底的滚动位置停在空白处）
-                    for (idx, segment) in replySegments(text: reply.text, blocks: item.markdownBlocks, homeDirectory: homeDirectory).enumerated() {
+                    for (idx, segment) in replySegments(
+                        text: reply.text,
+                        blocks: item.markdownBlocks,
+                        homeDirectory: homeDirectory,
+                        artifactMetas: item.artifactMetas
+                    ).enumerated() {
                         let kind: TranscriptDisplayRow.Kind = switch segment {
                         case .markdown(let markdown): .replyMarkdown(replyId: item.id, markdown: markdown)
                         case .image(let alt, let url): .replyBlock(replyId: item.id, block: .image(alt: alt, url: url), imagePixelSizes: item.imagePixelSizes)
@@ -394,11 +403,80 @@ public enum TranscriptRowBuilder {
 }
 
 extension TranscriptRowBuilder {
-    /// 回复正文分段：顶层没有独占一段的图片时整段原文一行（不再解析）；有图片时按原文切开（少见，按需解析）
-    static func replySegments(text: String, blocks: [MarkdownBlock], homeDirectory: String? = nil) -> [MarkdownSegment] {
+    /// 回复正文分段：顶层没有独占一段的图片时整段原文一行（不再解析）；有图片时按原文切开（少见，按需解析）。
+    /// 仅图片类制品保留为内联图片段，视频 / 网页 / 未知类型制品转由卡片呈现。
+    static func replySegments(
+        text: String,
+        blocks: [MarkdownBlock],
+        homeDirectory: String? = nil,
+        artifactMetas: [String: ArtifactMeta] = [:]
+    ) -> [MarkdownSegment] {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let hasStandaloneImage = blocks.contains { if case .image = $0 { true } else { false } }
-        return hasStandaloneImage ? MarkdownDocument.segments(text, homeDirectory: homeDirectory) : [.markdown(text)]
+        guard hasStandaloneImage else { return [.markdown(text)] }
+        return MarkdownDocument.segments(text, homeDirectory: homeDirectory).filter { segment in
+            guard case .image(_, let url) = segment,
+                  let ref = ArtifactReference.parse(url),
+                  let meta = artifactMetas[ref.id] else { return true }
+            return meta.kind == ArtifactKind.image
+        }
+    }
+
+    /// 汇总回复里的制品卡片项并补齐类型 / 版本 / 时长：
+    /// 普通链接与裸露链接由 extractLinks 提取；非图片类型的 `![alt](artifact://id)` 也转为卡片，图片语法保留给内联大图
+    static func enrichedArtifactLinks(
+        from text: String,
+        blocks: [MarkdownBlock],
+        artifactMetas: [String: ArtifactMeta]
+    ) -> [ArtifactLink] {
+        var links = ArtifactReference.extractLinks(from: text)
+        var seen = Set(links.map(\.reference.canonicalURLString))
+        for link in artifactImageLinks(from: blocks, artifactMetas: artifactMetas) {
+            guard seen.insert(link.reference.canonicalURLString).inserted else { continue }
+            links.append(link)
+        }
+        return links.map { link in
+            guard let meta = artifactMetas[link.reference.id] else { return link }
+            let versionInfo = meta.versionInfo(link.reference.version) ?? meta.currentVersionInfo
+            return ArtifactLink(
+                title: link.title,
+                reference: link.reference,
+                kind: meta.kind,
+                currentVersion: meta.currentVersion,
+                durationMs: versionInfo?.durationMs ?? meta.currentVersionInfo?.durationMs
+            )
+        }
+    }
+
+    /// 从已解析的 Markdown 块中找出用图片语法引用、但实际不是图片制品的条目（视频 / 网页 / 未知类型）
+    static func artifactImageLinks(
+        from blocks: [MarkdownBlock],
+        artifactMetas: [String: ArtifactMeta]
+    ) -> [ArtifactLink] {
+        blocks.flatMap { block -> [ArtifactLink] in
+            switch block {
+            case .image(let alt, let url):
+                guard let ref = ArtifactReference.parse(url),
+                      let meta = artifactMetas[ref.id],
+                      meta.kind != ArtifactKind.image else { return [] }
+                let trimmedAlt = alt.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = trimmedAlt.isEmpty ? (meta.title.isEmpty ? ref.id : meta.title) : trimmedAlt
+                let versionInfo = meta.versionInfo(ref.version) ?? meta.currentVersionInfo
+                return [ArtifactLink(
+                    title: title,
+                    reference: ref,
+                    kind: meta.kind,
+                    currentVersion: meta.currentVersion,
+                    durationMs: versionInfo?.durationMs
+                )]
+            case .blockQuote(let children):
+                return artifactImageLinks(from: children, artifactMetas: artifactMetas)
+            case .list(_, _, let items):
+                return items.flatMap { artifactImageLinks(from: $0.blocks, artifactMetas: artifactMetas) }
+            default:
+                return []
+            }
+        }
     }
 }
 

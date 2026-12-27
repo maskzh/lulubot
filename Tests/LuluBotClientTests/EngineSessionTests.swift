@@ -125,7 +125,7 @@ struct EngineSessionTests {
             botUsages: [bot.id: BotUsage(contextUsedPercent: 32, fiveHourUsedPercent: 18)],
             homeDirectory: "/Users/server",
             speechRecognitionAvailable: true,
-            generatedContents: []
+            artifacts: []
         )
         cache.save(.init(snapshot: completeSnapshot, cursor: cursor), for: endpoint)
 
