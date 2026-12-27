@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -122,12 +123,15 @@ func taskOriginAttrs(task protocol.DispatchTask, botName func(string) string) []
 }
 
 func formatDispatchEnvelope(task protocol.DispatchTask, origin []envelope.Attr) string {
-	return formatDispatchEnvelopeWithBoard(task, origin, "", "")
+	return formatDispatchEnvelopeWithBoard(task, origin, "", "", 0)
 }
 
-func formatDispatchEnvelopeWithBoard(task protocol.DispatchTask, origin []envelope.Attr, boardSection, sendToken string) string {
-	attrs := make([]envelope.Attr, 0, len(origin)+3)
+func formatDispatchEnvelopeWithBoard(task protocol.DispatchTask, origin []envelope.Attr, boardSection, sendToken string, attempt int) string {
+	attrs := make([]envelope.Attr, 0, len(origin)+4)
 	attrs = append(attrs, envelope.AttrString("task", task.ID))
+	if attempt > 0 {
+		attrs = append(attrs, envelope.AttrString("attempt", strconv.Itoa(attempt)))
+	}
 	if sendToken != "" {
 		attrs = append(attrs, envelope.AttrString("send", sendToken))
 	}
@@ -142,9 +146,12 @@ func formatDispatchEnvelopeWithBoard(task protocol.DispatchTask, origin []envelo
 	return envelope.WrapEnvelope(attrs, body)
 }
 
-func formatFollowUpEnvelope(fu protocol.TaskFollowUp, task protocol.DispatchTask, origin []envelope.Attr, sendToken string) string {
-	attrs := make([]envelope.Attr, 0, len(origin)+3)
+func formatFollowUpEnvelope(fu protocol.TaskFollowUp, task protocol.DispatchTask, origin []envelope.Attr, sendToken string, attempt int) string {
+	attrs := make([]envelope.Attr, 0, len(origin)+4)
 	attrs = append(attrs, envelope.AttrString("task", task.ID))
+	if attempt > 0 {
+		attrs = append(attrs, envelope.AttrString("attempt", strconv.Itoa(attempt)))
+	}
 	if sendToken != "" {
 		attrs = append(attrs, envelope.AttrString("send", sendToken))
 	}
@@ -153,9 +160,12 @@ func formatFollowUpEnvelope(fu protocol.TaskFollowUp, task protocol.DispatchTask
 	return envelope.WrapEnvelope(attrs, combineAttachmentBody(fu.Prompt, fu.Attachments))
 }
 
-func formatReplyReminderEnvelope(task protocol.DispatchTask, origin []envelope.Attr, sendToken string) string {
-	attrs := make([]envelope.Attr, 0, len(origin)+3)
+func formatReplyReminderEnvelope(task protocol.DispatchTask, origin []envelope.Attr, sendToken string, attempt int) string {
+	attrs := make([]envelope.Attr, 0, len(origin)+4)
 	attrs = append(attrs, envelope.AttrString("task", task.ID))
+	if attempt > 0 {
+		attrs = append(attrs, envelope.AttrString("attempt", strconv.Itoa(attempt)))
+	}
 	if sendToken != "" {
 		attrs = append(attrs, envelope.AttrString("send", sendToken))
 	}

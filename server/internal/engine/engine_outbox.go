@@ -56,13 +56,13 @@ func (e *Engine) buildTaskDeliveryPayloadLocked(task protocol.DispatchTask, bot 
 		msg := ""
 		switch kind {
 		case deliveryKindDeliver:
-			msg = formatDispatchEnvelopeWithBoard(task, origin, boardSection, token)
+			msg = formatDispatchEnvelopeWithBoard(task, origin, boardSection, token, epoch)
 		case deliveryKindFollowup:
 			if fu != nil {
-				msg = formatFollowUpEnvelope(*fu, task, origin, token)
+				msg = formatFollowUpEnvelope(*fu, task, origin, token, epoch)
 			}
 		case deliveryKindReminder:
-			msg = formatReplyReminderEnvelope(task, origin, token)
+			msg = formatReplyReminderEnvelope(task, origin, token, epoch)
 		}
 		if hint := e.sameTargetDirHintLocked(threadID); hint != "" {
 			msg = hint + "\n\n" + msg
@@ -169,10 +169,18 @@ func (e *Engine) enqueueDeliverForTaskOnLoop(task protocol.DispatchTask, bot pro
 		log.Printf("[outbox] 读取任务投递历史失败 %s：%v", task.ID, rowsErr)
 		return
 	}
+	metaEpoch, err := e.store.TaskRetryEpoch(task.ID)
+	if err != nil {
+		log.Printf("[outbox] 读取任务重试轮次失败 %s：%v", task.ID, err)
+		return
+	}
 	epoch := taskRetryEpochRows(rows) + 1
+	if int(metaEpoch) > epoch {
+		epoch = int(metaEpoch)
+	}
 	token := newDeliveryToken()
 	payload := e.buildTaskDeliveryPayloadLocked(task, bot, threadID, deliveryKindDeliver, nil, epoch, token)
-	err := e.commitLocked(func(s *txSession) error {
+	commitErr := e.commitLocked(func(s *txSession) error {
 		updated, ok, err := e.mutateTaskCondTx(s, task.ID, func(tk *protocol.DispatchTask) bool {
 			if tk.Status == protocol.TaskStatusRunning {
 				return false
@@ -189,6 +197,9 @@ func (e *Engine) enqueueDeliverForTaskOnLoop(task protocol.DispatchTask, bot pro
 			return true
 		})
 		if err != nil || !ok {
+			return err
+		}
+		if err := s.SetTaskRetryEpoch(updated.ID, epoch); err != nil {
 			return err
 		}
 		nowMs := timeNowMs(e)
@@ -209,8 +220,8 @@ func (e *Engine) enqueueDeliverForTaskOnLoop(task protocol.DispatchTask, bot pro
 		})
 		return nil
 	})
-	if err != nil {
-		log.Printf("[outbox] 入队任务投递 %s 失败：%v", task.ID, err)
+	if commitErr != nil {
+		log.Printf("[outbox] 入队任务投递 %s 失败：%v", task.ID, commitErr)
 	}
 }
 
@@ -255,6 +266,9 @@ func (e *Engine) mergeFollowUpAndEnqueueOnLoop(taskID string, fu protocol.TaskFo
 		return protocol.DispatchTask{}, false, rowsErr
 	}
 	epoch := taskRetryEpochRows(rows)
+	if metaEpoch, metaErr := e.store.TaskRetryEpoch(taskID); metaErr == nil && int(metaEpoch) > epoch {
+		epoch = int(metaEpoch)
+	}
 	token := newDeliveryToken()
 	fuCopy := fu
 	payload := e.buildTaskDeliveryPayloadLocked(taskCopy, bot, threadID, deliveryKindFollowup, &fuCopy, epoch, token)
@@ -326,6 +340,9 @@ func (e *Engine) enqueueReminderOnLoop(task protocol.DispatchTask, bot protocol.
 		return
 	}
 	epoch := taskRetryEpochRows(rows)
+	if metaEpoch, metaErr := e.store.TaskRetryEpoch(base.ID); metaErr == nil && int(metaEpoch) > epoch {
+		epoch = int(metaEpoch)
+	}
 	token := newDeliveryToken()
 	payload := e.buildTaskDeliveryPayloadLocked(taskCopy, bot, threadID, deliveryKindReminder, nil, epoch, token)
 	payload.PreviousAwait = prevAwait
@@ -740,10 +757,4 @@ func (e *Engine) respondToPermissionEnqueue(threadID string, allow bool) {
 		key = "enter"
 	}
 	e.enqueueKeysDelivery(threadID, "permission", []string{key}, "")
-}
-
-// markConversationReadAfterKeys 在按键投递完成后刷新已读与通知。
-func (e *Engine) markConversationReadAfterKeysLocked(threadID string) {
-	e.markConversationReadToLatestLocked(threadID)
-	e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: threadID})
 }

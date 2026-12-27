@@ -433,23 +433,6 @@ func (e *Engine) unregisterAsyncSubagentWatch(subagentID, rootID, launchID strin
 	return nil
 }
 
-func (e *Engine) submitSubagentBoardReport(rootID string, entry store.BoardEntry, mutate func(*store.BoardState) bool) (inserted, updated bool, err error) {
-	if isProjectBoardKey(rootID) {
-		if project, ok := e.findProjectLocked(rootID); !ok || project.Status != protocol.ProjectStatusActive {
-			return false, false, nil
-		}
-	}
-	err = e.withTx(func(s *txSession) error {
-		_, ins, upd, appendErr := s.AppendSubagentBoardReport(rootID, entry, mutate)
-		if appendErr != nil {
-			return appendErr
-		}
-		inserted, updated = ins, upd
-		return nil
-	})
-	return inserted, updated, err
-}
-
 // reconcileWatchedSubagents 对比当前存活子代理快照与持久化的异步追踪表，在完成本轮、阻塞或意外退出时写入共享板并唤醒父 Bot。
 func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[string][]protocol.SubagentTerminalInfo) {
 	if e.runtime == nil {

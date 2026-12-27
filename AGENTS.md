@@ -194,6 +194,7 @@
    - Bot 主动消息：不带 `task_id` 的 `post`（如 Agent 自带定时任务的结果）写入一条 `isProactive` 记录——无用户消息、无 inbox，以「已有回复的进行中任务」落盘，App 按最终 `reply` 的同一路径（`completeRepliedTasks` → `completeTask`）立即完成并弹通知；对话里原样显示 Agent 发来的正文（复用普通回复样式，不做任何加工），不显示用户气泡、不滚底、不加引用。Agent 自己发起的一轮（无 LuluBot 任务）不影响任何任务：结束判定只遍历进行中任务，过程记录与思考态都以进行中任务为前提。
    - 任务结束：收到 `reply` 即完成。没有回复时由 **herdr 的 turn** 兜底：投递时记录 `hc send` 返回的 turn 为基线（`awaitTurnAfter`），turn 超过基线且空闲持续 `DispatchTask.turnSettleSeconds` 即本轮结束——有回复则完成，无回复则提醒 Agent 一次（`replyReminded`），仍无回复才失败。Agent 上报 `error`（如用量耗尽）直接失败并展示原话。
    - `reply` 等 Bot 工具在 server 进程内经 SQLite 单写事务（`CommitTasks`，`synchronous=FULL`；macOS 上 SQLite 使用 `fsync` 而非 `F_FULLFSYNC`，仅保证进程崩溃安全，掉电可能丢失最近数笔提交）落库并按 `CommitSeq` 连续应用内存镜像，不再由独立 MCP 进程经跨进程文件锁直写；App 侧修改任务一律走 server RPC，禁止拿旧副本整条写回覆盖。
+   - **阶段 B 事务性发件箱（schema v3）**：同一话题的所有终端写操作（投递、追问、提醒、定时、中断、停机、按键）先与业务状态在同一个 SQLite 事务写入 `deliveries` 表，再由该话题唯一的串行 Worker 按 `priority DESC, seq ASC` 执行；控制操作（取消/强停）可抢占取消在途 IO，失败/崩溃两阶段恢复（发前重投，发后仅认 `send_token` 等可归因证据，不明记 `indeterminate`→`failed` 可手动重试）。看板回传/唤醒/子代理汇报与业务同事务写入 `board_deliveries` 逐事件分批消费（每批 ≤10 条且 ≤4000 rune，不截断单条），精确按 `FromThreadID` 路由（关闭保持关闭、绝不自动重开或改投）；旧 `PendingWake*` 字段/逻辑已彻底移除，启动时把历史挂起标记幂等迁移为 queued 任务并扫描空闲 queued 自动 flush。协作接力深度、项目自动唤醒次数与子代理自动唤醒额度上限均为 20（子代理独立计数，不消耗 Bot 间预算也不受 `CircuitBrokenByTurn` 误杀）。任务写盘强制 5×5 状态迁移矩阵（非法迁移返回 `ErrIllegalTransition` 并回滚事务；历史中间态 `running + Reply` 原样可读且取消时按 completed 结单仅执行一次副作用）；重试仅接受 failed/cancelled，先递增持久化任务级 `RetryEpoch`（投递信封 `<lulubot task="..." attempt="...">`），旧代迟到 MCP `reply`/`post` 与旧 ack 均被拒收，旧终端未退出时先 `stop(force)` 隔离。`state/lulubot.db` 的 `user_version` 从 v2 自动迁移到 v3（新增 `deliveries`、`board_deliveries`），高于 3 拒绝启动。
 3. **编码子 Agent 零仓库污染**
    - `ExternalAgent.subagentLaunchCommand(cwd:)` 启动子 Agent 时**严禁**向目标 Git 仓库写入 `.mcp.json`、`CLAUDE.md`、`AGENTS.md` 或 `.agents/`，且必须剥离主 Bot 的 `--session-id` / `--resume` 参数。
 4. **重置上下文与身份隔离**
@@ -307,4 +308,3 @@ xcodebuild -project Apps/iOS/LuluBotiOS.xcodeproj -scheme LuluBotiOS -destinatio
 - **简化优先，拒绝补丁式修复**：代码越少、Bug 越少。遇到权限、状态或并发缺陷时，优先从源头收口、合并单一真相或删除冗余抽象，不在既有实现上层层叠 `if` 特判、状态标志或补丁分支。
 - **警醒整改引入新 Review 项**：每轮 Review 整改后，先自查新增代码是否引入了新的边界条件、状态耦合或交互面；一旦出现「修一处补丁引发下一轮新问题」，立即停下来重审源头设计，而不是继续堆补丁。
 - **独立评估评审意见，主动舍弃过度设计**：评审结论（尤其是偏防御型审查）不能全单照收；负责人须按真实使用场景评估收益与维护成本，对脱离实际、复杂度高于收益的过度设计项主动舍弃并写明取舍理由，只落地真缺陷与能做减法的架构改进。
-

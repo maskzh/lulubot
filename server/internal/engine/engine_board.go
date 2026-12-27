@@ -932,33 +932,6 @@ func nonEmptyStringPtr(v string) *string {
 	return &trimmed
 }
 
-func (e *Engine) createProjectCircuitBreakSurfaceLocked(project protocol.Project, lead protocol.Bot, threadID, reason string) {
-	now := protocol.NewTimestamp(e.clock().UTC())
-	title := "项目协作已熔断"
-	str, obj := protocol.A2UIString, protocol.A2UIObject
-	components := []map[string]protocol.A2UIValue{
-		{"id": str("root"), "component": str("Column"), "children": protocol.A2UIArray(str("msg"), str("btn"))},
-		{"id": str("msg"), "component": str("Text"), "text": str(reason)},
-		{"id": str("btn"), "component": str("Button"), "child": str("btn_text"), "variant": str("primary"),
-			"action": obj(map[string]protocol.A2UIValue{"event": obj(map[string]protocol.A2UIValue{"name": str("takeover")})})},
-		{"id": str("btn_text"), "component": str("Text"), "text": str("我来接管")},
-	}
-	generation := 0
-	if th, _, ok := e.findThreadLocked(threadID); ok {
-		generation = th.Generation
-	}
-	surface := protocol.BotSurface{
-		ID: util.NewUUID(), BotID: lead.ID, ThreadID: threadID, Generation: generation,
-		Mode: protocol.SurfaceModeBlocking, Status: protocol.SurfaceStatusActive, Title: &title, Components: components,
-		Data: map[string]protocol.A2UIValue{"projectId": str(project.ID), "reason": str(reason)}, CreatedAt: now, UpdatedAt: now,
-	}
-	if err := e.commitOnLoop(func(s *txSession) error {
-		return s.PutSurface(surface, nil)
-	}); err == nil {
-		e.reloadSurfacesLocked(true)
-	}
-}
-
 func (e *Engine) botNameByID(botID string) string {
 	for _, b := range e.store.LoadBots() {
 		if b.ID == botID {

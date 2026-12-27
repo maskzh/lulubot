@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/maskzh/lulubot/server/internal/protocol"
-	"log"
 	"strings"
 	"sync"
 )
@@ -101,7 +100,9 @@ func (t *taskTxImpl) PutTask(task protocol.DispatchTask) (TaskRecord, error) {
 		if existingBotID != task.BotID {
 			return TaskRecord{}, fmt.Errorf("%w: tasks %s 已归属其他 Bot %s", ErrPreconditionFailed, task.ID, existingBotID)
 		}
-		warnIllegalTransition(task.ID, existingStatus, task.Status)
+		if !isLegalTaskTransition(existingStatus, task.Status) {
+			return TaskRecord{}, fmt.Errorf("%w：task=%s %s -> %s", ErrIllegalTransition, task.ID, existingStatus, task.Status)
+		}
 	} else if seq, err = nextTaskSeqTx(t.tx); err != nil {
 		return TaskRecord{}, err
 	}
@@ -155,23 +156,25 @@ func isKnownTaskStatus(status string) bool {
 	}
 	return false
 }
-func isTerminalTaskStatus(status string) bool {
-	switch status {
-	case protocol.TaskStatusCompleted, protocol.TaskStatusFailed, protocol.TaskStatusCancelled, protocol.TaskStatusContextReset:
-		return true
+
+// isLegalTaskTransition 校验任务状态迁移矩阵；同状态数据更新与历史中间态 running+Reply 放行。
+func isLegalTaskTransition(from, to string) bool {
+	if from == to {
+		return isKnownTaskStatus(to)
 	}
-	return false
-}
-func warnIllegalTransition(taskID, prevStatus, nextStatus string) {
-	if prevStatus == "" || nextStatus == "" || prevStatus == nextStatus {
-		return
+	if !isKnownTaskStatus(from) || !isKnownTaskStatus(to) {
+		return false
 	}
-	if !isKnownTaskStatus(nextStatus) {
-		log.Printf("[store] illegal transition: task=%s %s -> %s（未知状态，原样保留）", taskID, prevStatus, nextStatus)
-		return
-	}
-	if isTerminalTaskStatus(prevStatus) && isTerminalTaskStatus(nextStatus) {
-		log.Printf("[store] illegal transition: task=%s %s -> %s（原样保留）", taskID, prevStatus, nextStatus)
+	switch from {
+	case protocol.TaskStatusQueued:
+		return to == protocol.TaskStatusRunning || to == protocol.TaskStatusCompleted ||
+			to == protocol.TaskStatusFailed || to == protocol.TaskStatusCancelled
+	case protocol.TaskStatusRunning:
+		return to == protocol.TaskStatusCompleted || to == protocol.TaskStatusFailed || to == protocol.TaskStatusCancelled
+	case protocol.TaskStatusFailed, protocol.TaskStatusCancelled:
+		return to == protocol.TaskStatusQueued
+	default:
+		return false
 	}
 }
 func (t *taskTxImpl) finalize() error {

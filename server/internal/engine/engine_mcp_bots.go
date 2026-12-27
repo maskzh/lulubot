@@ -727,13 +727,6 @@ func (b *engineMCPBackend) DeleteBot(_ context.Context, caller mcp.Caller, botNa
 	return fmt.Sprintf("已删除「%s」（工作目录与长期记忆保留）", bot.Name), nil
 }
 
-func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, origTask protocol.DispatchTask, body string) error {
-	now := b.eng.clock().UTC()
-	return b.eng.withTx(func(s *txSession) error {
-		return b.eng.forwardBotSupplementTx(s, caller, requester, origTask, body, now)
-	})
-}
-
 func (b *engineMCPBackend) storeAvatar(raw string, bot protocol.Bot) (string, error) {
 	expanded := expandHomePath(raw)
 	if !strings.HasPrefix(expanded, "/") {

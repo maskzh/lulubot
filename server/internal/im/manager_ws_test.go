@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -278,7 +279,7 @@ func TestFeishuAPIClient_MockHTTP(t *testing.T) {
 
 	tempDir := t.TempDir()
 	api := NewFeishuAPIClient(
-		protocol.FeishuChannelConfig{AppID: "cli_a", AppSecret: "sec_a", Domain: FeishuDomainChina},
+		protocol.FeishuChannelConfig{AppID: "cli_a_" + strconv.FormatInt(time.Now().UnixNano(), 10), AppSecret: "sec_a", Domain: FeishuDomainChina},
 		WithFeishuBaseURL(srv.URL),
 		WithFeishuHTTPClient(srv.Client()),
 		WithFeishuTempDir(tempDir),

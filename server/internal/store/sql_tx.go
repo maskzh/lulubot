@@ -40,6 +40,10 @@ type TaskTx interface {
 	ListBoardDeliveries(boardKey, threadID string, states []string) ([]BoardDelivery, error)
 	ListAllBoardDeliveries(states []string) ([]BoardDelivery, error)
 	SetBoardDeliveryState(boardKey string, eventSeq int, targetThreadID string, fromStates []string, toState string, wakeTaskID *string, nowMs int64) (bool, error)
+	TaskRetryEpoch(taskID string) (int, error)
+	SetTaskRetryEpoch(taskID string, epoch int) error
+	TaskAttemptGeneration(taskID string) (int, error)
+	SetTaskAttemptGeneration(taskID string, generation int) error
 }
 
 type TaskRecord struct {

@@ -296,6 +296,21 @@ func (b *engineMCPBackend) requireLead(caller protocol.Bot) error {
 	return nil
 }
 
+// validateTaskAttemptTx 校验任务当前执行轮次有效：排队/重试等待回执的任务与旧代次终端回调一律拒绝。
+func (e *Engine) validateTaskAttemptTx(s *txSession, task protocol.DispatchTask, caller mcp.Caller) error {
+	if task.Status == protocol.TaskStatusQueued {
+		return mcp.ToolError{Message: fmt.Sprintf("任务 %s 尚未开始执行或正在等待重试", task.ID)}
+	}
+	attemptGen, err := s.TaskAttemptGeneration(task.ID)
+	if err != nil {
+		return err
+	}
+	if attemptGen > 0 && caller.Generation != 0 && caller.Generation != attemptGen {
+		return mcp.ToolError{Message: fmt.Sprintf("任务 %s 属于旧的执行轮次，本次调用已丢弃", task.ID)}
+	}
+	return nil
+}
+
 // taskBelongsToCaller 校验任务归属调用方 Bot 及当前话题，旧话题/跨话题回调全部拒绝。
 func taskBelongsToCaller(task protocol.DispatchTask, caller mcp.Caller) error {
 	if task.BotID != caller.Bot.ID {
@@ -338,6 +353,12 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 			}
 			task := rec.Task
 			if err := taskBelongsToCaller(task, caller); err != nil {
+				return err
+			}
+			if task.Status == protocol.TaskStatusCancelled {
+				return mcp.ToolError{Message: fmt.Sprintf("任务已停止：%s", taskID)}
+			}
+			if err := b.eng.validateTaskAttemptTx(s, task, caller); err != nil {
 				return err
 			}
 			var requester *protocol.Bot
@@ -410,7 +431,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 				return nil
 			}
 			if !protocol.IsPendingTaskStatus(task.Status) {
-				return mcp.ToolError{Message: fmt.Sprintf("任务 %s 已停止", taskID)}
+				return mcp.ToolError{Message: fmt.Sprintf("任务已停止：%s", taskID)}
 			}
 			if body == "" {
 				return mcp.ToolError{Message: "回复不能为空"}
@@ -447,7 +468,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 				return setErr
 			}
 			if stopped {
-				return mcp.ToolError{Message: fmt.Sprintf("任务 %s 已停止", taskID)}
+				return mcp.ToolError{Message: fmt.Sprintf("任务已停止：%s", taskID)}
 			}
 			if already || !setOK {
 				replyResult = alreadyRepliedMessage
@@ -616,42 +637,62 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 		return "", err
 	}
 
-	var task *protocol.DispatchTask
-	for _, tk := range b.eng.store.LoadTasks() {
-		if tk.ID == taskID {
-			cp := tk
-			task = &cp
-			break
-		}
-	}
-	if task == nil {
-		return "", mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", taskID)}
-	}
-	if err := taskBelongsToCaller(*task, caller); err != nil {
-		return "", err
-	}
-	if task.FromBotID != nil && *task.FromBotID != "" {
-		return "其他 Bot 的请求不要调用 post，结论直接 reply。", nil
-	}
-
 	nowTS := protocol.NewTimestamp(now)
-	_, appended, err := b.eng.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
-		canLateFollowUp := tk.FromBotID == nil && tk.Reply != nil && len(tk.FollowUps) > 0 &&
-			tk.Status != protocol.TaskStatusCancelled && tk.Status != protocol.TaskStatusFailed
-		if !canLateFollowUp && (!protocol.IsPendingTaskStatus(tk.Status) || tk.Reply != nil) {
-			return false
-		}
-		tk.PostReplies = append(tk.PostReplies, protocol.TaskReply{Text: body, CreatedAt: nowTS})
-		return true
-	})
-	if err != nil {
-		return "", err
+	var postErr error
+	result := ""
+	appended := false
+	if !b.eng.doSync(func() {
+		postErr = b.eng.commitLocked(func(s *txSession) error {
+			if err := b.validateCallerLocked(caller); err != nil {
+				return err
+			}
+			rec, found, err := s.tx.GetTask(taskID)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", taskID)}
+			}
+			tk := rec.Task
+			if err := taskBelongsToCaller(tk, caller); err != nil {
+				return err
+			}
+			if tk.FromBotID != nil && *tk.FromBotID != "" {
+				result = "其他 Bot 的请求不要调用 post，结论直接 reply。"
+				return nil
+			}
+			if err := b.eng.validateTaskAttemptTx(s, tk, caller); err != nil {
+				return err
+			}
+			_, inserted, err := b.eng.mutateTaskCondTx(s, taskID, func(t *protocol.DispatchTask) bool {
+				canLateFollowUp := t.FromBotID == nil && t.Reply != nil && len(t.FollowUps) > 0 &&
+					t.Status != protocol.TaskStatusCancelled && t.Status != protocol.TaskStatusFailed
+				if !canLateFollowUp && (!protocol.IsPendingTaskStatus(t.Status) || t.Reply != nil) {
+					return false
+				}
+				t.PostReplies = append(t.PostReplies, protocol.TaskReply{Text: body, CreatedAt: nowTS})
+				return true
+			})
+			if err != nil {
+				return err
+			}
+			if !inserted {
+				return mcp.ToolError{Message: fmt.Sprintf("任务 %s 已结束（已 reply 或已停止），post 不会再显示", taskID)}
+			}
+			result = "已显示给用户。最终 reply 中不要重复已说过的内容。"
+			appended = true
+			return nil
+		})
+	}) {
+		return "", mcp.ToolError{Message: "引擎正在停止"}
 	}
-	if !appended {
-		return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 已结束（已 reply 或已停止），post 不会再显示", taskID)}
+	if postErr != nil {
+		return "", postErr
 	}
-	b.notifyTasksChanged()
-	return "已显示给用户。最终 reply 中不要重复已说过的内容。", nil
+	if appended {
+		b.notifyTasksChanged()
+	}
+	return result, nil
 }
 
 // deliveryTargetErrLocked 校验投递目标话题（空表示默认话题），返回 nil 表示可投递。

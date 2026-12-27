@@ -283,7 +283,11 @@ func (e *Engine) finishReconcileInterrupt(item startupInterrupt, terminalWorking
 				if err != nil {
 					return err
 				}
-				if taskRetryEpochRows(rows) != item.payload.RetryEpoch {
+				metaEpoch, err := s.TaskRetryEpoch(item.payload.TaskID)
+				if err != nil {
+					return err
+				}
+				if maxInt(taskRetryEpochRows(rows), metaEpoch) != item.payload.RetryEpoch {
 					canReplay = false
 				}
 			}

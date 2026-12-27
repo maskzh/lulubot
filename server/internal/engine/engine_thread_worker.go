@@ -149,6 +149,7 @@ type deliveryOutcome struct {
 	Result       string
 	Baseline     *int
 	TerminalName string
+	Generation   int
 }
 
 // claimDecision Worker 复验后的处理决策。
@@ -364,7 +365,7 @@ func (e *Engine) executeDeliveryJob(job *deliveryJob, cached *workerEnsureCache)
 			return ctxErrOutcome(ctx.Err())
 		}
 		_ = preTurn
-		return deliveryOutcome{State: deliveryStateDone, Baseline: baseline, TerminalName: termName}
+		return deliveryOutcome{State: deliveryStateDone, Baseline: baseline, TerminalName: termName, Generation: thread.Run.Generation}
 	case deliveryKindInterrupt:
 		if e.runtime == nil || !e.runtime.IsAvailable() {
 			return deliveryOutcome{State: deliveryStateFailed, Result: "herdr 运行时不可用"}

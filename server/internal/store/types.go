@@ -65,43 +65,43 @@ type BoardEntry struct {
 }
 
 type SubagentWatch struct {
-	SubagentID              string              `json:"subagentId"`
-	OwnerBotID              string              `json:"ownerBotId"`
-	ParentThreadID          string              `json:"parentThreadId,omitempty"`
-	AgentID                 string              `json:"agentId"`
-	CWD                     string              `json:"cwd"`
-	ParentTaskID            string              `json:"parentTaskId,omitempty"`
-	TurnID                  string              `json:"turnId,omitempty"`
-	AwaitTurnAfter          int                 `json:"awaitTurnAfter"`
-	LastReportedTurn        int                 `json:"lastReportedTurn,omitempty"`
-	LastBlockedNotified     bool                `json:"lastBlockedNotified,omitempty"`
-	Completed               bool                `json:"completed,omitempty"`
-	DeliverablePath         string              `json:"deliverablePath,omitempty"`
-	LastReportedFileModNano int64               `json:"lastReportedFileModNano,omitempty"`
-	Starting                bool                `json:"starting,omitempty"`
-	StartedAt               *protocol.Timestamp `json:"startedAt,omitempty"`
-	LaunchID                string              `json:"launchId,omitempty"`
-	Stopping                bool                `json:"stopping,omitempty"`
-	SendSeq                 int                 `json:"sendSeq,omitempty"`
+	SubagentID              string               `json:"subagentId"`
+	OwnerBotID              string               `json:"ownerBotId"`
+	ParentThreadID          string               `json:"parentThreadId,omitempty"`
+	AgentID                 string               `json:"agentId"`
+	CWD                     string               `json:"cwd"`
+	ParentTaskID            string               `json:"parentTaskId,omitempty"`
+	TurnID                  string               `json:"turnId,omitempty"`
+	AwaitTurnAfter          int                  `json:"awaitTurnAfter"`
+	LastReportedTurn        int                  `json:"lastReportedTurn,omitempty"`
+	LastBlockedNotified     bool                 `json:"lastBlockedNotified,omitempty"`
+	Completed               bool                 `json:"completed,omitempty"`
+	DeliverablePath         string               `json:"deliverablePath,omitempty"`
+	LastReportedFileModNano int64                `json:"lastReportedFileModNano,omitempty"`
+	Starting                bool                 `json:"starting,omitempty"`
+	StartedAt               *protocol.Timestamp  `json:"startedAt,omitempty"`
+	LaunchID                string               `json:"launchId,omitempty"`
+	Stopping                bool                 `json:"stopping,omitempty"`
+	SendSeq                 int                  `json:"sendSeq,omitempty"`
 	PendingSend             *SubagentPendingSend `json:"pendingSend,omitempty"`
-	AutoWakeCount           int                 `json:"autoWakeCount,omitempty"`
-	WakeLimitWarned         bool                `json:"wakeLimitWarned,omitempty"`
+	AutoWakeCount           int                  `json:"autoWakeCount,omitempty"`
+	WakeLimitWarned         bool                 `json:"wakeLimitWarned,omitempty"`
 }
 
 // SubagentPendingSend 记录复用同一子代理发送指令前的未决登记，用于崩溃后按 (launch_id, send_seq) 恢复。
 type SubagentPendingSend struct {
-	Seq                   int    `json:"seq"`
-	TurnBefore            int    `json:"turnBefore,omitempty"`
-	Token                 string `json:"token,omitempty"`
-	PrevAwaitTurnAfter    int    `json:"prevAwaitTurnAfter,omitempty"`
-	PrevLastReportedTurn  int    `json:"prevLastReportedTurn,omitempty"`
-	PrevParentTaskID      string `json:"prevParentTaskId,omitempty"`
-	PrevParentThreadID    string `json:"prevParentThreadId,omitempty"`
-	PrevTurnID            string `json:"prevTurnId,omitempty"`
-	ParentTaskID          string `json:"parentTaskId,omitempty"`
-	ParentThreadID        string `json:"parentThreadId,omitempty"`
-	TurnID                string `json:"turnId,omitempty"`
-	Unknown               bool   `json:"unknown,omitempty"`
+	Seq                  int    `json:"seq"`
+	TurnBefore           int    `json:"turnBefore,omitempty"`
+	Token                string `json:"token,omitempty"`
+	PrevAwaitTurnAfter   int    `json:"prevAwaitTurnAfter,omitempty"`
+	PrevLastReportedTurn int    `json:"prevLastReportedTurn,omitempty"`
+	PrevParentTaskID     string `json:"prevParentTaskId,omitempty"`
+	PrevParentThreadID   string `json:"prevParentThreadId,omitempty"`
+	PrevTurnID           string `json:"prevTurnId,omitempty"`
+	ParentTaskID         string `json:"parentTaskId,omitempty"`
+	ParentThreadID       string `json:"parentThreadId,omitempty"`
+	TurnID               string `json:"turnId,omitempty"`
+	Unknown              bool   `json:"unknown,omitempty"`
 }
 
 type WatchedSubagentRef struct {
@@ -110,15 +110,15 @@ type WatchedSubagentRef struct {
 }
 
 type BoardState struct {
-	RootTaskID                   string                   `json:"rootTaskId"`
-	CoordinatorBotID             string                   `json:"coordinatorBotId,omitempty"`
-	LastSeq                      int                      `json:"lastSeq"`
-	WakeCount                    int                      `json:"wakeCount"`
-	CircuitBroken                bool                     `json:"circuitBroken,omitempty"`
-	WakeCountByTurn              map[string]int           `json:"wakeCountByTurn,omitempty"`
-	CircuitBrokenByTurn          map[string]bool          `json:"circuitBrokenByTurn,omitempty"`
-	ReadSeqByThread              map[string]int           `json:"readSeqByThread"`
-	Subagents                    map[string]SubagentWatch `json:"subagents,omitempty"`
+	RootTaskID          string                   `json:"rootTaskId"`
+	CoordinatorBotID    string                   `json:"coordinatorBotId,omitempty"`
+	LastSeq             int                      `json:"lastSeq"`
+	WakeCount           int                      `json:"wakeCount"`
+	CircuitBroken       bool                     `json:"circuitBroken,omitempty"`
+	WakeCountByTurn     map[string]int           `json:"wakeCountByTurn,omitempty"`
+	CircuitBrokenByTurn map[string]bool          `json:"circuitBrokenByTurn,omitempty"`
+	ReadSeqByThread     map[string]int           `json:"readSeqByThread"`
+	Subagents           map[string]SubagentWatch `json:"subagents,omitempty"`
 }
 
 type SearchableMessage struct {
@@ -196,6 +196,7 @@ type Store interface {
 	LoadTaskHistory(conversationID string, beforeTaskID *string, limit int) protocol.TaskHistoryPage
 	LoadSearchableMessages() []SearchableMessage
 	CommitTasks(fn func(tx TaskTx) error) (TaskCommitResult, error)
+	TaskRetryEpoch(taskID string) (int, error)
 	LoadTasksWithSeq() ([]TaskRecord, uint64, error)
 	LoadArchivedTasksForThread(threadID string) ([]protocol.DispatchTask, []protocol.BotSurface, error)
 	LoadArchivedTaskRecordsForThread(threadID string) ([]TaskRecord, []protocol.BotSurface, error)

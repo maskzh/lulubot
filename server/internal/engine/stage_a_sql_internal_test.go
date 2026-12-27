@@ -575,15 +575,26 @@ func TestStageAEngineStoreErrorsPropagateAtomically(t *testing.T) {
 			state.Subagents["sub-1"] = store.SubagentWatch{SubagentID: "sub-1", Completed: true}
 			return true
 		}
+		appendReport := func() (inserted, updated bool, err error) {
+			err = e.withTx(func(s *txSession) error {
+				_, ins, upd, appendErr := s.AppendSubagentBoardReport("board-sub", entry, mutate)
+				if appendErr != nil {
+					return appendErr
+				}
+				inserted, updated = ins, upd
+				return nil
+			})
+			return inserted, updated, err
+		}
 		fault.setFail("append_subagent", 1)
-		if _, _, err := e.submitSubagentBoardReport("board-sub", entry, mutate); err == nil {
+		if _, _, err := appendReport(); err == nil {
 			t.Fatal("子代理汇报写盘失败必须返回错误")
 		}
 		state, _ := fault.SQLStore.LoadBoardState("board-sub")
 		if _, exists := state.Subagents["sub-1"]; exists {
 			t.Fatalf("子代理汇报失败不得更新 watch 状态: %+v", state)
 		}
-		if inserted, updated, err := e.submitSubagentBoardReport("board-sub", entry, mutate); err != nil || !inserted || !updated {
+		if inserted, updated, err := appendReport(); err != nil || !inserted || !updated {
 			t.Fatalf("恢复后子代理汇报应成功: inserted=%v updated=%v err=%v", inserted, updated, err)
 		}
 		raw, err := os.ReadFile(fault.SQLStore.BoardFilePath("board-sub"))

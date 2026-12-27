@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -397,6 +398,34 @@ func (e *Engine) isThreadRunningLocked(threadID string) bool {
 	return e.hasRunningTaskOnThreadLocked(threadID)
 }
 
+// resetForRetry 清空上一次尝试的陈旧字段并回到排队状态；保留 PostReplies 与追问历史。
+func resetForRetry(tk *protocol.DispatchTask) {
+	tk.Status = protocol.TaskStatusQueued
+	tk.Reply = nil
+	tk.ErrorMessage = nil
+	tk.CompletedAt = nil
+	tk.AwaitTurnAfter = nil
+	tk.ReplyReminded = false
+	tk.Steps = []protocol.TaskStep{}
+}
+
+// resetForRetryTx 同一事务递增任务级 RetryEpoch、清空旧代次归属并重置任务字段。
+func (e *Engine) resetForRetryTx(s *txSession, taskID string) (int, error) {
+	curEpoch, err := taskCurrentRetryEpochTx(s, taskID)
+	if err != nil {
+		return 0, err
+	}
+	nextEpoch := curEpoch + 1
+	if err := s.SetTaskRetryEpoch(taskID, nextEpoch); err != nil {
+		return 0, err
+	}
+	if err := s.SetTaskAttemptGeneration(taskID, 0); err != nil {
+		return 0, err
+	}
+	return nextEpoch, nil
+}
+
+// retryTask 仅允许重试 failed/cancelled 任务：先隔离旧终端，再递增重试轮次排队拉起。
 func (e *Engine) retryTask(task protocol.DispatchTask) {
 	e.doSync(func() {
 		bot, ok := e.findBotLocked(task.BotID)
@@ -408,36 +437,56 @@ func (e *Engine) retryTask(task protocol.DispatchTask) {
 			threadID = bot.ID
 		}
 		th, _, found := e.findThreadLocked(threadID)
-		if !found || !th.IsOpen() {
+		if !found || th.BotID != bot.ID || !th.IsOpen() {
 			return
 		}
-		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
+		if project, ok := e.projectOfThreadLocked(th); ok && project.Status != protocol.ProjectStatusActive {
 			return
 		}
-		var latest *protocol.DispatchTask
-		for _, tk := range e.tasks {
-			if tk.ID == task.ID {
-				cp := tk
-				latest = &cp
-				break
+		err := e.commitLocked(func(s *txSession) error {
+			rec, found, err := s.tx.GetTask(task.ID)
+			if err != nil {
+				return err
 			}
-		}
-		if latest == nil || protocol.IsPendingTaskStatus(latest.Status) || latest.Status == protocol.TaskStatusCompleted {
-			return
-		}
-		latest.ThreadID = threadID
-		if e.hasRunningTaskOnThreadLocked(threadID) || e.hasQueuedTaskOnThreadLocked(threadID, latest.ID) {
-			if _, _, err := e.mutateTaskCond(latest.ID, func(tk *protocol.DispatchTask) bool {
-				tk.Status = protocol.TaskStatusQueued
-				tk.CompletedAt = nil
-				tk.ErrorMessage = nil
+			if !found {
+				return nil
+			}
+			latest := rec.Task
+			if latest.BotID != bot.ID || latest.ConversationID() != threadID {
+				return nil
+			}
+			if latest.Status != protocol.TaskStatusFailed && latest.Status != protocol.TaskStatusCancelled {
+				return nil
+			}
+			// 旧终端仍在运行且没有后续运行任务时，先强制 stop(force) 隔离旧代，重试行等停机后拉起。
+			if cur, _, ok := e.findThreadLocked(threadID); ok && cur.Run != nil && !e.hasRunningTaskOnThreadLocked(threadID) {
+				if err := e.enqueueStopTxLocked(s, threadID, cur.Run.Generation, true, "retry-isolate", timeNowMs(e)); err != nil {
+					return err
+				}
+			}
+			if _, err := e.resetForRetryTx(s, latest.ID); err != nil {
+				return err
+			}
+			_, changed, err := e.mutateTaskCondTx(s, latest.ID, func(tk *protocol.DispatchTask) bool {
+				if tk.Status != protocol.TaskStatusFailed && tk.Status != protocol.TaskStatusCancelled {
+					return false
+				}
+				resetForRetry(tk)
+				tk.TurnID = newTurnID(e.clock().UTC())
 				return true
-			}); err != nil {
-				log.Printf("[engine] 重试排队任务 %s 失败：%v", latest.ID, err)
+			})
+			if err != nil {
+				return err
 			}
-			return
+			if !changed {
+				return nil
+			}
+			s.AfterCommit(func() { e.flushThreadQueueLocked(threadID) })
+			return nil
+		})
+		if err != nil {
+			log.Printf("[engine] 重试任务 %s 失败：%v", task.ID, err)
 		}
-		e.deliverTaskLocked(*latest, bot)
 	})
 }
 
@@ -455,22 +504,46 @@ func (e *Engine) cancelTaskLocked(task protocol.DispatchTask) error {
 	return e.cancelTaskInternalLocked(task, true, "")
 }
 
-// cancelTaskInternalLocked 在同一事务取消任务、作废受影响未决行并入队 interrupt，随后在提交后刷新队列。
+// cancelTaskInternalLocked 在同一事务完成裁决：已回复中间态以 completed 结单，否则取消并入队 interrupt。
 func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes bool, reason string) error {
-	threadID := task.ThreadID
-	if threadID == "" {
-		threadID = task.BotID
-	}
-	var (
-		endedTask  protocol.DispatchTask
-		wasRunning = task.Status == protocol.TaskStatusRunning
-		ok         bool
-	)
 	err := e.withTx(func(s *txSession) error {
+		rec, found, err := s.tx.GetTask(task.ID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return nil
+		}
+		latest := rec.Task
+		if !protocol.IsPendingTaskStatus(latest.Status) {
+			// 已完成/已取消/已失败：幂等返回，绝不打断同话题下一单。
+			return nil
+		}
+		threadID := latest.ConversationID()
 		nowMs := timeNowMs(e)
-		memSteps := e.taskStepsLocked(task.ID)
 		nowTS := protocol.NewTimestamp(time.UnixMilli(nowMs).UTC())
-		updated, changed, err := e.mutateTaskCondTx(s, task.ID, func(tk *protocol.DispatchTask) bool {
+		if latest.Status == protocol.TaskStatusRunning && latest.Reply != nil {
+			// 历史中间态 running+Reply：以回复为准结单 completed，先排 interrupt 再 flush 下一单。
+			if err := e.supersedeTaskRowsForCancelTx(s, threadID, latest.ID, nowMs); err != nil {
+				return err
+			}
+			epoch, err := taskCurrentRetryEpochTx(s, latest.ID)
+			if err != nil {
+				return err
+			}
+			if th, _, ok := e.findThreadLocked(threadID); ok && th.Run != nil && th.Run.TerminalName != "" {
+				if err := e.enqueueInterruptTxLocked(s, threadID, latest.ID, "", "", th.Run.Generation, epoch, reason, nowMs); err != nil {
+					return err
+				}
+				s.AfterCommit(func() { e.cancelActiveAttempt(threadID) })
+			}
+			if _, _, err := e.completeTaskInTx(s, latest.ID, 0); err != nil && !errors.Is(err, ErrRouteUnavailable) {
+				return err
+			}
+			return nil
+		}
+		memSteps := e.taskStepsLocked(latest.ID)
+		updated, changed, err := e.mutateTaskCondTx(s, latest.ID, func(tk *protocol.DispatchTask) bool {
 			if !protocol.IsPendingTaskStatus(tk.Status) {
 				return false
 			}
@@ -484,27 +557,20 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 		if err != nil {
 			return err
 		}
-		ok = changed
-		endedTask = updated
-		if !changed {
-			endedTask = task
-		}
-		e.dismissActiveBlockingSurfacesForEndedTaskLocked(endedTask)
 		if !changed {
 			return nil
 		}
-		if err := e.supersedeTaskRowsForCancelTx(s, threadID, task.ID, nowMs); err != nil {
+		e.dismissActiveBlockingSurfacesForEndedTaskLocked(updated)
+		if err := e.supersedeTaskRowsForCancelTx(s, threadID, latest.ID, nowMs); err != nil {
 			return err
 		}
-		if wasRunning {
-			rows, err := s.tx.ListDeliveriesForTask(task.ID)
+		if latest.Status == protocol.TaskStatusRunning {
+			epoch, err := taskCurrentRetryEpochTx(s, latest.ID)
 			if err != nil {
 				return err
 			}
-			epoch := taskRetryEpochRows(rows)
-			th, _, found := e.findThreadLocked(threadID)
-			if found && th.Run != nil && th.Run.TerminalName != "" {
-				if err := e.enqueueInterruptTxLocked(s, threadID, task.ID, "", "", th.Run.Generation, epoch, reason, nowMs); err != nil {
+			if th, _, ok := e.findThreadLocked(threadID); ok && th.Run != nil && th.Run.TerminalName != "" {
+				if err := e.enqueueInterruptTxLocked(s, threadID, latest.ID, "", "", th.Run.Generation, epoch, reason, nowMs); err != nil {
 					return err
 				}
 				s.AfterCommit(func() { e.cancelActiveAttempt(threadID) })
@@ -514,7 +580,7 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 			return err
 		}
 		s.AfterCommit(func() {
-			e.turnState.cancelSettle(task.ID)
+			e.turnState.cancelSettle(latest.ID)
 			e.archiveTopicTaskLocked(updated)
 			e.clearWorkingBadgeIfIdleLocked(updated)
 			e.flushThreadQueueLocked(threadID)
@@ -524,9 +590,6 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 	})
 	if err != nil {
 		return err
-	}
-	if !ok {
-		return nil
 	}
 	return nil
 }

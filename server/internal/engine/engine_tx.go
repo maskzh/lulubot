@@ -363,6 +363,29 @@ func (s *txSession) PutTask(task protocol.DispatchTask) (store.TaskRecord, error
 	return rec, s.abort(err)
 }
 
+func (s *txSession) TaskRetryEpoch(taskID string) (int, error) {
+	v, err := s.tx.TaskRetryEpoch(taskID)
+	return v, s.abort(err)
+}
+
+func (s *txSession) SetTaskRetryEpoch(taskID string, epoch int) error {
+	return s.abort(s.tx.SetTaskRetryEpoch(taskID, epoch))
+}
+
+func (s *txSession) TaskAttemptGeneration(taskID string) (int, error) {
+	v, err := s.tx.TaskAttemptGeneration(taskID)
+	return v, s.abort(err)
+}
+
+func (s *txSession) SetTaskAttemptGeneration(taskID string, generation int) error {
+	return s.abort(s.tx.SetTaskAttemptGeneration(taskID, generation))
+}
+
+func (s *txSession) ListDeliveriesForTask(taskID string) ([]store.Delivery, error) {
+	rows, err := s.tx.ListDeliveriesForTask(taskID)
+	return rows, s.abort(err)
+}
+
 func (s *txSession) PutThread(thread protocol.Thread) error {
 	if err := s.tx.UpsertThread(thread); err != nil {
 		return s.abort(err)

@@ -325,6 +325,16 @@ func (e *Engine) ackDelivery(job *deliveryJob, outcome deliveryOutcome) error {
 			s.AfterCommit(cleanupAttempt)
 			return nil
 		}
+		if job.Payload.TaskID != "" && job.Payload.RetryEpoch > 0 {
+			curEpoch, err := taskCurrentRetryEpochTx(s, job.Payload.TaskID)
+			if err != nil {
+				return err
+			}
+			if job.Payload.RetryEpoch < curEpoch {
+				s.AfterCommit(cleanupAttempt)
+				return nil
+			}
+		}
 		if err := e.applyDeliveryOutcomeTx(s, d, job.Payload, outcome, nowMs); err != nil {
 			return err
 		}
@@ -339,6 +349,11 @@ func (e *Engine) applyDeliveryOutcomeTx(s *txSession, d store.Delivery, p delive
 	case deliveryKindDeliver:
 		switch outcome.State {
 		case deliveryStateDone:
+			if outcome.Generation > 0 {
+				if err := s.SetTaskAttemptGeneration(d.TaskID, outcome.Generation); err != nil {
+					return err
+				}
+			}
 			if err := e.finishBoardLedgerDeliveryTx(s, d, p, nowMs); err != nil {
 				return err
 			}
@@ -696,12 +711,25 @@ func currentTaskRetryEpoch(rows []store.Delivery, kinds map[string]bool) int {
 	return maxEpoch
 }
 
-func deliverEpochKinds() map[string]bool {
-	return map[string]bool{deliveryKindDeliver: true, deliveryKindReminder: true, deliveryKindInterrupt: true}
-}
-
 func taskRetryEpochRows(rows []store.Delivery) int {
 	return currentTaskRetryEpoch(rows, map[string]bool{deliveryKindDeliver: true})
+}
+
+// taskCurrentRetryEpochTx 返回任务当前重试轮次（meta 持久值优先于投递行推导值）。
+func taskCurrentRetryEpochTx(s *txSession, taskID string) (int, error) {
+	meta, err := s.TaskRetryEpoch(taskID)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.ListDeliveriesForTask(taskID)
+	if err != nil {
+		return 0, err
+	}
+	epoch := taskRetryEpochRows(rows)
+	if meta > epoch {
+		epoch = meta
+	}
+	return epoch, nil
 }
 
 func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPayload, nowMs int64) (claimDecision, error) {
@@ -743,7 +771,11 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 		if err != nil {
 			return claimSupersede, err
 		}
-		if taskRetryEpochRows(rows) != p.RetryEpoch {
+		metaEpoch, err := s.TaskRetryEpoch(p.TaskID)
+		if err != nil {
+			return claimSupersede, err
+		}
+		if maxInt(taskRetryEpochRows(rows), metaEpoch) != p.RetryEpoch {
 			return supersede("任务重试轮次已变化")
 		}
 		for _, row := range rows {
@@ -797,11 +829,15 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 		case task.Task.Status != protocol.TaskStatusRunning:
 			return supersede("原任务已结束")
 		}
+		metaEpoch, err := s.TaskRetryEpoch(p.TaskID)
+		if err != nil {
+			return claimSupersede, err
+		}
 		rows, err := s.tx.ListDeliveriesForTask(p.TaskID)
 		if err != nil {
 			return claimSupersede, err
 		}
-		if taskRetryEpochRows(rows) != p.RetryEpoch {
+		if maxInt(taskRetryEpochRows(rows), metaEpoch) != p.RetryEpoch {
 			return supersede("任务重试轮次已变化")
 		}
 		return claimRun, nil
@@ -825,11 +861,15 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 			}
 			return supersede(err.Error())
 		}
+		metaEpoch, err := s.TaskRetryEpoch(p.TaskID)
+		if err != nil {
+			return claimSupersede, err
+		}
 		rows, err := s.tx.ListDeliveriesForTask(p.TaskID)
 		if err != nil {
 			return claimSupersede, err
 		}
-		if taskRetryEpochRows(rows) != p.RetryEpoch {
+		if maxInt(taskRetryEpochRows(rows), metaEpoch) != p.RetryEpoch {
 			return supersede("任务重试轮次已变化")
 		}
 		return claimRun, nil
@@ -871,11 +911,15 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 				return supersede("目标任务不存在")
 			}
 			_ = task
+			metaEpoch, err := s.TaskRetryEpoch(p.TaskID)
+			if err != nil {
+				return claimSupersede, err
+			}
 			rows, err := s.tx.ListDeliveriesForTask(p.TaskID)
 			if err != nil {
 				return claimSupersede, err
 			}
-			if taskRetryEpochRows(rows) != p.RetryEpoch {
+			if maxInt(taskRetryEpochRows(rows), metaEpoch) != p.RetryEpoch {
 				return supersede("目标轮次已变化")
 			}
 		}
@@ -1470,4 +1514,12 @@ func (e *Engine) ensureThreadSessionForWorker(ctx context.Context, threadID stri
 		}
 	}
 	return startedThread, bot, agent, ensureSessionResult{DidStart: true, ColdStart: coldStart}, nil
+}
+
+// maxInt 返回两个整数中的较大值。
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
