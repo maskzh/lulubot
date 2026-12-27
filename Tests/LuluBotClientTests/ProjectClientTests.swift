@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import LuluBotClient
 @testable import LuluBotCore
+@testable import LuluBotDesign
 @testable import LuluBotKit
 
 @MainActor
@@ -410,6 +411,186 @@ struct ProjectClientTests {
         for event in mirror.snapshot().events { restored.apply(event) }
         #expect(restored.projects == [project])
         #expect(restored.projectBoards["prj-1"]?.cards == [card])
+    }
+
+    // MARK: - 项目列表第二行动态摘要
+
+    private let colon = L("：", ": ")
+
+    /// 构造带回复的已完成任务
+    private func replyTask(_ id: String, bot: String, thread: String, at seconds: TimeInterval, text: String) -> DispatchTask {
+        var task = DispatchTask(
+            id: id, botId: bot, botName: bot, prompt: "prompt-\(id)", threadId: thread,
+            createdAt: baseDate.addingTimeInterval(seconds)
+        )
+        task.completedAt = baseDate.addingTimeInterval(seconds + 1)
+        task.status = .completed
+        task.reply = TaskReply(text: text, createdAt: baseDate.addingTimeInterval(seconds + 1))
+        return task
+    }
+
+    /// 构造仅有用户提示的任务（可选内部唤醒或仍在进行中）
+    private func promptTask(
+        _ id: String,
+        bot: String,
+        thread: String,
+        at seconds: TimeInterval,
+        prompt: String,
+        isWake: Bool = false,
+        pending: Bool = false
+    ) -> DispatchTask {
+        DispatchTask(
+            id: id, botId: bot, botName: bot, prompt: prompt,
+            senderBotId: isWake ? bot : nil,
+            threadId: thread,
+            createdAt: baseDate.addingTimeInterval(seconds),
+            status: pending ? .running : .completed
+        )
+    }
+
+    @Test("latestActivityText 按最近活跃倒序取最新消息，不看默认话题置顶")
+    func latestActivityPicksMostRecentThread() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        let role = makeBot("role", name: "Role", projectId: "prj-1")
+        mirror.apply(.bots([lead, role]))
+        mirror.apply(.projects([makeProject("prj-1", leadBotId: "lead")], projectBoards: [:]))
+        let leadDefault = makeThread("lead", botId: "lead", projectId: "prj-1", kind: .default, lastActiveAt: 5)
+        let roleThread = makeThread("t-role", botId: "role", projectId: "prj-1", lastActiveAt: 20)
+        mirror.apply(.threads(ThreadDelta(upserted: [leadDefault, roleThread], removedIds: [])))
+        mirror.apply(.tasks([
+            replyTask("old", bot: "lead", thread: "lead", at: 4, text: "旧消息"),
+            replyTask("new", bot: "role", thread: "t-role", at: 19, text: "最新回复")
+        ]))
+
+        #expect(mirror.projectOverview(projectId: "prj-1")?.latestActivityText == "Role\(colon)最新回复")
+    }
+
+    @Test("latestActivityText 同一活跃时间按话题 id 稳定排序")
+    func latestActivityTieBreaksByThreadId() {
+        let mirror = EngineMirror()
+        let botB = makeBot("bot-b", name: "BotB")
+        let botA = makeBot("bot-a", name: "BotA")
+        mirror.apply(.bots([botB, botA]))
+        mirror.apply(.projects([makeProject("prj-1", leadBotId: "bot-a")], projectBoards: [:]))
+        let threadB = makeThread("t-b", botId: "bot-b", projectId: "prj-1", lastActiveAt: 30)
+        let threadA = makeThread("t-a", botId: "bot-a", projectId: "prj-1", lastActiveAt: 30)
+        mirror.apply(.threads(ThreadDelta(upserted: [threadB, threadA], removedIds: [])))
+        mirror.apply(.tasks([
+            replyTask("b", bot: "bot-b", thread: "t-b", at: 29, text: "来自B"),
+            replyTask("a", bot: "bot-a", thread: "t-a", at: 29, text: "来自A")
+        ]))
+
+        #expect(mirror.projectOverview(projectId: "prj-1")?.latestActivityText == "BotA\(colon)来自A")
+    }
+
+    @Test("latestActivityText 跳过内部唤醒提示并折叠换行与连续空白")
+    func latestActivitySkipsWakeAndCollapsesWhitespace() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        mirror.apply(.bots([lead]))
+        mirror.apply(.projects([makeProject("prj-1", leadBotId: "lead")], projectBoards: [:]))
+        let thread = makeThread("t-lead", botId: "lead", projectId: "prj-1", lastActiveAt: 10)
+        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+        // tasks 事件新的在前：唤醒在最新，正式回复在旧一条
+        mirror.apply(.tasks([
+            promptTask("wake", bot: "lead", thread: "t-lead", at: 9, prompt: "子代理唤醒内部提示", isWake: true),
+            replyTask("reply", bot: "lead", thread: "t-lead", at: 8, text: "  第一行\n\n第二行\t 第三行  ")
+        ]))
+
+        #expect(mirror.projectOverview(projectId: "prj-1")?.latestActivityText == "Lumi\(colon)第一行 第二行 第三行")
+    }
+
+    @Test("latestActivityText 优先阻塞与有进行中任务的工作中话题，按活跃时间取最近一条")
+    func latestActivityPrefersBlockedAndWorking() {
+        let mirror = EngineMirror()
+        let idleBot = makeBot("idle", name: "Idle")
+        let blockedBot = makeBot("blocked", name: "Blocked")
+        let workingBot = makeBot("working", name: "Working")
+        mirror.apply(.bots([idleBot, blockedBot, workingBot]))
+        mirror.apply(.projects([makeProject("prj-1", leadBotId: "idle")], projectBoards: [:]))
+        let idleThread = makeThread("t-idle", botId: "idle", projectId: "prj-1", lastActiveAt: 100)
+        let blockedThread = makeThread("t-blocked", botId: "blocked", projectId: "prj-1", lastActiveAt: 10)
+        let workingThread = makeThread("t-working", botId: "working", projectId: "prj-1", lastActiveAt: 5)
+        mirror.apply(.threads(ThreadDelta(
+            upserted: [idleThread, blockedThread, workingThread], removedIds: []
+        )))
+        mirror.apply(.tasks([
+            replyTask("idle-msg", bot: "idle", thread: "t-idle", at: 99, text: "空闲消息"),
+            replyTask("blocked-old", bot: "blocked", thread: "t-blocked", at: 9, text: "旧回复"),
+            promptTask("working-pending", bot: "working", thread: "t-working", at: 4, prompt: "进行中的问题", pending: true)
+        ]))
+        mirror.apply(.threadStatuses([
+            "t-blocked": BotRuntimeStatus(state: .blocked, message: "等待确认授权"),
+            "t-working": BotRuntimeStatus(state: .working)
+        ]))
+
+        // 阻塞话题比工作中话题更近活跃，即使空闲话题消息更新也优先返回阻塞
+        #expect(mirror.projectOverview(projectId: "prj-1")?.latestActivityText == "Blocked\(colon)等待确认授权")
+
+        // 去掉阻塞后回退到有进行中任务的工作中话题
+        mirror.apply(.threadStatuses(["t-working": BotRuntimeStatus(state: .working, message: "正在写代码")]))
+        #expect(mirror.projectOverview(projectId: "prj-1")?.latestActivityText == "Working\(colon)正在写代码")
+
+        // 工作中但没有进行中任务不视为活跃状态，按普通消息取最近活跃的空闲话题
+        mirror.apply(.tasks([
+            promptTask("working-idle", bot: "working", thread: "t-working", at: 4, prompt: "普通提示", pending: false),
+            replyTask("idle-msg", bot: "idle", thread: "t-idle", at: 99, text: "空闲消息")
+        ]))
+        mirror.apply(.threadStatuses(["t-working": BotRuntimeStatus(state: .working, message: "正在写代码")]))
+        #expect(mirror.projectOverview(projectId: "prj-1")?.latestActivityText == "Idle\(colon)空闲消息")
+    }
+
+    @Test("latestActivityText 无消息时回退看板最高优先级卡片，再无卡片回退项目目录，空项目为 nil")
+    func latestActivityFallsBackToBoardThenDir() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        mirror.apply(.bots([lead]))
+        let boardProject = makeProject("prj-board", name: "看板", dir: "/tmp/board", leadBotId: "lead")
+        let dirProject = makeProject("prj-dir", name: "目录", dir: "  /tmp/lulu-work  ", leadBotId: "lead")
+        let emptyProject = makeProject("prj-empty", name: "空", dir: "   ", leadBotId: "lead")
+        mirror.apply(.projects([boardProject, dirProject, emptyProject], projectBoards: [
+            "prj-board": ProjectBoardSummary(projectId: "prj-board", cards: [
+                BoardCard(id: "c-done", title: "已完成卡", status: .done, ownerBotId: "lead"),
+                BoardCard(id: "c-todo", title: "待办卡", status: .todo, ownerBotId: "lead"),
+                BoardCard(id: "c-blocked", title: "受阻卡", status: .blocked, ownerBotId: "lead")
+            ])
+        ]))
+
+        #expect(mirror.projectOverview(projectId: "prj-board")?.latestActivityText == "\(BoardCardStatus.blocked.title)\(colon)受阻卡")
+        #expect(mirror.projectOverview(projectId: "prj-dir")?.latestActivityText == "/tmp/lulu-work")
+        #expect(mirror.projectOverview(projectId: "prj-empty")?.latestActivityText == nil)
+
+        let dirOverview = mirror.projectOverview(projectId: "prj-dir")!
+        #expect(ProjectSubtitle.secondaryForOverview(dirOverview) == "/tmp/lulu-work")
+        let emptyOverview = mirror.projectOverview(projectId: "prj-empty")!
+        #expect(ProjectSubtitle.secondaryForOverview(emptyOverview) == L("暂无动态", "No activity yet"))
+    }
+
+    @Test("ProjectSubtitle 第二行：活跃回退暂无动态，已归档优先动态、回退成员数")
+    func projectSubtitleSecondLineRules() {
+        let project = makeProject("prj-1", leadBotId: "lead")
+        let counts = ProjectProgressCounts(blocked: 0, doing: 0)
+        let noActivity = ProjectOverview(
+            project: project, leadName: "Lumi", memberCount: 3, progress: counts,
+            isBusy: false, unreadCount: 0, latestActivityText: nil
+        )
+        #expect(noActivity.latestActivityText == nil)
+        #expect(ProjectSubtitle.secondaryForOverview(noActivity) == L("暂无动态", "No activity yet"))
+        #expect(ProjectSubtitle.secondaryForArchived(noActivity) == L("3 位成员", "3 members"))
+
+        let withActivity = ProjectOverview(
+            project: project, leadName: "Lumi", memberCount: 3, progress: counts,
+            isBusy: false, unreadCount: 0, latestActivityText: "Lumi\(colon)最新回复"
+        )
+        #expect(ProjectSubtitle.secondaryForOverview(withActivity) == "Lumi\(colon)最新回复")
+        #expect(ProjectSubtitle.secondaryForArchived(withActivity) == "Lumi\(colon)最新回复")
+
+        // 兼容旧构造：省略 latestActivityText 默认为 nil
+        let legacy = ProjectOverview(
+            project: project, leadName: nil, memberCount: 1, progress: counts, isBusy: false, unreadCount: 0
+        )
+        #expect(legacy.latestActivityText == nil)
     }
 }
 

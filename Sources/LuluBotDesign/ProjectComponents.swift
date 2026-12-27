@@ -53,14 +53,7 @@ public struct ProjectCardStatusDot: View {
         }
     }
     /// 状态文案
-    public static func title(for status: BoardCardStatus) -> String {
-        switch status {
-        case .blocked: return L("受阻", "Blocked")
-        case .doing: return L("进行中", "Doing")
-        case .todo: return L("待办", "Todo")
-        case .done: return L("已完成", "Done")
-        }
-    }
+    public static func title(for status: BoardCardStatus) -> String { status.title }
     public var body: some View {
         Circle().fill(Self.color(for: status)).frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize).accessibilityHidden(true)
     }
@@ -152,6 +145,8 @@ public struct ProjectReadOnlyNotice: View {
 public struct ProjectListRow: View {
     let project: Project
     let subtitle: String
+    /// 结构化第二行摘要；为空时副标题按固定两行占位展示
+    let secondarySubtitle: String?
     let date: Date?
     let unreadCount: Int
     let isBusy: Bool
@@ -160,9 +155,17 @@ public struct ProjectListRow: View {
     private static var iconSize: CGFloat { DS.Avatar.xl }
     /// 摘要预览固定行数
     private static let previewLineLimit = 2
-    public init(project: Project, subtitle: String, date: Date? = nil, unreadCount: Int = 0, isBusy: Bool = false, isArchived: Bool = false) {
-        self.project = project; self.subtitle = subtitle; self.date = date
-        self.unreadCount = unreadCount; self.isBusy = isBusy; self.isArchived = isArchived
+    public init(
+        project: Project,
+        subtitle: String,
+        secondarySubtitle: String? = nil,
+        date: Date? = nil,
+        unreadCount: Int = 0,
+        isBusy: Bool = false,
+        isArchived: Bool = false
+    ) {
+        self.project = project; self.subtitle = subtitle; self.secondarySubtitle = secondarySubtitle
+        self.date = date; self.unreadCount = unreadCount; self.isBusy = isBusy; self.isArchived = isArchived
     }
     public var body: some View {
         HStack(alignment: .center, spacing: DS.Spacing.xl) {
@@ -181,9 +184,18 @@ public struct ProjectListRow: View {
                     }
                 }
                 HStack(alignment: .center, spacing: DS.Spacing.md) {
-                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineSpacing(DS.Spacing.xxs)
-                        .lineLimit(Self.previewLineLimit, reservesSpace: true).multilineTextAlignment(.leading)
+                    if let secondarySubtitle {
+                        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                            Text(subtitle).lineLimit(1)
+                            Text(secondarySubtitle).lineLimit(1)
+                        }
+                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineSpacing(DS.Spacing.xxs)
+                            .lineLimit(Self.previewLineLimit, reservesSpace: true).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if unreadCount > 0 { UnreadCountBadge(count: unreadCount) }
                 }
             }
@@ -229,5 +241,13 @@ public enum ProjectSubtitle {
         if let lead = overview.leadName { parts.append(L("Lead：\(lead)", "Lead: \(lead)")) }
         if let serverName, !serverName.isEmpty { parts.append(serverName) }
         return parts.joined(separator: " · ")
+    }
+    /// 活跃项目第二行：优先最新动态，空项目回退占位文案
+    public static func secondaryForOverview(_ overview: ProjectOverview) -> String {
+        overview.latestActivityText ?? L("暂无动态", "No activity yet")
+    }
+    /// 已归档项目第二行：优先最新动态，回退成员数
+    public static func secondaryForArchived(_ overview: ProjectOverview) -> String {
+        overview.latestActivityText ?? L("\(overview.memberCount) 位成员", "\(overview.memberCount) members")
     }
 }

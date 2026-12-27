@@ -27,10 +27,21 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
     public let progress: ProjectProgressCounts
     public let isBusy: Bool
     public let unreadCount: Int
+    /// 列表第二行动态摘要（活跃话题状态/最新消息 → 看板卡片 → 项目目录）
+    public let latestActivityText: String?
     public var id: String { project.id }
-    public init(project: Project, leadName: String?, memberCount: Int, progress: ProjectProgressCounts, isBusy: Bool, unreadCount: Int) {
+    public init(
+        project: Project,
+        leadName: String?,
+        memberCount: Int,
+        progress: ProjectProgressCounts,
+        isBusy: Bool,
+        unreadCount: Int,
+        latestActivityText: String? = nil
+    ) {
         self.project = project; self.leadName = leadName; self.memberCount = memberCount
         self.progress = progress; self.isBusy = isBusy; self.unreadCount = unreadCount
+        self.latestActivityText = latestActivityText
     }
 }
 
@@ -151,8 +162,45 @@ extension EngineMirror {
             memberCount: members(of: projectId).count,
             progress: projectProgressCounts(projectId: projectId),
             isBusy: isProjectBusy(projectId: projectId),
-            unreadCount: projectUnreadCount(projectId: projectId)
+            unreadCount: projectUnreadCount(projectId: projectId),
+            latestActivityText: latestActivityText(for: project)
         )
+    }
+
+    /// 项目列表第二行摘要：优先活跃话题的实时状态或最新消息，其次看板最高优先级卡片，最后项目目录
+    private func latestActivityText(for project: Project) -> String? {
+        let sorted = projectThreads(projectId: project.id).sorted { lhs, rhs in
+            lhs.lastActiveAt != rhs.lastActiveAt ? lhs.lastActiveAt > rhs.lastActiveAt : lhs.id < rhs.id
+        }
+        // 1a. 阻塞或工作中（有进行中任务）的开放话题，取最近活跃的一条
+        for thread in sorted {
+            guard let bot = bots.first(where: { $0.id == thread.botId }) else { continue }
+            let status = status(of: thread, bot: bot)
+            let isActive = status.state == .blocked
+                || (status.state == .working && earliestPendingByThread[thread.id] != nil)
+            guard isActive else { continue }
+            let preview = ConversationPreview.subtitle(for: bot, thread: thread, status: status, mirror: self)
+            return Self.singleLine("\(bot.name)\(L("：", ": "))\(preview)")
+        }
+        // 1b. 否则按最近活跃倒序取第一条有可展示消息的开放话题
+        for thread in sorted {
+            guard let bot = bots.first(where: { $0.id == thread.botId }) else { continue }
+            let preview = Self.singleLine(ConversationPreview.text(for: tasks(for: thread.id)))
+            guard !preview.isEmpty else { continue }
+            return Self.singleLine("\(bot.name)\(L("：", ": "))\(preview)")
+        }
+        // 2. 无对话消息时回退看板最高优先级卡片
+        if let card = projectCards(projectId: project.id).first {
+            return Self.singleLine("\(card.status.title)\(L("：", ": "))\(card.title)")
+        }
+        // 3. 既无消息也无看板卡片时展示项目目录
+        if let dir = project.dir.map(Self.singleLine), !dir.isEmpty { return dir }
+        return nil
+    }
+
+    /// 折叠换行符与连续空白为单行纯文本
+    private static func singleLine(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
     /// 项目看板卡片（受阻 → 进行中 → 待办 → 已完成，同状态保持服务端顺序）
