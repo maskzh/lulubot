@@ -5,7 +5,7 @@ import Testing
 
 /// 块间距规则：组件零外边距，块间距只由 `TranscriptSpacing.gap(prev, next)` 给出，Mac（常驻操作栏行）与 iOS（无操作栏行）共用
 @MainActor
-@Suite("对话块间距：T0 块内 / T1 同一发言人连续 / T2 同轮换人 / T3 轮次之间 / T4 分隔")
+@Suite("对话块间距：T0 块内 / T1 同一发言人连续 / T2 消息之间 / T3 分隔")
 struct TranscriptGapTests {
     private typealias Gap = DS.TranscriptGap
     /// Mac 悬停操作栏行高
@@ -59,17 +59,17 @@ struct TranscriptGapTests {
 
     // MARK: - 问答与操作栏
 
-    @Test("问答：用户→回复 T2，回复→下一轮用户 T3（iOS 回复末行直接给 T3）")
+    @Test("问答：用户→回复、回复→下一轮用户统一为消息间距 T2")
     func questionAnswer() throws {
         let rows = Self.rows([Self.task("t1", at: 0), Self.task("t2", at: 10)], mac: false)
         #expect(rows.map(\.id) == ["sep-u-t1", "u-t1", "r-t1-b0", "u-t2", "r-t2-b0"])
         #expect(try Self.pad(rows, "sep-u-t1") == Gap.divider)
         #expect(try Self.pad(rows, "u-t1") == Gap.speakerChange)
-        #expect(try Self.pad(rows, "r-t1-b0") == Gap.turn)
+        #expect(try Self.pad(rows, "r-t1-b0") == Gap.speakerChange)
         #expect(try Self.pad(rows, "u-t2") == Gap.speakerChange)
     }
 
-    @Test("Mac 操作栏计入 T3：正文→栏 0，栏→下一块 T3−栏高，总间距与 iOS 同档")
+    @Test("Mac 操作栏计入消息间距：正文→栏 0，栏→下一块 max(0, 消息间距−栏高)，总间距与 iOS 同档")
     func macActionBarCountsIntoTurnGap() throws {
         let rows = Self.rows([Self.task("t1", at: 0), Self.task("t2", at: 10)], mac: true)
         #expect(rows.map(\.id) == ["sep-u-t1", "u-t1", "r-t1-b0", "r-t1-act", "u-t2", "r-t2-b0", "r-t2-act"])
@@ -77,8 +77,9 @@ struct TranscriptGapTests {
         let bodyToBar = try Self.pad(rows, "r-t1-b0")
         let barToNext = try Self.pad(rows, "r-t1-act")
         #expect(bodyToBar == 0)
-        #expect(barToNext == Gap.turn - Self.barHeight)
-        #expect(bodyToBar + Self.barHeight + barToNext == Gap.turn)
+        #expect(barToNext == max(0, Gap.speakerChange - Self.barHeight))
+        // 栏高超过消息间距时扣到 0 为止，不出现负值；含栏总距离与 iOS 同档
+        #expect(bodyToBar + Self.barHeight + barToNext == max(Gap.speakerChange, Self.barHeight))
     }
 
     @Test("末行底部写 0，首尾留白由列表 inset 统一给出（Mac 末行是操作栏时计入栏高）")
@@ -91,7 +92,8 @@ struct TranscriptGapTests {
         let iosLast = try #require(ios.last?.block)
         let macLast = try #require(mac.last?.block)
         #expect(TranscriptSpacing.listBottomInset(after: iosLast) == Gap.listBottom)
-        #expect(TranscriptSpacing.listBottomInset(after: macLast) + Self.barHeight == Gap.listBottom)
+        #expect(TranscriptSpacing.listBottomInset(after: macLast) == max(0, Gap.listBottom - Self.barHeight))
+        #expect(TranscriptSpacing.listBottomInset(after: macLast) >= 0)
         #expect(TranscriptSpacing.topPadding(after: nil, for: .thinking) == Gap.listTop)
         // 首行上外补取列表顶部留白一半，末行下外补留 0 由列表按尾部留白补另一半
         #expect(ios.first?.topPadding == TranscriptSpacing.splitTop(Gap.listTop))
@@ -178,11 +180,27 @@ struct TranscriptGapTests {
             #expect(try Self.pad(rows, "r-a1-art") == Gap.block)
             if mac {
                 #expect(try Self.pad(rows, "surface-c1") == 0)
-                #expect(try Self.pad(rows, "r-a1-act") == Gap.turn - Self.barHeight)
+                #expect(try Self.pad(rows, "r-a1-act") == max(0, Gap.speakerChange - Self.barHeight))
             } else {
-                #expect(try Self.pad(rows, "surface-c1") == Gap.turn)
+                #expect(try Self.pad(rows, "surface-c1") == Gap.speakerChange)
             }
         }
+    }
+
+    // MARK: - 统一消息间距（无任务边界差异）
+
+    @Test("跨任务连续回复与换发言人统一用消息间距：reply(t1)→reply(t2)、user→reply、reply→下一 user 同为 T2，同任务 post→正式回复仍为 T1")
+    func crossTaskReplyUsesUnifiedSpeakerChange() {
+        let userT1 = TranscriptBlock(role: .user, taskId: "t1", speaker: "user")
+        let replyT1 = TranscriptBlock(role: .reply, taskId: "t1", speaker: "a")
+        let replyT2 = TranscriptBlock(role: .reply, taskId: "t2", speaker: "a")
+        let userT2 = TranscriptBlock(role: .user, taskId: "t2", speaker: "user")
+        let postT1 = TranscriptBlock(role: .reply, taskId: "t1", speaker: "a", isPost: true)
+        #expect(TranscriptSpacing.gap(replyT1, replyT2) == Gap.speakerChange)
+        #expect(TranscriptSpacing.gap(userT1, replyT1) == Gap.speakerChange)
+        #expect(TranscriptSpacing.gap(replyT1, userT2) == Gap.speakerChange)
+        // 同任务内 post 过程说明→正式回复保持同一发言人连续
+        #expect(TranscriptSpacing.gap(postT1, replyT1) == Gap.sameSpeaker)
     }
 
     // MARK: - 分隔
@@ -208,7 +226,7 @@ struct TranscriptGapTests {
 
     // MARK: - 独立卡片
 
-    @Test("时间序卡片（独立卡片）：前 T2，后接下一轮 T3、接回复 T2")
+    @Test("时间序卡片（独立卡片）：前后与换发言人一致为消息间距 T2")
     func chronologicalCard() throws {
         let card = BotSurface(
             id: "k1", botId: "a", taskId: nil, mode: .blocking, status: .resolved, title: "已提交", components: [],
@@ -221,7 +239,7 @@ struct TranscriptGapTests {
             #expect(rows[cardIndex + 1].id == "u-t2")
             let expectedBefore = mac ? max(0, Gap.speakerChange - Self.barHeight) : Gap.speakerChange
             #expect(try Self.pad(rows, rows[cardIndex - 1].id) == expectedBefore)
-            #expect(try Self.pad(rows, "surface-k1") == Gap.turn)
+            #expect(try Self.pad(rows, "surface-k1") == Gap.speakerChange)
         }
         // 未回复任务挂的卡片：用户→卡片 T2
         let pending = Self.task("p1", at: 0, reply: nil, status: .running)
@@ -232,20 +250,20 @@ struct TranscriptGapTests {
 
     // MARK: - notice 与主动推送
 
-    @Test("用户→notice T1（紧贴用户消息），notice→本轮回复 T2，notice→下一轮 T3")
+    @Test("用户→notice T1（紧贴用户消息），notice→本轮回复 T2，notice→下一轮 T2")
     func noticeGaps() throws {
         var failed = Self.task("f1", at: 0, reply: nil, status: .failed)
         failed.errorMessage = "额度用尽"
         let rows = Self.rows([failed, Self.task("t2", at: 10)], mac: false)
         #expect(try Self.pad(rows, "u-f1") == Gap.sameSpeaker)
-        #expect(try Self.pad(rows, "n-f1") == Gap.turn)
+        #expect(try Self.pad(rows, "n-f1") == Gap.speakerChange)
         let cancelled = Self.task("c1", at: 20, status: .cancelled)
         let withReply = Self.rows([cancelled], mac: false)
         #expect(try Self.pad(withReply, "u-c1") == Gap.sameSpeaker)
         #expect(try Self.pad(withReply, "n-c1") == Gap.speakerChange)
     }
 
-    @Test("主动推送：竖条覆盖块内行且连续，末行间距在竖条外；推送→下一轮 T3")
+    @Test("主动推送：竖条覆盖块内行且连续，末行间距在竖条外；推送→下一轮 T2")
     func proactiveBarStaysContinuous() throws {
         let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
         var proactive = DispatchTask.proactiveMessage(for: bot, text: "早报", at: Date(timeIntervalSince1970: 0))
@@ -259,7 +277,7 @@ struct TranscriptGapTests {
         #expect(barRows[1].bottomPadding == TranscriptSpacing.splitBottom(Gap.block))
         #expect(barRows[1].topPadding == TranscriptSpacing.splitTop(Gap.block))
         #expect(barRows[2].topPadding == TranscriptSpacing.splitTop(Gap.block))
-        #expect(barRows[2].bottomPadding == TranscriptSpacing.splitBottom(Gap.turn))
+        #expect(barRows[2].bottomPadding == TranscriptSpacing.splitBottom(Gap.speakerChange))
     }
 
     @Test("统一外补模型：内容块零内边距，相邻块间距上下平分给两行外补，总间距不变")

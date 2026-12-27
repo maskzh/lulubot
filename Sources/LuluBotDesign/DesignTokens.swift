@@ -109,16 +109,14 @@ public enum DS {
         public static let block: CGFloat = Spacing.lg
         /// T1 同一发言人连续：主消息→追发、post→post→正式回复、用户→失败 / 停止状态行
         public static let sameSpeaker: CGFloat = Spacing.sm
-        /// T2 同一轮内换发言人：用户→回复 / 思考中、notice→本轮回复、独立卡片前后
+        /// T2 消息之间统一间距：换发言人、跨任务边界（不再区分任务 / 轮次边界）
         public static let speakerChange: CGFloat = Spacing.xxl
-        /// T3 轮次之间：回复 / 卡片 / notice → 下一轮
-        public static let turn: CGFloat = Spacing.xxxl
-        /// T4 分隔：时间分隔、新话题分割线上下各留同样的距离
+        /// T3 分隔：时间分隔、新话题分割线上下各留同样的距离
         public static let divider: CGFloat = Spacing.xxl
         /// 列表顶部到第一块的留白
         public static let listTop: CGFloat = Spacing.xl
-        /// 列表最后一块到输入框的留白：输入框即下一轮的位置，与轮次间距同档
-        public static let listBottom: CGFloat = turn
+        /// 列表最后一块到输入框的留白：与消息间距同档
+        public static let listBottom: CGFloat = speakerChange
     }
 
     /// 头像直径阶梯

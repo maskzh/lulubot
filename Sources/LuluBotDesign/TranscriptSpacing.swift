@@ -89,22 +89,16 @@ public enum TranscriptSpacing {
         let sameTask = a.taskId != nil && a.taskId == b.taskId
         switch (a.role, b.role) {
         case (.user, .user):
-            return a.speaker == b.speaker ? Gap.sameSpeaker : Gap.turn
+            return a.speaker == b.speaker ? Gap.sameSpeaker : Gap.speakerChange
         case (.user, .notice):
             // 失败 / 停止状态行紧贴所属任务的最后一条用户消息
             return sameTask ? Gap.sameSpeaker : Gap.speakerChange
-        case (_, .user):
-            return sameTask ? Gap.speakerChange : Gap.turn
-        case (.user, _), (.card, _), (_, .card), (.working, _):
-            return Gap.speakerChange
         case (.reply, .working):
-            if a.isPost { return Gap.sameSpeaker }
-            return a.taskId == nil ? Gap.speakerChange : Gap.turn
-        case (.reply, .reply), (.reply, .notice), (.notice, .reply), (.notice, .notice):
-            if sameTask { return a.role == b.role ? Gap.sameSpeaker : Gap.speakerChange }
-            return Gap.turn
+            return a.isPost ? Gap.sameSpeaker : Gap.speakerChange
+        case (.reply, .reply):
+            return sameTask ? Gap.sameSpeaker : Gap.speakerChange
         default:
-            return Gap.turn
+            return Gap.speakerChange
         }
     }
 }
