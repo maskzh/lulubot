@@ -208,7 +208,7 @@ public struct ContextResetDivider: View {
         HStack(spacing: DS.Spacing.lg) {
             VStack { Divider() }
             HStack(spacing: DS.Spacing.xs) {
-                Image(systemName: "plus.bubble")
+                Image(systemName: "arrow.counterclockwise")
                     .font(.caption2)
                 Text(L("已清空上下文 · \(timeStr)", "Context cleared · \(timeStr)"))
                     .font(.caption2)

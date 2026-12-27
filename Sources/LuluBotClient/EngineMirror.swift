@@ -899,6 +899,22 @@ extension EngineMirror {
         guard let thread = thread(id: threadId), isThreadWritable(thread) else { return false }
         return thread.isDefault || !tasks(for: threadId).isEmpty
     }
+
+    /// 指定会话是否可清空上下文：仅可写的非项目默认话题、非忙态，且仍存在可清空的上下文时允许
+    public func canClearContext(forThread conversationId: String) -> Bool {
+        guard let target = target(for: conversationId),
+              target.thread.isDefault,
+              target.thread.projectId == nil,
+              isThreadWritable(target.thread),
+              !isThreadBusy(target.thread.id) else { return false }
+        // 已绑定外部会话或运行中的话题仍有上下文
+        let hasActiveSession = target.thread.session.state != .none
+            || !target.thread.session.externalId.isEmpty
+            || status(of: target.thread).state != .offline
+        // 最近一条任务不是清空标记，说明清空后又有了新消息
+        let hasContextAfterLastReset = tasks(for: target.thread.id).last.map { $0.status != .contextReset } ?? false
+        return hasActiveSession || hasContextAfterLastReset
+    }
 }
 
 extension Bot {

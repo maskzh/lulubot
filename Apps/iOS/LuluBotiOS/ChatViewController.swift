@@ -268,8 +268,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func setupTranscript() {
-        // 当前已是没有消息的非默认话题时不上拉重复新建（与 EngineSession.startNewTopic 防抖一致）
-        refreshPullToNewTopic()
+        // 仅可清空上下文的默认话题启用上拉清空（空话题、忙态与非默认话题不启用）
+        refreshPullToClearContext()
         transcriptController.onQuoteFocused = { [weak self] in
             self?.focusBridge.requestFocus()
         }
@@ -532,7 +532,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             Task { @MainActor [weak self] in
                 guard let self, self.isObservingTarget else { return }
                 self.syncTargetAvailability()
-                self.refreshPullToNewTopic()
+                self.refreshPullToClearContext()
                 self.refreshTrailingMenu()
                 self.observeTargetChange()
             }
@@ -594,34 +594,23 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         readOnlyNoticeHost = host
     }
 
-    private func refreshPullToNewTopic() {
-        // 项目话题的新建入口固定在项目主页与项目信息，聊天页不上拉直接创建，避免留下空话题
-        guard let target = mirror.target(for: conversationId),
-              target.thread.projectId == nil,
-              mirror.shouldStartNewTopic(from: conversationId) else {
-            transcriptController.onPullToNewTopic = nil
+    private func refreshPullToClearContext() {
+        // 仅默认话题且存在可清空上下文时启用上拉清空
+        guard mirror.canClearContext(forThread: conversationId) else {
+            transcriptController.onPullToClearContext = nil
             return
         }
-        guard transcriptController.onPullToNewTopic == nil else { return }
-        transcriptController.onPullToNewTopic = { [weak self] in
-            self?.startNewTopic()
+        guard transcriptController.onPullToClearContext == nil else { return }
+        transcriptController.onPullToClearContext = { [weak self] in
+            self?.clearContext()
         }
     }
 
-    /// 在当前 Bot 下新建话题并切换过去（防抖由 EngineSession 统一处理）
-    private func startNewTopic() {
-        guard let bot = mirror.target(for: conversationId)?.bot else { return }
-        let projectId = mirror.thread(id: conversationId)?.projectId
-        Task { [weak self] in
-            guard let self, let threadId = await self.session.startNewTopic(
-                botId: bot.id,
-                fromThreadId: self.conversationId,
-                projectId: projectId
-            ) else { return }
-            if threadId != self.conversationId {
-                self.onSelectThread(threadId)
-            }
-        }
+    /// 清空当前默认话题上下文（与顶栏「更多 › 清空上下文」一致）
+    private func clearContext() {
+        guard mirror.canClearContext(forThread: conversationId),
+              let target = mirror.target(for: conversationId) else { return }
+        session.perform(.resetBotContext(target.bot))
     }
 
     /// 弹出共享话题切换列表：选择、新建、重命名与关闭话题

@@ -64,10 +64,10 @@ final class ChatTranscriptCollectionController: UIViewController {
     let conversationId: String
     let model: BotConversationModel
     var onQuoteFocused: (() -> Void)?
-    /// 在底部继续上拉过阈值后松手：开启新话题（nil 时不启用，如空话题）
-    var onPullToNewTopic: (() -> Void)? {
+    /// 在底部继续上拉过阈值后松手：清空上下文（nil 时不启用，如空话题、忙态或非默认话题）
+    var onPullToClearContext: (() -> Void)? {
         didSet {
-            if onPullToNewTopic == nil, isViewLoaded {
+            if onPullToClearContext == nil, isViewLoaded {
                 isPullArmed = false
                 isPullHintFadingOut = false
                 pullHintLabel.alpha = 0
@@ -80,7 +80,7 @@ final class ChatTranscriptCollectionController: UIViewController {
     private var isPullArmed = false
     /// 本次上拉已触发并正在淡出提示（回弹帧不再覆盖其透明度）
     private var isPullHintFadingOut = false
-    /// 上一次看到的最新新话题分割线行 ID（新增分割线时平滑跟底露出）
+    /// 上一次看到的最新清空上下文分割线行 ID（新增分割线时平滑跟底露出）
     private var lastContextResetRowId: String?
     /// 触发后提示淡出的时长（秒）
     private static let pullHintFadeDuration: TimeInterval = 0.18
@@ -198,7 +198,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         scrollDriver.handleSafeAreaInsetsDidChange()
     }
 
-    // MARK: - 上拉开启新话题
+    // MARK: - 上拉清空上下文
 
     private func setupPullHint() {
         pullHintLabel.font = .preferredFont(forTextStyle: .footnote)
@@ -213,8 +213,8 @@ final class ChatTranscriptCollectionController: UIViewController {
         scrollDriver.onBottomOverscrollReleased = { [weak self] _, willTrigger in
             self?.handlePullReleased(willTrigger: willTrigger)
         }
-        scrollDriver.onPullToNewTopicTriggered = { [weak self] in
-            self?.onPullToNewTopic?()
+        scrollDriver.onPullToClearContextTriggered = { [weak self] in
+            self?.onPullToClearContext?()
         }
     }
 
@@ -229,7 +229,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             }
             return
         }
-        guard onPullToNewTopic != nil, distance > 0 else {
+        guard onPullToClearContext != nil, distance > 0 else {
             pullHintLabel.alpha = 0
             if isPullArmed {
                 isPullArmed = false
@@ -237,7 +237,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             }
             return
         }
-        let armed = isDragging && PullToNewTopic.shouldTrigger(overscroll: Double(distance))
+        let armed = isDragging && PullToClearContext.shouldTrigger(overscroll: Double(distance))
         if armed != isPullArmed {
             isPullArmed = armed
             pullHintLabel.attributedText = Self.pullHintText(armed: armed, font: pullHintLabel.font)
@@ -252,7 +252,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         } else if pullHintLabel.attributedText == nil {
             pullHintLabel.attributedText = Self.pullHintText(armed: armed, font: pullHintLabel.font)
         }
-        pullHintLabel.alpha = CGFloat(PullToNewTopic.progress(overscroll: Double(distance)))
+        pullHintLabel.alpha = CGFloat(PullToClearContext.progress(overscroll: Double(distance)))
         let height = pullHintLabel.font.lineHeight
         let visibleBottom = collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom
         // 用 bounds + center 定位，弹动的 transform 不影响位置
@@ -260,23 +260,23 @@ final class ChatTranscriptCollectionController: UIViewController {
         pullHintLabel.center = CGPoint(x: collectionView.bounds.midX, y: visibleBottom - distance / 2)
     }
 
-    /// 提示文案：未到阈值为灰色「上拉开启新话题」；到阈值为品牌色图标加「松手开启新话题」
+    /// 提示文案：未到阈值为灰色「上拉清空上下文」；到阈值为品牌色回转图标加「松手清空上下文」（图标与「更多 › 清空上下文」一致）
     private static func pullHintText(armed: Bool, font: UIFont) -> NSAttributedString {
         guard armed else {
             return NSAttributedString(
-                string: L("上拉开启新话题", "Pull Up to Start a New Topic"),
+                string: L("上拉清空上下文", "Pull Up to Clear Context"),
                 attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel]
             )
         }
         let color = BrandTheme.uiAccent
         let text = NSMutableAttributedString()
-        if let image = UIImage(systemName: "plus.bubble.fill", withConfiguration: UIImage.SymbolConfiguration(font: font))?
+        if let image = UIImage(systemName: "arrow.counterclockwise", withConfiguration: UIImage.SymbolConfiguration(font: font))?
             .withTintColor(color, renderingMode: .alwaysOriginal) {
             text.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
             text.append(NSAttributedString(string: " "))
         }
         text.append(NSAttributedString(
-            string: L("松手开启新话题", "Release to Start a New Topic"),
+            string: L("松手清空上下文", "Release to Clear Context"),
             attributes: [.font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold), .foregroundColor: color]
         ))
         return text
@@ -284,7 +284,7 @@ final class ChatTranscriptCollectionController: UIViewController {
 
     private func handlePullReleased(willTrigger: Bool) {
         isPullArmed = false
-        guard onPullToNewTopic != nil, willTrigger else {
+        guard onPullToClearContext != nil, willTrigger else {
             pullHintLabel.attributedText = Self.pullHintText(armed: false, font: pullHintLabel.font)
             return
         }

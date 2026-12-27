@@ -21,6 +21,6 @@ SWIFT
 xcrun --sdk iphonesimulator swiftc -swift-version 6 -parse-as-library \
     -target "$(uname -m)-apple-ios26.0-simulator" \
     Sources/LuluBotCore/Support/{ReplyScrollPolicy,TranscriptScrollEngine}.swift \
-    Sources/LuluBotCore/Models/PullToNewTopic.swift \
+    Sources/LuluBotCore/Models/PullToClearContext.swift \
     "$work/Driver.swift" Tests/iOS/ChatTranscriptSafeAreaSync.swift -o "$work/test"
 xcrun simctl spawn "${1:-booted}" "$work/test"

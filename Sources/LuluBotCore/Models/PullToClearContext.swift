@@ -1,8 +1,8 @@
 import Foundation
 
-/// 聊天页底部继续上拉开启新话题的判定（与平台无关，iOS 列表只负责上报越界距离）
-public enum PullToNewTopic {
-    /// 拉过这个距离（pt）松手即开启新话题
+/// 聊天页底部继续上拉清空上下文的判定（与平台无关，iOS 列表只负责上报越界距离）
+public enum PullToClearContext {
+    /// 拉过这个距离（pt）松手即清空上下文
     public static let threshold: Double = 110
 
     /// 越过底部继续上拉的距离（未越过为 0）
@@ -38,7 +38,7 @@ public enum PullToNewTopic {
     public enum FollowBottomDecision: Equatable, Sendable {
         /// 用户正在按住或拖动，跳过本次跟底
         case skip
-        /// 列表正在回弹/越界或等待新话题触发，延后至回弹落定后再跟底，避免抢写 contentOffset
+        /// 列表正在回弹/越界或等待清空上下文触发，延后至回弹落定后再跟底，避免抢写 contentOffset
         case deferUntilBounceEnds
         /// 列表处于静止态，立即跟底
         case performNow

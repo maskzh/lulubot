@@ -27,6 +27,39 @@ public struct ThreadRun: Codable, Equatable, Sendable {
     }
 }
 
+/// 话题外部引擎会话绑定状态
+public enum ThreadSessionState: String, Codable, Equatable, Sendable {
+    /// 尚未绑定外部会话
+    case none
+    /// 等待引擎回写真实会话 ID
+    case pending
+    /// 已绑定外部会话 ID
+    case bound
+}
+
+/// 话题外部引擎会话绑定（只解码界面判定需要的字段，旧数据缺失按未绑定）
+public struct ThreadSession: Codable, Equatable, Sendable {
+    /// 外部会话 ID（未绑定时为空串）
+    public var externalId: String
+    /// 会话绑定状态
+    public var state: ThreadSessionState
+
+    public init(externalId: String = "", state: ThreadSessionState = .none) {
+        self.externalId = externalId
+        self.state = state
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case externalId, state
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        externalId = try container.decodeIfPresent(String.self, forKey: .externalId) ?? ""
+        state = try container.decodeIfPresent(ThreadSessionState.self, forKey: .state) ?? .none
+    }
+}
+
 /// 客户端话题镜像（只保留界面实际使用的字段，其余服务端字段解码时自动忽略）
 public struct BotThread: Codable, Equatable, Sendable, Identifiable {
     /// 懒创建草稿话题的本地合成 ID 前缀（仅在客户端存在，发出首条消息后由真实话题替换）
@@ -43,6 +76,8 @@ public struct BotThread: Codable, Equatable, Sendable, Identifiable {
     public var run: ThreadRun?
     /// 派单话题的发起 Bot（仅创建时写入，存量不回填；用于显示「发起方 → 成员」）
     public var dispatchedByBotId: String?
+    /// 外部引擎会话绑定（清空上下文后重置为未绑定）
+    public var session: ThreadSession
 
     public var isOpen: Bool { status == .open }
     /// 是否为尚未真正创建的懒创建草稿话题
@@ -68,7 +103,8 @@ public struct BotThread: Codable, Equatable, Sendable, Identifiable {
         lastActiveAt: Date = Date(),
         targetDir: String? = nil,
         run: ThreadRun? = nil,
-        dispatchedByBotId: String? = nil
+        dispatchedByBotId: String? = nil,
+        session: ThreadSession = ThreadSession()
     ) {
         self.id = id
         self.botId = botId
@@ -80,5 +116,26 @@ public struct BotThread: Codable, Equatable, Sendable, Identifiable {
         self.targetDir = targetDir
         self.run = run
         self.dispatchedByBotId = dispatchedByBotId
+        self.session = session
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, botId, projectId, title, kind, status, lastActiveAt, targetDir, run, dispatchedByBotId, session
+    }
+
+    /// 新增字段一律可缺省解码：旧缓存与旧版 server 缺少 `session` 时按未绑定处理
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        botId = try container.decode(String.self, forKey: .botId)
+        projectId = try container.decodeIfPresent(String.self, forKey: .projectId)
+        title = try container.decode(String.self, forKey: .title)
+        kind = try container.decode(ThreadKind.self, forKey: .kind)
+        status = try container.decode(ThreadStatus.self, forKey: .status)
+        lastActiveAt = try container.decode(Date.self, forKey: .lastActiveAt)
+        targetDir = try container.decodeIfPresent(String.self, forKey: .targetDir)
+        run = try container.decodeIfPresent(ThreadRun.self, forKey: .run)
+        dispatchedByBotId = try container.decodeIfPresent(String.self, forKey: .dispatchedByBotId)
+        session = try container.decodeIfPresent(ThreadSession.self, forKey: .session) ?? ThreadSession()
     }
 }
