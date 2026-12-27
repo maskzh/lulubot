@@ -51,9 +51,19 @@ struct ConversationDetailView: View {
             Section {
                 VStack(spacing: DS.Spacing.md) {
                     BotAvatar(bot: bot, size: DS.Avatar.detail, status: status.state)
-                    Text(status.state.title)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: DS.Spacing.sm) {
+                        Text(status.state.title)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        if bot.isLead {
+                            Text(L("总管", "Lead"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(BrandTheme.accent)
+                                .padding(.horizontal, DS.Spacing.sm)
+                                .padding(.vertical, DS.Spacing.xxs)
+                                .background(BrandTheme.subtleTintFill, in: Capsule())
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
@@ -220,8 +230,8 @@ struct ConversationDetailView: View {
                             .foregroundStyle(Color.primary)
                     }
                     .tint(.primary)
-                    .accessibilityLabel(L("设为 Lead", "Set as Lead"))
-                    .help(L("设为 Lead", "Set as Lead"))
+                    .accessibilityLabel(L("设为总管", "Set as Lead"))
+                    .help(L("设为总管", "Set as Lead"))
                 }
             }
         }
@@ -255,13 +265,13 @@ struct ConversationDetailView: View {
         } message: {
             Text(L("切换 Agent 会结束当前会话并开启新话题。", "Switching the Agent ends the current session and starts a new topic."))
         }
-        .alert(L("将「\(bot.name)」设为 Lead？", "Set \"\(bot.name)\" as Lead?"), isPresented: $isConfirmingMakeLead) {
-            Button(L("设为 Lead", "Set as Lead")) {
+        .alert(L("将「\(bot.name)」设为总管？", "Set \"\(bot.name)\" as Lead?"), isPresented: $isConfirmingMakeLead) {
+            Button(L("设为总管", "Set as Lead")) {
                 session.perform(.makeLead(bot))
             }
             Button(L("取消", "Cancel"), role: .cancel) {}
         } message: {
-            Text(L("当前 Lead 会转为普通成员，由「\(bot.name)」接任 Lead。", "The current Lead will become a regular member, and \"\(bot.name)\" will become the new Lead."))
+            Text(L("当前总管会转为普通成员，由「\(bot.name)」接任总管。", "The current Lead will become a regular member, and \"\(bot.name)\" will become the new Lead."))
         }
         // 居中标准确认弹框（confirmationDialog 在 iOS 26 会呈现底部/气泡样式）
         .alert(L("删除「\(bot.name)」？", "Delete \"\(bot.name)\"?"), isPresented: $isConfirmingDelete) {

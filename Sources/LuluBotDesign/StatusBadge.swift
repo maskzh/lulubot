@@ -170,7 +170,7 @@ struct BotStatusBadge: View {
                 .offset(edgeOffset(for: unreadOuterHeight))
         } else if kind == .lead {
             star.offset(edgeOffset(for: starSize))
-                .accessibilityLabel("Lead")
+                .accessibilityLabel(L("总管", "Lead"))
         }
     }
 

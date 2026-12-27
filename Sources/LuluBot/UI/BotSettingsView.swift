@@ -91,7 +91,7 @@ struct BotInfoPopover: View {
                                 .font(.headline)
                                 .lineLimit(1)
                             if bot.isLead {
-                                Text("Lead")
+                                Text(L("总管", "Lead"))
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(BrandTheme.accent)
                                     .padding(.horizontal, DS.Spacing.sm)
@@ -132,8 +132,8 @@ struct BotInfoPopover: View {
                         }
                         .buttonStyle(.plain)
                         .hoverIconButton()
-                        .accessibilityLabel(L("设为 Lead", "Set as Lead"))
-                        .help(L("设为 Lead", "Set as Lead"))
+                        .accessibilityLabel(L("设为总管", "Set as Lead"))
+                        .help(L("设为总管", "Set as Lead"))
 
                         Button(role: .destructive) {
                             onRequestDelete(bot)

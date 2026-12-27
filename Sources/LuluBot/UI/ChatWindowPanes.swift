@@ -795,17 +795,17 @@ private struct TopBarDialogsModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(
-                L("将「\(pendingMakeLeadBot?.name ?? "")」设为 Lead？", "Set \"\(pendingMakeLeadBot?.name ?? "")\" as Lead?"),
+                L("将「\(pendingMakeLeadBot?.name ?? "")」设为总管？", "Set \"\(pendingMakeLeadBot?.name ?? "")\" as Lead?"),
                 isPresented: Binding(get: { pendingMakeLeadBot != nil }, set: { if !$0 { pendingMakeLeadBot = nil } }),
                 presenting: pendingMakeLeadBot
             ) { target in
-                Button(L("设为 Lead", "Set as Lead")) {
+                Button(L("设为总管", "Set as Lead")) {
                     state.makeLead(target, on: connection)
                     pendingMakeLeadBot = nil
                 }
                 Button(L("取消", "Cancel"), role: .cancel) { pendingMakeLeadBot = nil }
             } message: { target in
-                Text(L("当前 Lead 会转为普通成员，由「\(target.name)」接任 Lead。", "The current Lead will become a regular member, and \"\(target.name)\" will become the new Lead."))
+                Text(L("当前总管会转为普通成员，由「\(target.name)」接任总管。", "The current Lead will become a regular member, and \"\(target.name)\" will become the new Lead."))
             }
             .confirmationDialog(
                 L("删除「\(pendingDeleteBot?.name ?? "")」？", "Delete \"\(pendingDeleteBot?.name ?? "")\"?"),

@@ -122,7 +122,7 @@ public struct ProjectCreateForm: View {
         let candidates = session.mirror.projectLeadCandidates
         Section {
             if candidates.isEmpty {
-                Text(L("没有可用的 Bot 作为 Lead", "No bots available as Lead"))
+                Text(L("没有可用的 Bot 作为负责人", "No bots available as Lead"))
                     .foregroundStyle(.secondary)
             } else {
                 #if os(iOS)
@@ -130,7 +130,7 @@ public struct ProjectCreateForm: View {
                     ProjectLeadPicker(selectedLeadId: $selectedLeadId, candidates: candidates)
                 } label: {
                     HStack(spacing: DS.Spacing.sm) {
-                        Text("Lead")
+                        Text(L("负责人", "Lead"))
                         Spacer(minLength: DS.Spacing.sm)
                         if let selected = candidates.first(where: { $0.id == selectedLeadId }) {
                             BotAvatar(bot: selected, size: DS.Avatar.xs)
@@ -141,7 +141,7 @@ public struct ProjectCreateForm: View {
                     }
                 }
                 #else
-                Picker("Lead", selection: $selectedLeadId) {
+                Picker(L("负责人", "Lead"), selection: $selectedLeadId) {
                     ForEach(candidates) { bot in
                         Text(bot.name).tag(Optional(bot.id))
                     }
@@ -194,7 +194,7 @@ private struct ProjectLeadPicker: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("Lead")
+        .navigationTitle(L("负责人", "Lead"))
         .navigationBarTitleDisplayMode(.inline)
     }
 }

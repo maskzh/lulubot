@@ -21,7 +21,7 @@ public struct ProjectIcon: View {
             .botStatusBadge(state: isBusy ? .working : .offline, avatarSize: size).accessibilityHidden(true)
     }
 }
-/// 项目成员身份标签（Lead / 项目角色 / 受邀成员）
+/// 项目成员身份标签（负责人 / 成员）
 public struct ProjectRoleBadge: View {
     let role: ProjectMemberKind
     public init(role: ProjectMemberKind) { self.role = role }
@@ -33,9 +33,8 @@ public struct ProjectRoleBadge: View {
     /// 成员身份展示文案
     public static func title(for role: ProjectMemberKind) -> String {
         switch role {
-        case .lead: return "Lead"
-        case .projectRole: return L("项目角色", "Project Role")
-        case .invited: return L("受邀成员", "Invited")
+        case .lead: return L("负责人", "Lead")
+        case .projectRole, .invited: return L("成员", "Member")
         }
     }
 }
@@ -218,7 +217,7 @@ public enum ProjectSubtitle {
     /// 活跃项目列表用：Lead + 成员数 + 进展摘要
     public static func forOverview(_ overview: ProjectOverview) -> String {
         var parts: [String] = []
-        if let lead = overview.leadName { parts.append(L("Lead：\(lead)", "Lead: \(lead)")) }
+        if let lead = overview.leadName { parts.append(L("负责人：\(lead)", "Lead: \(lead)")) }
         parts.append(L("\(overview.memberCount) 位成员", "\(overview.memberCount) members"))
         if overview.progress.total > 0 { parts.append(L("\(overview.progress.total) 项进行中", "\(overview.progress.total) active")) }
         return parts.joined(separator: " · ")
@@ -226,7 +225,7 @@ public enum ProjectSubtitle {
     /// 已归档项目列表用
     public static func forArchived(overview: ProjectOverview, serverName: String?) -> String {
         var parts: [String] = [L("已归档", "Archived")]
-        if let lead = overview.leadName { parts.append(L("Lead：\(lead)", "Lead: \(lead)")) }
+        if let lead = overview.leadName { parts.append(L("负责人：\(lead)", "Lead: \(lead)")) }
         if let serverName, !serverName.isEmpty { parts.append(serverName) }
         return parts.joined(separator: " · ")
     }
