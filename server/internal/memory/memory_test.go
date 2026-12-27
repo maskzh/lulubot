@@ -403,7 +403,7 @@ func TestClientProjectMemoryScopes(t *testing.T) {
 	if items, err := client.ListIn(ctx, worker, readOnlyScope, "project-prj-1", 10); err != nil || len(items) != 1 {
 		t.Fatalf("项目成员应可读取本项目记忆: items=%+v err=%v", items, err)
 	}
-	if _, err := client.SaveIn(ctx, worker, readOnlyScope, "标题", "内容", nil, "project-prj-1"); err == nil || !strings.Contains(err.Error(), "项目记忆只有项目负责人或 lead 能写") {
+	if _, err := client.SaveIn(ctx, worker, readOnlyScope, "标题", "内容", nil, "project-prj-1"); err == nil || !strings.Contains(err.Error(), "项目记忆只读或不可写") {
 		t.Fatalf("普通成员写项目记忆应被拒绝: %v", err)
 	}
 	title := "改写"
@@ -452,6 +452,26 @@ func TestClientProjectMemoryScopes(t *testing.T) {
 	}
 	if _, err := client.SaveIn(ctx, projectLead, archivedScope, "标题", "内容", nil, "project-prj-1"); err == nil {
 		t.Fatal("归档项目记忆应只读，禁止写入")
+	}
+
+	// 归档项目只读：全局 Lead 在归档项目话题下也不得写该项目记忆（写自己与 shared 仍正常）
+	backend.records["m-p1"] = Record{ID: "m-p1", Namespace: "project-prj-1", Title: "项目一架构拍板", Content: "统一走项目级记忆"}
+	globalLead := protocol.Bot{ID: "g1", Name: "GlobalLead", MemoryNamespace: "bot-global-lead", IsLead: true}
+	archivedLeadScope := AccessScope{ProjectNamespace: "project-prj-1", CanWriteProject: false}
+	if _, err := client.SaveIn(ctx, globalLead, archivedLeadScope, "标题", "内容", nil, "project-prj-1"); err == nil || !strings.Contains(err.Error(), "项目记忆只读或不可写") {
+		t.Fatalf("全局 Lead 在归档项目话题写项目记忆应被拒绝: %v", err)
+	}
+	if _, err := client.UpdateIn(ctx, globalLead, archivedLeadScope, "m-p1", &title, nil, nil); err == nil {
+		t.Fatal("全局 Lead 在归档项目话题更新项目记忆应被拒绝")
+	}
+	if err := client.DeleteIn(ctx, globalLead, archivedLeadScope, "m-p1"); err == nil {
+		t.Fatal("全局 Lead 在归档项目话题删除项目记忆应被拒绝")
+	}
+	if _, err := client.SaveIn(ctx, globalLead, archivedLeadScope, "个人", "内容", nil, ""); err != nil {
+		t.Fatalf("全局 Lead 写自己的记忆应正常: %v", err)
+	}
+	if _, err := client.SaveIn(ctx, globalLead, archivedLeadScope, "共享", "内容", nil, SharedNamespace); err != nil {
+		t.Fatalf("全局 Lead 写 shared 应正常: %v", err)
 	}
 
 	// 默认搜索范围去重：自己的命名空间就是项目命名空间时不重复扫描

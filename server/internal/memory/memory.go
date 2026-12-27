@@ -740,17 +740,18 @@ func checkReadable(caller protocol.Bot, access AccessScope, namespace string) er
 }
 
 func checkWritable(caller protocol.Bot, access AccessScope, namespace string) error {
-	if caller.IsLead || namespace == caller.MemoryNamespace {
-		return nil
+	// 当前项目记忆先按项目写权限判定：归档/归档中项目只读，全局 Lead 也不得写入
+	if access.ProjectNamespace != "" && namespace == access.ProjectNamespace {
+		if access.CanWriteProject {
+			return nil
+		}
+		return &Error{Message: "项目记忆只读或不可写：只有活跃项目的负责人或 lead 能写"}
 	}
-	if access.CanWriteProject && access.ProjectNamespace != "" && namespace == access.ProjectNamespace {
+	if caller.IsLead || namespace == caller.MemoryNamespace {
 		return nil
 	}
 	if namespace == SharedNamespace {
 		return &Error{Message: "共享记忆只有 lead 能写：通用的事实请告诉 lead，由它整理进共享记忆"}
-	}
-	if access.ProjectNamespace != "" && namespace == access.ProjectNamespace {
-		return &Error{Message: "项目记忆只有项目负责人或 lead 能写：普通成员请写入自己的记忆，或交给项目负责人整理"}
 	}
 	return &Error{Message: fmt.Sprintf("只能修改自己（%s）的记忆", caller.MemoryNamespace)}
 }

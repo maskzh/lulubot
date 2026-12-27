@@ -761,6 +761,33 @@ func TestToolbox_ProjectMemoryAliases(t *testing.T) {
 	if _, err := leadTB.Call(ctx, "bot_memory_save", `{"title":"通用","content":"内容","namespace":"shared"}`); err != nil || leadMem.lastSaveNamespace != SharedMemoryNamespace {
 		t.Fatalf("shared 别名应映射到共享命名空间: ns=%q err=%v", leadMem.lastSaveNamespace, err)
 	}
+	for _, name := range []string{"bot_memory_update", "bot_memory_delete"} {
+		for _, tool := range leadTB.Tools() {
+			if tool.Name == name && !strings.Contains(tool.Description, "本项目共享记忆") {
+				t.Fatalf("项目负责人的 %s 描述应说明可操作本项目共享记忆: %s", name, tool.Description)
+			}
+		}
+	}
+
+	// 全局 Lead 位于归档项目话题：save 描述与提示应注明项目记忆只读，不引导写 project
+	archivedLeadTB := NewToolbox(ToolboxConfig{
+		Caller:                 sampleBot(true),
+		Backend:                &stubBackend{},
+		Memory:                 &stubMemory{},
+		ProjectMemoryNamespace: "project-prj-archived",
+		CanWriteProjectMemory:  false,
+	})
+	for _, tool := range archivedLeadTB.Tools() {
+		if tool.Name == "bot_memory_save" {
+			if !strings.Contains(tool.Description, "当前项目记忆只读") {
+				t.Fatalf("归档项目话题的 save 描述应注明项目记忆只读: %s", tool.Description)
+			}
+			nsProp, ok := tool.Properties["namespace"]
+			if !ok || !strings.Contains(nsProp["description"].(string), "当前项目记忆只读") {
+				t.Fatalf("归档项目话题的 namespace 提示应注明项目记忆只读: %#v", tool.Properties["namespace"])
+			}
+		}
+	}
 
 	// 非项目话题不接受 project 别名
 	plainMem := &stubMemory{}
