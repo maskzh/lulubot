@@ -158,6 +158,22 @@ type Engine struct {
 
 	// 进行中的事务会话（仅 runLoop 单协程读写）
 	activeTx *txSession
+
+	// 每话题串行 Worker 与当前 attempt 状态（仅 runLoop 单协程读写）
+	workers        map[string]*threadWorkerState
+	activeAttempts map[string]*deliveryAttemptState
+	workerSeq      int64
+	stopWaiters    map[string][]*threadStopWaiter
+	// confirmRetryDelay 确认查询失败后的独立重查间隔（测试可调小）
+	confirmRetryDelay time.Duration
+	// stopRetryBaseDelay stop 投递失败退避基准（测试可调小）
+	stopRetryBaseDelay time.Duration
+	// preemptTimeout 控制抢占取消 attempt 后的退让上限（测试可调小，默认 controlPreemptTimeout）
+	preemptTimeout time.Duration
+	// 启动对账收集的后台确认、中断复验与待 kick 话题
+	startupConfirms    []startupConfirm
+	startupInterrupts  []startupInterrupt
+	startupKickThreads map[string]bool
 	// txApplyFailureHook 测试注入：模拟提交成功后本地恢复失败。
 	txApplyFailureHook func() error
 	// fatalErr 记录 fail-closed 停机原因。
@@ -427,6 +443,13 @@ func New(st store.Store, opts Options) *Engine {
 		terminalOpLocks:            make(map[string]*sync.Mutex),
 		blockedAlerts:              newBlockedAlertTracker(),
 		topicArchives:              make(map[string]*topicArchiveWriter),
+		workers:                    make(map[string]*threadWorkerState),
+		activeAttempts:             make(map[string]*deliveryAttemptState),
+		stopWaiters:                make(map[string][]*threadStopWaiter),
+		confirmRetryDelay:          defaultConfirmRetryDelay,
+		stopRetryBaseDelay:         defaultStopRetryBaseDelay,
+		preemptTimeout:             controlPreemptTimeout,
+		startupKickThreads:         make(map[string]bool),
 		eventLog:                   transport.NewEventLog(opts.EventByteBudget),
 		subscribers:                make(map[uint64]*transport.Conn),
 		clientPresences:            make(map[uint64]clientPresence),
@@ -462,6 +485,7 @@ func (e *Engine) Start() error {
 		defer e.loopGID.Store(0)
 		e.runLoop()
 	}()
+	e.launchStartupReconcile()
 	if e.mcpPortOpt != nil && *e.mcpPortOpt >= 0 {
 		if err := e.startManagedMCPHTTP(*e.mcpPortOpt); err != nil {
 			// MCP HTTP 启动失败时允许回退为 stdio 进程模式，不阻断引擎启动
@@ -674,6 +698,19 @@ func (e *Engine) runLoop() {
 }
 
 func (e *Engine) doSync(fn func()) bool {
+	// 主循环内重入（如 afterCommit 副作用）直接执行，避免自投递死锁
+	if gid := e.loopGID.Load(); gid != 0 && gid == currentGoroutineID() {
+		if e.activeTxOnLoop() != nil {
+			panic("doSync 不允许在事务内调用")
+		}
+		select {
+		case <-e.stopCh:
+			return false
+		default:
+			fn()
+			return true
+		}
+	}
 	done := make(chan struct{})
 	wrapped := func() {
 		defer close(done)
@@ -727,6 +764,9 @@ func (e *Engine) bootstrapLocked() error {
 	if err := e.commitBootstrap(func(s *txSession) error {
 		return e.normalizeStaleBlockingSurfacesTx(s)
 	}); err != nil {
+		return err
+	}
+	if err := e.prepareStartupReconcileBootstrap(); err != nil {
 		return err
 	}
 	e.threadActivities = make(map[string]protocol.BotActivity)

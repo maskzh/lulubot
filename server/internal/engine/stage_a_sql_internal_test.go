@@ -1010,21 +1010,21 @@ func TestStageADeleteBotRetryWakeCleanupAndLateWrites(t *testing.T) {
 		}
 		eng.doSync(func() { eng.reloadProjectsLocked(false) })
 
-		// 第一笔关话题成功、第二笔失败：幂等重试恢复
-		fault.setFailAfterSkip("upsert_thread", 1, 1)
+		// 单事务删库失败：全部实体保持原状，恢复后幂等重试
+		fault.setFail("delete_bot", 1)
 		if err := eng.deleteBot(worker, false); err == nil {
-			t.Fatal("分笔关话题失败应返回错误")
+			t.Fatal("删 Bot 事务失败应返回错误")
 		}
-		if got := loadThreadByID(t, fault.SQLStore, worker.ID); got.IsOpen() {
-			t.Fatalf("第一笔关闭应已落盘且保持关闭: %+v", got)
+		if got := loadThreadByID(t, fault.SQLStore, worker.ID); !got.IsOpen() {
+			t.Fatalf("事务失败不得关闭话题: %+v", got)
 		}
 		if got := loadThreadByID(t, fault.SQLStore, extra.ID); !got.IsOpen() {
-			t.Fatalf("第二笔关闭失败应保持开放: %+v", got)
+			t.Fatalf("事务失败不得关闭子话题: %+v", got)
 		}
 		if _, ok := stageATaskByID(t, fault.SQLStore, task.ID); !ok {
-			t.Fatal("关话题失败时不得删除任务")
+			t.Fatal("删 Bot 事务失败时不得删除任务")
 		}
-		fault.clearFail("upsert_thread")
+		fault.clearFail("delete_bot")
 		lateTask := protocol.DispatchTask{
 			ID: "late-task", BotID: worker.ID, BotName: worker.Name, Prompt: "迟到", ThreadID: worker.ID,
 			CreatedAt: now, Status: protocol.TaskStatusQueued,
@@ -1133,8 +1133,8 @@ func TestStageADeleteBotRetryWakeCleanupAndLateWrites(t *testing.T) {
 		if err := eng.deleteBot(worker, false); err == nil {
 			t.Fatal("删 Bot 事务失败应返回错误")
 		}
-		if got := loadThreadByID(t, fault.SQLStore, worker.ID); got.IsOpen() {
-			t.Fatalf("删 Bot 失败前话题已按分笔流程关闭: %+v", got)
+		if got := loadThreadByID(t, fault.SQLStore, worker.ID); !got.IsOpen() {
+			t.Fatalf("删 Bot 单事务失败不得关闭话题: %+v", got)
 		}
 		botStillInMemory := false
 		eng.doSync(func() {

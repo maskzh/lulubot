@@ -220,15 +220,13 @@ func TestP1CancelBeforeLaunchSkipsTerminalStartAndSend(t *testing.T) {
 	if err := st.UpsertTask(task); err != nil {
 		t.Fatal(err)
 	}
-	lock := e.threadOpMutex(th.ID)
-	lock.Lock()
+	backend := engineMCPBackend{eng: e}
+	var msg string
 	e.doSync(func() {
 		e.reloadTasksLocked(false)
 		e.enqueueOrDeliverTaskLocked(task, bot)
+		msg, err = backend.CancelBotMessage(context.Background(), mcp.Caller{Bot: bot, ThreadID: bot.ID}, task.ID, "cancel-before-start")
 	})
-	backend := engineMCPBackend{eng: e}
-	msg, err := backend.CancelBotMessage(context.Background(), mcp.Caller{Bot: bot, ThreadID: bot.ID}, task.ID, "cancel-before-start")
-	lock.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,9 +293,6 @@ func TestP1InteractiveCardCallbackQueuesBehindRunningTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock := e.threadOpMutex(th.ID)
-	lock.Lock()
-	defer lock.Unlock()
 	e.doSync(func() {
 		_, _, err = e.mutateThreadLocked(th.ID, func(cur *protocol.Thread) bool {
 			cur.Generation = 2

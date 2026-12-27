@@ -11,6 +11,8 @@ type TaskTx interface {
 	DeleteTask(id string) error
 	LoadSurfaces() ([]protocol.BotSurface, error)
 	UpsertBot(bot protocol.Bot) error
+	UpsertProject(project protocol.Project) error
+	DeleteBotWithResult(id string) (DeletedBot, error)
 	UpsertThread(thread protocol.Thread) error
 	PurgeBotStateForOverwrite(botID string) error
 	PutSurface(surface protocol.BotSurface, archivedTaskID *string) error
@@ -26,6 +28,9 @@ type TaskTx interface {
 	SetDeliveryState(id string, fromStates []string, toState, result string, nowMs int64) (bool, error)
 	SchedulePauseVersion(scheduleID string) (int64, error)
 	BumpSchedulePauseVersion(scheduleID string, nowMs int64) (int64, error)
+	ListDeliveriesForTask(taskID string) ([]Delivery, error)
+	UpdateDeliveryPayload(id, payload string, nowMs int64) error
+	GetSchedule(id string) (protocol.BotSchedule, bool, error)
 }
 
 type TaskRecord struct {
@@ -44,6 +49,7 @@ type TaskCommitResult struct {
 	UpsertedBots      []protocol.Bot
 	UpsertedSchedules []protocol.BotSchedule
 	DeletedSchedules  []string
+	DeletedBot        *DeletedBot
 }
 
 type DeletedBot struct {
@@ -60,6 +66,15 @@ func (t *taskTxImpl) markChanged(err error) error {
 	}
 	t.changed = true
 	return nil
+}
+func (t *taskTxImpl) UpsertProject(project protocol.Project) error {
+	if err := t.s.runTxOpHook("upsert_project"); err != nil {
+		return err
+	}
+	if err := upsertProjectTx(t.tx, project); err != nil {
+		return err
+	}
+	return t.markChanged(nil)
 }
 func (t *taskTxImpl) UpsertBot(bot protocol.Bot) error {
 	if err := t.s.runTxOpHook("upsert_bot"); err != nil {

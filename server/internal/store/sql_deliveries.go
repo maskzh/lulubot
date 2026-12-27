@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
 // Delivery 发件箱持久行（与 deliveries 表一一对应）。
@@ -42,6 +44,7 @@ type BoardDelivery struct {
 }
 
 const (
+	// deliveryColumns 发件箱表查询列清单。
 	deliveryColumns = `seq,id,thread_id,kind,priority,task_id,ref_id,dedup_key,generation,state,attempt,turn_before,send_token,payload,result,created_ms,updated_ms`
 	// schedulePauseVersionMetaPrefix 定时任务用户暂停版本持久化 meta 键前缀。
 	schedulePauseVersionMetaPrefix = "schedule_pause_version:"
@@ -189,6 +192,9 @@ func setDeliveryStateTx(tx *sql.Tx, id string, fromStates []string, toState, res
 }
 
 func (t *taskTxImpl) InsertDelivery(d Delivery) (Delivery, error) {
+	if err := t.s.runTxOpHook("insert_delivery"); err != nil {
+		return Delivery{}, err
+	}
 	inserted, err := insertDeliveryTx(t.tx, d)
 	if err != nil {
 		return Delivery{}, err
@@ -206,6 +212,9 @@ func (t *taskTxImpl) ListOpenDeliveries(threadID string) ([]Delivery, error) {
 }
 
 func (t *taskTxImpl) MarkDeliverySending(id string, generation int, turnBefore *int, nowMs int64) (Delivery, bool, error) {
+	if err := t.s.runTxOpHook("mark_delivery_sending"); err != nil {
+		return Delivery{}, false, err
+	}
 	d, ok, err := markDeliverySendingTx(t.tx, id, generation, turnBefore, nowMs)
 	if err != nil || !ok {
 		return d, ok, err
@@ -215,6 +224,9 @@ func (t *taskTxImpl) MarkDeliverySending(id string, generation int, turnBefore *
 }
 
 func (t *taskTxImpl) AckDelivery(id string, attempt int, state, result string, nowMs int64) (bool, error) {
+	if err := t.s.runTxOpHook("ack_delivery"); err != nil {
+		return false, err
+	}
 	ok, err := ackDeliveryTx(t.tx, id, attempt, state, result, nowMs)
 	if err != nil || !ok {
 		return ok, err
@@ -224,6 +236,9 @@ func (t *taskTxImpl) AckDelivery(id string, attempt int, state, result string, n
 }
 
 func (t *taskTxImpl) SetDeliveryState(id string, fromStates []string, toState, result string, nowMs int64) (bool, error) {
+	if err := t.s.runTxOpHook("set_delivery_state"); err != nil {
+		return false, err
+	}
 	ok, err := setDeliveryStateTx(t.tx, id, fromStates, toState, result, nowMs)
 	if err != nil || !ok {
 		return ok, err
@@ -247,6 +262,52 @@ func (t *taskTxImpl) BumpSchedulePauseVersion(scheduleID string, nowMs int64) (i
 	}
 	t.changed = true
 	return next, nil
+}
+
+func listDeliveriesForTaskQ(q queryer, taskID string) ([]Delivery, error) {
+	rows, err := q.Query(`SELECT `+deliveryColumns+` FROM deliveries WHERE task_id=? ORDER BY seq ASC`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Delivery, 0)
+	for rows.Next() {
+		d, err := scanDelivery(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (t *taskTxImpl) ListDeliveriesForTask(taskID string) ([]Delivery, error) {
+	return listDeliveriesForTaskQ(t.tx, taskID)
+}
+
+func (t *taskTxImpl) UpdateDeliveryPayload(id, payload string, nowMs int64) error {
+	_, err := t.tx.Exec(`UPDATE deliveries SET payload=?, updated_ms=? WHERE id=?`, payload, nowMs, id)
+	if err != nil {
+		return err
+	}
+	t.changed = true
+	return nil
+}
+
+func (t *taskTxImpl) GetSchedule(id string) (protocol.BotSchedule, bool, error) {
+	var body string
+	err := t.tx.QueryRow(`SELECT body FROM schedules WHERE id=?`, id).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return protocol.BotSchedule{}, false, nil
+	}
+	if err != nil {
+		return protocol.BotSchedule{}, false, err
+	}
+	var sc protocol.BotSchedule
+	if err := decodeJSONBody(body, &sc); err != nil {
+		return protocol.BotSchedule{}, false, err
+	}
+	return sc, true, nil
 }
 
 // EnqueueDelivery 直接写入一条发件箱记录（非事务入口，供启动对账与单测使用）。
@@ -276,20 +337,7 @@ func (s *SQLStore) ListOpenDeliveries(threadID string) ([]Delivery, error) {
 // ListDeliveriesForTask 读取某任务全部发件箱记录（按 seq 升序）。
 func (s *SQLStore) ListDeliveriesForTask(taskID string) ([]Delivery, error) {
 	s.checkReadGuard()
-	rows, err := s.readDB.Query(`SELECT `+deliveryColumns+` FROM deliveries WHERE task_id=? ORDER BY seq ASC`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]Delivery, 0)
-	for rows.Next() {
-		d, err := scanDelivery(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
+	return listDeliveriesForTaskQ(s.readDB, taskID)
 }
 
 // ClaimDelivery 以 CAS 将 pending 行推进为 sending 并递增 attempt。
@@ -329,6 +377,25 @@ func (s *SQLStore) SetDeliveryState(id string, fromStates []string, toState, res
 		return err
 	})
 	return ok, err
+}
+
+// ListDeliveriesForThread 返回指定话题全部投递行（按 seq 升序）。
+func (s *SQLStore) ListDeliveriesForThread(threadID string) ([]Delivery, error) {
+	s.checkReadGuard()
+	rows, err := s.readDB.Query(`SELECT `+deliveryColumns+` FROM deliveries WHERE thread_id=? ORDER BY seq ASC`, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Delivery, 0)
+	for rows.Next() {
+		d, err := scanDelivery(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 // CleanupTerminalDeliveries 清理超过保留期的终态发件箱与看板消费台账行。

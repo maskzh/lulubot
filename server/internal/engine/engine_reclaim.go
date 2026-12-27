@@ -327,11 +327,12 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 			continue
 		}
 		if th.Run.State == protocol.ThreadRunStopping {
-			e.spawnStopThreadRun(th.ID, th.Run.Generation)
+			e.requestStopThread(th.ID, th.Run.Generation, "reclaim-stopping")
 			continue
 		}
 		if !th.IsOpen() {
-			e.spawnStopClosedThreadWhenIdle(th.ID, th.Run.Generation, th.Run.TerminalName)
+			threadID, gen, termName := th.ID, th.Run.Generation, th.Run.TerminalName
+			e.spawn(func(ctx context.Context) { e.stopClosedThreadWhenIdle(ctx, threadID, gen, termName) })
 		}
 	}
 
@@ -352,8 +353,6 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 		termName := th.Run.TerminalName
 		gen := th.Run.Generation
 		e.spawn(func(ctx context.Context) {
-			lock := e.threadOpMutex(threadID)
-			lock.Lock()
 			latest, queryErr := e.runtime.QueryTerminalStatusChecked(ctx, termName)
 			stillIdle := queryErr == nil && latest.State == protocol.BotStateIdle && sameTimestampPtr(latest.StatusSince, since)
 			if stillIdle {
@@ -368,7 +367,7 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 					}
 					canStop = true
 				}) && canStop {
-					if err := e.stopThreadRunLocked(ctx, threadID, gen); err != nil {
+					if err := e.enqueueStopThread(threadID, gen, false, "reclaim-idle"); err != nil {
 						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", termName, err)
 					} else {
 						// 仅非项目派单话题在空闲回收后顺带关闭；项目派单话题只停终端、保持 open 等 reply(close=true) 或用户关闭
@@ -380,14 +379,12 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 							if _, stopGen, err := e.closeThreadLocked(threadID); err != nil {
 								log.Printf("[reclaim] 关闭空闲派单话题 %s 失败：%v", threadID, err)
 							} else if stopGen > 0 {
-								e.spawnStopThreadRun(threadID, stopGen)
+								e.requestStopThread(threadID, stopGen, "reclaim-close")
 							}
 						})
 					}
 				}
 			}
-			lock.Unlock()
-			e.cleanupClosedThreadMutex(threadID)
 			e.refreshBotStates(ctx, termName)
 		})
 	}
@@ -419,40 +416,32 @@ func (e *Engine) reclaimOrphanDispatchThreadsLocked(now time.Time) {
 		if _, stopGen, err := e.closeThreadLocked(thID); err != nil {
 			log.Printf("[reclaim] 关闭空闲残留派单话题 %s 失败：%v", thID, err)
 		} else if stopGen > 0 {
-			e.spawnStopThreadRun(thID, stopGen)
+			e.requestStopThread(thID, stopGen, "reclaim-orphan")
 		}
 	}
 }
 
-// spawnStopClosedThreadWhenIdle 兜底回收已关闭但仍有 Run 的话题：仅当终端实际处于 idle / 离线（本轮结束）时停止，不打断进行中的回合。
-func (e *Engine) spawnStopClosedThreadWhenIdle(threadID string, generation int, terminalName string) {
-	e.spawn(func(ctx context.Context) {
-		if e.runtime == nil || !e.runtime.IsAvailable() {
-			return
+// stopClosedThreadWhenIdle 兜底回收已关闭但仍有 Run 的话题：仅当终端实际处于 idle / 离线（本轮结束）时强停，不打断进行中的回合。
+func (e *Engine) stopClosedThreadWhenIdle(ctx context.Context, threadID string, generation int, terminalName string) {
+	if e.runtime == nil || !e.runtime.IsAvailable() {
+		return
+	}
+	latest, err := e.runtime.QueryTerminalStatusChecked(ctx, terminalName)
+	if err != nil {
+		return
+	}
+	if latest.State != protocol.BotStateIdle && latest.State != protocol.BotStateOffline {
+		return
+	}
+	shouldStop := false
+	if e.doSync(func() {
+		cur, _, ok := e.findThreadLocked(threadID)
+		shouldStop = ok && !cur.IsOpen() && cur.Run != nil && cur.Run.Generation == generation && cur.Run.State != protocol.ThreadRunStopping
+	}) && shouldStop {
+		if stopErr := e.enqueueStopThread(threadID, generation, false, "closed-idle"); stopErr != nil {
+			log.Printf("[reclaim] 回收已关闭话题 %s 终端 %s 失败，将在下次检查重试：%v", threadID, terminalName, stopErr)
 		}
-		latest, err := e.runtime.QueryTerminalStatusChecked(ctx, terminalName)
-		if err != nil {
-			return
-		}
-		if latest.State != protocol.BotStateIdle && latest.State != protocol.BotStateOffline {
-			return
-		}
-		lock := e.threadOpMutex(threadID)
-		lock.Lock()
-		shouldStop := false
-		if e.doSync(func() {
-			cur, _, ok := e.findThreadLocked(threadID)
-			shouldStop = ok && !cur.IsOpen() && cur.Run != nil && cur.Run.Generation == generation && cur.Run.State != protocol.ThreadRunStopping
-		}) && shouldStop {
-			if stopErr := e.stopThreadRunLocked(ctx, threadID, generation); stopErr != nil {
-				log.Printf("[reclaim] 回收已关闭话题 %s 终端 %s 失败，将在下次检查重试：%v", threadID, terminalName, stopErr)
-			} else {
-				e.refreshBotStates(ctx, terminalName)
-			}
-		}
-		lock.Unlock()
-		e.cleanupClosedThreadMutex(threadID)
-	})
+	}
 }
 
 func (e *Engine) canReclaimThreadLocked(thread protocol.Thread, status protocol.BotRuntimeStatus, now time.Time) bool {

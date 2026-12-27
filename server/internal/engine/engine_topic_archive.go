@@ -296,8 +296,6 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 	if blocked {
 		return nil
 	}
-	lock := e.threadOpMutex(thread.ID)
-	lock.Lock()
 	var (
 		blockedNow bool
 		stopGen    int
@@ -322,16 +320,13 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 		}
 		thread = th
 	}) {
-		lock.Unlock()
 		return fmt.Errorf("引擎正在停止")
 	}
 	if blockedNow {
-		lock.Unlock()
 		return nil
 	}
 	if stopGen > 0 {
-		if err := e.stopThreadRunLocked(e.ctx, thread.ID, stopGen); err != nil {
-			lock.Unlock()
+		if err := e.stopThreadRun(e.ctx, thread.ID, stopGen); err != nil {
 			return fmt.Errorf("停止旧会话终端失败：%w", err)
 		}
 	}
@@ -362,7 +357,7 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 			finalErr = writeErr
 			return
 		}
-		if err := e.store.UpsertBot(updated); err != nil {
+		if err := e.commitOnLoop(func(s *txSession) error { return s.tx.UpsertBot(updated) }); err != nil {
 			finalErr = err
 			return
 		}
@@ -409,10 +404,8 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 			e.toastLocked(fmt.Sprintf("已清空「%s」的上下文", updated.Name), updated.ID)
 		}
 	}) {
-		lock.Unlock()
 		return fmt.Errorf("引擎正在停止")
 	}
-	lock.Unlock()
 	if finalErr == nil {
 		if newAgent != nil {
 			_ = e.prepareWorkspace(finalBot)

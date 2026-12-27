@@ -116,21 +116,7 @@ func (e *Engine) settlePendingTasksLocked(threadID string, status protocol.BotRu
 
 func (e *Engine) remindReplyLocked(task protocol.DispatchTask, bot protocol.Bot) {
 	e.turnState.cancelSettle(task.ID)
-	_, ok, err := e.mutateTaskCond(task.ID, func(tk *protocol.DispatchTask) bool {
-		tk.ReplyReminded = true
-		tk.AwaitTurnAfter = nil
-		return true
-	})
-	if err != nil || !ok {
-		return
-	}
-	threadID := task.ThreadID
-	if threadID == "" {
-		threadID = bot.ID
-	}
-	e.sendInBackground(task.ID, threadID, func(ctx context.Context) error {
-		return e.deliverReplyReminderToRuntime(ctx, task, bot)
-	})
+	e.enqueueReminderLocked(task, bot)
 }
 
 func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {

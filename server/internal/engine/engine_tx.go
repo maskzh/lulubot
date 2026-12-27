@@ -460,6 +460,10 @@ func (s *txSession) applySurfaceMemory(surface protocol.BotSurface) {
 	})
 }
 
+func (s *txSession) UpsertProject(project protocol.Project) error {
+	return s.abort(s.tx.UpsertProject(project))
+}
+
 func (s *txSession) UpsertSchedule(sc protocol.BotSchedule) error {
 	return s.abort(s.tx.UpsertSchedule(sc))
 }

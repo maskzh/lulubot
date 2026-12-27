@@ -2,6 +2,7 @@ package engine
 
 import (
 	"testing"
+	"time"
 
 	"github.com/maskzh/lulubot/server/internal/mcp"
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -10,6 +11,19 @@ import (
 // installTestThreadCaller 为测试默认话题写入运行中的执行意图，返回与之精确匹配的 MCP 调用方身份。
 func installTestThreadCaller(t *testing.T, eng *Engine, botID string) mcp.Caller {
 	t.Helper()
+	threadID := ""
+	eng.doSync(func() {
+		if th, _, found := eng.findThreadLocked(botID); found {
+			threadID = th.ID
+		}
+	})
+	if threadID != "" {
+		waitForCondition(t, 5*time.Second, func() bool {
+			idle := false
+			eng.doSync(func() { idle = eng.workers[threadID] == nil })
+			return idle
+		}, "等待话题 Worker 空闲")
+	}
 	var caller mcp.Caller
 	ok := eng.doSync(func() {
 		bot, found := eng.findBotLocked(botID)
@@ -55,9 +69,12 @@ func TestP1CallerBindingRequiresExactRunAndRejectsStopping(t *testing.T) {
 		}
 		e.threads[0].Run.State = protocol.ThreadRunStopping
 	})
-	if err := e.verifyThreadSendOwnership("a"); err == nil {
-		t.Fatalf("stopping 话题不得启动下一代")
-	}
+	e.doSync(func() {
+		th, _, _ := e.findThreadLocked("a")
+		if err := e.threadServiceErrLocked(th); err == nil {
+			t.Fatalf("stopping 话题不得启动下一代")
+		}
+	})
 }
 
 func TestP1CloseThreadConcurrentSnapshotNoRace(t *testing.T) {

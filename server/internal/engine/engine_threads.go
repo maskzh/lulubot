@@ -1,9 +1,7 @@
 package engine
 
 import (
-	"context"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -243,31 +241,6 @@ func (e *Engine) terminalOpMutex(name string) *sync.Mutex {
 	return mu
 }
 
-// threadOpMutex 返回指定话题的进程内串行互斥锁。
-func (e *Engine) threadOpMutex(threadID string) *sync.Mutex {
-	return e.terminalOpMutex("thread:" + threadID)
-}
-
-// removeThreadOpMutex 删除指定话题的互斥锁；仅在线程已关闭或已删除后调用。
-func (e *Engine) removeThreadOpMutex(threadID string) {
-	e.terminalOpMu.Lock()
-	defer e.terminalOpMu.Unlock()
-	delete(e.terminalOpLocks, "thread:"+threadID)
-}
-
-// cleanupClosedThreadMutex 话题已关闭或删除时清理其锁表项，避免锁表无限增长。
-func (e *Engine) cleanupClosedThreadMutex(threadID string) {
-	closed := true
-	e.doSync(func() {
-		if th, _, ok := e.findThreadLocked(threadID); ok {
-			closed = !th.IsOpen()
-		}
-	})
-	if closed {
-		e.removeThreadOpMutex(threadID)
-	}
-}
-
 // resolveThreadBindingLocked 按 BotID 与终端名精确匹配当前开放话题的 Run，拒绝跨 Bot、旧代次与关闭话题。
 func (e *Engine) resolveThreadBindingLocked(botID, terminalName string) (protocol.Thread, int, bool) {
 	name := strings.TrimSpace(terminalName)
@@ -434,82 +407,6 @@ func (e *Engine) updateThreadSessionLocked(threadID string, session protocol.Thr
 	return changed, err
 }
 
-// stopThreadRun 幂等停止指定话题代次：主循环 CAS 写 stopping → 停终端 → 主循环 CAS 清空 Run；失败保留 stopping 供回收重试。
-func (e *Engine) stopThreadRun(ctx context.Context, threadID string, generation int) error {
-	lock := e.threadOpMutex(threadID)
-	lock.Lock()
-	err := e.stopThreadRunLocked(ctx, threadID, generation)
-	lock.Unlock()
-	if err == nil {
-		e.cleanupClosedThreadMutex(threadID)
-	}
-	return err
-}
-
-// stopThreadRunLocked 调用方必须持有该话题互斥锁。
-func (e *Engine) stopThreadRunLocked(ctx context.Context, threadID string, generation int) error {
-	var (
-		termName string
-		needStop bool
-		writeErr error
-	)
-	if !e.doSync(func() {
-		th, _, ok := e.findThreadLocked(threadID)
-		if !ok || th.Run == nil || th.Run.Generation != generation {
-			return
-		}
-		needStop = true
-		termName = th.Run.TerminalName
-		if th.Run.State == protocol.ThreadRunStopping {
-			return
-		}
-		_, _, writeErr = e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
-			if cur.Run == nil || cur.Run.Generation != generation {
-				return false
-			}
-			run := *cur.Run
-			run.State = protocol.ThreadRunStopping
-			cur.Run = &run
-			return true
-		})
-	}) {
-		return fmt.Errorf("引擎正在停止")
-	}
-	if writeErr != nil {
-		return writeErr
-	}
-	if !needStop {
-		return nil
-	}
-	if e.runtime == nil || !e.runtime.IsAvailable() {
-		return fmt.Errorf("herdr 运行时不可用，无法确认终端 %s 已停止", termName)
-	}
-	if err := e.runtime.StopTerminal(ctx, termName); err != nil {
-		log.Printf("[thread] 停止终端 %s 失败，保留 stopping 等待重试：%v", termName, err)
-		return err
-	}
-	var clearErr error
-	if !e.doSync(func() {
-		_, clearErr = e.clearThreadRunLocked(threadID, generation)
-	}) {
-		return fmt.Errorf("引擎正在停止")
-	}
-	if clearErr != nil {
-		log.Printf("[thread] 清空话题 %s 执行意图失败，保留 stopping 等待重试：%v", threadID, clearErr)
-		return clearErr
-	}
-	return nil
-}
-
-// spawnStopThreadRun 异步执行 stopThreadRun，失败时保留 stopping 等待定时回收重试。
-func (e *Engine) spawnStopThreadRun(threadID string, generation int) {
-	e.spawn(func(ctx context.Context) {
-		if err := e.stopThreadRun(ctx, threadID, generation); err != nil {
-			log.Printf("[thread] 停止话题 %s 第 %d 代失败：%v", threadID, generation, err)
-		}
-	})
-}
-
 // createThread 创建用户话题：校验目标目录真实路径并按引擎能力固化启动模式。
 func (e *Engine) createThread(botID, title string, targetDir *string, projectID *string) (protocol.Thread, error) {
 	var resolvedTarget *string
@@ -641,9 +538,7 @@ func (e *Engine) closeThread(threadID string) (protocol.Thread, error) {
 		return protocol.Thread{}, err
 	}
 	if stopGen > 0 {
-		e.spawnStopThreadRun(threadID, stopGen)
-	} else {
-		e.removeThreadOpMutex(threadID)
+		e.requestStopThread(threadID, stopGen, "close")
 	}
 	return thread, nil
 }

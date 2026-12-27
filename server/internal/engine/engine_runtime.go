@@ -9,9 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/protocol"
-	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/schedule"
 )
 
@@ -189,8 +187,7 @@ func (e *Engine) reconcileThreadRuns(ctx context.Context) error {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
 		return nil
 	}
-	states, err := e.runtime.ListTerminalStates(ctx)
-	if err != nil {
+	if _, err := e.runtime.ListTerminalStates(ctx); err != nil {
 		return err
 	}
 	var threadIDs []string
@@ -204,46 +201,12 @@ func (e *Engine) reconcileThreadRuns(ctx context.Context) error {
 	for _, threadID := range threadIDs {
 		e.reconcileThreadRun(ctx, threadID)
 	}
-	var owned map[string]struct{}
-	if !e.doSync(func() {
-		owned = make(map[string]struct{}, len(e.threads))
-		for _, th := range e.threads {
-			if th.Run != nil && th.Run.TerminalName != "" {
-				owned[th.Run.TerminalName] = struct{}{}
-			} else if th.Run == nil {
-				// 话题已无当前 Run，其旧终端进入孤儿清理
-			}
-		}
-	}) {
-		return fmt.Errorf("引擎正在停止")
-	}
-	prefix := protocol.ThreadTerminalPrefix()
-	for name, state := range states {
-		if state != rt.TerminalStateLive {
-			continue
-		}
-		if _, ok := owned[name]; ok {
-			continue
-		}
-		if strings.HasPrefix(name, prefix) {
-			if err := e.runtime.StopTerminal(ctx, name); err != nil {
-				log.Printf("[engine] 回收旧代次或已关闭话题终端 %s 失败：%v", name, err)
-			}
-			continue
-		}
-		if strings.HasPrefix(name, subagentTerminalPrefix) {
-			continue
-		}
-		log.Printf("[engine] 启动对账发现无法判定归属的存活终端，予以保留：%s", name)
-	}
+	e.reconcileOrphanTerminals(ctx)
 	return nil
 }
 
 // reconcileThreadRun 在话题串行锁内对账单个话题的执行意图。
 func (e *Engine) reconcileThreadRun(ctx context.Context, threadID string) {
-	lock := e.threadOpMutex(threadID)
-	lock.Lock()
-	defer lock.Unlock()
 	var (
 		run    *protocol.ThreadRun
 		closed bool
@@ -263,12 +226,23 @@ func (e *Engine) reconcileThreadRun(ctx context.Context, threadID string) {
 	}
 	switch run.State {
 	case protocol.ThreadRunStopping:
-		if err := e.stopThreadRunLocked(ctx, threadID, run.Generation); err != nil {
+		st, queryErr := e.runtime.QueryTerminalStatusChecked(ctx, run.TerminalName)
+		if queryErr != nil || st.State == protocol.BotStateOffline {
+			var clearErr error
+			e.doSync(func() {
+				_, clearErr = e.clearThreadRunLocked(threadID, run.Generation)
+			})
+			if clearErr != nil {
+				log.Printf("[engine] 对账清理 stopping 话题 %s Run 失败：%v", threadID, clearErr)
+			}
+			return
+		}
+		if err := e.enqueueStopThread(threadID, run.Generation, true, "reconcile"); err != nil {
 			log.Printf("[engine] 对账续停话题 %s 终端 %s 失败：%v", threadID, run.TerminalName, err)
 		}
 	case protocol.ThreadRunStarting, protocol.ThreadRunRunning:
 		if closed {
-			if err := e.stopThreadRunLocked(ctx, threadID, run.Generation); err != nil {
+			if err := e.enqueueStopThread(threadID, run.Generation, true, "reconcile-closed"); err != nil {
 				log.Printf("[engine] 对账停止已关闭话题 %s 失败：%v", threadID, err)
 			}
 			return
@@ -598,7 +572,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 		}
 	})
 	for _, stop := range stopClosed {
-		e.spawnStopThreadRun(stop.threadID, stop.generation)
+		e.requestStopThread(stop.threadID, stop.generation, "closed-idle")
 	}
 
 	if shouldRefreshSubagents {
@@ -617,53 +591,9 @@ func sameThreadRunIdentity(a, b *protocol.ThreadRun) bool {
 }
 
 func (e *Engine) answerBlocked(threadID, text string) {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return
-	}
-	thread, bot, agent, found := e.threadRuntimeTarget(threadID)
-	if !found || thread.Run == nil || thread.Run.TerminalName == "" {
-		return
-	}
-	var err error
-	if e.runtime != nil {
-		cwd := adapter.ThreadCWD(thread, agent.Integration)
-		err = e.runtime.Answer(e.ctx, thread.Run.TerminalName, cwd, trimmed)
-	}
-	e.doSync(func() {
-		if err != nil {
-			e.toastLocked(fmt.Sprintf("发送失败：%v", err), threadID)
-			return
-		}
-		e.markConversationReadToLatestLocked(threadID)
-		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: threadID})
-	})
-	termName := thread.Run.TerminalName
-	e.spawn(func(ctx context.Context) {
-		e.refreshBotStates(ctx, termName)
-	})
-	_ = bot
+	e.answerBlockedEnqueue(threadID, text)
 }
 
 func (e *Engine) respondToPermission(threadID string, allow bool) {
-	thread, _, agent, found := e.threadRuntimeTarget(threadID)
-	if !found || thread.Run == nil || thread.Run.TerminalName == "" {
-		return
-	}
-	key := "esc"
-	if allow {
-		key = "enter"
-	}
-	cwd := adapter.ThreadCWD(thread, agent.Integration)
-	if e.runtime != nil {
-		_ = e.runtime.PressKeys(e.ctx, thread.Run.TerminalName, cwd, []string{key})
-	}
-	e.doSync(func() {
-		e.markConversationReadToLatestLocked(threadID)
-		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: threadID})
-	})
-	termName := thread.Run.TerminalName
-	e.spawn(func(ctx context.Context) {
-		e.refreshBotStates(ctx, termName)
-	})
+	e.respondToPermissionEnqueue(threadID, allow)
 }

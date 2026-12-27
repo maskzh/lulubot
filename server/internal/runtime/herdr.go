@@ -521,69 +521,23 @@ func (h *HerdrRuntime) DispatchToTerminal(ctx context.Context, name, message, cw
 	return err
 }
 
-// DispatchInitialTask 向刚启动终端投递首条任务并采样确认已接收（无接收证据时有限补发）。
+// DispatchInitialTask 向刚启动终端投递首条任务（单次发送，禁用内部盲目补发，重试权归上层）。
 func (h *HerdrRuntime) DispatchInitialTask(ctx context.Context, name, message, cwd, displayName string) (*int, error) {
-	initialStatus := h.QueryTerminalStatus(ctx, name)
-	initialScreen, readOK := h.readTerminalOutputChecked(ctx, name, 0)
-	needle := stripWhitespace(message)
-	canMatchEcho := needle != "" && readOK && !strings.Contains(stripWhitespace(initialScreen), needle)
-
-	for attempt := 0; attempt < h.timings.InitialDeliveryAttempt; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		receiptStr, err := h.runHCWhenSettled(ctx, []string{"send", name, message}, cwd)
-		if err != nil {
-			if IsBlockedError(err) {
-				target := displayName
-				if target == "" {
-					target = name
-				}
-				return nil, &ExecutionError{Kind: ErrKindSessionBlocked, Detail: target}
-			}
-			return nil, err
-		}
-		receipt := parseSendReceipt(receiptStr)
-		baseline := receipt.Turn
-		if baseline == nil {
-			baseline = initialStatus.Turn
-		}
-
-		var prevScreen string
-		hasPrev := false
-		stableSamples := 0
-		for sample := 0; sample < h.timings.DeliverySamples; sample++ {
-			if !sleepCtx(ctx, h.timings.DeliverySampleInterval) {
-				return nil, ctx.Err()
-			}
-			status := h.QueryTerminalStatus(ctx, name)
-			if (status.State == protocol.BotStateWorking || status.State == protocol.BotStateBlocked) && status.State != initialStatus.State {
-				return receipt.Turn, nil
-			}
-			if baseline != nil && status.Turn != nil && *status.Turn > *baseline {
-				return receipt.Turn, nil
-			}
-			if (status.State != protocol.BotStateIdle && status.State != protocol.BotStateRunning) || status.ErrorMessage != nil {
-				return nil, &ExecutionError{Kind: ErrKindInitialDeliveryUnconfirmed, Detail: name}
-			}
-			screen := h.ReadTerminalOutput(ctx, name, 0)
-			if canMatchEcho && screen != "" && strings.Contains(stripWhitespace(screen), needle) {
-				return receipt.Turn, nil
-			}
-			hasContent := strings.TrimSpace(screen) != ""
-			if hasContent && hasPrev && screen == prevScreen {
-				stableSamples++
-			} else {
-				stableSamples = 0
-			}
-			prevScreen = screen
-			hasPrev = true
-			if stableSamples >= h.timings.StableSamplesRequired {
-				break
-			}
-		}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return nil, &ExecutionError{Kind: ErrKindInitialDeliveryUnconfirmed, Detail: name}
+	receiptStr, err := h.runHCWhenSettled(ctx, []string{"send", name, message}, cwd)
+	if err != nil {
+		if IsBlockedError(err) {
+			target := displayName
+			if target == "" {
+				target = name
+			}
+			return nil, &ExecutionError{Kind: ErrKindSessionBlocked, Detail: target}
+		}
+		return nil, err
+	}
+	return parseSendReceipt(receiptStr).Turn, nil
 }
 
 // SendNow 在插话入队后按 Agent 的补键策略催促立即处理（补键失败静默忽略）。
@@ -780,6 +734,11 @@ func (h *HerdrRuntime) WaitChildren(ctx context.Context, parentSessionName, mode
 func (h *HerdrRuntime) ReadTerminalOutput(ctx context.Context, name string, lines int) string {
 	out, _ := h.readTerminalOutputChecked(ctx, name, lines)
 	return out
+}
+
+// ReadTerminalOutputChecked 读取终端输出并返回是否读取成功，供启动对账区分查询失败与空输出。
+func (h *HerdrRuntime) ReadTerminalOutputChecked(ctx context.Context, name string, lines int) (string, bool) {
+	return h.readTerminalOutputChecked(ctx, name, lines)
 }
 
 func (h *HerdrRuntime) readTerminalOutputChecked(ctx context.Context, name string, lines int) (string, bool) {

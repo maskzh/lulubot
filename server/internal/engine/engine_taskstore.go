@@ -240,18 +240,3 @@ func (e *Engine) appendBoardEntryRawLocked(boardKey string, entry store.BoardEnt
 	}
 	return res, inserted, err
 }
-
-// deleteBotWithResultLocked 调用 SQL 单事务删除并推进任务提交序号。
-func (e *Engine) deleteBotWithResultLocked(id string, _ []string) (store.DeletedBot, error) {
-	deleted, err := e.store.DeleteBotWithResult(id)
-	if err != nil {
-		return store.DeletedBot{}, err
-	}
-	if deleted.CommitSeq != 0 {
-		e.applyTaskCommitLocked(store.TaskCommitResult{
-			CommitSeq: deleted.CommitSeq,
-			Deleted:   deleted.TaskIDs,
-		}, true)
-	}
-	return deleted, nil
-}

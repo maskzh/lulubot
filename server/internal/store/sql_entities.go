@@ -62,59 +62,70 @@ func (s *SQLStore) UpsertBot(bot protocol.Bot) error {
 	}
 	return nil
 }
+func deleteBotRowsTx(tx *sql.Tx, id string) (DeletedBot, *string, error) {
+	var result DeletedBot
+	var avatarToRemove *string
+	var body string
+	err := tx.QueryRow(`SELECT body FROM bots WHERE id=?`, id).Scan(&body)
+	if err == nil {
+		var bot protocol.Bot
+		if decodeJSONBody(body, &bot) == nil {
+			avatarToRemove = bot.Avatar
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return DeletedBot{}, nil, err
+	}
+	threadIDs, err := queryStrings(tx, `SELECT id FROM threads WHERE bot_id=? ORDER BY ord ASC`, id)
+	if err != nil {
+		return DeletedBot{}, nil, err
+	}
+	taskIDs, err := queryStrings(tx, `SELECT id FROM tasks WHERE bot_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?) ORDER BY seq ASC`, id, id)
+	if err != nil {
+		return DeletedBot{}, nil, err
+	}
+	surfaceIDs, err := queryStrings(tx, `SELECT id FROM surfaces WHERE bot_id=? OR archived_task_id IN (SELECT id FROM tasks WHERE bot_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?)) ORDER BY ord ASC`, id, id, id)
+	if err != nil {
+		return DeletedBot{}, nil, err
+	}
+	scheduleIDs, err := queryStrings(tx, `SELECT id FROM schedules WHERE bot_id=? ORDER BY ord ASC`, id)
+	if err != nil {
+		return DeletedBot{}, nil, err
+	}
+	if err := deleteByIDSet(tx, "surfaces", "id", surfaceIDs); err != nil {
+		return DeletedBot{}, nil, err
+	}
+	if err := deleteByIDSet(tx, "tasks", "id", taskIDs); err != nil {
+		return DeletedBot{}, nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM read_cursors WHERE thread_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?)`, id, id); err != nil {
+		return DeletedBot{}, nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM schedules WHERE bot_id=?`, id); err != nil {
+		return DeletedBot{}, nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM threads WHERE bot_id=?`, id); err != nil {
+		return DeletedBot{}, nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM bots WHERE id=?`, id); err != nil {
+		return DeletedBot{}, nil, err
+	}
+	result = DeletedBot{ThreadIDs: threadIDs, TaskIDs: taskIDs, SurfaceIDs: surfaceIDs, ScheduleIDs: scheduleIDs}
+	return result, avatarToRemove, nil
+}
 func (s *SQLStore) DeleteBotWithResult(id string) (DeletedBot, error) {
 	var result DeletedBot
 	var avatarToRemove *string
 	err := s.withWriteTx(func(tx *sql.Tx) error {
-		var body string
-		err := tx.QueryRow(`SELECT body FROM bots WHERE id=?`, id).Scan(&body)
-		if err == nil {
-			var bot protocol.Bot
-			if decodeJSONBody(body, &bot) == nil {
-				avatarToRemove = bot.Avatar
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		threadIDs, err := queryStrings(tx, `SELECT id FROM threads WHERE bot_id=? ORDER BY ord ASC`, id)
-		if err != nil {
-			return err
-		}
-		taskIDs, err := queryStrings(tx, `SELECT id FROM tasks WHERE bot_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?) ORDER BY seq ASC`, id, id)
-		if err != nil {
-			return err
-		}
-		surfaceIDs, err := queryStrings(tx, `SELECT id FROM surfaces WHERE bot_id=? OR archived_task_id IN (SELECT id FROM tasks WHERE bot_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?)) ORDER BY ord ASC`, id, id, id)
-		if err != nil {
-			return err
-		}
-		scheduleIDs, err := queryStrings(tx, `SELECT id FROM schedules WHERE bot_id=? ORDER BY ord ASC`, id)
-		if err != nil {
-			return err
-		}
-		if err := deleteByIDSet(tx, "surfaces", "id", surfaceIDs); err != nil {
-			return err
-		}
-		if err := deleteByIDSet(tx, "tasks", "id", taskIDs); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM read_cursors WHERE thread_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?)`, id, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM schedules WHERE bot_id=?`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM threads WHERE bot_id=?`, id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM bots WHERE id=?`, id); err != nil {
-			return err
+		var rowErr error
+		result, avatarToRemove, rowErr = deleteBotRowsTx(tx, id)
+		if rowErr != nil {
+			return rowErr
 		}
 		commitSeq, err := nextCommitSeqTx(tx)
 		if err != nil {
 			return err
 		}
-		result = DeletedBot{CommitSeq: commitSeq, ThreadIDs: threadIDs, TaskIDs: taskIDs, SurfaceIDs: surfaceIDs, ScheduleIDs: scheduleIDs}
+		result.CommitSeq = commitSeq
 		return nil
 	})
 	if err != nil {
@@ -124,6 +135,24 @@ func (s *SQLStore) DeleteBotWithResult(id string) (DeletedBot, error) {
 		s.removeAvatarFile(avatarToRemove)
 	}
 	return result, nil
+}
+func (t *taskTxImpl) DeleteBotWithResult(id string) (DeletedBot, error) {
+	if err := t.s.runTxOpHook("delete_bot"); err != nil {
+		return DeletedBot{}, err
+	}
+	deleted, _, err := deleteBotRowsTx(t.tx, id)
+	if err != nil {
+		return DeletedBot{}, err
+	}
+	t.result.DeletedBot = &deleted
+	for _, tid := range deleted.TaskIDs {
+		t.recordDelete(tid)
+	}
+	for _, thID := range deleted.ThreadIDs {
+		delete(t.touchedThread, thID)
+	}
+	t.changed = true
+	return deleted, nil
 }
 func deleteByIDSet(tx *sql.Tx, table, column string, ids []string) error {
 	if len(ids) == 0 {
@@ -264,21 +293,24 @@ func (s *SQLStore) LoadProjects() ([]protocol.Project, error) {
 	}
 	return projects, nil
 }
-func (s *SQLStore) UpsertProject(project protocol.Project) error {
+func upsertProjectTx(tx *sql.Tx, project protocol.Project) error {
 	if err := ValidateProjectID(project.ID); err != nil {
 		return err
 	}
 	project.Normalize()
-	return s.withWriteTx(func(tx *sql.Tx) error {
-		body, err := encodeBody(project)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(`INSERT INTO projects(id, ord, body)
+	body, err := encodeBody(project)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO projects(id, ord, body)
 			VALUES(?, COALESCE((SELECT ord FROM projects WHERE id=?), (SELECT IFNULL(MAX(ord)+1, 0) FROM projects)), ?)
 			ON CONFLICT(id) DO UPDATE SET body=excluded.body`,
-			project.ID, project.ID, body)
-		return err
+		project.ID, project.ID, body)
+	return err
+}
+func (s *SQLStore) UpsertProject(project protocol.Project) error {
+	return s.withWriteTx(func(tx *sql.Tx) error {
+		return upsertProjectTx(tx, project)
 	})
 }
 func (s *SQLStore) ProjectDir(projectID string) string {

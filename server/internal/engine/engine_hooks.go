@@ -109,7 +109,7 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 		}
 	})
 	if stopClosedThreadID != "" {
-		e.spawnStopThreadRun(stopClosedThreadID, stopClosedGeneration)
+		e.requestStopThread(stopClosedThreadID, stopClosedGeneration, "closed-stop")
 	}
 	if refreshAgentID != "" {
 		e.refreshAgentModelsForAgentAsync(refreshAgentID)

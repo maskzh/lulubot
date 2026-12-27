@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"path/filepath"
 	"reflect"
@@ -70,8 +69,13 @@ func (e *Engine) createScheduleThreadRecordLocked(sched protocol.BotSchedule, bo
 	}
 	if _, exists := e.readCursors[threadID]; !exists {
 		e.readCursors[threadID] = EmptyConversationInitialCursor(e.clock().UTC())
-		_ = e.store.SaveReadCursors(e.readCursors)
-		e.broadcastReadCursorsLocked()
+		if tx := e.activeTxOnLoop(); tx != nil {
+			tx.Broadcast(e.broadcastReadCursorsLocked)
+			tx.AfterCommit(func() { _ = e.store.SaveReadCursors(e.readCursors) })
+		} else {
+			_ = e.store.SaveReadCursors(e.readCursors)
+			e.broadcastReadCursorsLocked()
+		}
 	}
 	return thread, nil
 }
@@ -218,6 +222,7 @@ func (e *Engine) reloadSchedulesLocked(broadcast, reconcileExternal bool) {
 		return
 	}
 	e.schedules = next
+	e.handleSchedulePauseTransitionsLocked(prev, next)
 	if broadcast {
 		e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
 	}
@@ -330,7 +335,7 @@ func (e *Engine) stopScheduleThreadLocked(sched protocol.BotSchedule, bot protoc
 		th = updated
 	}
 	if th.Run != nil && th.Run.TerminalName != "" {
-		e.spawnStopThreadRun(threadID, th.Run.Generation)
+		e.requestStopThread(threadID, th.Run.Generation, "schedule-stop")
 	}
 }
 
@@ -377,16 +382,14 @@ func (e *Engine) interruptMainScheduleSessionLocked(sched protocol.BotSchedule, 
 		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 	}
 	th, _, found := e.findThreadLocked(threadID)
-	if !found || th.Run == nil || th.Run.TerminalName == "" || e.runtime == nil || !e.runtime.IsAvailable() {
+	if !found || th.Run == nil || th.Run.TerminalName == "" {
 		return
 	}
 	if e.hasPendingThreadTaskLocked(threadID) {
 		return
 	}
-	termName := th.Run.TerminalName
-	e.spawn(func(ctx context.Context) {
-		_ = e.runtime.InterruptTerminal(ctx, termName, 3)
-		e.refreshBotStates(ctx, termName)
+	_ = e.withTx(func(s *txSession) error {
+		return e.enqueueInterruptTxLocked(s, threadID, "", sched.ID, "", th.Run.Generation, 0, "schedule-interrupt", timeNowMs(e))
 	})
 }
 
@@ -401,116 +404,68 @@ func agentIntegrationForID(e *Engine, agentID, fallbackID string) protocol.Agent
 	return protocol.IntegrationCodex
 }
 
-// deliverScheduleRequest 执行调度器投递：轮换时关闭旧话题开新话题，按话题投递触发消息。
-func (e *Engine) deliverScheduleRequest(ctx context.Context, req schedule.DeliveryRequest) error {
-	if req.Rotated && req.PreviousThreadID != "" {
-		if err := e.closeScheduleThreadForRotation(ctx, req.PreviousThreadID); err != nil {
-			return err
-		}
-	}
-	threadID := req.ThreadID
-	if req.Schedule.SessionMode == protocol.ScheduleSessionIsolated {
-		var needCreate bool
-		var createBot protocol.Bot
-		var createSched protocol.BotSchedule
-		e.doSync(func() {
-			bot, ok := e.findBotLocked(req.Bot.ID)
-			if !ok {
-				return
-			}
-			createBot = bot
-			createSched = req.Schedule
-			if threadID == "" {
-				needCreate = true
-				return
-			}
-			th, _, exists := e.findThreadLocked(threadID)
-			if !exists || !th.IsOpen() || th.Kind != protocol.ThreadKindSchedule {
-				needCreate = true
-			}
-		})
-		if needCreate {
-			var createErr, writeErr error
-			e.doSync(func() {
-				if createBot.ID == "" {
-					createErr = fmt.Errorf("目标 Bot 不存在")
-					return
-				}
-				th, err := e.createScheduleThreadRecordLocked(createSched, createBot, "")
-				if err != nil {
-					createErr = err
-					return
-				}
-				threadID = th.ID
-				writeErr = e.updateScheduleThreadID(createSched.ID, threadID)
-			})
-			if createErr != nil {
-				return createErr
-			}
-			if writeErr != nil {
-				return writeErr
-			}
-		} else if req.Rotated || threadID != req.Schedule.ThreadID {
-			var writeErr error
-			e.doSync(func() {
-				writeErr = e.updateScheduleThreadID(createSched.ID, threadID)
-			})
-			if writeErr != nil {
-				return writeErr
-			}
-		}
-	} else if threadID == "" {
-		threadID = req.Bot.ID
-	}
-	return e.deliverDirectMessage(ctx, req.Message, threadID, req.Bot)
+// deliverScheduleRequest 执行调度器投递：轮换/独立话题维护与入箱在同一事务完成。
+func (e *Engine) deliverScheduleRequest(_ context.Context, req schedule.DeliveryRequest) error {
+	return e.enqueueScheduleDelivery(req)
 }
 
-// closeScheduleThreadForRotation 轮换时在话题锁内确认旧定时话题终端停止，再写盘关闭旧话题。
-func (e *Engine) closeScheduleThreadForRotation(ctx context.Context, threadID string) error {
-	lock := e.threadOpMutex(threadID)
-	lock.Lock()
-	var (
-		open     bool
-		gen      int
-		writeErr error
-	)
-	if !e.doSync(func() {
-		th, _, ok := e.findThreadLocked(threadID)
-		if !ok || !th.IsOpen() {
-			return
-		}
-		open = true
-		if th.Run != nil && th.Run.TerminalName != "" {
-			gen = th.Run.Generation
-		}
-	}) {
-		lock.Unlock()
-		return fmt.Errorf("引擎正在停止")
+// handleSchedulePauseTransitionsLocked 显式暂停定时任务时递增暂停版本并作废旧批次未决投递。
+func (e *Engine) handleSchedulePauseTransitionsLocked(prev, next []protocol.BotSchedule) {
+	if e.loopGID.Load() == 0 || e.activeTxOnLoop() != nil {
+		return
 	}
-	if !open {
-		lock.Unlock()
+	nextByID := make(map[string]protocol.BotSchedule, len(next))
+	for _, sc := range next {
+		nextByID[sc.ID] = sc
+	}
+	var paused []string
+	for _, old := range prev {
+		cur, exists := nextByID[old.ID]
+		if exists && old.Enabled && !cur.Enabled && old.FireCount == cur.FireCount {
+			paused = append(paused, cur.ID)
+		}
+	}
+	if len(paused) == 0 {
+		return
+	}
+	_ = e.withTx(func(s *txSession) error {
+		nowMs := timeNowMs(e)
+		open, err := s.ListOpenDeliveries("")
+		if err != nil {
+			return err
+		}
+		for _, id := range paused {
+			if _, err := s.tx.BumpSchedulePauseVersion(id, nowMs); err != nil {
+				return err
+			}
+			var cancelledThreads []string
+			for _, d := range open {
+				if d.Kind != deliveryKindSchedule {
+					continue
+				}
+				p := unmarshalDeliveryPayload(d.Payload)
+				if p.ScheduleID != id {
+					continue
+				}
+				if d.State == deliveryStatePending {
+					if _, err := s.SetDeliveryState(d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, "定时任务已暂停", nowMs); err != nil {
+						return err
+					}
+				} else if d.State == deliveryStateSending {
+					if _, err := s.SetDeliveryState(d.ID, []string{deliveryStateSending}, deliveryStateSuperseded, "定时任务已暂停", nowMs); err != nil {
+						return err
+					}
+					cancelledThreads = append(cancelledThreads, d.ThreadID)
+				}
+			}
+			if len(cancelledThreads) > 0 {
+				s.AfterCommit(func() {
+					for _, tid := range cancelledThreads {
+						e.cancelActiveAttempt(tid)
+					}
+				})
+			}
+		}
 		return nil
-	}
-	if gen > 0 {
-		if err := e.stopThreadRunLocked(ctx, threadID, gen); err != nil {
-			lock.Unlock()
-			return fmt.Errorf("停止轮换前定时话题终端 %s 失败：%w", threadID, err)
-		}
-	}
-	if !e.doSync(func() {
-		_, _, writeErr = e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
-			cur.Run = nil
-			cur.Status = protocol.ThreadStatusClosed
-			return true
-		})
-	}) {
-		lock.Unlock()
-		return fmt.Errorf("引擎正在停止")
-	}
-	lock.Unlock()
-	if writeErr != nil {
-		return writeErr
-	}
-	e.cleanupClosedThreadMutex(threadID)
-	return nil
+	})
 }

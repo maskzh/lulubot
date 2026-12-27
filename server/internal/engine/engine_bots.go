@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
@@ -339,7 +340,7 @@ func (e *Engine) updateBot(bot protocol.Bot) {
 					if e.hasRunningTaskOnThreadLocked(th.ID) {
 						continue
 					}
-					e.spawnStopThreadRun(th.ID, th.Run.Generation)
+					e.requestStopThread(th.ID, th.Run.Generation, "config-change")
 				}
 			}
 		}
@@ -399,58 +400,48 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 	if !proceed {
 		return nil
 	}
-	// 先写盘关闭全部话题，阻止并发投递与启动，再按话题串行停止终端（幂等，可重试恢复）
-	for _, thID := range threadIDs {
-		var writeErr error
-		e.doSync(func() {
-			th, _, ok := e.findThreadLocked(thID)
-			if !ok || !th.IsOpen() {
-				return
+	var deleted store.DeletedBot
+	deleteErr := e.commitOnLoop(func(s *txSession) error {
+		for _, project := range e.projects {
+			if !slices.Contains(project.MemberBotIDs, target.ID) {
+				continue
 			}
-			_, _, writeErr = e.mutateThreadLocked(thID, func(cur *protocol.Thread) bool {
-				cur.Status = protocol.ThreadStatusClosed
-				return true
-			})
-		})
-		if writeErr != nil {
-			return writeErr
-		}
-	}
-	for _, thID := range threadIDs {
-		var gen int
-		e.doSync(func() {
-			if th, _, ok := e.findThreadLocked(thID); ok && th.Run != nil {
-				gen = th.Run.Generation
+			updated := cloneProject(project)
+			members := make([]string, 0, len(updated.MemberBotIDs))
+			for _, id := range updated.MemberBotIDs {
+				if id != target.ID {
+					members = append(members, id)
+				}
 			}
-		})
-		if gen == 0 {
-			e.removeThreadOpMutex(thID)
-			continue
+			updated.MemberBotIDs = members
+			if err := s.UpsertProject(updated); err != nil {
+				return err
+			}
 		}
-		if err := e.stopThreadRun(e.ctx, thID, gen); err != nil {
-			return fmt.Errorf("删除 Bot 前停止话题 %s 终端失败：%w", thID, err)
+		res, err := s.tx.DeleteBotWithResult(target.ID)
+		if err != nil {
+			return err
 		}
+		deleted = res
+		return nil
+	})
+	if deleteErr != nil {
+		return deleteErr
 	}
-
+	removeThreadIDs := deleted.ThreadIDs
+	if len(removeThreadIDs) == 0 {
+		removeThreadIDs = threadIDs
+	}
 	var sharedWorkspaceWithOther bool
 	var sharedMemoryWithOther bool
-	var deleteErr error
 	if !e.doSync(func() {
-		existing, ok := e.findBotLocked(target.ID)
-		if !ok {
-			existing = target
-		}
-		deleted, err := e.deleteBotWithResultLocked(existing.ID, threadIDs)
-		if err != nil {
-			deleteErr = err
-			return
-		}
-		removeThreadIDs := deleted.ThreadIDs
-		if len(removeThreadIDs) == 0 {
-			removeThreadIDs = threadIDs
-		}
-		e.applyDeletedBotEntitiesLocked(existing.ID, deleted, removeThreadIDs)
 		for _, thID := range removeThreadIDs {
+			if at := e.activeAttempts[thID]; at != nil && at.cancel != nil {
+				at.cancel()
+			}
+			delete(e.activeAttempts, thID)
+			delete(e.workers, thID)
+			e.notifyThreadStoppedLocked(thID, 0, nil)
 			delete(e.threadStatuses, thID)
 			delete(e.threadActivities, thID)
 			delete(e.subagentsByThread, thID)
@@ -459,9 +450,11 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 			delete(e.topicArchives, thID)
 			delete(e.activeMainScheduleIDs, thID)
 			e.turnState.cancelPostReplyGrace(thID)
+			e.turnState.cancelSettle(thID)
 		}
-		delete(e.botModels, existing.ID)
-		delete(e.botUsages, existing.ID)
+		e.applyDeletedBotEntitiesLocked(target.ID, deleted, removeThreadIDs)
+		delete(e.botModels, target.ID)
+		delete(e.botUsages, target.ID)
 		e.broadcastLocked(protocol.EventBots, protocol.BotsEventData{Bots: e.bots})
 		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: removeThreadIDs})
 		e.broadcastLocked(protocol.EventSurfaces, protocol.SurfacesEventData{Surfaces: e.surfaces})
@@ -474,10 +467,10 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByThread: copySubagentsMap(e.subagentsByThread)})
 		e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
 
-		targetWorkspace := filepath.Clean(existing.WorkspacePath)
-		targetNamespace := strings.TrimSpace(existing.MemoryNamespace)
+		targetWorkspace := filepath.Clean(target.WorkspacePath)
+		targetNamespace := strings.TrimSpace(target.MemoryNamespace)
 		for _, other := range e.bots {
-			if other.ID == existing.ID {
+			if other.ID == target.ID {
 				continue
 			}
 			if targetWorkspace != "" && filepath.Clean(other.WorkspacePath) == targetWorkspace {
@@ -490,12 +483,7 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 	}) {
 		return fmt.Errorf("引擎正在停止")
 	}
-	if deleteErr != nil {
-		return deleteErr
-	}
-	for _, thID := range threadIDs {
-		e.removeThreadOpMutex(thID)
-	}
+	e.reconcileOrphanTerminals(e.ctx)
 	e.syncCurrentIMChannels()
 	if purgeData {
 		workspacePath := target.WorkspacePath
@@ -579,9 +567,6 @@ func (e *Engine) applyDeletedBotEntitiesLocked(botID string, deleted store.Delet
 		}
 		project.MemberBotIDs = members
 		e.projects[i] = project
-		if err := e.store.UpsertProject(project); err != nil {
-			log.Printf("[engine] 删除 Bot %s 后清理项目 %s 成员失败：%v", botID, project.ID, err)
-		}
 		projectsChanged = true
 	}
 	if projectsChanged {
