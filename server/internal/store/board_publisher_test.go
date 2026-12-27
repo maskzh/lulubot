@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
 func pad3(i int) string { return fmt.Sprintf("%03d", i) }
@@ -279,5 +281,129 @@ func TestOpenDoesNotSyncBoardsAndSyncAllBoardsRebuilds(t *testing.T) {
 	got, _ = os.ReadFile(path)
 	if string(got) != expected {
 		t.Fatalf("SyncAllBoards 应重建 board.jsonl: got=%s", got)
+	}
+}
+
+func TestBoardPublisherFiltersProjectDialogueEntries(t *testing.T) {
+	root := t.TempDir()
+	st, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	projectKey := "prj-filter-visible"
+	paths := st.BoardFilePath(projectKey)
+	appendEntry := func(key string, entry BoardEntry) BoardEntry {
+		t.Helper()
+		res, inserted, err := st.AppendBoardEntry(key, entry)
+		if err != nil || !inserted {
+			t.Fatalf("追加看板事件失败: res=%+v inserted=%v err=%v", res, inserted, err)
+		}
+		return res
+	}
+	// seq 1..6：root、无目标 reply 应被过滤；dispatch、有目标 reply、note、subagent 保留
+	appendEntry(projectKey, BoardEntry{Kind: BoardEntryKindRoot, TaskID: "t1", FromBotID: protocol.BoardUserActorID, FromName: "用户", TargetBotID: "bot-a", Text: "用户原话", DedupKey: "p:1"})
+	appendEntry(projectKey, BoardEntry{Kind: BoardEntryKindReply, TaskID: "t2", FromBotID: "bot-a", FromName: "A", TargetBotID: "  ", Text: "面向用户回复", DedupKey: "p:2"})
+	appendEntry(projectKey, BoardEntry{Kind: BoardEntryKindDispatch, TaskID: "t3", FromBotID: "bot-a", FromName: "A", TargetBotID: "bot-b", TargetName: "B", Text: "派单", DedupKey: "p:3"})
+	appendEntry(projectKey, BoardEntry{Kind: BoardEntryKindReply, TaskID: "t4", FromBotID: "bot-b", FromName: "B", TargetBotID: "bot-a", TargetName: "A", Text: "跨Bot回传", DedupKey: "p:4"})
+	appendEntry(projectKey, BoardEntry{Kind: BoardEntryKindNote, TaskID: "t5", FromBotID: "bot-a", FromName: "A", Text: "协作要点", DedupKey: "p:5"})
+	appendEntry(projectKey, BoardEntry{Kind: BoardEntryKindSubagent, TaskID: "t6", FromName: "Subagent/sub-1", TargetBotID: "bot-a", TargetName: "A", Text: "子代理汇报", DedupKey: "p:6"})
+
+	readPublished := func(path string) []BoardEntry {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("读取发布文件失败: %v", err)
+		}
+		out := make([]BoardEntry, 0)
+		for _, raw := range bytes.Split(bytes.TrimSuffix(data, []byte{'\n'}), []byte{'\n'}) {
+			if len(raw) == 0 {
+				continue
+			}
+			var entry BoardEntry
+			if err := json.Unmarshal(raw, &entry); err != nil {
+				t.Fatalf("发布行解析失败: %v", err)
+			}
+			out = append(out, entry)
+		}
+		return out
+	}
+
+	// 全量发布：过滤历史 root 与无目标 reply，保留协作事件且原始 seq 不变
+	if err := st.PublishBoard(projectKey); err != nil {
+		t.Fatalf("首次发布失败: %v", err)
+	}
+	published := readPublished(paths)
+	if len(published) != 4 {
+		t.Fatalf("项目看板派生文件应仅保留 4 条协作事件，实际 %d: %+v", len(published), published)
+	}
+	wantSeqs := []int{3, 4, 5, 6}
+	for i, entry := range published {
+		if entry.Seq != wantSeqs[i] {
+			t.Fatalf("发布条目第 %d 条 seq 不符: got=%d want=%d", i, entry.Seq, wantSeqs[i])
+		}
+		if entry.Kind == BoardEntryKindRoot || (entry.Kind == BoardEntryKindReply && strings.TrimSpace(entry.TargetBotID) == "") {
+			t.Fatalf("发布文件不应包含历史用户对话条目: %+v", entry)
+		}
+	}
+	var dbSeqs []int
+	rows, err := st.readDB.Query(`SELECT seq FROM board_events WHERE board_key=? ORDER BY seq ASC`, projectKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var seq int
+		if err := rows.Scan(&seq); err != nil {
+			t.Fatal(err)
+		}
+		dbSeqs = append(dbSeqs, seq)
+	}
+	_ = rows.Close()
+	if len(dbSeqs) != 6 || dbSeqs[0] != 1 || dbSeqs[5] != 6 {
+		t.Fatalf("SQLite 原始 board_events 不应被改动: %v", dbSeqs)
+	}
+
+	// 增量发布：新增历史 root 不导出，新增协作 note 正常导出且 seq 连续语义不变
+	appendEntry(projectKey, BoardEntry{Kind: BoardEntryKindRoot, TaskID: "t7", FromBotID: protocol.BoardUserActorID, FromName: "用户", Text: "后补用户原话", DedupKey: "p:7"})
+	appendEntry(projectKey, BoardEntry{Kind: BoardEntryKindNote, TaskID: "t8", FromBotID: "bot-b", FromName: "B", Text: "新增协作要点", DedupKey: "p:8"})
+	if err := st.PublishBoard(projectKey); err != nil {
+		t.Fatalf("增量发布失败: %v", err)
+	}
+	published = readPublished(paths)
+	if len(published) != 5 {
+		t.Fatalf("增量发布后应保留 5 条可见事件，实际 %d: %+v", len(published), published)
+	}
+	if published[4].Seq != 8 || published[4].Text != "新增协作要点" {
+		t.Fatalf("增量发布应保留原 seq 与内容: %+v", published[4])
+	}
+	for _, entry := range published {
+		if entry.Kind == BoardEntryKindRoot {
+			t.Fatalf("增量发布仍不应包含 root: %+v", entry)
+		}
+	}
+
+	// 启动全量同步/重建：损坏文件经 SyncAllBoards 重建后仍按同一规则过滤
+	if err := os.WriteFile(paths, []byte("corrupted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SyncAllBoards(); err != nil {
+		t.Fatalf("SyncAllBoards 失败: %v", err)
+	}
+	rebuilt := readPublished(paths)
+	if len(rebuilt) != 5 || rebuilt[4].Seq != 8 {
+		t.Fatalf("SyncAllBoards 重建结果应保持过滤规则: %+v", rebuilt)
+	}
+
+	// 非项目协作树看板保持原样，不做项目过滤
+	rootKey := "task-root-board"
+	appendEntry(rootKey, BoardEntry{Kind: BoardEntryKindRoot, TaskID: "rt1", FromName: "用户", Text: "单聊根任务原话", DedupKey: "r:1"})
+	appendEntry(rootKey, BoardEntry{Kind: BoardEntryKindReply, TaskID: "rt2", FromBotID: "bot-a", FromName: "A", Text: "单聊回复", DedupKey: "r:2"})
+	if err := st.PublishBoard(rootKey); err != nil {
+		t.Fatalf("非项目看板发布失败: %v", err)
+	}
+	rootPublished := readPublished(st.BoardFilePath(rootKey))
+	if len(rootPublished) != 2 || rootPublished[0].Kind != BoardEntryKindRoot || rootPublished[1].Text != "单聊回复" {
+		t.Fatalf("非项目看板发布不应过滤: %+v", rootPublished)
 	}
 }
