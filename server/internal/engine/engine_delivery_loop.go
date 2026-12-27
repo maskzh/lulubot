@@ -1586,15 +1586,8 @@ func (e *Engine) confirmTimedOutMessageOutcome(job *deliveryJob, termName string
 	if !queried || !found {
 		return indeterminate
 	}
-	baseline := (*int)(nil)
-	qctx, cancel := context.WithTimeout(e.ctx, confirmQueryTimeout)
-	st := e.runtime.QueryTerminalStatus(qctx, termName)
-	cancel()
-	if st.Turn != nil {
-		b := *st.Turn
-		baseline = &b
-	}
-	return deliveryOutcome{State: deliveryStateDone, Baseline: baseline, TerminalName: termName}
+	// 超时后查询到的 turn 不能作为基线：留空让 applyAwaitBaselineIfLatestTx 回落到发送前记录的 TurnBefore
+	return deliveryOutcome{State: deliveryStateDone, TerminalName: termName}
 }
 
 // queryTerminalToken 读取终端末尾输出确认 send_token 是否已出现；queried=false 表示查询失败或运行时不可用。

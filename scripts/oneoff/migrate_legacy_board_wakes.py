@@ -5,6 +5,7 @@
 """
 import argparse
 import datetime
+import fcntl
 import json
 import os
 import sqlite3
@@ -59,6 +60,10 @@ def load_json_body(raw):
 
 def is_project_board(board_key):
     return board_key.startswith(PROJECT_ID_PREFIX)
+
+
+def table_exists(conn, name):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
 def new_task_id(now):
@@ -148,6 +153,10 @@ def insert_task(conn, board_key, owner_id, owner_name, thread_id, task_id, sende
 
 
 def insert_board_delivery(conn, board_key, event_seq, thread_id, wake_task_id, now_ms, changed, dry_run):
+    if not changed.get("has_board_deliveries"):
+        changed["deferred_v2"] += 1
+        report(dry_run, f"board={board_key} thread={thread_id} event={event_seq} v2 库暂无 board_deliveries，启动新 server 后按 queued 唤醒任务自动 flush")
+        return
     cur = conn.execute(
         "INSERT OR IGNORE INTO board_deliveries(board_key, event_seq, target_thread_id, wake_task_id, state, created_ms, updated_ms) "
         "VALUES(?,?,?,?,?,?,?)",
@@ -192,10 +201,13 @@ def select_unread_entries(conn, board_key, thread_id, owner_id, coordinator_id, 
 def migrate(conn, dry_run, now):
     conn.execute("BEGIN IMMEDIATE")
     try:
-        table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_deliveries'").fetchone()
-        if not table:
-            raise RuntimeError("当前数据库尚未执行 schema v3 迁移（缺少 board_deliveries 表），请先升级并启动新版本 server")
-        changed = {"flags": 0, "tasks": 0, "events": 0, "deliveries": 0, "dropped": 0, "boards": 0}
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (2, 3):
+            raise RuntimeError(f"仅支持 schema v2 或 v3 数据库，当前 user_version={version}")
+        changed = {
+            "flags": 0, "tasks": 0, "events": 0, "deliveries": 0, "dropped": 0, "boards": 0,
+            "deferred_v2": 0, "has_board_deliveries": table_exists(conn, "board_deliveries"),
+        }
         now_ms = int(now.timestamp() * 1000)
         boards = conn.execute("SELECT board_key, last_seq, body FROM board_state ORDER BY board_key ASC").fetchall()
         for board_key, row_last_seq, raw_body in boards:
@@ -324,13 +336,15 @@ def migrate(conn, dry_run, now):
             conn.execute("ROLLBACK")
             print(
                 f"dry-run 完成（已回滚）：boards={changed['boards']} flags={changed['flags']} "
-                f"tasks={changed['tasks']} events={changed['events']} deliveries={changed['deliveries']} dropped={changed['dropped']}"
+                f"tasks={changed['tasks']} events={changed['events']} deliveries={changed['deliveries']} "
+                f"dropped={changed['dropped']} v2_deferred={changed['deferred_v2']}"
             )
         else:
             conn.execute("COMMIT")
             print(
                 f"迁移完成：boards={changed['boards']} flags={changed['flags']} "
-                f"tasks={changed['tasks']} events={changed['events']} deliveries={changed['deliveries']} dropped={changed['dropped']}"
+                f"tasks={changed['tasks']} events={changed['events']} deliveries={changed['deliveries']} "
+                f"dropped={changed['dropped']} v2_deferred={changed['deferred_v2']}"
             )
         return changed
     except Exception:
@@ -349,18 +363,39 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+def acquire_instance_lock(home):
+    run_dir = os.path.join(home, "run")
+    os.makedirs(run_dir, exist_ok=True)
+    lock_path = os.path.join(run_dir, "server.sock.lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise RuntimeError(f"检测到 LuluBot server 正在运行（{lock_path} 被占用），请先停止 server 再执行迁移")
+    return fd
+
+
 def main(argv=None):
     args = parse_args(argv)
     if args.db:
         db_path = os.path.abspath(args.db)
+        if args.home:
+            home = os.path.abspath(args.home)
+        else:
+            parent = os.path.dirname(db_path)
+            home = os.path.dirname(parent) if os.path.basename(parent) == "state" else parent
     else:
-        home = args.home or os.environ.get("LULUBOT_HOME") or os.path.join(os.path.expanduser("~"), ".lulubot")
-        db_path = os.path.join(os.path.abspath(home), "state", "lulubot.db")
+        home = os.path.abspath(args.home or os.environ.get("LULUBOT_HOME") or os.path.join(os.path.expanduser("~"), ".lulubot"))
+        db_path = os.path.join(home, "state", "lulubot.db")
     if not os.path.isfile(db_path):
         print(f"数据库不存在：{db_path}", file=sys.stderr)
         return 1
-    conn = sqlite3.connect(db_path, isolation_level=None, timeout=5)
+    lock_fd = None
+    conn = None
     try:
+        lock_fd = acquire_instance_lock(home)
+        conn = sqlite3.connect(db_path, isolation_level=None, timeout=5)
         conn.execute("PRAGMA busy_timeout=5000")
         conn.execute("PRAGMA foreign_keys=ON")
         migrate(conn, args.dry_run, datetime.datetime.now(datetime.timezone.utc))
@@ -368,7 +403,13 @@ def main(argv=None):
         print(f"迁移失败：{exc}", file=sys.stderr)
         return 1
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
     return 0
 
 

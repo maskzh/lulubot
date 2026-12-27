@@ -245,3 +245,98 @@ func TestB2StartupCleanupRemovesExpiredTerminalDeliveries(t *testing.T) {
 		t.Fatalf("7 天内终态看板台账行应保留: %+v", boards)
 	}
 }
+
+func TestArchivingProjectRunningReplyTaskSettlesWithoutBoardRollback(t *testing.T) {
+	for _, mode := range []string{"cancel", "settle"} {
+		t.Run(mode, func(t *testing.T) {
+			eng, _, lead, member, project, leadThread, _, memberThread := b2SetupProject(t)
+			now := time.Now().UTC()
+			task := b2ProjectTask("task-arch-"+mode, lead, member, leadThread, memberThread, now)
+			task.Reply = &protocol.TaskReply{Text: "归档窗口结论", CreatedAt: protocol.NewTimestamp(now)}
+			stageAUpsertTask(t, eng, task)
+			eng.doSync(func() {
+				for i := range eng.projects {
+					if eng.projects[i].ID == project.ID {
+						eng.projects[i].Status = protocol.ProjectStatusArchiving
+					}
+				}
+			})
+			var settleErr error
+			var routeNotice string
+			switch mode {
+			case "cancel":
+				eng.doSync(func() { settleErr = eng.cancelTaskInternalLocked(task, false, "") })
+			case "settle":
+				eng.doSync(func() {
+					settleErr = eng.withTx(func(s *txSession) error {
+						_, _, notice, err := eng.completeTaskInTx(s, task.ID, 0)
+						routeNotice = notice
+						return err
+					})
+				})
+			}
+			if settleErr != nil {
+				t.Fatalf("归档中项目 running+Reply 任务不得回滚报错: %v", settleErr)
+			}
+			got, ok := stageATaskByID(t, eng.store, task.ID)
+			if !ok || got.Status != protocol.TaskStatusCompleted || got.Reply == nil || got.Reply.Text != "归档窗口结论" {
+				t.Fatalf("任务应正常结单 completed 并保留回复: %+v", got)
+			}
+			if mode == "settle" && !strings.Contains(routeNotice, "未回传") {
+				t.Fatalf("归档冻结看板时 settle 应返回可见提示: %q", routeNotice)
+			}
+			if entries, err := eng.store.LoadBoardEntries(project.ID); err != nil || len(entries) != 0 {
+				t.Fatalf("归档中冻结看板不得写入事件: entries=%+v err=%v", entries, err)
+			}
+		})
+	}
+}
+
+func TestB1MessageTimeoutDoneKeepsTurnBeforeBaseline(t *testing.T) {
+	var mu sync.Mutex
+	var sentMsg string
+	runner := &b1Runner{}
+	runner.onSend = func(_ context.Context, _, msg string) (string, error) {
+		mu.Lock()
+		sentMsg = msg
+		mu.Unlock()
+		return "", context.DeadlineExceeded
+	}
+	runner.onRead = func(context.Context, string) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return "output\n" + sentMsg + "\n", nil
+	}
+	eng, _ := newB1Engine(t, runner, nil)
+	bot, err := eng.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1InstallRunningThread(t, eng, bot)
+	eng.doSync(func() {
+		st := eng.threadStatuses[bot.ID]
+		v := 7
+		st.Turn = &v
+		eng.threadStatuses[bot.ID] = st
+	})
+	if err := eng.dispatchUserMessage(bot.ID, bot, "超时已送达保基线", "超时已送达保基线", nil, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	task := b1LatestTask(t, eng, bot.ID)
+	b1Wait(t, "按 send_token 确认 done", func() bool {
+		rows, err := eng.store.ListDeliveriesForTask(task.ID)
+		if err != nil {
+			return false
+		}
+		for _, d := range rows {
+			if d.Kind == deliveryKindDeliver && d.State == deliveryStateDone {
+				return true
+			}
+		}
+		return false
+	})
+	got, _ := stageATaskByID(t, eng.store, task.ID)
+	if got.AwaitTurnAfter == nil || *got.AwaitTurnAfter != 7 {
+		t.Fatalf("超时确认 done 应保留发送前 TurnBefore=7，不得覆盖为超时后查询 turn: %+v", got.AwaitTurnAfter)
+	}
+}

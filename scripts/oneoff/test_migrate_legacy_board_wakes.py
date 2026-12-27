@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """migrate_legacy_board_wakes.py 的隔离单测（仅用 Python 标准库）。"""
+import fcntl
 import json
 import os
 import sqlite3
@@ -10,14 +11,13 @@ import unittest
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrate_legacy_board_wakes.py")
 
-DDL = """
+BASE_DDL = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE bots (id TEXT PRIMARY KEY, is_lead INTEGER NOT NULL DEFAULT 0, created_ms INTEGER NOT NULL, ord INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE TABLE threads (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, project_id TEXT, kind TEXT NOT NULL, status TEXT NOT NULL, ord INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE TABLE tasks (
   id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, thread_id TEXT NOT NULL, bot_id TEXT NOT NULL, status TEXT NOT NULL,
-  parent_task_id TEXT, root_task_id TEXT, created_ms INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL,
-  retry_epoch INTEGER NOT NULL DEFAULT 0, attempt_generation INTEGER NOT NULL DEFAULT 0
+  parent_task_id TEXT, root_task_id TEXT, created_ms INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL
 );
 CREATE TABLE board_state (board_key TEXT PRIMARY KEY, last_seq INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL);
 CREATE TABLE board_events (
@@ -25,6 +25,11 @@ CREATE TABLE board_events (
   task_id TEXT, parent_task_id TEXT, from_thread_id TEXT, target_thread_id TEXT, turn_id TEXT, dedup_key TEXT, line TEXT NOT NULL,
   PRIMARY KEY (board_key, seq)
 ) WITHOUT ROWID;
+"""
+
+V3_DDL = """
+ALTER TABLE tasks ADD COLUMN retry_epoch INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN attempt_generation INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE board_deliveries (
   board_key TEXT NOT NULL, event_seq INTEGER NOT NULL, target_thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   wake_task_id TEXT, state TEXT NOT NULL, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL,
@@ -33,13 +38,15 @@ CREATE TABLE board_deliveries (
 """
 
 
-def setup_db(home):
+def setup_db(home, version=3):
     state = os.path.join(home, "state")
     os.makedirs(state, exist_ok=True)
     db_path = os.path.join(state, "lulubot.db")
     conn = sqlite3.connect(db_path)
-    conn.executescript(DDL)
-    conn.execute("PRAGMA user_version=3")
+    conn.executescript(BASE_DDL)
+    if version >= 3:
+        conn.executescript(V3_DDL)
+    conn.execute(f"PRAGMA user_version={version}")
     conn.execute("INSERT INTO meta(key,value) VALUES('next_task_seq','5'),('commit_seq','10')")
     for bot_id, name in (("b-owner", "Owner"), ("b-req", "Requester")):
         conn.execute(
@@ -165,6 +172,72 @@ class MigrateLegacyWakeScriptTest(unittest.TestCase):
             body = json.loads(conn.execute("SELECT body FROM board_state WHERE board_key='legacy-tree'").fetchone()[0])
             self.assertEqual(body["lastSeq"], 1)
             self.assertNotIn("pending" + "WakeByThread", body)
+            conn.close()
+
+
+    def test_v2_database_pre_upgrade_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "home")
+            conn, db_path = setup_db(home, version=2)
+            put_board(conn, "prj-v2", {"by": {"t-open": True}, "req": {"t-open": "b-req"}, "task": {"t-open": ""}},
+                      entries=[
+                          (1, {"kind": "reply", "taskId": "h1", "fromBotId": "b-req", "targetBotId": "b-owner",
+                               "fromName": "Requester", "text": "升级前旧进展", "dedupKey": "v2e1"}),
+                      ])
+            conn.close()
+
+            res = self.run_script(home)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("tasks=1", res.stdout)
+            self.assertIn("v2_deferred=1", res.stdout)
+            conn = sqlite3.connect(db_path)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 2)
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(tasks)")]
+            self.assertNotIn("retry_epoch", cols)
+            self.assertNotIn("attempt_generation", cols)
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            self.assertNotIn("board_deliveries", tables)
+            task = conn.execute("SELECT id,seq,thread_id,bot_id,status,body FROM tasks").fetchone()
+            self.assertEqual(task[1], 6)
+            self.assertEqual(task[2], "t-open")
+            self.assertEqual(task[3], "b-owner")
+            self.assertEqual(task[4], "queued")
+            task_body = json.loads(task[5])
+            self.assertEqual(task_body["prompt"], "升级前旧进展")
+            body = json.loads(conn.execute("SELECT body FROM board_state WHERE board_key='prj-v2'").fetchone()[0])
+            self.assertNotIn("pending" + "WakeByThread", body)
+            self.assertEqual(conn.execute("SELECT value FROM meta WHERE key='commit_seq'").fetchone()[0], "11")
+            conn.close()
+
+            again = self.run_script(home)
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertIn("flags=0", again.stdout)
+
+    def test_rejects_when_server_instance_lock_held(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "home")
+            conn, db_path = setup_db(home)
+            put_board(conn, "prj-locked", {"by": {"t-open": True}, "req": {"t-open": ""}, "task": {"t-open": ""}},
+                      entries=[(1, {"kind": "reply", "taskId": "h1", "fromBotId": "b-req", "targetBotId": "b-owner",
+                                    "fromName": "Requester", "text": "持锁时的旧进展", "dedupKey": "l1"})])
+            conn.close()
+            run_dir = os.path.join(home, "run")
+            os.makedirs(run_dir, exist_ok=True)
+            lock_path = os.path.join(run_dir, "server.sock.lock")
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                res = self.run_script(home)
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("server 正在运行", res.stderr)
+            conn = sqlite3.connect(db_path)
+            body = json.loads(conn.execute("SELECT body FROM board_state WHERE board_key='prj-locked'").fetchone()[0])
+            self.assertIn("pending" + "WakeByThread", body)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM board_deliveries").fetchone()[0], 0)
             conn.close()
 
 

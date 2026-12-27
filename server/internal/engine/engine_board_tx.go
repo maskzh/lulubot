@@ -604,8 +604,10 @@ func (e *Engine) routeCompletedTaskTx(s *txSession, task protocol.DispatchTask, 
 func (e *Engine) recordCompletedRouteUnavailableTx(s *txSession, task protocol.DispatchTask, replyEventSeq int, routeErr error) (string, error) {
 	nowMs := timeNowMs(e)
 	boardKey := strings.TrimSpace(ptrValue(task.RootTaskID))
+	boardFrozen := false
 	if project, ok := e.projectForTaskLocked(task); ok {
 		boardKey = project.ID
+		boardFrozen = project.Status != protocol.ProjectStatusActive
 	}
 	targetThreadID := strings.TrimSpace(ptrValue(task.FromThreadID))
 	targetName := "上游"
@@ -638,7 +640,7 @@ func (e *Engine) recordCompletedRouteUnavailableTx(s *txSession, task protocol.D
 			}
 		}
 	}
-	if boardKey != "" {
+	if boardKey != "" && !boardFrozen {
 		if _, _, appendErr := e.appendBoardEntryTx(s, boardKey, store.BoardEntry{
 			Timestamp: protocol.NewTimestamp(e.clock().UTC()), Kind: store.BoardEntryKindSystem,
 			TaskID: task.ID, ParentTaskID: ptrValue(task.ParentTaskID),

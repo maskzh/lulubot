@@ -176,12 +176,19 @@ func (e *Engine) completeTaskInTx(s *txSession, taskID string, replyEventSeq int
 				if !errors.Is(appendErr, ErrRouteUnavailable) {
 					return protocol.DispatchTask{}, false, "", appendErr
 				}
-				// 永久不可达仍保留看板回复事件、系统记录与 dropped 台账，避免结论丢失
-				if fallbackEntry, fallbackInserted, fallbackErr := e.appendBoardReplyEntryCoreTx(s, updated, caller, updated.Reply.Text, dedupKey); fallbackErr != nil {
-					return protocol.DispatchTask{}, false, "", fallbackErr
-				} else if fallbackInserted || fallbackEntry.Seq > 0 {
-					event = fallbackEntry
-					boardEventSeq = fallbackEntry.Seq
+				// 项目归档/归档中看板已冻结：跳过兜底写板，直接结单并保留 dropped 台账与提示
+				boardFrozen := false
+				if project, ok := e.projectForTaskLocked(updated); ok && project.Status != protocol.ProjectStatusActive {
+					boardFrozen = true
+				}
+				if !boardFrozen {
+					// 永久不可达仍保留看板回复事件、系统记录与 dropped 台账，避免结论丢失
+					if fallbackEntry, fallbackInserted, fallbackErr := e.appendBoardReplyEntryCoreTx(s, updated, caller, updated.Reply.Text, dedupKey); fallbackErr != nil {
+						return protocol.DispatchTask{}, false, "", fallbackErr
+					} else if fallbackInserted || fallbackEntry.Seq > 0 {
+						event = fallbackEntry
+						boardEventSeq = fallbackEntry.Seq
+					}
 				}
 				notice, noticeErr := e.recordCompletedRouteUnavailableTx(s, updated, boardEventSeq, appendErr)
 				if noticeErr != nil {
