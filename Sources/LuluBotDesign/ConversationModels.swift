@@ -7,6 +7,9 @@ import LuluBotKit
 /// 主窗口、独立窗口与再次进入同一会话都复用同一份后台预编译数据
 @MainActor
 public final class ConversationModels {
+    /// 进入项目主页时单次最多纯数据预编译的开放会话条数（按项目主页展示顺序取前几条，避免模型缓存无上限膨胀）
+    public static let projectPrewarmLimit = 5
+
     private let mirror: EngineMirror
     private let remoteFiles: RemoteFiles
     private let prewarmScope = UUID().uuidString
@@ -30,6 +33,11 @@ public final class ConversationModels {
         prewarm(mirror.railIds)
     }
 
+    /// 是否已为指定会话建好模型（供预编译策略单测核对）
+    func hasModel(for conversationId: String) -> Bool {
+        models[conversationId] != nil
+    }
+
     public func model(for conversationId: String) -> BotConversationModel {
         if let existing = models[conversationId] { return existing }
         // 远程时文件在 server 上，视为存在、用到时再下载（按当前连接的 RemoteFiles 实例隔离）
@@ -51,11 +59,24 @@ public final class ConversationModels {
         return model
     }
 
+    /// 只建好各会话的对话模型（纯数据预编译，不预建 A2UI 卡片控制器）
+    public func prewarmData(_ conversationIds: [String]) {
+        for id in conversationIds { _ = model(for: id) }
+    }
+
     /// 提前建好各会话的模型与卡片控制器：第一次进入会话时已是正式内容，初次定位到底部才准（同再次进入）
     public func prewarm(_ conversationIds: [String]) {
-        for id in conversationIds { _ = model(for: id) }
+        prewarmData(conversationIds)
         let surfaces = conversationIds.flatMap { mirror.surfaces(for: $0) }
         A2UISurfaceControllerCache.prewarm(surfaces, scope: prewarmScope)
+    }
+
+    /// 进入项目主页或项目开放会话集合变化时，纯数据预编译展示顺序最前的开放会话（上限 `projectPrewarmLimit`）；
+    /// 未拿到首份快照时跳过，保持首次任务载入判定不变式
+    public func prewarmProject(_ projectId: String) {
+        guard mirror.hasLoadedSnapshot else { return }
+        let ids = Array(mirror.projectHomeRows(projectId: projectId).prefix(Self.projectPrewarmLimit)).map(\.id)
+        prewarmData(ids)
     }
 
     /// 镜像变化后同步到各会话（自动为新会话预编译，每个模型只在自己的数据变化时重算）

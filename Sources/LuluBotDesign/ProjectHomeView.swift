@@ -9,6 +9,7 @@ public struct ProjectHomeView: View {
     let onOpenThread: (BotThread) -> Void
     let terminalEntry: SessionTerminalEntry?
     let onOpenTerminal: ((BotThread, Bot) -> Void)?
+    let models: ConversationModels?
 
     @State private var pendingRenameThread: BotThread?
     @State private var renameTitle = ""
@@ -26,21 +27,25 @@ public struct ProjectHomeView: View {
         projectId: String,
         onOpenThread: @escaping (BotThread) -> Void,
         terminalEntry: SessionTerminalEntry? = nil,
-        onOpenTerminal: ((BotThread, Bot) -> Void)? = nil
+        onOpenTerminal: ((BotThread, Bot) -> Void)? = nil,
+        models: ConversationModels? = nil
     ) {
         self.session = session
         self.projectId = projectId
         self.onOpenThread = onOpenThread
         self.terminalEntry = terminalEntry
         self.onOpenTerminal = onOpenTerminal
+        self.models = models
     }
 
     private var mirror: EngineMirror { session.mirror }
 
     public var body: some View {
+        let rows = mirror.projectHomeRows(projectId: projectId)
+        let openThreadIds = rows.map(\.id)
         Group {
             if let project = mirror.project(id: projectId) {
-                listContent(project)
+                listContent(project, rows: rows)
             } else {
                 ContentUnavailableView(L("项目已不存在", "Project Not Found"), systemImage: "folder.badge.questionmark")
             }
@@ -48,6 +53,10 @@ public struct ProjectHomeView: View {
         .onAppear {
             // 回到项目主页时清理尚未发送的本地草稿话题，不留空话题
             session.discardDraftThreads(projectId: projectId)
+            models?.prewarmProject(projectId)
+        }
+        .onChange(of: openThreadIds) { _, _ in
+            models?.prewarmProject(projectId)
         }
         .alert(
             L("重命名会话", "Rename Session"),
@@ -67,9 +76,8 @@ public struct ProjectHomeView: View {
         }
     }
 
-    private func listContent(_ project: Project) -> some View {
+    private func listContent(_ project: Project, rows: [ProjectHomeRow]) -> some View {
         let isActive = project.status == .active
-        let rows = mirror.projectHomeRows(projectId: projectId)
         return List {
             Section {
                 if rows.isEmpty {

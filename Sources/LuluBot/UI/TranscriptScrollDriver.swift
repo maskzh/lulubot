@@ -158,6 +158,8 @@ final class TranscriptScrollDriver {
 
     private func scrollToBottomImmediate() {
         guard let scrollView, scrollView.documentView != nil else { return }
+        // 数据回填后行高与表格高度需下一次布局才落定：先排好再算底部目标，避免按旧高度滚动后跳底
+        scrollView.layoutSubtreeIfNeeded()
         hasSettledInitialBottom = hasSettledInitialBottom || engine.hasAppeared
         _ = smoothScroller.scrollToBottom(animated: false)
         syncScrollGeometryToEngine()

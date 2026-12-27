@@ -17,6 +17,7 @@ final class ProjectHomeHeaderModel {
 struct ProjectHomePage: View {
     let session: EngineSession
     let projectId: String
+    let models: ConversationModels
     let onOpenThread: (BotThread) -> Void
     let onNewThread: (Bot) -> Void
     @Bindable var headerModel: ProjectHomeHeaderModel
@@ -32,7 +33,8 @@ struct ProjectHomePage: View {
             terminalEntry: mirror.sessionTerminalEntry(platform: .iOS),
             onOpenTerminal: { thread, bot in
                 session.openInRex(bot, threadId: thread.id)
-            }
+            },
+            models: models
         )
             .toolbar {
                 if let project, project.status == .active {

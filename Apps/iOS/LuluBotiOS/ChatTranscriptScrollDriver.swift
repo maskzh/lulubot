@@ -360,8 +360,10 @@ final class ChatTranscriptScrollDriver: NSObject, UICollectionViewDelegateFlowLa
     }
 
     private func scrollToBottomImmediate() {
-        guard let collectionView,
-              let targetY = TranscriptScrollGeometry.bottomOriginY(for: currentMetrics(of: collectionView)) else { return }
+        guard let collectionView else { return }
+        // 数据回填后行高与 contentSize 需下一次布局才落定：先排好再算底部目标，避免按旧高度滚动
+        collectionView.layoutIfNeeded()
+        guard let targetY = TranscriptScrollGeometry.bottomOriginY(for: currentMetrics(of: collectionView)) else { return }
         stopActiveAnimation(preserveVisiblePosition: false)
         if abs(collectionView.contentOffset.y - targetY) > TranscriptScrollGeometry.defaultTargetTolerance {
             collectionView.contentOffset.y = targetY

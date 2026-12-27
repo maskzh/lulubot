@@ -67,6 +67,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
     private var animatesNextUpdate = false
     private var tailSignature: [AnyHashable] = []
     private var lastUserKey: String?
+    /// 上一次应用的展示行，用于识别冷缓存回填等正文内容变化（尾部条件行变化不计入）
+    private var lastDisplayRows: [TranscriptDisplayRow] = []
     private var lastPendingCount: Int
     private var lastArrivedReplyId: String?
     private var hasScheduledSync = false
@@ -221,6 +223,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         let target = mirror.target(for: conversationId)
         let rows = model.displayRows
         let hiddenCount = model.hiddenCount
+        let rowContentChanged = rows != lastDisplayRows
+        lastDisplayRows = rows
         let language = L10n.resolved
         let chatFontSize = state.clientPreferences.chatFontSize
 
@@ -324,8 +328,12 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
                 guard let self, let index = self.items.firstIndex(of: .row(id)) else { return nil }
                 return self.tableView.rect(ofRow: index).height
             }
-        } else if wasPinned, !isUserToggle, tailChanged || !changedItems.isEmpty {
-            scrollDriver.followBottomAfterContentGrowth(animated: tailChanged)
+        } else if wasPinned, !isUserToggle, tailChanged || rowContentChanged || !changedItems.isEmpty {
+            let snapImmediately = TranscriptContentScrollPolicy.shouldSnapToBottomImmediately(
+                wasPinnedToBottom: wasPinned,
+                rowContentChanged: rowContentChanged
+            )
+            scrollDriver.followBottomAfterContentGrowth(animated: tailChanged && !snapImmediately)
         }
     }
 

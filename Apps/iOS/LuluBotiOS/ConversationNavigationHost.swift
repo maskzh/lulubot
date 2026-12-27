@@ -460,6 +460,7 @@ final class ConversationStackContainerController: UIViewController {
         let page = ProjectHomePage(
             session: connection.session,
             projectId: projectId,
+            models: connection.conversationModels,
             onOpenThread: { [weak self] thread in
                 self?.pushConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
             },

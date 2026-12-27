@@ -126,6 +126,8 @@ final class ChatTranscriptCollectionController: UIViewController {
     private var lastSubagentSignature: [SubagentTerminalInfo] = []
     private var lastTailShowsRex: Bool = false
     private var lastUserKey: String?
+    /// 上一次应用的展示行，用于识别冷缓存回填等正文内容变化（尾部条件行变化不计入）
+    private var lastDisplayRows: [TranscriptDisplayRow] = []
     private var lastPendingCount: Int = 0
     private var lastArrivedReplyId: String?
     private var isObserving = false
@@ -841,6 +843,8 @@ final class ChatTranscriptCollectionController: UIViewController {
         let target = mirror.target(for: conversationId)
         let rows = model.displayRows
         let hiddenCount = model.hiddenCount
+        let rowContentChanged = rows != lastDisplayRows
+        lastDisplayRows = rows
 
         var nextItems: [ListItem] = []
         nextItems.reserveCapacity(rows.count + 3)
@@ -992,6 +996,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         } else if replyArrived, let replyId = newArrivedReplyId {
             let replyRowIds = rows.filter { $0.scrollReplyId == replyId }.map(\.id)
             scrollDriver.handleArrivedReply(replyId, rowIds: replyRowIds)
+        } else if TranscriptContentScrollPolicy.shouldSnapToBottomImmediately(
+            wasPinnedToBottom: wasPinnedToBottom,
+            rowContentChanged: rowContentChanged
+        ) {
+            scrollDriver.followBottomAfterContentGrowth(animated: false)
         } else if wasPinnedToBottom && (contextResetAdded || tailItemsChanged || forceReconfigureAll) {
             scrollDriver.followBottomAfterContentGrowth(animated: !forceReconfigureAll)
         }

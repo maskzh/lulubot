@@ -700,7 +700,8 @@ struct ChatProjectHomeHostView: View {
             terminalEntry: state.sessionTerminalEntry(for: connection),
             onOpenTerminal: { thread, bot in
                 state.sessionTerminalAction(for: thread, owner: bot, connection: connection).action()
-            }
+            },
+            models: connection.conversationModels
         )
         .environment(\.remoteFiles, connection.session.remoteFiles)
     }

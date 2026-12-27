@@ -379,6 +379,18 @@ public enum TranscriptScrollGeometry {
     }
 }
 
+/// 对话流展示行数据变化后的跟底判定（Mac 与 iOS 共用）
+public enum TranscriptContentScrollPolicy {
+    /// 原本贴底且正文展示行发生变化（如冷缓存异步回填、行高落定）时必须无动画瞬时贴底，
+    /// 避免内容高度骤增后停在中途或带动画滚动，产生肉眼可见的滚动过程
+    public static func shouldSnapToBottomImmediately(
+        wasPinnedToBottom: Bool,
+        rowContentChanged: Bool
+    ) -> Bool {
+        wasPinnedToBottom && rowContentChanged
+    }
+}
+
 /// 追踪新回复到达与预编译完成后的发布时机（纯逻辑，供 BotConversationModel 使用与单测）
 public struct ReplyArrivalTracker: Sendable {
     /// 是否已完成首次任务列表载入（首次载入历史不视为新回复到达）
