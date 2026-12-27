@@ -19,6 +19,8 @@ const (
 	OpenInRexAction = "open_in_rex"
 	// OpenInRexSubagentArg open_in_rex 动作中指定子代理终端名的参数键名。
 	OpenInRexSubagentArg = "subagent"
+	// OpenInRexThreadArg open_in_rex 动作中指定目标会话 ID 的参数键名（缺省时打开 Bot 主会话）。
+	OpenInRexThreadArg = "thread_id"
 	// darwinGOOS macOS 平台的 runtime.GOOS 值。
 	darwinGOOS = "darwin"
 )
@@ -91,8 +93,11 @@ func IsRexInstalledOnHost() bool {
 }
 
 // BuildOpenInRexRequest 构造转发给在线 Mac App 的 open_in_rex 系统能力请求。
-func BuildOpenInRexRequest(requestID string, bot protocol.Bot, subagentName string) protocol.SystemActionRequest {
+func BuildOpenInRexRequest(requestID string, bot protocol.Bot, threadID, subagentName string) protocol.SystemActionRequest {
 	args := map[string]string{}
+	if trimmed := strings.TrimSpace(threadID); trimmed != "" {
+		args[OpenInRexThreadArg] = trimmed
+	}
 	if trimmed := strings.TrimSpace(subagentName); trimmed != "" {
 		args[OpenInRexSubagentArg] = trimmed
 	}

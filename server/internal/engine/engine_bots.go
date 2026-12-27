@@ -643,8 +643,8 @@ func (e *Engine) removeAgentLocked(agent protocol.ExternalAgent) {
 	e.reloadLocked(true)
 }
 
-func (e *Engine) openInRex(ctx context.Context, bot protocol.Bot, subagentName string) error {
-	req := rt.BuildOpenInRexRequest(util.NewUUID(), bot, subagentName)
+func (e *Engine) openInRex(ctx context.Context, bot protocol.Bot, threadID, subagentName string) error {
+	req := rt.BuildOpenInRexRequest(util.NewUUID(), bot, threadID, subagentName)
 	resp, err := e.invokeMac(ctx, req)
 	if err != nil {
 		return err

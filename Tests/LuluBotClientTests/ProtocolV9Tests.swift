@@ -175,6 +175,42 @@ struct ProtocolV9Tests {
         #expect(decoded.run?.terminalName == "th-123-g2")
     }
 
+    @Test("openInRex 可选 threadId 向后兼容：缺省省略字段，显式编码可往返，旧请求可解码")
+    func openInRexThreadIdBackwardCompatible() throws {
+        let bot = Bot(id: "bot-1", name: "Lulu", agentId: "codex", workspacePath: "/tmp/lulu")
+        let legacy = ClientFrame(id: 21, request: .openInRex(bot, subagentName: "sub-worker-a1b2"))
+        let legacyJSON = try jsonString(legacy)
+        #expect(!legacyJSON.contains("threadId"))
+        #expect(legacyJSON.contains(#""method":"openInRex""#))
+        #expect(legacyJSON.contains(#""subagentName":"sub-worker-a1b2""#))
+        guard case .openInRex(let legacyBot, let legacyThreadId, let legacySubagent) = try EngineProtocol.decode(ClientFrame.self, from: EngineProtocol.encode(legacy)).request else {
+            Issue.record("旧 openInRex 请求应可解码")
+            return
+        }
+        #expect(legacyBot.id == "bot-1" && legacyThreadId == nil && legacySubagent == "sub-worker-a1b2")
+
+        let threaded = ClientFrame(id: 22, request: .openInRex(bot, threadId: "thread-1"))
+        let threadedJSON = try jsonString(threaded)
+        #expect(threadedJSON.contains(#""threadId":"thread-1""#))
+        #expect(!threadedJSON.contains("subagentName"))
+        guard case .openInRex(let threadedBot, let threadedId, let threadedSubagent) = try EngineProtocol.decode(ClientFrame.self, from: EngineProtocol.encode(threaded)).request else {
+            Issue.record("带 threadId 的 openInRex 请求应可解码")
+            return
+        }
+        #expect(threadedBot.id == "bot-1" && threadedId == "thread-1" && threadedSubagent == nil)
+
+        // 旧版 JSON（无 threadId 键）按缺省 nil 解码
+        let legacyJSONData = Data("""
+        {"id":23,"method":"openInRex","params":{"bot":{"id":"bot-1","name":"Lulu","agentId":"codex","workspacePath":"/tmp/lulu","memoryNamespace":"bot-lulu","enabledMCPs":[],"enabledSkills":[],"createdAt":"2026-12-15T09:40:01.000Z","isLead":false,"imChannels":[],"disabledToolGroups":[]}}}
+        """.utf8)
+        guard case .openInRex(let plainBot, let plainThreadId, let plainSubagent) = try EngineProtocol.decode(ClientFrame.self, from: legacyJSONData).request else {
+            Issue.record("旧版 JSON 应可解码为 openInRex")
+            return
+        }
+        #expect(plainBot.id == "bot-1" && plainThreadId == nil && plainSubagent == nil)
+        #expect(SystemActionRequest.openInRexThreadArgument == "thread_id")
+    }
+
     @Test("tailnetPeers：无参请求编码与设备列表往返")
     func tailnetPeersFrames() throws {
         let request = ClientFrame(id: 7, request: .tailnetPeers)

@@ -195,7 +195,7 @@ private struct ChatDockOverlayContainer: View {
 
             if let blockedBot {
                 let terminalAction = mirror.sessionTerminalEntry(platform: .iOS).map { entry in
-                    SessionTerminalAction(entry: entry) { session.openInRex(blockedBot) }
+                    SessionTerminalAction(entry: entry) { session.openInRex(blockedBot, threadId: target.id) }
                 }
                 BlockedPromptDock(BlockedPromptCard(
                     bot: blockedBot,

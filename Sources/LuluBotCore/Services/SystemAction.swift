@@ -7,6 +7,8 @@ public struct SystemActionRequest: Codable, Equatable, Sendable, Identifiable {
     public static let openInRexAction = "open_in_rex"
     /// `openInRexAction` 的参数名：要打开的子 Agent（缺省时打开 Bot 自己）
     public static let subagentArgument = "subagent"
+    /// `openInRexAction` 的参数名：要在 Rex 中打开的目标会话 ID（缺省时打开 Bot 主会话）
+    public static let openInRexThreadArgument = "thread_id"
 
     public let id: String
     public let action: String

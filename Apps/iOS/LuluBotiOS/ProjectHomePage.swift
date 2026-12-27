@@ -25,7 +25,15 @@ struct ProjectHomePage: View {
 
     var body: some View {
         let project = mirror.project(id: projectId)
-        ProjectHomeView(session: session, projectId: projectId, onOpenThread: onOpenThread)
+        ProjectHomeView(
+            session: session,
+            projectId: projectId,
+            onOpenThread: onOpenThread,
+            terminalEntry: mirror.sessionTerminalEntry(platform: .iOS),
+            onOpenTerminal: { thread, bot in
+                session.openInRex(bot, threadId: thread.id)
+            }
+        )
             .toolbar {
                 if let project, project.status == .active {
                     // 活跃项目右侧仅保留单个独立的圆形玻璃「+」按钮；归档项目不放置按钮

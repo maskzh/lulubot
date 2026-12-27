@@ -34,6 +34,7 @@ type nameOnlyParams struct {
 
 type openInRexParams struct {
 	Bot          protocol.Bot `json:"bot"`
+	ThreadID     *string      `json:"threadId,omitempty"`
 	SubagentName *string      `json:"subagentName,omitempty"`
 }
 

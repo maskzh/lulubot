@@ -75,6 +75,14 @@ extension AppState {
         openInRex(forThreadId: thread.id, owner: owner, connection: connection)
     }
 
+    /// 系统能力 open_in_rex 已解析出目标会话终端：在 Rex 中打开，失败回退系统终端
+    func openInRexForSystem(bot: Bot, threadId: String, terminalName: String, connection: MacConnection) {
+        guard ensureLocalSession(for: connection) else { return }
+        openInRex(owner: bot, connection: connection, terminalName: terminalName) { [weak self] in
+            self?.openAttachInTerminal(forThreadId: threadId, owner: bot, connection: connection)
+        }
+    }
+
     private func openInRex(forThreadId threadId: String, owner: Bot, connection: MacConnection?) {
         let target = connection ?? localConnection
         guard ensureLocalSession(for: target) else { return }

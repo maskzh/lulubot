@@ -56,6 +56,7 @@ func (cliMockIMFactory) TestConnection(_ context.Context, cfg protocol.IMChannel
 type cliMacCall struct {
 	action string
 	botID  string
+	args   map[string]string
 }
 
 func startThreadCLITestServer(t *testing.T) (string, *[]cliMacCall) {
@@ -113,7 +114,7 @@ func startThreadCLITestServer(t *testing.T) (string, *[]cliMacCall) {
 		Secrets:              secrets.New(secrets.NewMemoryStore(nil), nil),
 		AgentInstalledLookup: func(string) bool { return true },
 		MacInvoker: func(_ context.Context, req protocol.SystemActionRequest) (protocol.SystemActionResponse, error) {
-			*macCalls = append(*macCalls, cliMacCall{action: req.Action, botID: strPtrValue(req.BotID)})
+			*macCalls = append(*macCalls, cliMacCall{action: req.Action, botID: strPtrValue(req.BotID), args: req.Arguments})
 			return protocol.SystemActionResponse{ID: req.ID, OK: true, Output: "opened"}, nil
 		},
 	})
@@ -311,6 +312,15 @@ func TestCLIThreadSendProjectAndMisc(t *testing.T) {
 	}
 	if len(*macCalls) != 1 || (*macCalls)[0].botID != "bot-1" || (*macCalls)[0].action != rt.OpenInRexAction {
 		t.Fatalf("chat open-rex 未调用 Mac 打开: %+v", *macCalls)
+	}
+	if _, ok := (*macCalls)[0].args[rt.OpenInRexThreadArg]; ok {
+		t.Fatalf("未指定 --thread 时不应传 thread_id: %+v", *macCalls)
+	}
+	if out := mustThreadCLI(t, "chat", "open-rex", "小助手", "--thread", projectThread.ID); !strings.Contains(out, "已在 Rex 中打开「小助手」") {
+		t.Fatalf("chat open-rex --thread 输出不符: %q", out)
+	}
+	if len(*macCalls) != 2 || (*macCalls)[1].botID != "bot-2" || (*macCalls)[1].args[rt.OpenInRexThreadArg] != projectThread.ID {
+		t.Fatalf("chat open-rex --thread 未透传 thread_id: %+v", *macCalls)
 	}
 
 	// 6. CLI 同名项目解析必须报歧义且列出 ID，不能静默命中首项

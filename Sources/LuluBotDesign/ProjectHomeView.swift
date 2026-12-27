@@ -7,6 +7,8 @@ public struct ProjectHomeView: View {
     let session: EngineSession
     let projectId: String
     let onOpenThread: (BotThread) -> Void
+    let terminalEntry: SessionTerminalEntry?
+    let onOpenTerminal: ((BotThread, Bot) -> Void)?
 
     @State private var pendingRenameThread: BotThread?
     @State private var renameTitle = ""
@@ -19,10 +21,18 @@ public struct ProjectHomeView: View {
         trailing: DS.Spacing.xxl
     )
 
-    public init(session: EngineSession, projectId: String, onOpenThread: @escaping (BotThread) -> Void) {
+    public init(
+        session: EngineSession,
+        projectId: String,
+        onOpenThread: @escaping (BotThread) -> Void,
+        terminalEntry: SessionTerminalEntry? = nil,
+        onOpenTerminal: ((BotThread, Bot) -> Void)? = nil
+    ) {
         self.session = session
         self.projectId = projectId
         self.onOpenThread = onOpenThread
+        self.terminalEntry = terminalEntry
+        self.onOpenTerminal = onOpenTerminal
     }
 
     private var mirror: EngineMirror { session.mirror }
@@ -183,7 +193,20 @@ public struct ProjectHomeView: View {
                 })
             }
         }
+        if let terminalEntry, let onOpenTerminal, let bot = row.bot {
+            elements.append(.action(title: terminalMenuTitle(terminalEntry), icon: .systemImage(SessionTerminalEntry.symbolName)) {
+                onOpenTerminal(row.thread, bot)
+            })
+        }
         return MenuModel(elements: elements)
+    }
+
+    /// 会话终端菜单文案（与聊天页右键菜单一致）
+    private func terminalMenuTitle(_ entry: SessionTerminalEntry) -> String {
+        switch entry {
+        case .rex: return L("在 Rex 中打开会话", "Open Session in Rex")
+        case .terminal: return L("在终端中打开会话", "Open Session in Terminal")
+        }
     }
 
     private var sidebarIndependentListStyle: some ListStyle {

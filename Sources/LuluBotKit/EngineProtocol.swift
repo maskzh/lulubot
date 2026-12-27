@@ -104,8 +104,8 @@ public enum EngineRequest: Sendable {
     case tailnetPeers
     /// 独立 Tailscale 节点退出登录
     case tailnetLogout
-    /// 在 Mac 上用 Rex 打开 Bot 或它的子 Agent 的会话（server 转给在线的 App 执行）
-    case openInRex(Bot, subagentName: String?)
+    /// 在 Mac 上用 Rex 打开指定会话或子 Agent 的会话（`threadId` 缺省为 Bot 主会话；server 转给在线的 App 执行）
+    case openInRex(Bot, threadId: String? = nil, subagentName: String? = nil)
 
     case answerBlocked(threadId: String, text: String)
     case respondToPermission(threadId: String, allow: Bool)

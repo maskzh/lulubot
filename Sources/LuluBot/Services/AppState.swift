@@ -365,14 +365,21 @@ final class AppState {
             guard let bot = localConnection.session.mirror.bots.first(where: { $0.id == request.botId }) else {
                 return SystemActionResponse(id: request.id, ok: false, output: L("找不到这个 Bot", "Bot not found"))
             }
-            guard let name = request.arguments[SystemActionRequest.subagentArgument] else {
-                openInRex(for: bot, connection: localConnection)
+            if let name = request.arguments[SystemActionRequest.subagentArgument] {
+                guard let subagent = localConnection.session.mirror.subagents(for: bot).first(where: { $0.name == name }) else {
+                    return SystemActionResponse(id: request.id, ok: false, output: L("子代理已结束", "Subagent has ended"))
+                }
+                openSubagentInRex(subagent, connection: localConnection)
                 return SystemActionResponse(id: request.id, ok: true, output: "")
             }
-            guard let subagent = localConnection.session.mirror.subagents(for: bot).first(where: { $0.name == name }) else {
-                return SystemActionResponse(id: request.id, ok: false, output: L("子代理已结束", "Subagent has ended"))
+            let target = localConnection.session.mirror.openInRexTarget(
+                for: bot,
+                threadId: request.arguments[SystemActionRequest.openInRexThreadArgument]
+            )
+            guard case .terminal(let threadId, let terminalName) = target else {
+                return SystemActionResponse(id: request.id, ok: false, output: L("会话尚未启动", "Session not started"))
             }
-            openSubagentInRex(subagent, connection: localConnection)
+            openInRexForSystem(bot: bot, threadId: threadId, terminalName: terminalName, connection: localConnection)
             return SystemActionResponse(id: request.id, ok: true, output: "")
         }
         let response = await systemService.execute(request: request, preferences: clientPreferences)

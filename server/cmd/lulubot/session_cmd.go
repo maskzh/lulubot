@@ -23,7 +23,7 @@ const (
   lulubot chat unread <Bot|会话ID>                                  标记会话未读
   lulubot chat pin <会话ID>                                         置顶会话
   lulubot chat unpin <会话ID>                                       取消置顶会话
-  lulubot chat open-rex <Bot>                                       在 Mac Rex 中打开 Bot 会话终端
+  lulubot chat open-rex <Bot> [--thread <会话>]                     在 Mac Rex 中打开 Bot 主会话或指定会话终端
   lulubot surface list [--bot <Bot>]                                列出交互卡片
   lulubot surface submit <卡片ID> <动作名> [--data JSON] [--context JSON] 提交卡片动作
   lulubot surface dismiss <卡片ID>                                  关闭卡片
@@ -321,15 +321,34 @@ func runChatPin(args []string, pinned bool, stdout, stderr io.Writer) int {
 }
 
 func runChatOpenRex(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 {
+	fs := flag.NewFlagSet("chat open-rex", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	threadTarget := fs.String("thread", "", "要在 Rex 中打开的目标会话 ID 或标题（缺省打开 Bot 主会话）")
+	if err := parseInterspersedFlags(fs, args); err != nil {
+		return exitCodeErr
+	}
+	if fs.NArg() != 1 {
 		_, _ = io.WriteString(stderr, sessionCmdUsage)
 		return exitCodeErr
 	}
-	bot, _, ok := resolveBotForCLI(args[0], stderr)
+	bot, snap, ok := resolveBotForCLI(fs.Arg(0), stderr)
 	if !ok {
 		return exitCodeErr
 	}
-	if _, err := callRPC(protocol.MethodOpenInRex, map[string]any{"bot": bot}); err != nil {
+	params := map[string]any{"bot": bot}
+	if target := strings.TrimSpace(*threadTarget); target != "" {
+		thread, err := resolveThreadArg(snap, target)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "%v\n", err)
+			return exitCodeErr
+		}
+		if thread.BotID != bot.ID {
+			_, _ = fmt.Fprintf(stderr, "会话「%s」不属于 Bot「%s」\n", thread.ID, bot.Name)
+			return exitCodeErr
+		}
+		params["threadId"] = thread.ID
+	}
+	if _, err := callRPC(protocol.MethodOpenInRex, params); err != nil {
 		_, _ = fmt.Fprintf(stderr, "在 Rex 中打开失败：%v\n", err)
 		return exitCodeErr
 	}

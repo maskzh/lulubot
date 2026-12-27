@@ -691,9 +691,17 @@ struct ChatProjectHomeHostView: View {
     let projectId: String
 
     var body: some View {
-        ProjectHomeView(session: connection.session, projectId: projectId) { thread in
-            state.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
-        }
+        ProjectHomeView(
+            session: connection.session,
+            projectId: projectId,
+            onOpenThread: { thread in
+                state.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
+            },
+            terminalEntry: state.sessionTerminalEntry(for: connection),
+            onOpenTerminal: { thread, bot in
+                state.sessionTerminalAction(for: thread, owner: bot, connection: connection).action()
+            }
+        )
         .environment(\.remoteFiles, connection.session.remoteFiles)
     }
 }

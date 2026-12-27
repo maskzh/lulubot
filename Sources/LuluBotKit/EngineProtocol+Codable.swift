@@ -250,9 +250,10 @@ extension EngineRequest: Codable {
             _ = try begin(.tailnetPeers)
         case .tailnetLogout:
             _ = try begin(.tailnetLogout)
-        case .openInRex(let bot, let subagentName):
+        case .openInRex(let bot, let threadId, let subagentName):
             var p = try begin(.openInRex)
             try p.encode(bot, forKey: .bot)
+            try p.encodeIfPresent(threadId, forKey: .threadId)
             try p.encodeIfPresent(subagentName, forKey: .subagentName)
         case .answerBlocked(let threadId, let text):
             var p = try begin(.answerBlocked)
@@ -504,7 +505,11 @@ extension EngineRequest: Codable {
         case .stopSubagent:
             return .stopSubagent(name: try p.decode(String.self, forKey: .name))
         case .openInRex:
-            return .openInRex(try p.decode(Bot.self, forKey: .bot), subagentName: try p.decodeIfPresent(String.self, forKey: .subagentName))
+            return .openInRex(
+                try p.decode(Bot.self, forKey: .bot),
+                threadId: try p.decodeIfPresent(String.self, forKey: .threadId),
+                subagentName: try p.decodeIfPresent(String.self, forKey: .subagentName)
+            )
         case .answerBlocked:
             return .answerBlocked(threadId: try p.decode(String.self, forKey: .threadId), text: try p.decode(String.self, forKey: .text))
         case .respondToPermission:

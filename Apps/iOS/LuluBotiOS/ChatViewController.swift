@@ -733,7 +733,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         var elements: [MenuElement] = []
         if showsRex {
             elements.append(.action(title: L("用 Rex 打开", "Open in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
-                self?.session.openInRex(target.bot)
+                guard let self else { return }
+                self.session.openInRex(target.bot, threadId: self.conversationId)
             })
         }
         if isDefaultThread {

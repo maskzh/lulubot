@@ -370,9 +370,17 @@ func TestListStatusesUsageAndRex(t *testing.T) {
 	if rex.IsInstalledOnHost() {
 		t.Fatal("非 macOS 平台 IsInstalledOnHost 应返回 false")
 	}
-	req := BuildOpenInRexRequest("req-1", bots[0], "sub-fix-01")
-	if req.Action != OpenInRexAction || req.Arguments[OpenInRexSubagentArg] != "sub-fix-01" || req.BotID == nil || *req.BotID != "b1" {
+	req := BuildOpenInRexRequest("req-1", bots[0], "thread-1", "sub-fix-01")
+	if req.Action != OpenInRexAction || req.Arguments[OpenInRexThreadArg] != "thread-1" || req.Arguments[OpenInRexSubagentArg] != "sub-fix-01" || req.BotID == nil || *req.BotID != "b1" {
 		t.Fatalf("BuildOpenInRexRequest 结果异常: %+v", req)
+	}
+	// 旧调用方不传 threadId 时不带 thread_id 参数，保持向后兼容
+	legacyReq := BuildOpenInRexRequest("req-2", bots[0], "  ", "")
+	if _, ok := legacyReq.Arguments[OpenInRexThreadArg]; ok {
+		t.Fatalf("空 threadId 不应写入 thread_id: %+v", legacyReq)
+	}
+	if _, ok := legacyReq.Arguments[OpenInRexSubagentArg]; ok {
+		t.Fatalf("空 subagent 不应写入 subagent: %+v", legacyReq)
 	}
 
 	// 验证子代理名称生成长度与字符合法性

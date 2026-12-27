@@ -112,7 +112,7 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 - lulubot chat read <Bot|会话ID> [--at <RFC3339时间>]
 - lulubot chat unread <Bot|会话ID>
 - lulubot chat pin <会话ID> | chat unpin <会话ID>
-- lulubot chat open-rex <Bot>
+- lulubot chat open-rex <Bot> [--thread <会话>]
 - lulubot surface submit <卡片ID> <动作名> [--data JSON] [--context JSON]
 - lulubot surface dismiss <卡片ID>
 - lulubot subagent stop <子代理名称>

@@ -300,11 +300,15 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if err := frame.DecodeParams(&params); err != nil || params.Bot.ID == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "openInRex 缺少有效 bot")), transport.StopReasonNone
 		}
+		threadID := ""
+		if params.ThreadID != nil {
+			threadID = *params.ThreadID
+		}
 		subagent := ""
 		if params.SubagentName != nil {
 			subagent = *params.SubagentName
 		}
-		if err := e.openInRex(e.ctx, params.Bot, subagent); err != nil {
+		if err := e.openInRex(e.ctx, params.Bot, threadID, subagent); err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
 		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone

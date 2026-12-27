@@ -810,8 +810,8 @@ func TestM2ScheduleAndMacInvoke(t *testing.T) {
 	sendRaw(helloF)
 	_, _ = appRd.ReadBytes('\n')
 
-	// 在同一条 App 连接上发 openInRex，随后读到 invoke 帧并回传 macResult，最后读到 openInRex 的 ok 应答
-	rexF, _ := protocol.NewClientFrame(10, protocol.MethodOpenInRex, map[string]any{"bot": bot})
+	// 在同一条 App 连接上发 openInRex（带 threadId），随后读到 invoke 帧并回传 macResult，最后读到 openInRex 的 ok 应答
+	rexF, _ := protocol.NewClientFrame(10, protocol.MethodOpenInRex, map[string]any{"bot": bot, "threadId": "thread-1"})
 	sendRaw(rexF)
 
 	gotRexReply := false
@@ -829,6 +829,9 @@ func TestM2ScheduleAndMacInvoke(t *testing.T) {
 		case protocol.ServerFrameInvoke:
 			if in.Frame.Invoke.Action != rt.OpenInRexAction {
 				t.Fatalf("invoke action 不符: %+v", in.Frame.Invoke)
+			}
+			if in.Frame.Invoke.Arguments[rt.OpenInRexThreadArg] != "thread-1" {
+				t.Fatalf("open_in_rex 应透传 thread_id: %+v", in.Frame.Invoke)
 			}
 			resF, _ := protocol.NewClientFrame(11, protocol.MethodMacResult, protocol.SystemActionResponse{
 				ID:     in.Frame.Invoke.ID,
