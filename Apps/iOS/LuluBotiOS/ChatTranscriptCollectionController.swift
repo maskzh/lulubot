@@ -989,7 +989,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         lastArrivedReplyId = newArrivedReplyId
         lastContextResetRowId = newContextResetRowId
 
-        guard scrollDriver.hasAppeared else { return }
+        guard scrollDriver.hasAppeared else {
+            // push 转场期间（viewDidAppear 之前）后台预编译回填：立即无动画贴底，避免转场停在旧偏移
+            if rowContentChanged { scrollDriver.handlePrewarmFinished() }
+            return
+        }
 
         if userMessageAdded || pendingIncreased {
             scrollDriver.scrollToBottom(interruptMomentum: false)

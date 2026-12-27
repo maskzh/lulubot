@@ -41,6 +41,12 @@ struct OpenInRexTargetTests {
         mirror.apply(.threads(ThreadDelta(upserted: [running, cold, emptyTerminal], removedIds: [])))
 
         #expect(mirror.openInRexTarget(for: bot, threadId: running.id) == .terminal(threadId: running.id, terminalName: "th-running"))
+        // 跨 Bot 的 thread_id 不认可
+        let otherBot = makeBot("bot-2")
+        let foreign = makeThread("thread-foreign", botId: otherBot.id, projectId: "prj-1", terminalName: "th-foreign")
+        mirror.apply(.threads(ThreadDelta(upserted: [foreign], removedIds: [])))
+        #expect(mirror.openInRexTarget(for: bot, threadId: foreign.id) == .sessionNotStarted)
+        #expect(mirror.openInRexTarget(for: otherBot, threadId: foreign.id) == .terminal(threadId: foreign.id, terminalName: "th-foreign"))
         #expect(mirror.openInRexTarget(for: bot, threadId: cold.id) == .sessionNotStarted)
         #expect(mirror.openInRexTarget(for: bot, threadId: emptyTerminal.id) == .sessionNotStarted)
         #expect(mirror.openInRexTarget(for: bot, threadId: "thread-not-exist") == .sessionNotStarted)
