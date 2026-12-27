@@ -25,6 +25,8 @@ const (
 	DefaultInstructionsFileName = "AGENTS.md"
 	// ClaudeInstructionsFileName Claude Code 专属指令文件名。
 	ClaudeInstructionsFileName = "CLAUDE.md"
+	// ProjectContextFileName 项目顶层上下文说明文件名（文件真实存在时才输出指针）。
+	ProjectContextFileName = "CONTEXT.md"
 	// defaultSharedWorkspacePlaceholder 未显式指定共享目录时的占位路径。
 	defaultSharedWorkspacePlaceholder = "~/.lulubot/bots/" + store.BotsSharedDirName
 )
@@ -254,9 +256,22 @@ func RenderProjectInstructions(project ProjectContext) string {
 		"- 项目：" + project.Name + "（" + project.ID + "）",
 		"- Lead：" + project.LeadName,
 		"- 记忆归属：本项目决策、架构拍板与踩坑写入项目记忆（namespace=\"project\"），供全体成员共享；个人习惯写自己的（\"bot\"）；跨项目通用事实由总管写入 \"shared\"。",
-		"- 开工前请先阅读以下项目约定（如存在；这里只提供指针，不复制内容，避免过期副本）：",
-		"  - " + filepath.Join(baseDir, DefaultInstructionsFileName),
-		"  - " + filepath.Join(baseDir, "CONTEXT.md"),
+	}
+	// 只输出真实存在的规范文件指针，避免向 Agent 展示不存在的死链
+	var conventionFiles []string
+	if baseDir != "" {
+		for _, name := range []string{DefaultInstructionsFileName, ProjectContextFileName} {
+			path := filepath.Join(baseDir, name)
+			if info, err := os.Stat(path); err == nil && !info.IsDir() {
+				conventionFiles = append(conventionFiles, path)
+			}
+		}
+	}
+	if len(conventionFiles) > 0 {
+		lines = append(lines, "- 开工前请先阅读以下项目约定（这里只提供指针，不复制内容，避免过期副本）：")
+		for _, path := range conventionFiles {
+			lines = append(lines, "  - "+path)
+		}
 	}
 	if len(project.Members) > 0 {
 		lines = append(lines, "- 成员："+strings.Join(project.Members, "、"))
