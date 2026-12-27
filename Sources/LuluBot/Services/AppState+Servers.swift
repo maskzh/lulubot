@@ -83,6 +83,7 @@ extension AppState {
         if let selected = selectedConversation, isConversationAvailable(selected) { return }
         guard let first = sortedConversationItems.first else { return }
         selectedConversation = first.ref
+        mainNavigation.fallbackConversation()
         UserDefaults.standard.set(first.ref.compositeKey, forKey: AppState.selectedConversationDefaultsKey)
     }
 
@@ -214,6 +215,7 @@ extension AppState {
         let activeIds = Set(pool.connections.map(\.id))
         for removed in previousConnections where !activeIds.contains(removed.id) {
             ServerCacheCleanup.purge(for: removed.endpoint)
+            mainNavigation.removeServer(removed.id)
         }
         for connection in pool.connections {
             configureConnection(connection)

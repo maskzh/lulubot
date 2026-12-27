@@ -16,17 +16,20 @@ extension AppState {
         pool.archivedProjectItems()
     }
 
-    /// 主窗口当前项目上下文（已不存在时为 nil）
+    /// 主窗口主区当前有效目的地（项目已不存在时退回对话）
+    var mainDestination: MainDestination {
+        guard let home = mainNavigation.destination.projectHome,
+              let connection = pool.connection(for: home.serverId),
+              connection.session.mirror.project(id: home.projectId) != nil else { return .conversation }
+        return .projectHome(home)
+    }
+
+    /// 主窗口当前项目上下文（目的地为项目主页或对话保留的返回上下文，已不存在时为 nil）
     var mainProjectHome: ProjectHomeRef? {
-        guard let home = selectedProjectHome,
+        guard let home = mainNavigation.projectHomeOrContext,
               let connection = pool.connection(for: home.serverId),
               connection.session.mirror.project(id: home.projectId) != nil else { return nil }
         return home
-    }
-
-    /// 主窗口是否正停留在项目主页（选中会话为空且项目上下文有效）
-    var isMainProjectHomeActive: Bool {
-        selectedConversation == nil && mainProjectHome != nil
     }
 
     /// 当前选中会话所属项目；停留在项目主页时取项目主页上下文（侧栏项目项高亮用）
@@ -42,7 +45,7 @@ extension AppState {
     /// 点击侧栏项目图标：主区切到该项目主页（不再直接续聊）
     func openProjectHome(_ projectId: String, on connection: MacConnection) {
         guard connection.session.mirror.project(id: projectId) != nil else { return }
-        selectedProjectHome = ProjectHomeRef(serverId: connection.id, projectId: projectId)
+        mainNavigation.openProjectHome(ProjectHomeRef(serverId: connection.id, projectId: projectId))
         selectedConversation = nil
         pool.connection(for: connection.id)?.session.toast = nil
         panelFocusRevision += 1
@@ -58,16 +61,18 @@ extension AppState {
         guard let ref = selectedConversation,
               let connection = connection(for: ref),
               let thread = connection.session.mirror.thread(id: ref.conversationId),
-              let projectId = selectedProjectHome?.projectId ?? thread.projectId else { return }
+              let projectId = mainNavigation.projectHomeOrContext?.projectId ?? thread.projectId else { return }
         openProjectHome(projectId, on: connection)
     }
 
     /// 为项目成员开启懒创建草稿话题并在主区打开其聊天页（发出首条消息才真正创建话题）
     func startProjectDraft(projectId: String, botId: String? = nil, on connection: MacConnection? = nil) {
-        let target = connection ?? pool.connection(for: selectedProjectHome?.serverId ?? "") ?? localConnection
+        let context = mainNavigation.projectHomeOrContext
+        let target = connection ?? pool.connection(for: context?.serverId ?? "") ?? localConnection
         guard let draft = target.session.beginProjectDraft(projectId: projectId, botId: botId) else { return }
-        if selectedProjectHome == nil || selectedProjectHome?.projectId != projectId || selectedProjectHome?.serverId != target.id {
-            selectedProjectHome = ProjectHomeRef(serverId: target.id, projectId: projectId)
+        let home = ProjectHomeRef(serverId: target.id, projectId: projectId)
+        if mainNavigation.projectHomeOrContext != home {
+            mainNavigation.openProjectHome(home)
         }
         selectConversation(ConversationRef(serverId: target.id, conversationId: draft.id))
     }

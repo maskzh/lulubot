@@ -184,15 +184,15 @@ private final class ChatShellController: NSSplitViewController {
         observeProjectHome()
     }
 
-    /// 监听主区是否停留在项目主页：切换时显示 / 隐藏项目主页宿主并重建对应项目根视图
+    /// 监听主区目的地：切换时显示 / 隐藏项目主页宿主并重建对应项目根视图
     private func observeProjectHome() {
         guard !context.isStandalone, let projectHomeHost else { return }
-        let active = withObservationTracking {
-            state.isMainProjectHomeActive
+        let destination = withObservationTracking {
+            state.mainDestination
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeProjectHome() }
         }
-        guard active, let home = state.mainProjectHome,
+        guard let home = destination.projectHome,
               let connection = state.pool.connection(for: home.serverId),
               connection.session.mirror.project(id: home.projectId) != nil else {
             projectHomeHost.isHidden = true
