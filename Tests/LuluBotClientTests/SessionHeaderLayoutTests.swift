@@ -209,5 +209,45 @@ struct SessionHeaderLayoutTests {
         #expect(shortHeader.maxX <= shortTrailing.minX + 0.5)
         #expect(abs((shortHeader.minX - shortLeading.maxX) - (shortTrailing.minX - shortHeader.maxX)) < 1, "短标题应居中平衡")
     }
+    @Test("胶囊贴合内容：中文标点截断时头像仍严格同心贴边，不出现内部多余留白")
+    func capsuleHugsTruncatedHeaderWithoutExtraInnerPadding() throws {
+        let store = BarFramesStore()
+        let maxWidth: CGFloat = 210
+        let leading = DS.Control.sessionHeaderLeadingPadding
+        let trailing = DS.Control.sessionHeaderTrailingPadding
+        let header = topicHeader(
+            botName: "Lumi",
+            topic: "这里还是要重新设计一下，放话题的标题…",
+            model: BotModelSummary(displayName: "Neon", rawModelId: "gemini-neon", effort: .high)
+        )
+        // 外层用固定容器约束可用宽度并居中，内层胶囊直接包住内容与同心边距（不可在胶囊内叠 maxWidth + fixedSize）
+        let view = header
+            .background(FrameProbe(key: "header", store: store))
+            .padding(.leading, leading)
+            .padding(.trailing, trailing)
+            .frame(height: DS.Control.capsuleHeight)
+            .background(FrameProbe(key: "capsule", store: store))
+            .frame(width: maxWidth, alignment: .center)
+
+        let host = NSHostingView(rootView: view)
+        host.frame = CGRect(x: 0, y: 0, width: maxWidth, height: DS.Control.capsuleHeight)
+        let window = NSWindow(
+            contentRect: host.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+        window.contentView = nil
+
+        let headerFrame = try #require(store.frames["header"])
+        let capsuleFrame = try #require(store.frames["capsule"])
+        #expect(capsuleFrame.width <= maxWidth + 0.5, "胶囊不得超出可用宽度：\(capsuleFrame.width) > \(maxWidth)")
+        #expect(abs((headerFrame.minX - capsuleFrame.minX) - leading) < 0.5, "胶囊左侧应严格等于同心内边距：实际 \(headerFrame.minX - capsuleFrame.minX)，期望 \(leading)")
+        #expect(abs((capsuleFrame.maxX - headerFrame.maxX) - trailing) < 0.5, "胶囊右侧应严格等于尾距：实际 \(capsuleFrame.maxX - headerFrame.maxX)，期望 \(trailing)")
+    }
 }
 #endif

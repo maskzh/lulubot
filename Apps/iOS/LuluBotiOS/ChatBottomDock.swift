@@ -41,16 +41,14 @@ struct ChatHeaderTitleView: View {
 
     var body: some View {
         if let target = mirror.target(for: conversationId) {
-            // 玻璃只包住贴合内容的胶囊：fixedSize 让胶囊按内容宽度收缩，仅超长标题在 maxWidth 处截断
+            // 玻璃直接包住内容与同心边距，外层固定宽度居中：无论短标题还是标点处截断的长标题，胶囊都严格贴合内容
             content(for: target)
                 .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
                 .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
                 .frame(height: DS.Control.capsuleHeight)
-                .frame(maxWidth: maxWidth)
-                .fixedSize(horizontal: true, vertical: false)
                 .contentShape(.capsule)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                .frame(width: maxWidth, alignment: .center)
+                .frame(width: maxWidth > 0 ? maxWidth : nil, alignment: .center)
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(.default) { onOpenDetail() }
