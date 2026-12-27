@@ -32,7 +32,7 @@ public struct ProjectMemberTopicsView: View {
             onSelect: { onSelectThread($0.id) }, onRename: onRename, onClose: onClose
         )
     }
-    /// 成员头：点头部等同于选该成员的第一个话题；无话题时禁用
+    /// 成员头：点头部等同于选该成员的第一个话题（无话题时禁用）；右侧「+」为只读外的新建话题入口
     private func memberHeader(_ member: ProjectMember) -> some View {
         HStack(spacing: DS.Spacing.sm) {
             Button {
@@ -45,17 +45,22 @@ public struct ProjectMemberTopicsView: View {
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(member.threads.isEmpty)
-            #if os(macOS)
             if !isReadOnly {
                 Button {
                     onNewTopic(member.bot)
                 } label: {
                     Image(systemName: "plus")
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.borderless)
+                .hoverIconButton()
+                #if os(macOS)
                 .help(L("为「\(member.bot.name)」新建话题", "New topic for \(member.bot.name)"))
+                #endif
+                .accessibilityLabel(L("为「\(member.bot.name)」新建话题", "New topic for \(member.bot.name)"))
             }
-            #endif
         }
     }
 }
