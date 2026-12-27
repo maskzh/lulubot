@@ -157,7 +157,7 @@ struct BotRail: View {
     private func projectRailHelp(for item: ServerProjectItem<ConversationModels>) -> String {
         var parts = [item.project.name]
         if let lead = item.overview.leadName {
-            parts.append(L("Lead：\(lead)", "Lead: \(lead)"))
+            parts.append(L("负责人：\(lead)", "Lead: \(lead)"))
         }
         if state.isMultiServer {
             parts.append(state.serverTitle(for: item.connection.id))

@@ -251,9 +251,9 @@ public struct ProjectInfoView: View {
 
     private func inviteSection() -> some View {
         let candidates = mirror.inviteCandidates(for: projectId)
-        return Section(L("邀请长期角色", "Invite Long-term Bot")) {
+        return Section(L("添加成员", "Add Members")) {
             if candidates.isEmpty {
-                Text(L("没有可邀请的长期角色", "No long-term bots to invite"))
+                Text(L("没有可添加的成员", "No members to add"))
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(candidates) { bot in
@@ -269,7 +269,7 @@ public struct ProjectInfoView: View {
                         }
                         .buttonStyle(.borderless)
                         .tint(BrandTheme.accent)
-                        .accessibilityLabel(L("邀请「\(bot.name)」", "Invite \(bot.name)"))
+                        .accessibilityLabel(L("添加「\(bot.name)」", "Add \(bot.name)"))
                     }
                 }
             }

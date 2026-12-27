@@ -15,6 +15,17 @@ struct SessionHeaderLayoutTests {
         NSHostingView(rootView: view).fittingSize.width
     }
 
+    private func fittingHeight<V: View>(_ view: V) -> CGFloat {
+        NSHostingView(rootView: view).fittingSize.height
+    }
+
+    @Test("顶栏定时任务与话题数徽标等高")
+    func scheduleAndTopicBadgesHaveEqualHeight() {
+        let scheduleHeight = fittingHeight(BotScheduleBadge(enabledCount: 2))
+        let topicHeight = fittingHeight(BotTopicBadge(openCount: 3, hasOtherActivity: true))
+        #expect(abs(scheduleHeight - topicHeight) < 0.001, "定时任务徽标高 \(scheduleHeight)，话题数徽标高 \(topicHeight)")
+    }
+
     @Test("顶栏 Bot 胶囊：超长名字截断（含 Agent 图标与定时任务标签）")
     func botHeaderTruncatesLongName() {
         let bot = Bot(id: "b", name: Self.longName, agentId: "codex", workspacePath: "/tmp/group-layout", avatar: "🐱")

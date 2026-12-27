@@ -23,10 +23,12 @@ public struct BotScheduleBadge: View {
                 if enabledCount > 0 {
                     Image(systemName: "clock.fill")
                         .font(.caption2.weight(.semibold))
+                        .frame(height: DS.FontSize.xs)
                 } else {
                     // 感叹号用错误红，和时钟区分开（时钟为红时退回品牌色）
                     Image(systemName: "clock.badge.exclamationmark.fill")
                         .font(.caption2.weight(.semibold))
+                        .frame(height: DS.FontSize.xs)
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(.red, alertLevel == .error ? BrandTheme.accent : foregroundColor)
                 }
@@ -74,8 +76,9 @@ public struct BotTopicBadge: View {
     public var body: some View {
         if openCount > 1 {
             HStack(spacing: DS.Spacing.xxs) {
-                Image(systemName: "bubble.left.and.bubble.right.fill")
+                Image(systemName: "bubble.left.fill")
                     .font(.caption2.weight(.semibold))
+                    .frame(height: DS.FontSize.xs)
                 Text("\(openCount)")
                     .font(.caption2.weight(.semibold).monospacedDigit())
             }
