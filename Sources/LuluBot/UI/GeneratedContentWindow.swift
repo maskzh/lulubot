@@ -99,7 +99,7 @@ struct GeneratedContentMacView: View {
                 }
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(DS.Surface.pageBackground)
         .alert(
             L("删除生成内容？", "Delete Generated Content?"),
             isPresented: Binding(

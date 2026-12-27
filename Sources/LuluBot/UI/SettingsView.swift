@@ -102,7 +102,7 @@ struct SettingsView: View {
                 .padding(.top, WindowLayout.edgeVerticalInset)
                 .ignoresSafeArea(.container, edges: .top)
         }
-        .background(.windowBackground)
+        .background(DS.Surface.pageBackground)
         .toolbar(removing: .title)
         .onAppear {
             state.permissions.beginMonitoring()

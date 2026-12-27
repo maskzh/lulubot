@@ -64,6 +64,6 @@ struct ShortcutsReferenceSheet: View {
             .scrollEdgeEffectStyle(.soft, for: .all)
         }
         .frame(width: 440, height: 500)
-        .background(.windowBackground)
+        .background(DS.Surface.pageBackground)
     }
 }

@@ -138,7 +138,7 @@ enum ServerStatusBarIcon {
                 Circle()
                     .fill(status.badgeColor)
                     .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
-                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: Self.dotRingWidth))
+                    .overlay(Circle().stroke(DS.Surface.pageBackground, lineWidth: Self.dotRingWidth))
                     .offset(x: Self.dotOffset.width, y: Self.dotOffset.height)
             }
             .environment(\.colorScheme, style == .dark ? .dark : .light)

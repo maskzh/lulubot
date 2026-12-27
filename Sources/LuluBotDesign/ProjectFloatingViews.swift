@@ -2,19 +2,29 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目信息（共享）：原生分组表单展示绑定目录、成员（每人可发起新话题）、邀请 / 移除，归档预检 → 原生确认弹窗 → 确认归档
+/// 项目信息（共享）：原生分组表单展示绑定目录、成员（每人可发起新话题）、邀请 / 移除、「已完成」话题与归档预检 → 原生确认弹窗 → 确认归档
 public struct ProjectInfoView: View {
     let session: EngineSession
     let projectId: String
     /// 点击成员行「新话题」时回调：调用方据此进入该成员的懒创建草稿话题
     let onNewTopic: ((Bot) -> Void)?
+    /// 点击「已完成」话题行时回调：调用方据此关闭浮层并进入对应话题聊天页
+    let onOpenThread: ((BotThread) -> Void)?
     @State private var pendingArchive: ProjectResult?
     @State private var isPrechecking = false
+    /// 「已完成」分组是否展开（展开时按游标分页拉取已关闭话题）
+    @State private var completedExpanded = false
 
-    public init(session: EngineSession, projectId: String, onNewTopic: ((Bot) -> Void)? = nil) {
+    public init(
+        session: EngineSession,
+        projectId: String,
+        onNewTopic: ((Bot) -> Void)? = nil,
+        onOpenThread: ((BotThread) -> Void)? = nil
+    ) {
         self.session = session
         self.projectId = projectId
         self.onNewTopic = onNewTopic
+        self.onOpenThread = onOpenThread
     }
 
     private var mirror: EngineMirror { session.mirror }
@@ -69,6 +79,7 @@ public struct ProjectInfoView: View {
             if project.status == .active {
                 inviteSection()
             }
+            completedSection(project)
             archiveSection(project)
         }
         #if os(macOS)
@@ -118,6 +129,89 @@ public struct ProjectInfoView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// 「已完成」话题分组：折叠态按需展开，展开时按游标分页加载，支持进入话题与重新打开
+    @ViewBuilder
+    private func completedSection(_ project: Project) -> some View {
+        let closedRows = mirror.closedProjectRows(projectId: projectId)
+        let isLoading = session.loadingClosedThreads.contains(projectId)
+        let hasMore = mirror.closedNextCursor(projectId: projectId) != nil
+        let isActive = project.status == .active
+        Section {
+            DisclosureGroup(isExpanded: $completedExpanded) {
+                ForEach(closedRows) { row in
+                    completedRow(row, isActive: isActive)
+                }
+                if isLoading {
+                    HStack(spacing: DS.Spacing.sm) {
+                        ProgressView().controlSize(.small)
+                        Text(L("加载中", "Loading")).foregroundStyle(.secondary)
+                    }
+                } else if closedRows.isEmpty && mirror.hasLoadedClosedThreads(projectId: projectId) {
+                    Text(L("没有已完成的话题", "No completed topics"))
+                        .foregroundStyle(.secondary)
+                }
+                if hasMore && !isLoading {
+                    Button {
+                        Task { @MainActor in
+                            await session.loadClosedThreads(projectId: projectId, reset: false)
+                        }
+                    } label: {
+                        Text(L("加载更多", "Load More"))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                }
+            } label: {
+                Text(L("已完成", "Completed"))
+            }
+            .onChange(of: completedExpanded) { _, expanded in
+                guard expanded else { return }
+                Task { @MainActor in
+                    await session.loadClosedThreads(projectId: projectId, reset: true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func completedRow(_ row: ProjectHomeRow, isActive: Bool) -> some View {
+        let canReopen = isActive && !row.thread.isDefault && !row.thread.isSystemBackground
+        let rowContent = ProjectThreadRow(row: row)
+            .contentShape(Rectangle())
+        Group {
+            if let onOpenThread {
+                Button {
+                    onOpenThread(row.thread)
+                } label: {
+                    rowContent
+                }
+                .buttonStyle(.plain)
+                .tint(.primary)
+            } else {
+                rowContent
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if canReopen {
+                Button {
+                    Task { @MainActor in _ = await session.reopenThread(threadId: row.thread.id) }
+                } label: {
+                    Label(L("重新打开", "Reopen"), systemImage: "arrow.uturn.backward")
+                }
+                .tint(.gray)
+            }
+        }
+        .nativeContextActions {
+            var elements: [MenuElement] = []
+            if canReopen {
+                elements.append(.action(title: L("重新打开", "Reopen"), icon: .systemImage("arrow.uturn.backward")) {
+                    Task { @MainActor in _ = await session.reopenThread(threadId: row.thread.id) }
+                })
+            }
+            return MenuModel(elements: elements)
         }
     }
 

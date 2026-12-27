@@ -2,15 +2,22 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目主页（Mac 与 iOS 共用）：平铺本项目全部未关闭话题，底部可展开「已关闭」按需分页加载
+/// 项目主页（Mac 与 iOS 共用）：平铺本项目全部未关闭话题，「已完成」话题收进项目信息
 public struct ProjectHomeView: View {
     let session: EngineSession
     let projectId: String
     let onOpenThread: (BotThread) -> Void
 
-    @State private var closedExpanded = false
     @State private var pendingRenameThread: BotThread?
     @State private var renameTitle = ""
+
+    /// iOS 通栏列表行内边距（对齐首页会话列表的舒展节奏）
+    private static let iosRowInsets = EdgeInsets(
+        top: DS.Spacing.xl,
+        leading: DS.Spacing.xxl,
+        bottom: DS.Spacing.xl,
+        trailing: DS.Spacing.xxl
+    )
 
     public init(session: EngineSession, projectId: String, onOpenThread: @escaping (BotThread) -> Void) {
         self.session = session
@@ -59,25 +66,21 @@ public struct ProjectHomeView: View {
                     emptyState
                 } else {
                     ForEach(rows) { row in
-                        openRow(row, isActive: isActive)
+                        openRow(row, isActive: isActive, isFirst: row.id == rows.first?.id)
                     }
                 }
             }
-            closedSection(project: project, isActive: isActive)
         }
         .listStyle(sidebarIndependentListStyle)
+        #if os(iOS)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        #endif
         .scrollContentBackground(.hidden)
         .background(pageBackground)
         .safeAreaInset(edge: .top) {
             if project.status != .active {
                 ProjectReadOnlyNotice(project: project)
                     .padding(.top, DS.Spacing.sm)
-            }
-        }
-        .onChange(of: closedExpanded) { _, expanded in
-            guard expanded else { return }
-            Task { @MainActor in
-                await session.loadClosedThreads(projectId: projectId, reset: true)
             }
         }
     }
@@ -91,102 +94,58 @@ public struct ProjectHomeView: View {
         )
         .frame(maxWidth: .infinity)
         .padding(.vertical, DS.Spacing.section)
-        .listRowBackground(Color.clear)
+        .listRowBackground(DS.Surface.pageBackground)
         .listRowSeparator(.hidden)
     }
 
-    @ViewBuilder
-    private func openRow(_ row: ProjectHomeRow, isActive: Bool) -> some View {
-        let canClose = isActive && !row.thread.isDefault
-        Button {
-            onOpenThread(row.thread)
-        } label: {
-            ProjectThreadRow(row: row)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .tint(.primary)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if canClose {
-                Button(role: .destructive) {
-                    Task { @MainActor in _ = await session.closeThread(threadId: row.thread.id) }
-                } label: {
-                    Label(L("关闭", "Close"), systemImage: "xmark.circle")
-                }
-            }
-        }
-        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            if isActive {
-                Button {
-                    beginRename(row.thread)
-                } label: {
-                    Label(L("重命名", "Rename"), systemImage: "pencil")
-                }
-                .tint(.gray)
-            }
-        }
-        .nativeContextActions { rowMenu(row, isActive: isActive) }
-    }
-
-    @ViewBuilder
-    private func closedSection(project: Project, isActive: Bool) -> some View {
-        let closedRows = mirror.closedProjectRows(projectId: projectId)
-        let isLoading = session.loadingClosedThreads.contains(projectId)
-        let hasMore = mirror.closedNextCursor(projectId: projectId) != nil
-        Section {
-            DisclosureGroup(isExpanded: $closedExpanded) {
-                ForEach(closedRows) { row in
-                    closedRow(row, isActive: isActive)
-                }
-                if isLoading {
-                    HStack(spacing: DS.Spacing.sm) {
-                        ProgressView().controlSize(.small)
-                        Text(L("加载中", "Loading")).foregroundStyle(.secondary)
-                    }
-                } else if closedRows.isEmpty && mirror.hasLoadedClosedThreads(projectId: projectId) {
-                    Text(L("没有已关闭的话题", "No closed topics"))
-                        .foregroundStyle(.secondary)
-                }
-                if hasMore && !isLoading {
-                    Button {
-                        Task { @MainActor in
-                            await session.loadClosedThreads(projectId: projectId, reset: false)
-                        }
-                    } label: {
-                        Text(L("加载更多", "Load More"))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                }
+    private func openRow(_ row: ProjectHomeRow, isActive: Bool, isFirst: Bool) -> some View {
+        let canComplete = isActive && !row.thread.isDefault
+        return projectRowChrome(
+            Button {
+                onOpenThread(row.thread)
             } label: {
-                Text(L("已关闭", "Closed"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                ProjectThreadRow(row: row)
+                    .contentShape(Rectangle())
             }
-        }
+            .buttonStyle(.plain)
+            .tint(.primary)
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if canComplete {
+                    Button {
+                        Task { @MainActor in _ = await session.closeThread(threadId: row.thread.id) }
+                    } label: {
+                        Label(L("完成", "Complete"), systemImage: "checkmark.circle")
+                    }
+                    .tint(.gray)
+                }
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                if isActive {
+                    Button {
+                        beginRename(row.thread)
+                    } label: {
+                        Label(L("重命名", "Rename"), systemImage: "pencil")
+                    }
+                    .tint(.gray)
+                }
+            }
+            .nativeContextActions { rowMenu(row, isActive: isActive) },
+            isFirst: isFirst
+        )
     }
 
+    /// iOS 通栏白底列表行外观（对齐首页会话列表）；Mac 维持系统 inset 列表默认行样式
     @ViewBuilder
-    private func closedRow(_ row: ProjectHomeRow, isActive: Bool) -> some View {
-        Button {
-            onOpenThread(row.thread)
-        } label: {
-            ProjectThreadRow(row: row)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .tint(.primary)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if isActive && !row.thread.isDefault && !row.thread.isSystemBackground {
-                Button {
-                    Task { @MainActor in _ = await session.reopenThread(threadId: row.thread.id) }
-                } label: {
-                    Label(L("重新打开", "Reopen"), systemImage: "arrow.uturn.backward")
-                }
-                .tint(.gray)
-            }
-        }
-        .nativeContextActions { rowMenu(row, isActive: isActive) }
+    private func projectRowChrome<Content: View>(_ content: Content, isFirst: Bool) -> some View {
+        #if os(iOS)
+        content
+            .listRowInsets(Self.iosRowInsets)
+            .listRowSeparator(.hidden, edges: isFirst ? .top : [])
+            .listRowBackground(DS.Surface.pageBackground)
+        #else
+        content
+            .listRowBackground(DS.Surface.pageBackground)
+        #endif
     }
 
     private func beginRename(_ thread: BotThread) {
@@ -194,21 +153,15 @@ public struct ProjectHomeView: View {
         pendingRenameThread = thread
     }
 
-    /// 行原生右键 / 长按菜单（左滑关闭、右滑重命名之外的原生入口）
+    /// 行原生右键 / 长按菜单（左滑完成、右滑重命名之外的原生入口）
     private func rowMenu(_ row: ProjectHomeRow, isActive: Bool) -> MenuModel {
         var elements: [MenuElement] = []
-        if row.isClosed {
-            if isActive && !row.thread.isDefault && !row.thread.isSystemBackground {
-                elements.append(.action(title: L("重新打开", "Reopen"), icon: .systemImage("arrow.uturn.backward")) {
-                    Task { @MainActor in _ = await session.reopenThread(threadId: row.thread.id) }
-                })
-            }
-        } else if isActive {
+        if isActive {
             elements.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
                 beginRename(row.thread)
             })
             if !row.thread.isDefault {
-                elements.append(.action(title: L("关闭", "Close"), icon: .systemImage("xmark.circle"), role: .destructive) {
+                elements.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark.circle")) {
                     Task { @MainActor in _ = await session.closeThread(threadId: row.thread.id) }
                 })
             }
@@ -218,17 +171,11 @@ public struct ProjectHomeView: View {
 
     private var sidebarIndependentListStyle: some ListStyle {
         #if os(iOS)
-        .insetGrouped
+        .plain
         #else
         .inset
         #endif
     }
 
-    private var pageBackground: Color {
-        #if os(iOS)
-        Color(uiColor: .systemGroupedBackground)
-        #else
-        Color(nsColor: .windowBackgroundColor)
-        #endif
-    }
+    private var pageBackground: Color { DS.Surface.pageBackground }
 }

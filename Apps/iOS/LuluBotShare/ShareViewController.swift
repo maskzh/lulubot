@@ -1,4 +1,5 @@
 import LuluBotCore
+import LuluBotDesign
 import UIKit
 
 /// 分享扩展入口：读到内容后立即入队并通过深链拉起主 App，不再展示二级编辑页
@@ -8,7 +9,7 @@ final class ShareViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = DS.Surface.pageBackgroundUIColor
         // 读取大文件需要一点时间，先转圈表明正在处理，读完立即拉起主 App
         let spinner = UIActivityIndicatorView(style: .medium)
         spinner.translatesAutoresizingMaskIntoConstraints = false

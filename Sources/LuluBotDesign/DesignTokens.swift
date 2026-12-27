@@ -281,6 +281,18 @@ public enum DS {
 
     /// 表面高亮底色（遵循 macOS 27 Liquid Glass 轻半透明中性选态）
     public enum Surface {
+        /// 全局页面底色的浅色值：参考 ChatGPT 浅色画布实测 sRGB #FCFCFC（替代刺眼的原生纯白）
+        private static let pageBackgroundLight = InlineTokenRGBA(252.0 / 255.0, 252.0 / 255.0, 252.0 / 255.0, 1)
+        /// 全局页面底色：浅色为 sRGB #FCFCFC，深色自动回退原生系统背景（iOS systemBackground / macOS windowBackgroundColor）
+        public static let pageBackground: Color = {
+            #if canImport(UIKit)
+            Color(uiColor: pageBackgroundUIColor)
+            #elseif canImport(AppKit)
+            Color(nsColor: pageBackgroundNSColor)
+            #else
+            Color(red: pageBackgroundLight.red, green: pageBackgroundLight.green, blue: pageBackgroundLight.blue, opacity: pageBackgroundLight.alpha)
+            #endif
+        }()
         /// 浮动菜单行高亮（新建 Bot、⌘K、+、@）：中性浅灰，删除行也一样
         public static let menuHighlightFill = AnyShapeStyle(.fill.tertiary)
         public static let tabPillFill = BrandTheme.subtleTintFill
@@ -669,6 +681,23 @@ public enum DS {
 }
 
 #if canImport(AppKit)
+public extension DS.Surface {
+    /// 全局页面底色的 AppKit 取值：浅色 sRGB #FCFCFC，深色回退原生 windowBackgroundColor
+    static var pageBackgroundNSColor: NSColor {
+        NSColor(name: nil) { appearance in
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                var resolved = NSColor.windowBackgroundColor
+                appearance.performAsCurrentDrawingAppearance {
+                    resolved = NSColor.windowBackgroundColor.usingColorSpace(.sRGB) ?? NSColor.windowBackgroundColor
+                }
+                return resolved
+            }
+            let c = DS.Surface.pageBackgroundLight
+            return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+        }
+    }
+}
+
 public extension DS.SemanticColor {
     nonisolated fileprivate static func makeDynamicNSColor(light: DS.InlineTokenRGBA, dark: DS.InlineTokenRGBA) -> NSColor {
         NSColor(name: nil) { appearance in
@@ -684,6 +713,19 @@ public extension DS.SemanticColor {
 public extension BrandTheme {
     /// 品牌主色的 UIKit 取值（与 `BrandTheme.accent` 同源，供 UITextView 光标与内联微胶囊绘制使用）
     static var uiAccent: UIColor { UIColor(red: 0.69, green: 0.42, blue: 0.19, alpha: 1) }
+}
+
+public extension DS.Surface {
+    /// 全局页面底色的 UIKit 取值：浅色 sRGB #FCFCFC，深色回退原生 systemBackground
+    static var pageBackgroundUIColor: UIColor {
+        UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor.systemBackground.resolvedColor(with: traits)
+            }
+            let c = DS.Surface.pageBackgroundLight
+            return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+        }
+    }
 }
 
 public extension DS.SemanticColor {

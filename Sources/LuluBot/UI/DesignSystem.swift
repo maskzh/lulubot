@@ -56,9 +56,9 @@ struct TopEdgeFadeOverlay: View {
     var body: some View {
         LinearGradient(
             stops: [
-                .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.96), location: 0),
-                .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.75), location: 0.55),
-                .init(color: Color(nsColor: .windowBackgroundColor).opacity(0), location: 1)
+                .init(color: DS.Surface.pageBackground.opacity(0.96), location: 0),
+                .init(color: DS.Surface.pageBackground.opacity(0.75), location: 0.55),
+                .init(color: DS.Surface.pageBackground.opacity(0), location: 1)
             ],
             startPoint: .top,
             endPoint: .bottom

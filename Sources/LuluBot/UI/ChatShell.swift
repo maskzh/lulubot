@@ -241,7 +241,7 @@ private final class ChatShellController: NSSplitViewController {
             Task { @MainActor in self?.observeOnboarding() }
         }
         if needsOnboarding, onboarding == nil {
-            let host = NSHostingView(rootView: AnyView(OnboardingView(state: state).background(.windowBackground)))
+            let host = NSHostingView(rootView: AnyView(OnboardingView(state: state).background(DS.Surface.pageBackground)))
             host.sizingOptions = []
             host.frame = view.bounds
             host.autoresizingMask = [.width, .height]
@@ -352,7 +352,7 @@ private final class TranscriptDeckController: NSViewController {
     override func loadView() {
         // 系统不透明窗口底色，滚动边缘虚化在其上生效
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = .windowBackgroundColor
+        scrollView.backgroundColor = DS.Surface.pageBackgroundNSColor
         scrollView.hasVerticalScroller = true
         // 内边距由外壳按顶栏与输入框高度设置
         scrollView.automaticallyAdjustsContentInsets = false

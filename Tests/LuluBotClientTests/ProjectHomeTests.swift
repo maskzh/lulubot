@@ -220,7 +220,7 @@ struct ProjectHomeTests {
         #expect(mirror.hasWaitingConfirmation(projectId: "prj-1"))
     }
 
-    @Test("已关闭话题行使用「已关闭」状态，保留派单前缀并按分页顺序展示")
+    @Test("已完成话题行使用「已完成」状态，保留派单前缀并按分页顺序展示")
     func closedRowsUseClosedStatus() {
         let mirror = EngineMirror()
         let lead = makeBot("lead", name: "Lumi", isLead: true)
@@ -237,9 +237,9 @@ struct ProjectHomeTests {
         #expect(rows.count == 1)
         #expect(rows[0].isClosed)
         #expect(rows[0].statusLevel == .closed)
-        #expect(rows[0].statusText == L("已关闭", "Closed"))
+        #expect(rows[0].statusText == L("已完成", "Completed"))
         #expect(rows[0].prefixText == "Lumi → Claude")
-        #expect(rows[0].previewText == "Lumi → Claude\(L("：", ": "))\(L("已关闭", "Closed"))")
+        #expect(rows[0].previewText == "Lumi → Claude\(L("：", ": "))\(L("已完成", "Completed"))")
         #expect(rows[0].unreadCount == 0)
         // 已关闭话题可从镜像按 id 解析（进入只读聊天页与发送自动重开需要）
         #expect(mirror.thread(id: "t-closed")?.status == .closed)

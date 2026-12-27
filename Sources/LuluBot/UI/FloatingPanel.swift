@@ -29,6 +29,7 @@ enum WindowChrome {
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.titleVisibility = hideTitle ? .hidden : .visible
+        window.backgroundColor = DS.Surface.pageBackgroundNSColor
         window.setContentSize(initialSize)
     }
 }

@@ -81,6 +81,8 @@ struct HomeSearchView: View {
         }
         .listStyle(.plain)
         .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollContentBackground(.hidden)
+        .background(DS.Surface.pageBackground)
         .scrollDismissesKeyboard(.interactively)
         .overlay {
             if !isSearchActive {
@@ -131,6 +133,7 @@ struct HomeSearchView: View {
         }
         .buttonStyle(.plain)
         .tint(.primary)
+        .listRowBackground(DS.Surface.pageBackground)
     }
 
     private func hitRow(_ group: MessageSearchGroup, _ hit: SearchMessageHit, query: String) -> some View {
@@ -144,6 +147,7 @@ struct HomeSearchView: View {
         .buttonStyle(.plain)
         .tint(.primary)
         .disabled(!canOpen)
+        .listRowBackground(DS.Surface.pageBackground)
     }
 
 }

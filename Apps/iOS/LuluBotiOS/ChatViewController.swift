@@ -132,7 +132,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = DS.Surface.pageBackgroundUIColor
 
         setupNavigationBar()
         setupTranscript()

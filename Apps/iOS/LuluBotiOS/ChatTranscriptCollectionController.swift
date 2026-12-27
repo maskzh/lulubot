@@ -384,7 +384,7 @@ final class ChatTranscriptCollectionController: UIViewController {
 
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
-        collectionView.backgroundColor = .clear
+        collectionView.backgroundColor = DS.Surface.pageBackgroundUIColor
         collectionView.alwaysBounceVertical = true
         // 关闭延迟内容触摸：避免 iOS 27 的 UIGestureDelayedEventComponentDispatcher 对正文链接重复派发两次 touchesEnded
         collectionView.delaysContentTouches = false
@@ -712,7 +712,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         guard let indexPath = activeMenuIndexPath ?? fallback,
               let cell = collectionView.cellForItem(at: indexPath) else { return nil }
         let parameters = UIPreviewParameters()
-        parameters.backgroundColor = .systemBackground
+        parameters.backgroundColor = DS.Surface.pageBackgroundUIColor
         // 正文行抬起正文块容器（含行上下外补），不把列表首尾留白带进预览卡片
         if let blockView = Self.markdownBlockView(in: cell) {
             return UITargetedPreview(view: blockView, parameters: parameters)

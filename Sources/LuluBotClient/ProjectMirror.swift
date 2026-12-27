@@ -68,7 +68,7 @@ public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
     /// 派单发起方（为空表示用户话题，或发起方即负责成员）
     public let dispatcher: Bot?
     public let statusLevel: ProjectHomeRowStatus
-    /// 实时状态文案：等你确认 / 工作中 / 空闲 / 已关闭
+    /// 实时状态文案：等你确认 / 工作中 / 空闲 / 已完成
     public let statusText: String
     /// 第二行前缀：成员名，或「派单方 → 成员」
     public let prefixText: String
@@ -188,7 +188,7 @@ extension EngineMirror {
         }
     }
 
-    /// 项目主页「已关闭」分组行（按服务端分页顺序展示）
+    /// 项目主页「已完成」分组行（按服务端分页顺序展示）
     public func closedProjectRows(projectId: String) -> [ProjectHomeRow] {
         (closedThreadsByProject[projectId] ?? []).map { makeProjectHomeRow(thread: $0, isClosed: true) }
     }
@@ -221,7 +221,7 @@ extension EngineMirror {
                 bot: bot,
                 dispatcher: dispatcher,
                 statusLevel: .closed,
-                statusText: L("已关闭", "Closed"),
+                statusText: L("已完成", "Completed"),
                 prefixText: prefix,
                 summary: summary,
                 unreadCount: 0,

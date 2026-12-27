@@ -31,7 +31,7 @@ struct OnboardingView: View {
         .frame(maxWidth: Self.contentWidth)
         .padding(DS.Spacing.section)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.windowBackground)
+        .background(DS.Surface.pageBackground)
     }
 
     private var hero: some View {

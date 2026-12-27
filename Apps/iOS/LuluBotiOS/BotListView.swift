@@ -110,6 +110,8 @@ struct BotListView: View {
         }
         .listStyle(.plain)
         .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollContentBackground(.hidden)
+        .background(DS.Surface.pageBackground)
         .scrollDismissesKeyboard(.interactively)
         .overlay {
             if section == .chats {
@@ -220,6 +222,7 @@ struct BotListView: View {
         .tint(.primary)
         .listRowInsets(Self.rowInsets)
         .listRowSeparator(.hidden, edges: isFirst ? .top : [])
+        .listRowBackground(DS.Surface.pageBackground)
     }
 
     /// 项目最近活跃时间：取项目内开放话题的最新活跃时间
@@ -255,6 +258,7 @@ struct BotListView: View {
         .listRowInsets(Self.rowInsets)
         // 列表顶部不画分隔线
         .listRowSeparator(.hidden, edges: isFirst ? .top : [])
+        .listRowBackground(DS.Surface.pageBackground)
         // 同「信息」App：右滑置顶（纯文字抽屉按钮，品牌焦糖色置顶、柔和中性灰取消置顶），长按菜单也能置顶与标已读/未读
         .swipeActions(edge: .leading) {
             pinButton(entry.target, session: session, showsIcon: false)

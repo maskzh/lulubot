@@ -97,6 +97,7 @@ final class ConversationStackContainerController: UIViewController {
         addChild(stagingHost)
         view.insertSubview(stagingHost.view, at: 0)
         stagingHost.didMove(toParent: self)
+        view.backgroundColor = DS.Surface.pageBackgroundUIColor
 
         setupTabs()
         startObservingNavigationRequest()
@@ -111,7 +112,7 @@ final class ConversationStackContainerController: UIViewController {
         projectsNav.viewControllers = [projectsHost]
         searchNav.viewControllers = [searchHost]
         for nav in allNavigationControllers {
-            nav.view.backgroundColor = .systemBackground
+            nav.view.backgroundColor = DS.Surface.pageBackgroundUIColor
             nav.navigationBar.tintColor = .label
             nav.delegate = self
         }
@@ -153,6 +154,7 @@ final class ConversationStackContainerController: UIViewController {
         }
         #endif
         addChild(homeTabs)
+        homeTabs.view.backgroundColor = DS.Surface.pageBackgroundUIColor
         homeTabs.view.frame = view.bounds
         homeTabs.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(homeTabs.view)
@@ -277,6 +279,9 @@ final class ConversationStackContainerController: UIViewController {
                 for vc in nav.viewControllers.compactMap({ $0 as? GeneratedContentViewController }) {
                     vc.updateDynamicTypeSize(dynamicTypeSize)
                 }
+                for vc in nav.viewControllers.compactMap({ $0 as? ProjectHomeHostingController }) {
+                    vc.updateDynamicTypeSize(dynamicTypeSize)
+                }
             }
             evictInactiveControllers()
         }
@@ -362,6 +367,7 @@ final class ConversationStackContainerController: UIViewController {
             nav.popToViewController(existing, animated: true)
             return
         }
+        let headerModel = ProjectHomeHeaderModel()
         let page = ProjectHomePage(
             session: connection.session,
             projectId: projectId,
@@ -370,11 +376,19 @@ final class ConversationStackContainerController: UIViewController {
             },
             onNewTopic: { [weak self] bot in
                 self?.openProjectDraft(projectId: projectId, bot: bot, connection: connection)
-            }
+            },
+            headerModel: headerModel
         )
         .dynamicTypeSize(dynamicTypeSize)
         .environment(\.remoteFiles, connection.session.remoteFiles)
-        let vc = ProjectHomeHostingController(serverId: connection.id, projectId: projectId, rootView: AnyView(page))
+        let vc = ProjectHomeHostingController(
+            serverId: connection.id,
+            projectId: projectId,
+            session: connection.session,
+            dynamicTypeSize: dynamicTypeSize,
+            headerModel: headerModel,
+            rootView: AnyView(page)
+        )
         vc.navigationItem.largeTitleDisplayMode = .never
         vc.navigationItem.backButtonDisplayMode = .minimal
         vc.hidesBottomBarWhenPushed = true

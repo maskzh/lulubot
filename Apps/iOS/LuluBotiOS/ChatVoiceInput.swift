@@ -131,7 +131,7 @@ struct ChatVoiceHoldOverlayView: View {
 
     /// 从底边向上的大面积主题自适应阴影渐变：暗色用深黑、亮色用系统浅底，顶部保留透视、中下半屏压实突出操作区
     private var backdrop: some View {
-        let base = isDark ? Color.black : Color(uiColor: .systemBackground)
+        let base = DS.Surface.pageBackground
         return LinearGradient(
             stops: [
                 .init(color: base.opacity(0.08), location: 0.0),
