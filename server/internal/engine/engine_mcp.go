@@ -160,6 +160,21 @@ func (b *engineMCPBackend) notifyStoreChanged() {
 	})
 }
 
+func (b *engineMCPBackend) notifyTasksChanged() {
+	b.eng.doSync(func() {
+		b.eng.reloadTasksLocked(true)
+		b.eng.completeRepliedTasksLocked()
+	})
+}
+
+func (b *engineMCPBackend) snapshotTaskSteps(taskID string) []protocol.TaskStep {
+	var steps []protocol.TaskStep
+	b.eng.doSync(func() {
+		steps = b.eng.taskStepsLocked(taskID)
+	})
+	return steps
+}
+
 // callerThreadCurrentLocked 校验 MCP 调用方仍是当前开放话题的当前代次终端（Bot、终端名与代次精确匹配）。
 func (e *Engine) callerThreadCurrentLocked(caller mcp.Caller) bool {
 	if caller.ThreadID == "" || caller.TerminalName == "" {
@@ -320,7 +335,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 				return alreadyRepliedMessage, nil
 			}
 			b.eng.appendBoardReply(*task, caller.Bot, body, fmt.Sprintf("reply-followup:%s:%d", task.ID, now.UnixNano()))
-			b.notifyStoreChanged()
+			b.notifyTasksChanged()
 			return "补充回复已送达用户。", nil
 		}
 		if requester == nil || body == "" {
@@ -346,6 +361,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 		}
 	}
 	stopped := false
+	memSteps := b.snapshotTaskSteps(taskID)
 	_, setOK, err := b.eng.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
 		if tk.Reply != nil {
 			return false
@@ -353,6 +369,9 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 		if !protocol.IsPendingTaskStatus(tk.Status) {
 			stopped = true
 			return false
+		}
+		if len(memSteps) > 0 {
+			tk.Steps = append([]protocol.TaskStep(nil), memSteps...)
 		}
 		tk.Reply = &protocol.TaskReply{Text: body, CreatedAt: nowTS, SurfaceIDs: linkedSurfaces}
 		return true
@@ -367,7 +386,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 		return alreadyRepliedMessage, nil
 	}
 	b.eng.appendBoardReply(*task, caller.Bot, body, "reply:"+task.ID)
-	b.notifyStoreChanged()
+	b.notifyTasksChanged()
 	titleThreadID := task.ThreadID
 	if strings.TrimSpace(titleThreadID) == "" {
 		titleThreadID = caller.ThreadID
@@ -529,7 +548,7 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 	if !appended {
 		return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 已结束（已 reply 或已停止），post 不会再显示", taskID)}
 	}
-	b.notifyStoreChanged()
+	b.notifyTasksChanged()
 	return "已显示给用户。最终 reply 中不要重复已说过的内容。", nil
 }
 

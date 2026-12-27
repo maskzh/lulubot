@@ -154,6 +154,16 @@ type Engine struct {
 	taskStoreMu    sync.Mutex
 	surfaceStoreMu sync.Mutex
 
+	// herdr 终端状态刷新的按终端去重与合并调度器（不同终端并发刷新，同终端突发事件合并）
+	refreshMu       sync.Mutex
+	refreshInFlight map[string]bool
+	refreshPending  map[string]bool
+
+	// 话题状态与标题回写的单调序号（仅由 runLoop 单协程读写，按已发起序号拦截乱序旧响应）
+	threadRefreshSeq         uint64
+	threadLatestRequestedSeq map[string]uint64
+	threadTitleSeq           map[string]uint64
+
 	// blocking 交互卡片的即时唤醒协调器（跨协程并发安全）
 	surfaceWaiters *blockingSurfaceWaiter
 
@@ -197,14 +207,15 @@ type Engine struct {
 	subscribers     map[uint64]*transport.Conn
 	clientPresences map[uint64]clientPresence
 
-	ctx          context.Context
-	cancel       context.CancelFunc
-	cmdCh        chan func()
-	stopOnce     sync.Once
-	shutdownOnce sync.Once
-	stopCh       chan struct{}
-	doneCh       chan struct{}
-	bgWG         sync.WaitGroup
+	ctx             context.Context
+	cancel          context.CancelFunc
+	cmdCh           chan func()
+	stopOnce        sync.Once
+	stopPersistOnce sync.Once
+	shutdownOnce    sync.Once
+	stopCh          chan struct{}
+	doneCh          chan struct{}
+	bgWG            sync.WaitGroup
 }
 
 // New 创建业务引擎实例（需调用 Start 后处理请求）。
@@ -373,6 +384,10 @@ func New(st store.Store, opts Options) *Engine {
 		generatedContentBaseURL:    opts.GeneratedContentBaseURL,
 		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},
 		surfaceWaiters:             newBlockingSurfaceWaiter(),
+		refreshInFlight:            make(map[string]bool),
+		refreshPending:             make(map[string]bool),
+		threadLatestRequestedSeq:   make(map[string]uint64),
+		threadTitleSeq:             make(map[string]uint64),
 		bots:                       []protocol.Bot{},
 		agents:                     []protocol.ExternalAgent{},
 		installedAgentIDs:          []string{},
@@ -485,6 +500,24 @@ func (e *Engine) Stop() {
 	})
 	<-e.doneCh
 	e.bgWG.Wait()
+	// 主循环与后台协程均已退出后再一次性落盘未结单步骤，确保不漏队列尾部 Hook 且并发 Stop 均等落盘完成。
+	e.stopPersistOnce.Do(func() {
+		for _, tk := range e.tasks {
+			if !protocol.IsPendingTaskStatus(tk.Status) || len(tk.Steps) == 0 {
+				continue
+			}
+			steps := append([]protocol.TaskStep(nil), tk.Steps...)
+			if _, _, err := e.mutateTaskCond(tk.ID, func(cur *protocol.DispatchTask) bool {
+				if !protocol.IsPendingTaskStatus(cur.Status) {
+					return false
+				}
+				cur.Steps = steps
+				return true
+			}); err != nil {
+				log.Printf("[engine] 停机保存进行中任务 %s 步骤失败：%v", tk.ID, err)
+			}
+		}
+	})
 	if e.scheduler != nil {
 		e.scheduler.Wait()
 	}

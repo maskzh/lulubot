@@ -236,9 +236,13 @@ func (e *Engine) failTaskLocked(taskID, reason string) {
 
 func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool) {
 	e.turnState.cancelSettle(taskID)
+	memSteps := e.taskStepsLocked(taskID)
 	updated, ok, err := e.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
 		if !protocol.IsPendingTaskStatus(tk.Status) {
 			return false
+		}
+		if len(memSteps) > 0 {
+			tk.Steps = append([]protocol.TaskStep(nil), memSteps...)
 		}
 		mutate(tk)
 		return true
