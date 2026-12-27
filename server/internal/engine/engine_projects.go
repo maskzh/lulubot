@@ -27,28 +27,42 @@ const (
 
 var errEngineStopped = errors.New("引擎正在停止")
 
+// projectAuthFunc 项目写入闭包内的鉴权回调（exists=false 表示新建项目）。
+type projectAuthFunc func(project protocol.Project, exists bool) error
+
+func (fn projectAuthFunc) check(project protocol.Project, exists bool) error {
+	if fn == nil {
+		return nil
+	}
+	return fn(project, exists)
+}
+
 type createProjectParams struct {
-	Name      string  `json:"name"`
-	Dir       *string `json:"dir,omitempty"`
-	LeadBotID *string `json:"leadBotId,omitempty"`
+	Name      string          `json:"name"`
+	Dir       *string         `json:"dir,omitempty"`
+	LeadBotID *string         `json:"leadBotId,omitempty"`
+	Auth      projectAuthFunc `json:"-"`
 }
 
 type updateProjectParams struct {
-	ProjectID string  `json:"projectId"`
-	Name      *string `json:"name,omitempty"`
-	Dir       *string `json:"dir,omitempty"`
-	LeadBotID *string `json:"leadBotId,omitempty"`
-	ClearDir  *bool   `json:"clearDir,omitempty"`
+	ProjectID string          `json:"projectId"`
+	Name      *string         `json:"name,omitempty"`
+	Dir       *string         `json:"dir,omitempty"`
+	LeadBotID *string         `json:"leadBotId,omitempty"`
+	ClearDir  *bool           `json:"clearDir,omitempty"`
+	Auth      projectAuthFunc `json:"-"`
 }
 
 type projectMemberParams struct {
-	ProjectID string `json:"projectId"`
-	BotID     string `json:"botId"`
+	ProjectID string          `json:"projectId"`
+	BotID     string          `json:"botId"`
+	Auth      projectAuthFunc `json:"-"`
 }
 
 type archiveProjectParams struct {
-	ProjectID string `json:"projectId"`
-	Confirm   bool   `json:"confirm,omitempty"`
+	ProjectID string          `json:"projectId"`
+	Confirm   bool            `json:"confirm,omitempty"`
+	Auth      projectAuthFunc `json:"-"`
 }
 
 func (e *Engine) projectOfThreadLocked(th protocol.Thread) (protocol.Project, bool) {
@@ -155,6 +169,21 @@ func (e *Engine) isProjectLeadBotLocked(botID string) bool {
 	})
 }
 
+// isGlobalLeadLocked 判断指定 Bot 当前是否为全局 Lead。
+func (e *Engine) isGlobalLeadLocked(botID string) bool {
+	for _, bot := range e.bots {
+		if bot.ID == botID && bot.IsLead {
+			return true
+		}
+	}
+	return false
+}
+
+// canManageProjectLocked 判断调用方凭全局 Lead 或活跃项目 Lead 资格能否管理项目。
+func (e *Engine) canManageProjectLocked(globalLead bool, botID string, p protocol.Project) bool {
+	return globalLead || (p.Status == protocol.ProjectStatusActive && p.LeadBotID == botID)
+}
+
 func (e *Engine) loadStoredProject(projectID string) (protocol.Project, bool) {
 	projects, err := e.store.LoadProjects()
 	idx := slices.IndexFunc(projects, func(p protocol.Project) bool { return p.ID == projectID })
@@ -259,6 +288,9 @@ func (e *Engine) createProject(params createProjectParams) (result protocol.Proj
 		return result, err
 	}
 	err = e.projectSync(func() error {
+		if err := params.Auth.check(protocol.Project{}, false); err != nil {
+			return err
+		}
 		leadID := strings.TrimSpace(ptrValue(params.LeadBotID))
 		if leadID == "" {
 			for _, b := range e.bots {
@@ -319,8 +351,14 @@ func (e *Engine) updateProject(params updateProjectParams) (result protocol.Proj
 		if !ok {
 			return fmt.Errorf("项目不存在：%s", projectID)
 		}
+		if err := params.Auth.check(project, true); err != nil {
+			return err
+		}
 		if project.Status == protocol.ProjectStatusArchived {
 			return fmt.Errorf("项目已归档，不能修改")
+		}
+		if project.Status != protocol.ProjectStatusActive {
+			return fmt.Errorf("项目正在归档，不能修改")
 		}
 		if params.Name != nil {
 			if project.Name = strings.TrimSpace(*params.Name); project.Name == "" {
@@ -376,6 +414,9 @@ func (e *Engine) mutateProjectMember(params projectMemberParams, remove bool) (r
 		if !ok {
 			return fmt.Errorf("项目不存在：%s", projectID)
 		}
+		if err := params.Auth.check(project, true); err != nil {
+			return err
+		}
 		if project.Status != protocol.ProjectStatusActive {
 			return fmt.Errorf("项目已归档或正在归档，不能更新成员")
 		}
@@ -394,7 +435,13 @@ func (e *Engine) mutateProjectMember(params projectMemberParams, remove bool) (r
 			}
 		} else if botID == project.LeadBotID {
 			return fmt.Errorf("不能移除项目 lead")
-		} else if slices.Contains(project.MemberBotIDs, botID) {
+		} else if !slices.Contains(project.MemberBotIDs, botID) {
+			label := botID
+			if bot, exists := e.findBotLocked(botID); exists {
+				label = bot.Name
+			}
+			return fmt.Errorf("「%s」不是项目受邀成员", label)
+		} else {
 			project.MemberBotIDs = slices.DeleteFunc(project.MemberBotIDs, func(id string) bool { return id == botID })
 			changed = true
 		}
@@ -491,6 +538,9 @@ func (e *Engine) archiveProject(params archiveProjectParams) (result protocol.Pr
 			if !ok {
 				return fmt.Errorf("项目不存在：%s", projectID)
 			}
+			if err := params.Auth.check(project, true); err != nil {
+				return err
+			}
 			result = protocol.ProjectResult{Project: cloneProject(project), Blockers: e.projectArchiveBlockersLocked(project), NeedsConfirm: true, Archived: project.Status == protocol.ProjectStatusArchived}
 			return nil
 		})
@@ -502,6 +552,9 @@ func (e *Engine) archiveProject(params archiveProjectParams) (result protocol.Pr
 		project, ok := e.findProjectLocked(projectID)
 		if !ok {
 			return fmt.Errorf("项目不存在：%s", projectID)
+		}
+		if err := params.Auth.check(project, true); err != nil {
+			return err
 		}
 		if project.Status == protocol.ProjectStatusArchived {
 			return nil

@@ -23,6 +23,7 @@ const (
   lulubot chat unread <Bot|会话ID>                                  标记会话未读
   lulubot chat pin <会话ID>                                         置顶会话
   lulubot chat unpin <会话ID>                                       取消置顶会话
+  lulubot chat open-rex <Bot>                                       在 Mac Rex 中打开 Bot 会话终端
   lulubot surface list [--bot <Bot>]                                列出交互卡片
   lulubot surface submit <卡片ID> <动作名> [--data JSON] [--context JSON] 提交卡片动作
   lulubot surface dismiss <卡片ID>                                  关闭卡片
@@ -97,6 +98,8 @@ func runChat(args []string, stdout, stderr io.Writer) int {
 		return runChatPin(rest, true, stdout, stderr)
 	case "unpin":
 		return runChatPin(rest, false, stdout, stderr)
+	case "open-rex":
+		return runChatOpenRex(rest, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "未知 chat 子命令：%s\n%s", sub, sessionCmdUsage)
 		return exitCodeErr
@@ -314,6 +317,23 @@ func runChatPin(args []string, pinned bool, stdout, stderr io.Writer) int {
 		return exitCodeErr
 	}
 	_, _ = fmt.Fprintf(stdout, "会话 %s：%s\n", convID, formatBoolLabel(pinned, "已置顶", "已取消置顶"))
+	return exitCodeOK
+}
+
+func runChatOpenRex(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 {
+		_, _ = io.WriteString(stderr, sessionCmdUsage)
+		return exitCodeErr
+	}
+	bot, _, ok := resolveBotForCLI(args[0], stderr)
+	if !ok {
+		return exitCodeErr
+	}
+	if _, err := callRPC(protocol.MethodOpenInRex, map[string]any{"bot": bot}); err != nil {
+		_, _ = fmt.Fprintf(stderr, "在 Rex 中打开失败：%v\n", err)
+		return exitCodeErr
+	}
+	_, _ = fmt.Fprintf(stdout, "已在 Rex 中打开「%s」的会话终端\n", bot.Name)
 	return exitCodeOK
 }
 

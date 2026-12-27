@@ -29,6 +29,8 @@ func TestCLIHelpAndSkill(t *testing.T) {
 		{"refresh", "--help"},
 		{"stop", "--help"},
 		{"transcribe", "--help"},
+		{"project", "--help"},
+		{"thread", "--help"},
 		{"mcp", "call", "--help"},
 		{"server", "--help"},
 		{"hook", "--help"},
@@ -51,7 +53,11 @@ func TestCLIHelpAndSkill(t *testing.T) {
 		t.Fatalf("--skill 失败 code=%d stderr=%s", code, errBuf.String())
 	}
 	skill := out.String()
-	for _, want := range []string{"整份对象提交", "不支持增量", "last-write-wins", "settings set", "schedule create", "bot update", "surface submit"} {
+	for _, want := range []string{
+		"整份对象提交", "不支持增量", "last-write-wins", "settings set", "schedule create", "bot update", "surface submit",
+		"thread list", "thread create", "project show", "project create", "send --thread", "bot im set", "bot im test",
+		"bot refresh-usage", "chat open-rex",
+	} {
 		if !strings.Contains(skill, want) {
 			t.Fatalf("--skill 缺少 %q", want)
 		}

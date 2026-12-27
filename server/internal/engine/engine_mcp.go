@@ -197,42 +197,14 @@ func (e *Engine) resolveMCPCallerThreadLocked(botID, sessionKey string) (protoco
 }
 
 // validateCaller 在 MCP 工具写盘前复核调用方话题代次，旧代次或跨 Bot 一律拒绝。
-// 无终端名的调用方仅来自本机 CLI 用户命令，要求默认话题仍开放且归属该 Bot。
 func (b *engineMCPBackend) validateCaller(caller mcp.Caller) error {
-	valid := false
-	reason := ""
+	var err error
 	if !b.eng.doSync(func() {
-		bot, ok := b.eng.findBotLocked(caller.Bot.ID)
-		if !ok {
-			return
-		}
-		th, _, ok := b.eng.findThreadLocked(caller.ThreadID)
-		if !ok {
-			return
-		}
-		if svcErr := b.eng.threadServiceErrLocked(th); svcErr != nil {
-			reason = svcErr.Error()
-			return
-		}
-		if project, found := b.eng.projectOfThreadLocked(th); found && !isBotProjectMember(project, bot) {
-			reason = fmt.Sprintf("「%s」不是项目「%s」成员", bot.Name, project.Name)
-			return
-		}
-		if caller.TerminalName == "" {
-			valid = th.IsOpen() && th.BotID == caller.Bot.ID && th.Kind == protocol.ThreadKindDefault
-			return
-		}
-		valid = b.eng.callerThreadCurrentLocked(caller)
+		err = b.validateCallerLocked(caller)
 	}) {
 		return mcp.ToolError{Message: "引擎正在停止"}
 	}
-	if reason != "" {
-		return mcp.ToolError{Message: reason}
-	}
-	if !valid {
-		return mcp.ToolError{Message: "当前话题会话已失效或已被新代次替换，已丢弃本次调用"}
-	}
-	return nil
+	return err
 }
 
 func (b *engineMCPBackend) findBotByNameOrID(key string) (protocol.Bot, error) {
@@ -252,12 +224,16 @@ func (b *engineMCPBackend) findBotByNameOrID(key string) (protocol.Bot, error) {
 }
 
 func (b *engineMCPBackend) requireLead(caller protocol.Bot) error {
-	for _, bot := range b.eng.store.LoadBots() {
-		if bot.ID == caller.ID && bot.IsLead {
-			return nil
-		}
+	lead := false
+	if !b.eng.doSync(func() {
+		lead = b.eng.isGlobalLeadLocked(caller.ID)
+	}) {
+		return mcp.ToolError{Message: "引擎正在停止"}
 	}
-	return mcp.ToolError{Message: "只有 lead Bot 可以管理其他 Bot"}
+	if !lead {
+		return mcp.ToolError{Message: "只有 lead Bot 可以管理其他 Bot"}
+	}
+	return nil
 }
 
 // taskBelongsToCaller 校验任务归属调用方 Bot 及当前话题，旧话题/跨话题回调全部拒绝。

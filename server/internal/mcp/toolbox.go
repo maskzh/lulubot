@@ -819,8 +819,148 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				},
 			},
 		)
-	}
 
+		projectMemberTool := func(name, desc string, remove bool) Tool {
+			return Tool{
+				Name:        name,
+				Group:       protocol.ToolGroupCore,
+				Description: desc,
+				Properties: map[string]map[string]any{
+					"project": strProp("项目 ID 或名称"),
+					"bot":     strProp("长期 Bot 的名称或 ID"),
+				},
+				Required: []string{"project", "bot"},
+				Handler: func(ctx context.Context, args map[string]any) (string, error) {
+					if err := requireBackend(); err != nil {
+						return "", err
+					}
+					project, err := requiredTextArg(args, "project")
+					if err != nil {
+						return "", err
+					}
+					bot, err := requiredTextArg(args, "bot")
+					if err != nil {
+						return "", err
+					}
+					params := ProjectMemberParams{
+						Project: project,
+						Bot:     bot,
+					}
+					if remove {
+						return backend.RemoveProjectMember(ctx, scope, params)
+					}
+					return backend.InviteProjectMember(ctx, scope, params)
+				},
+			}
+		}
+		projectTools := []Tool{
+			{
+				Name:        "project_list",
+				Group:       protocol.ToolGroupCore,
+				Description: "列出可见项目：全局 Lead 可看全部项目，项目 Lead 只看自己担任 Lead 的项目。返回项目 ID、名称、状态、Lead、成员、绑定目录、开放话题数与看板卡片统计。",
+				Properties:  map[string]map[string]any{},
+				Required:    []string{},
+				Handler: func(ctx context.Context, _ map[string]any) (string, error) {
+					if err := requireBackend(); err != nil {
+						return "", err
+					}
+					return backend.ListProjects(ctx, scope)
+				},
+			},
+			{
+				Name:        "project_update",
+				Group:       protocol.ToolGroupCore,
+				Description: "修改项目属性（名称、绑定目录、Lead）；全局 Lead 或该项目 Lead 可调用。只传需要修改的字段。",
+				Properties: map[string]map[string]any{
+					"project":   strProp("项目 ID 或名称"),
+					"name":      strProp("可选，新项目名称"),
+					"dir":       strProp("可选，新绑定目录（真实路径）"),
+					"clear_dir": boolProp("可选，设为 true 清除绑定目录"),
+					"lead":      strProp("可选，新 Lead 的 Bot 名称或 ID（须为项目成员）"),
+				},
+				Required: []string{"project"},
+				Handler: func(ctx context.Context, args map[string]any) (string, error) {
+					if err := requireBackend(); err != nil {
+						return "", err
+					}
+					project, err := requiredTextArg(args, "project")
+					if err != nil {
+						return "", err
+					}
+					return backend.UpdateProject(ctx, scope, ProjectUpdateParams{
+						Project:  project,
+						Name:     optionalTextArg(args, "name"),
+						Dir:      optionalTextArg(args, "dir"),
+						ClearDir: optionalBoolArg(args, "clear_dir"),
+						Lead:     optionalTextArg(args, "lead"),
+					})
+				},
+			},
+			projectMemberTool("project_invite_member", "邀请一个长期 Bot 作为受邀成员加入项目；全局 Lead 或该项目 Lead 可调用。", false),
+			projectMemberTool("project_remove_member", "将受邀成员从项目中移除（不可移除项目 Lead）；全局 Lead 或该项目 Lead 可调用。", true),
+			{
+				Name:        "project_archive",
+				Group:       protocol.ToolGroupCore,
+				Description: "归档项目；全局 Lead 或该项目 Lead 可调用。默认 confirm=false 仅返回预检结果与阻塞项，必须先向用户确认后再传 confirm=true 执行归档。",
+				Properties: map[string]map[string]any{
+					"project": strProp("项目 ID 或名称"),
+					"confirm": boolProp("可选，默认 false 只预检；用户确认后传 true 执行归档"),
+				},
+				Required: []string{"project"},
+				Handler: func(ctx context.Context, args map[string]any) (string, error) {
+					if err := requireBackend(); err != nil {
+						return "", err
+					}
+					project, err := requiredTextArg(args, "project")
+					if err != nil {
+						return "", err
+					}
+					confirm := false
+					if raw, exists := args["confirm"]; exists {
+						b, ok := raw.(bool)
+						if !ok {
+							return "", ToolError{Message: "参数 confirm 必须为布尔值"}
+						}
+						confirm = b
+					}
+					return backend.ArchiveProject(ctx, scope, ProjectArchiveParams{
+						Project: project,
+						Confirm: confirm,
+					})
+				},
+			},
+		}
+		if caller.IsLead {
+			projectTools = append([]Tool{
+				{
+					Name:        "project_create",
+					Group:       protocol.ToolGroupCore,
+					Description: "创建一个新项目（仅全局 Lead 可调用）。lead 默认为调用方自己。",
+					Properties: map[string]map[string]any{
+						"name": strProp("项目名称"),
+						"dir":  strProp("可选，项目绑定的真实目录路径"),
+						"lead": strProp("可选，项目 Lead 的 Bot 名称或 ID；默认调用方自己"),
+					},
+					Required: []string{"name"},
+					Handler: func(ctx context.Context, args map[string]any) (string, error) {
+						if err := requireBackend(); err != nil {
+							return "", err
+						}
+						name, err := requiredTextArg(args, "name")
+						if err != nil {
+							return "", err
+						}
+						return backend.CreateProject(ctx, scope, ProjectCreateParams{
+							Name: name,
+							Dir:  optionalTextArg(args, "dir"),
+							Lead: optionalTextArg(args, "lead"),
+						})
+					},
+				},
+			}, projectTools...)
+		}
+		allTools = append(allTools, projectTools...)
+	}
 	if cfg.Providers != nil {
 		if generation := cfg.Providers.Generation(); generation != nil {
 			allTools = append(allTools, buildGenerationTools(caller, cfg.GeneratedContents, cfg.OnGeneratedContentsChanged, generation)...)

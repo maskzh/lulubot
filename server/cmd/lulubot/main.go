@@ -56,18 +56,19 @@ const cliUsage = `用法：
   lulubot server [--listen host:port] [--token <token>] [--mcp-port <port>] [--tailnet] [--tailnet-hostname <name>]  启动后台服务
   lulubot status                                                                                                       查看各 Bot 运行状态
   lulubot tasks [Bot 名] [-n 条数]                                                                                      查看最近任务与回复
-  lulubot send <Bot 名> <消息>                                                                                          给 Bot 发消息
+  lulubot send <Bot 名> [--] <消息> | send --thread <话题> [--] <消息>                                                   给 Bot 或指定开放话题发消息
   lulubot settings [show|set|secret|test-bark] ...                                                                     查看或修改服务端设置与密钥
-  lulubot bot <list|show|create|update|delete|...>                                                                     Bot 管理（含 export/import 归档）
+  lulubot bot <list|show|create|update|delete|im|refresh-usage|...>                                                    Bot 管理（含 IM 渠道与 export/import 归档）
   lulubot agent <list|update|remove>                                                                                   外部 Agent 管理
   lulubot task <retry|cancel> <任务ID>                                                                                 重试或取消任务
-  lulubot chat <history|search|stop|read|unread|pin|unpin> ...                                                         会话历史、搜索与状态操作
+  lulubot chat <history|search|stop|read|unread|pin|unpin|open-rex> ...                                                会话历史、搜索、状态与 Rex 操作
   lulubot surface <list|submit|dismiss> ...                                                                            交互卡片查看与操作
   lulubot subagent <list|stop> ...                                                                                     编码子代理查看与停止
   lulubot schedule <list|create|update|run|enable|disable|delete> ...                                                  定时任务管理
   lulubot tailnet <status|peers|logout>                                                                                内嵌 Tailscale 节点管理
   lulubot content <list|delete> ...                                                                                    生成内容管理
   lulubot project <list|show|create|update|invite|remove-member|archive> ...                                            项目与共享看板管理
+  lulubot thread <list|create|rename|close> ...                                                                        话题管理
   lulubot reload | refresh | stop [--shutdown]                                                                         重载状态、刷新运行状态或停止服务
   lulubot transcribe <音频文件>                                                                                        语音转文字
   lulubot mcp [serve] [--home <dir>] | mcp call <Bot> <工具名> [--args <JSON>]                                          stdio MCP 代理入口或调用内置 MCP 工具
@@ -141,6 +142,8 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runContent(rest, stdout, stderr)
 	case "project":
 		return runProject(rest, stdout, stderr)
+	case "thread":
+		return runThread(rest, stdout, stderr)
 	case "reload":
 		return runReload(stdout, stderr)
 	case "refresh":
@@ -415,41 +418,79 @@ func runTasks(args []string, stdout, stderr io.Writer) int {
 }
 
 func runSend(args []string, stdout, stderr io.Writer) int {
-	if len(args) < 2 {
-		_, _ = io.WriteString(stderr, cliUsage)
-		return exitCodeErr
+	threadRef, rest := "", args
+	if len(rest) > 0 {
+		switch {
+		case rest[0] == "--thread":
+			if len(rest) < 2 || strings.TrimSpace(rest[1]) == "" {
+				return failCLI(stderr, "%s", sendCmdUsage)
+			}
+			threadRef, rest = strings.TrimSpace(rest[1]), rest[2:]
+		case strings.HasPrefix(rest[0], "--thread="):
+			threadRef, rest = strings.TrimSpace(strings.TrimPrefix(rest[0], "--thread=")), rest[1:]
+			if threadRef == "" {
+				return failCLI(stderr, "%s", sendCmdUsage)
+			}
+		}
 	}
-	botName := args[0]
-	message := strings.Join(args[1:], " ")
+	botName := ""
+	if threadRef == "" {
+		if len(rest) < 2 {
+			return failCLI(stderr, "%s", cliUsage)
+		}
+		botName, rest = rest[0], rest[1:]
+	}
+	if len(rest) > 0 && rest[0] == "--" {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return failCLI(stderr, "%s", sendCmdUsage)
+	}
+	message := strings.Join(rest, " ")
 
 	snap, err := fetchSnapshot("")
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
+		return failCLI(stderr, "%v", err)
 	}
-	bot, err := findBotByName(botName, snap.Bots)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
+	var bot protocol.Bot
+	targetThreadID, threadTitle := "", ""
+	if threadRef != "" {
+		th, err := resolveThreadArg(snap, threadRef)
+		if err != nil {
+			return failCLI(stderr, "%v", err)
+		}
+		if !th.IsOpen() {
+			return failCLI(stderr, "话题「%s」已关闭", th.Title)
+		}
+		if bot, err = resolveBotArg(th.BotID, snap.Bots); err != nil {
+			return failCLI(stderr, "%v", err)
+		}
+		targetThreadID, threadTitle = th.ID, th.Title
+	} else {
+		if bot, err = findBotByName(botName, snap.Bots); err != nil {
+			return failCLI(stderr, "%v", err)
+		}
+		targetThreadID = bot.ID
 	}
 
 	reply, err := callUnixRPC("", cliConnectTimeout, protocol.MethodDispatchUserMessage, dispatchSendParams{
-		ThreadID:      bot.ID,
+		ThreadID:      targetThreadID,
 		Prompt:        message,
 		DisplayPrompt: message,
 	})
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "发送失败：%v\n", err)
-		return exitCodeErr
+		return failCLI(stderr, "发送失败：%v", err)
 	}
 	if reply.Error != nil {
-		_, _ = fmt.Fprintf(stderr, "发送失败：%s\n", reply.Error.Message)
-		return exitCodeErr
+		return failCLI(stderr, "发送失败：%s", reply.Error.Message)
+	}
+	if threadRef != "" {
+		_, _ = fmt.Fprintf(stdout, "已发送到话题「%s」（%s，Bot=%s）\n", threadTitle, targetThreadID, bot.Name)
+		return exitCodeOK
 	}
 	_, _ = fmt.Fprintf(stdout, "已发送给 %s\n", bot.Name)
 	return exitCodeOK
 }
-
 func findBotByName(name string, bots []protocol.Bot) (protocol.Bot, error) {
 	names := make([]string, 0, len(bots))
 	for _, b := range bots {

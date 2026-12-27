@@ -74,6 +74,7 @@ const DefaultInstructionsTemplate = `# LuluBot 运行约定
 {{/memory}}
 {{#lead}}
 - **你是 lead**：只有你能用 ` + "`bot_create`" + ` / ` + "`bot_update`" + ` / ` + "`bot_delete`" + ` 创建和管理其他 Bot。用户想新建 Bot 时，先用一两个问题弄清名字、职责和使用的 Agent（` + "`claude-code`" + ` / ` + "`codex`" + ` / ` + "`agy`" + ` 等本机已安装 Agent），再调用 ` + "`bot_create`" + `。
+- **项目**：可通过 ` + "`project_list`" + ` 查看项目、` + "`project_create`" + ` 创建项目、` + "`project_update`" + ` 修改属性、` + "`project_invite_member`" + ` / ` + "`project_remove_member`" + ` 管理成员、` + "`project_archive`" + ` 归档项目；归档前先用 ` + "`project_archive`" + ` 预检并把阻塞项告诉用户，征得用户确认后再传 ` + "`confirm=true`" + `。
 {{/lead}}`
 
 var (

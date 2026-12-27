@@ -94,22 +94,57 @@ func fetchProjectSnapshot(stderr io.Writer) (protocol.EngineSnapshot, bool) {
 	return snap, true
 }
 
+// resolveProjectArg 按完整项目 ID 优先解析，其次名称与 ID 前缀并集去重，非唯一时报歧义。
+func resolveProjectArg(snap protocol.EngineSnapshot, target string) (protocol.Project, error) {
+	t := strings.TrimSpace(target)
+	if t == "" {
+		return protocol.Project{}, fmt.Errorf("请指定项目 ID 或名称")
+	}
+	for _, p := range snap.Projects {
+		if p.ID == t {
+			return p, nil
+		}
+	}
+	seen := make(map[string]struct{}, len(snap.Projects))
+	var matched []protocol.Project
+	for _, p := range snap.Projects {
+		if !strings.EqualFold(p.Name, t) && !strings.HasPrefix(p.ID, t) {
+			continue
+		}
+		if _, ok := seen[p.ID]; ok {
+			continue
+		}
+		seen[p.ID] = struct{}{}
+		matched = append(matched, p)
+	}
+	switch len(matched) {
+	case 0:
+		return protocol.Project{}, fmt.Errorf("找不到项目「%s」", target)
+	case 1:
+		return matched[0], nil
+	default:
+		ids := make([]string, 0, len(matched))
+		for _, p := range matched {
+			ids = append(ids, p.ID+"("+p.Name+")")
+		}
+		return protocol.Project{}, fmt.Errorf("项目「%s」匹配到多个项目，请改用完整 ID：%s", t, strings.Join(ids, "、"))
+	}
+}
+
 func resolveProjectForCLI(target string, stderr io.Writer) (protocol.Project, protocol.EngineSnapshot, bool) {
 	snap, ok := fetchProjectSnapshot(stderr)
 	if !ok {
 		return protocol.Project{}, snap, false
 	}
-	t := strings.TrimSpace(target)
-	for _, p := range snap.Projects {
-		if t != "" && (p.ID == t || strings.EqualFold(p.Name, t) || strings.HasPrefix(p.ID, t)) {
-			return p, snap, true
-		}
+	p, err := resolveProjectArg(snap, target)
+	if err != nil {
+		failCLI(stderr, "%v", err)
+		return protocol.Project{}, snap, false
 	}
-	failCLI(stderr, "找不到项目「%s」", t)
-	return protocol.Project{}, snap, false
+	return p, snap, true
 }
 
-func runProjectView(target string, stdout, stderr io.Writer, _ bool) int {
+func runProjectView(target string, stdout, stderr io.Writer, showDetail bool) int {
 	var p protocol.Project
 	var snap protocol.EngineSnapshot
 	var ok bool
@@ -133,8 +168,48 @@ func runProjectView(target string, stdout, stderr io.Writer, _ bool) int {
 		for _, card := range snap.ProjectBoards[item.ID].Cards {
 			_, _ = fmt.Fprintf(stdout, "  - %s [%s] %s (owner=%s) rev=%d\n", card.ID, card.Status, card.Title, card.OwnerBotID, card.Rev)
 		}
+		if showDetail {
+			printProjectMembers(stdout, snap, item)
+			printProjectOpenThreads(stdout, snap, item)
+		}
 	}
 	return exitCodeOK
+}
+
+func printProjectMembers(w io.Writer, snap protocol.EngineSnapshot, p protocol.Project) {
+	_, _ = fmt.Fprintln(w, "成员：")
+	if p.LeadBotID != "" {
+		_, _ = fmt.Fprintf(w, "  - [Lead] %s（%s）\n", scheduleBotName(snap, p.LeadBotID), p.LeadBotID)
+	}
+	for _, b := range snap.Bots {
+		if b.ProjectID != nil && *b.ProjectID == p.ID && b.ID != p.LeadBotID {
+			_, _ = fmt.Fprintf(w, "  - [项目角色] %s（%s）\n", b.Name, b.ID)
+		}
+	}
+	for _, id := range p.MemberBotIDs {
+		if id == p.LeadBotID {
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "  - [受邀成员] %s（%s）\n", scheduleBotName(snap, id), id)
+	}
+}
+
+func printProjectOpenThreads(w io.Writer, snap protocol.EngineSnapshot, p protocol.Project) {
+	count := 0
+	for _, th := range snap.Threads {
+		if th.ProjectID == nil || *th.ProjectID != p.ID || !th.IsOpen() {
+			continue
+		}
+		if count == 0 {
+			_, _ = fmt.Fprintln(w, "开放话题：")
+		}
+		count++
+		_, _ = fmt.Fprintf(w, "  - %s [%s] %s（Bot=%s，运行态=%s）\n",
+			th.ID, th.Kind, th.Title, scheduleBotName(snap, th.BotID), threadRuntimeState(snap, th.ID))
+	}
+	if count == 0 {
+		_, _ = fmt.Fprintln(w, "开放话题：无")
+	}
 }
 
 func resolveProjectBotArg(snap protocol.EngineSnapshot, raw string, stderr io.Writer) string {
