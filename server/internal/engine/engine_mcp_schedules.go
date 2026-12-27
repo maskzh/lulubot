@@ -19,8 +19,6 @@ const (
 
 // --- 定时任务 MCP 工具（schedule_create / schedule_list / schedule_update / schedule_delete） ---
 
-// --- 定时任务 MCP 工具（schedule_create / schedule_list / schedule_update / schedule_delete） ---
-
 func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, params mcp.ScheduleCreateParams) (string, error) {
 	var item protocol.BotSchedule
 	var createErr error
@@ -149,6 +147,10 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, 
 		}
 		if b.eng.scheduler != nil {
 			prev, updated, updateErr = b.eng.scheduler.UpdateWithoutNotify(targetID, apply)
+			if updateErr == nil {
+				// 写盘成功即刷新镜像广播，避免后续排队请求读到旧 e.schedules
+				b.eng.reloadSchedulesLocked(true, false)
+			}
 			return
 		}
 		for _, sc := range b.eng.store.LoadSchedules() {
@@ -161,6 +163,9 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, 
 				return
 			}
 			updateErr = b.eng.store.UpsertSchedule(updated)
+			if updateErr == nil {
+				b.eng.reloadSchedulesLocked(true, false)
+			}
 			return
 		}
 		updateErr = schedule.ErrScheduleNotFound

@@ -578,4 +578,78 @@ func TestProactivePostRejectsStaleSourceThread(t *testing.T) {
 	}
 }
 
+func TestScheduleClearThenProactivePostQueuedUsesDefaultTarget(t *testing.T) {
+	eng, _ := newAuditEngine(t)
+	lead, err := eng.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatalf("创建 Lead 失败: %v", err)
+	}
+	caller := installTestThreadCaller(t, eng, lead.ID)
+	backend := &engineMCPBackend{eng: eng}
+	userThread, err := eng.createThread(lead.ID, "用户话题", nil, nil)
+	if err != nil {
+		t.Fatalf("创建用户话题失败: %v", err)
+	}
+	cron := "0 9 * * *"
+	if _, err := backend.ScheduleCreate(context.Background(), caller, mcp.ScheduleCreateParams{
+		Name: "连续入队", Prompt: "执行", Cron: &cron, SessionMode: ptrStr(protocol.ScheduleSessionIsolated),
+		DeliveryThreadID: userThread.ID,
+	}); err != nil {
+		t.Fatalf("schedule_create 失败: %v", err)
+	}
+	sched := eng.store.LoadSchedules()[0]
+	schedCaller := installCallerForThread(t, eng, lead.ID, sched.ThreadID)
+	cursor := eventCursor(t, eng)
+
+	// 阻塞主循环后按顺序排入“清空投递目标”与“主动 post”，再放行
+	started := make(chan struct{})
+	release := make(chan struct{})
+	if !eng.doAsync(func() {
+		close(started)
+		<-release
+	}) {
+		t.Fatalf("引擎正在停止")
+	}
+	<-started
+	updateDone := make(chan error, 1)
+	go func() {
+		_, err := backend.ScheduleUpdate(context.Background(), caller, mcp.ScheduleUpdateParams{
+			ID: sched.ID, DeliveryThreadID: ptrStr(""),
+		})
+		updateDone <- err
+	}()
+	waitCmdQueued(t, eng, 1)
+	postDone := make(chan error, 1)
+	go func() {
+		_, err := backend.Post(context.Background(), schedCaller, "", "连续入队消息", "定时任务")
+		postDone <- err
+	}()
+	waitCmdQueued(t, eng, 2)
+	close(release)
+	if err := <-updateDone; err != nil {
+		t.Fatalf("schedule_update 清空失败: %v", err)
+	}
+	if err := <-postDone; err != nil {
+		t.Fatalf("主动 post 失败: %v", err)
+	}
+	if got := lastProactiveTask(t, eng.store, "连续入队消息"); got.ThreadID != lead.ID {
+		t.Fatalf("清空后主动 post 应落到 Bot 默认话题 %s，实际 %s", lead.ID, got.ThreadID)
+	}
+	if ids := notifyConversationIDs(t, eng, cursor); len(ids) != 1 || ids[0] != nil {
+		t.Fatalf("默认话题通知 convID 应为 nil: %v", ids)
+	}
+}
+
+// waitCmdQueued 等待引擎命令队列至少排队 want 条（主循环阻塞时用于固定入队顺序）。
+func waitCmdQueued(t *testing.T, eng *Engine, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for len(eng.cmdCh) < want {
+		if time.Now().After(deadline) {
+			t.Fatalf("等待命令队列达到 %d 条超时，当前 %d", want, len(eng.cmdCh))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func ptrStr(v string) *string { return &v }
