@@ -49,7 +49,7 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
 
 | 模块 / 产物 | 语言与平台 | 职责 |
 | --- | --- | --- |
-| `lulubot`（`server/`） | Go 1.27（macOS / Linux 静态单二进制） | 唯一后端与命令行二进制：常驻服务 `lulubot server`（业务引擎、herdr 运行时、任务生命周期、定时任务、飞书 IM、卡片、本机 Streamable HTTP MCP、生成内容 HTTP 托管、语音转文字提供商（DeepSeek / Magpie）、内嵌 `tsnet` Tailscale 节点）、CLI（`status` / `tasks` / `send` / `settings` / `bot` / `agent` / `chat` / `surface` / `subagent` / `group` / `schedule` / `tailnet` / `content` / `transcribe` / `reload` / `refresh` / `stop`）、外部 Agent 集成子命令（`mcp serve` / `hook` / `statusline`） |
+| `lulubot`（`server/`） | Go 1.27（macOS / Linux 静态单二进制） | 唯一后端与命令行二进制：常驻服务 `lulubot server`（业务引擎、herdr 运行时、任务生命周期、定时任务、飞书 IM、卡片、本机 Streamable HTTP MCP、制品 HTTP 托管、语音转文字提供商（DeepSeek / Magpie）、内嵌 `tsnet` Tailscale 节点）、CLI（`status` / `tasks` / `send` / `settings` / `bot` / `agent` / `chat` / `surface` / `subagent` / `group` / `schedule` / `tailnet` / `artifact` / `transcribe` / `reload` / `refresh` / `stop`）、外部 Agent 集成子命令（`mcp serve` / `hook` / `statusline`） |
 | `LuluBotCore` | Swift（macOS / iOS） | 客户端共享模型（含纯客户端 IM 模型 `IMChannelKey` / `IMConnectionState` / `IMTestResult` / `IMChannelConfig`）、只读 `BotStore`、音频 / 排版等纯逻辑 |
 | `LuluBotKit` | Swift（macOS / iOS） | 跨语言 Protocol v11 JSON-RPC 编解码、SwiftNIO 传输（Unix Socket NDJSON + WebSocket `/v1`）与 `EngineClient`（拉起 / 替换 `Contents/Helpers/lulubot server`、断线重连与游标补发） |
 | `LuluBotClient` | Swift（macOS / iOS） | 两端共用的状态镜像 `EngineMirror`、连接会话 `EngineSession`、草稿与远程文件缓存 |
@@ -224,7 +224,7 @@ JSON-RPC 2.0 风格：
 ### 8.3 Go 单二进制服务端重构（Protocol v9，已完成）
 
 - **跨语言显式协议（Protocol v9）**：线协议升级为显式 JSON-RPC 风格（`{"id", "method", "params"}` / `{"id", "result" | "error"}` / `{"event", "seq", "data"}` / `{"invoke": ...}`，RFC3339 时间 + Base64 二进制），支持 55/55 RPC 方法与未知事件静默降级。
-- **单二进制 `lulubot`**：`server/`（Go 1.27）完整实现 `BotEngine`、Unix Socket / WebSocket / 生成内容 HTTP（网页严格 CSP 沙箱与媒体 Range）、Streamable HTTP MCP 与 stdio 兜底、工作区注入（注入当前 `os.Executable()` 的 `mcp serve` / `hook` / `statusline`）、飞书长连接与卡片回调、语音转文字提供商、macOS 钥匙串 / Linux `0600` 文件密钥存储与进程内直嵌 Tailscale `tsnet` 节点。
+- **单二进制 `lulubot`**：`server/`（Go 1.27）完整实现 `BotEngine`、Unix Socket / WebSocket / 制品 HTTP（网页严格 CSP 沙箱与媒体 Range）、Streamable HTTP MCP 与 stdio 兜底、工作区注入（注入当前 `os.Executable()` 的 `mcp serve` / `hook` / `statusline`）、飞书长连接与卡片回调、语音转文字提供商、macOS 钥匙串 / Linux `0600` 文件密钥存储与进程内直嵌 Tailscale `tsnet` 节点。
 - **Swift 侧瘦身**：移除 `LuluBotServer` / `LuluBotServerMain` / `LuluBotIM` / `LuluBotMCP` / `LuluBotCLI` 及其测试 target；纯客户端仍需的 `IMChannelKey` / `IMConnectionState` / `IMTestResult` 迁入 `LuluBotCore/Models/IMModels.swift`。
 - **App 升级替换**：`EngineProtocol.bundledServerURL` 优先定位 `Contents/Helpers/lulubot`（开发态兼容 `LULUBOT_SERVER_BIN` 与同级目录），`EngineClient` 以 `lulubot server` 拉起，并通过精确文件 `size-mtime` 的 `buildId` 与 Go 端 `currentBuildID()` 对齐升级替换。
 

@@ -4,9 +4,9 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// 生成内容页内容：双列卡片网格展示网页 / 图片 / 视频及扩展类型，支持预览、长按菜单与删除；
-/// 滚动视图从页面顶部全屏延伸（内容可滚到导航栏下方，由系统 scroll edge effect 虚化），搜索框按需展开在顶栏下方
-struct GeneratedContentView: View {
+/// 制品页内容：双列卡片网格展示网页 / 图片 / 视频及扩展类型，支持预览、长按菜单与删除；
+/// 根页位于首页「制品」Tab，类型筛选与服务器筛选合并进右上角「服务器 + 筛选」原生菜单，底部不挂工具栏
+struct ArtifactsView: View {
     /// 双列卡片网格列定义
     private static let columns = [
         GridItem(.flexible(), spacing: DS.Spacing.lg),
@@ -15,12 +15,14 @@ struct GeneratedContentView: View {
     /// 加载中骨架卡片数量
     private static let skeletonCount = 6
 
-    let model: GeneratedContentModel
+    @Bindable var state: MobileState
+    @Bindable var filter: HomeFilterState
+    let model: ArtifactModel
     let onOpenSettings: () -> Void
 
     @State private var webPreviewTarget: WebPreviewTarget?
     @State private var videoTarget: VideoPreviewTarget?
-    @State private var pendingDelete: GeneratedContentEntry?
+    @State private var pendingDelete: ArtifactEntry?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// 网页预览弹窗目标（支持指定历史版本）
@@ -37,7 +39,36 @@ struct GeneratedContentView: View {
         let title: String
     }
 
+    private var connections: [ServerConnection<ConversationModels>] { state.connections }
+    private var isMultiServer: Bool { connections.count >= 2 }
+
+    /// 实际生效的服务器筛选：所选服务器已不在连接中时回退到全部
+    private var activeServerFilterId: String? {
+        guard let selectedServerId = filter.selectedServerId,
+              connections.contains(where: { $0.id == selectedServerId }) else { return nil }
+        return selectedServerId
+    }
+
+    /// 首页连接状态按钮展示的服务器图标：单服沿用该服务器图标，多服或未连接时使用云端图标
+    private var homeServerIcon: ServerIcon {
+        if connections.count == 1, let connection = connections.first {
+            return state.icon(for: connection.address)
+        }
+        return .cloud
+    }
+
+    /// 顶部栏连接状态：单服沿用单连接状态，多服按汇总状态展示
+    private var toolbarStatus: ServerConnectionStatus {
+        if connections.count == 1, let connection = connections.first {
+            return ServerConnectionStatus(session: connection.session)
+        }
+        return ServerConnectionStatus(sessions: connections.map(\.session))
+    }
+
     var body: some View {
+        // 订阅类型筛选变化，保证工具栏筛选按钮激活态随观察刷新
+        let _ = model.selectedKind
+        let _ = activeServerFilterId
         let entries = model.visibleEntries
         ZStack {
             ScrollView {
@@ -53,6 +84,34 @@ struct GeneratedContentView: View {
                 emptyOverlay
             }
         }
+        .background(
+            BotListToolbarBridge(
+                serverIcon: homeServerIcon,
+                status: toolbarStatus,
+                showsCreate: false,
+                canCreate: false,
+                showsFilter: !connections.isEmpty,
+                isFilterActive: activeServerFilterId != nil || model.selectedKind != .all,
+                onOpenSettings: onOpenSettings,
+                createAction: nil,
+                createAccessibilityLabel: L("新建", "New"),
+                createMenu: { MenuModel(elements: []) },
+                filterMenu: toolbarFilterMenu,
+                showsMore: false,
+                moreMenu: { MenuModel(elements: []) },
+                showsServerStatus: true
+            )
+            .allowsHitTesting(false)
+        )
+        .onChange(of: connections.map(\.id), initial: true) { _, ids in
+            if let selected = filter.selectedServerId, !ids.contains(selected) {
+                filter.selectedServerId = nil
+            }
+            model.selectedServerId = activeServerFilterId
+        }
+        .onChange(of: filter.selectedServerId, initial: true) { _, _ in
+            model.selectedServerId = activeServerFilterId
+        }
         .sheet(item: $webPreviewTarget) { target in
             ArtifactViewerContent(
                 reference: target.reference,
@@ -63,7 +122,7 @@ struct GeneratedContentView: View {
             .presentationDragIndicator(.visible)
         }
         .sheet(item: $videoTarget) { target in
-            GeneratedVideoPlayerSheet(
+            ArtifactVideoPlayerSheet(
                 id: target.id,
                 url: target.url,
                 title: target.title,
@@ -73,7 +132,7 @@ struct GeneratedContentView: View {
             .presentationDragIndicator(.visible)
         }
         .alert(
-            L("删除生成内容？", "Delete Generated Content?"),
+            L("删除制品？", "Delete Artifact?"),
             isPresented: Binding(
                 get: { pendingDelete != nil },
                 set: { if !$0 { pendingDelete = nil } }
@@ -81,7 +140,7 @@ struct GeneratedContentView: View {
             presenting: pendingDelete
         ) { entry in
             Button(L("删除", "Delete"), role: .destructive) {
-                entry.connection.session.perform(.deleteGeneratedContent(id: entry.meta.id))
+                entry.connection.session.perform(.deleteArtifact(id: entry.meta.id))
                 pendingDelete = nil
             }
             Button(L("取消", "Cancel"), role: .cancel) {
@@ -92,15 +151,57 @@ struct GeneratedContentView: View {
         }
     }
 
+    // MARK: - 顶栏筛选菜单（服务器 + 类型合并同一菜单分组）
+
+    /// 筛选菜单：多服时先给服务器筛选分组，再给类型筛选分组（各档位带当前数量与选中对勾）
+    private func toolbarFilterMenu() -> MenuModel {
+        var elements: [MenuElement] = []
+        if isMultiServer {
+            let selected = activeServerFilterId
+            var serverElements: [MenuElement] = [
+                .action(
+                    title: L("全部", "All"),
+                    icon: .systemImage(ServerIcon.cloud.symbolName),
+                    isChecked: selected == nil
+                ) {
+                    filter.selectedServerId = nil
+                    model.selectedServerId = nil
+                }
+            ]
+            for connection in connections {
+                serverElements.append(.action(
+                    title: state.serverTitle(for: connection.id),
+                    icon: .systemImage(state.icon(for: connection.address).symbolName),
+                    isChecked: selected == connection.id
+                ) {
+                    filter.selectedServerId = connection.id
+                    model.selectedServerId = connection.id
+                })
+            }
+            elements.append(.group(title: L("服务器", "Server"), serverElements))
+        }
+        let kindElements = ArtifactKindFilter.allCases.map { option in
+            MenuElement.action(
+                title: "\(option.title) \(model.count(for: option))",
+                icon: .systemImage(option.symbolName),
+                isChecked: model.selectedKind == option
+            ) {
+                model.selectedKind = option
+            }
+        }
+        elements.append(.group(title: L("类型", "Type"), kindElements))
+        return MenuModel(elements: elements)
+    }
+
     // MARK: - 网格与骨架
 
-    private func contentGrid(_ entries: [GeneratedContentEntry]) -> some View {
+    private func contentGrid(_ entries: [ArtifactEntry]) -> some View {
         LazyVGrid(columns: Self.columns, spacing: DS.Spacing.lg) {
             ForEach(entries) { entry in
                 Button {
                     open(entry)
                 } label: {
-                    GeneratedContentCard(
+                    ArtifactCard(
                         entry: entry,
                         showsServerName: model.showsServerName,
                         showsBotName: model.showsBotName
@@ -120,7 +221,7 @@ struct GeneratedContentView: View {
     private var skeletonGrid: some View {
         LazyVGrid(columns: Self.columns, spacing: DS.Spacing.lg) {
             ForEach(0..<Self.skeletonCount, id: \.self) { _ in
-                GeneratedContentSkeletonCard()
+                ArtifactSkeletonCard()
             }
         }
         .padding(.horizontal, DS.Spacing.xxl)
@@ -134,26 +235,26 @@ struct GeneratedContentView: View {
 
     @ViewBuilder
     private var emptyOverlay: some View {
-        if model.pool.connections.isEmpty {
+        if connections.isEmpty {
             ContentUnavailableView {
                 Label(L("未连接服务端", "Not Connected"), systemImage: ServerSettingsView.symbolName)
             } description: {
-                Text(L("连接服务端后查看生成内容。", "Connect a server to view generated content."))
+                Text(L("连接服务端后查看制品。", "Connect a server to view artifacts."))
             } actions: {
                 Button(L("连接服务端", "Connect Server"), action: onOpenSettings)
                     .buttonStyle(.borderedProminent)
             }
         } else if !model.trimmedSearchText.isEmpty {
             ContentUnavailableView.search(text: model.searchText)
-        } else if let filter = model.filter {
+        } else if activeServerFilterId != nil {
             ContentUnavailableView(
-                L("暂无生成内容", "No Generated Content"),
-                systemImage: "square.grid.2x2",
-                description: Text(L("\(filter.botName) 还没有生成内容。", "\(filter.botName) hasn't generated any content yet."))
+                L("暂无制品", "No Artifacts"),
+                systemImage: "line.3.horizontal.decrease.circle",
+                description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
             )
         } else {
             ContentUnavailableView(
-                L("暂无生成内容", "No Generated Content"),
+                L("暂无制品", "No Artifacts"),
                 systemImage: "square.grid.2x2",
                 description: Text(L("Bot 生成的网页、图片和视频会显示在这里。", "Web pages, images, and videos from Bots appear here."))
             )
@@ -162,8 +263,8 @@ struct GeneratedContentView: View {
 
     // MARK: - 按 kind 分派点击行为
 
-    private func open(_ entry: GeneratedContentEntry) {
-        switch GeneratedContentPresentation(kind: entry.meta.kind) {
+    private func open(_ entry: ArtifactEntry) {
+        switch ArtifactPresentation(kind: entry.meta.kind) {
         case .web:
             openWeb(entry, version: nil)
         case .image:
@@ -175,9 +276,9 @@ struct GeneratedContentView: View {
         }
     }
 
-    private func openWeb(_ entry: GeneratedContentEntry, version: Int?) {
+    private func openWeb(_ entry: ArtifactEntry, version: Int?) {
         let ref = entry.meta.webReference(version: version)
-        guard let url = entry.connection.session.resolveGeneratedContentHTTPURL(for: ref) else {
+        guard let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
             entry.connection.session.toast = L("无法打开预览：服务端地址未就绪", "Can't open preview: server address unavailable")
             return
         }
@@ -185,15 +286,15 @@ struct GeneratedContentView: View {
     }
 
     /// 图片卡：复用原生多图预览，传当前列表中同一批图片支持左右翻页
-    private func openImage(_ entry: GeneratedContentEntry) {
+    private func openImage(_ entry: ArtifactEntry) {
         let imageEntries = model.visibleEntries.filter {
-            GeneratedContentPresentation(kind: $0.meta.kind) == .image
+            ArtifactPresentation(kind: $0.meta.kind) == .image
         }
         var items: [ImagePreviewItem] = []
         var startIndex: Int?
         for candidate in imageEntries {
             guard let ref = candidate.meta.fileReference(),
-                  let url = candidate.connection.session.resolveGeneratedContentHTTPURL(for: ref) else { continue }
+                  let url = candidate.connection.session.resolveArtifactHTTPURL(for: ref) else { continue }
             if candidate.id == entry.id {
                 startIndex = items.count
             }
@@ -211,9 +312,9 @@ struct GeneratedContentView: View {
     }
 
     /// 视频卡：应用内 AVPlayer 直接播放内容 HTTP 地址（服务端支持 Range 拖动）
-    private func openVideo(_ entry: GeneratedContentEntry) {
+    private func openVideo(_ entry: ArtifactEntry) {
         guard let ref = entry.meta.fileReference(),
-              let url = entry.connection.session.resolveGeneratedContentHTTPURL(for: ref) else {
+              let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
             entry.connection.session.toast = L("无法播放视频：服务端地址未就绪", "Can't play video: server address unavailable")
             return
         }
@@ -221,16 +322,16 @@ struct GeneratedContentView: View {
     }
 
     /// 未知类型兜底：下载到本地缓存后用现有系统预览 / 分享打开
-    private func openFileFallback(_ entry: GeneratedContentEntry) {
+    private func openFileFallback(_ entry: ArtifactEntry) {
         guard let ref = entry.meta.fileReference(),
-              let url = entry.connection.session.resolveGeneratedContentHTTPURL(for: ref) else {
+              let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
             entry.connection.session.toast = L("无法打开内容：服务端地址未就绪", "Can't open content: server address unavailable")
             return
         }
         let title = entry.meta.title
         let session = entry.connection.session
         Task { @MainActor in
-            guard let localURL = await GeneratedContentMediaCache.localURL(for: url) else {
+            guard let localURL = await ArtifactMediaCache.localURL(for: url) else {
                 session.toast = L("无法打开「\(title)」", "Can't open \"\(title)\"")
                 return
             }
@@ -240,8 +341,8 @@ struct GeneratedContentView: View {
 
     // MARK: - 长按菜单
 
-    private func contextMenu(for entry: GeneratedContentEntry) -> MenuModel {
-        let presentation = GeneratedContentPresentation(kind: entry.meta.kind)
+    private func contextMenu(for entry: ArtifactEntry) -> MenuModel {
+        let presentation = ArtifactPresentation(kind: entry.meta.kind)
         var elements: [MenuElement] = [
             .action(
                 title: presentation == .web ? L("打开预览", "Open Preview") : L("打开", "Open"),

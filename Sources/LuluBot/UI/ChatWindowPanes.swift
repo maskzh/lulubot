@@ -36,6 +36,10 @@ struct ChatWindowContext {
         guard !isStandalone else { return nil }
         return state.mainProjectHome
     }
+    /// 主窗口主区是否停留在制品页
+    var isMainArtifacts: Bool {
+        !isStandalone && state.mainDestination == .artifacts
+    }
     /// 主窗口项目主页所属连接
     var projectHomeConnection: MacConnection? {
         guard let home = projectHomeRef else { return nil }
@@ -275,7 +279,23 @@ struct ChatTopBarPane: View {
     /// 顶部操作栏：项目主页沿用原居中结构；会话页为无底色标题 + 两侧玻璃控件，三栏左右等宽侧槽保证短标题居中、长标题截断且不重叠
     @ViewBuilder
     private func bar() -> some View {
-        if let home = context.projectHomeRef,
+        if context.isMainArtifacts {
+            GlassEffectContainer(spacing: DS.Spacing.md) {
+                ZStack {
+                    Text(L("制品", "Artifacts"))
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, DS.Spacing.xl)
+                        .frame(height: WindowLayout.controlHeight)
+                        .glassEffect(.regular, in: .capsule)
+                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: DS.Spacing.md) {
+                        Spacer(minLength: 0)
+                        permissionWarningButton
+                    }
+                }
+            }
+        } else if let home = context.projectHomeRef,
            let connection = context.projectHomeConnection,
            let project = connection.session.mirror.project(id: home.projectId) {
             GlassEffectContainer(spacing: DS.Spacing.md) {
@@ -606,7 +626,7 @@ struct ChatTopBarPane: View {
         NativeMenuPresenter.present(moreMenuModel(for: target, ref: ref), from: moreMenuAnchor, placement: .belowTrailing)
     }
 
-    /// 更多菜单：窗口入口、终端 / Rex、清空上下文与生成内容
+    /// 更多菜单：窗口入口、终端 / Rex 与清空上下文（制品统一收口到左侧栏底部「制品」入口）
     private func moreMenuModel(for target: ChatTarget, ref: ConversationRef) -> MenuModel {
         let openModifiers: MenuKeyModifiers = [.command, .option]
         let connection = context.connection
@@ -660,12 +680,6 @@ struct ChatTopBarPane: View {
                 state.resetBotContext(bot, on: connection)
             })
         }
-        elements.append(.action(
-            title: L("查看制品", "View Artifacts"),
-            icon: .systemImage("square.grid.2x2")
-        ) {
-            GeneratedContentWindowController.shared.open(state: state)
-        })
         return MenuModel(elements: elements)
     }
 }

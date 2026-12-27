@@ -54,8 +54,8 @@ enum RemoteMedia {
         AttachmentThumbnails.load = { url, maxPixelSize in
             await AttachmentThumbnails.loadForFiles?(url, maxPixelSize, fallbackRemoteFiles)
         }
-        MarkdownImageRendering.render = { alt, url, _ in
-            AnyView(RemoteImageView(url: url, alt: alt))
+        MarkdownImageRendering.render = { alt, url, pixelSize in
+            AnyView(RemoteImageView(url: url, alt: alt, premeasuredPixelSize: pixelSize))
         }
     }
 
@@ -177,7 +177,7 @@ enum RemoteMedia {
             guard let fetched = await remoteFiles.fetch(url) else { return nil }
             localURL = fetched
         } else {
-            guard let fetched = await GeneratedContentMediaCache.localURL(for: url) else { return nil }
+            guard let fetched = await ArtifactMediaCache.localURL(for: url) else { return nil }
             localURL = fetched
         }
         guard !Task.isCancelled else { return nil }
@@ -328,17 +328,35 @@ enum RemoteMedia {
     }
 }
 
-/// server 上的图片：下载与后台解码完成前显示占位，点击走进程内无闪屏预览
+/// server 上的图片 / 制品图片：下载与 600px 后台缩略图解码完成前显示固定高度占位，点击走进程内无闪屏预览
 struct RemoteImageView: View {
     let url: URL
     let alt: String
+    var premeasuredPixelSize: CGSize? = nil
     @Environment(\.remoteFiles) private var remoteFiles
+    @Environment(\.artifactURLResolver) private var artifactURLResolver
+    @State private var artifactImage: UIImage?
+
+    /// 制品引用（仅 `artifact://` 有值）
+    private var artifactReference: ArtifactReference? {
+        ArtifactReference.parse(url)
+    }
+
+    /// 按当前会话所属连接解析的制品 HTTP 地址
+    private var resolvedArtifactURL: URL? {
+        guard let ref = artifactReference else { return nil }
+        return artifactURLResolver.flatMap { $0(ref) }
+    }
 
     var body: some View {
         // 读 revision：远程下载或后台解码完成后刷新
         let _ = remoteFiles.revision
         let _ = RemoteMedia.decodeRevision
-        let image = url.isFileURL ? RemoteMedia.cachedImage(at: url.path, remoteFiles: remoteFiles) : nil
+        let isArtifact = artifactReference != nil
+        let localImage = (!isArtifact && url.isFileURL)
+            ? RemoteMedia.cachedImage(at: url.path, remoteFiles: remoteFiles)
+            : nil
+        let image = isArtifact ? artifactImage : localImage
         Group {
             if let image {
                 Image(uiImage: image)
@@ -347,23 +365,50 @@ struct RemoteImageView: View {
                     .frame(width: displaySize(of: image).width, height: displaySize(of: image).height)
                     .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
             } else {
+                // 制品元数据缺失 / 已删除时同样保持固定高度占位，行高不跳动
                 RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
                     .fill(.fill.tertiary)
                     .frame(maxWidth: DS.Layout.imageMaxWidth)
                     .frame(height: DS.Layout.imagePlaceholderHeight)
                     .overlay {
-                        Label(alt.isEmpty ? url.lastPathComponent : alt, systemImage: "photo")
+                        Label(alt.isEmpty ? (isArtifact ? L("图片", "Image") : url.lastPathComponent) : alt, systemImage: "photo")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { Task { await RemoteMedia.previewRemote(url, displayName: alt.isEmpty ? nil : alt, remoteFiles: remoteFiles) } }
+        .onTapGesture { openImage() }
+        .task(id: "\(url.absoluteString)|\(resolvedArtifactURL?.absoluteString ?? "")") {
+            guard artifactReference != nil, let remote = resolvedArtifactURL else { return }
+            if let cached = ArtifactMediaCache.cachedInlineImage(for: remote) {
+                artifactImage = UIImage(data: cached.data)
+            } else if let loaded = await ArtifactMediaCache.loadInlineImage(for: remote) {
+                artifactImage = UIImage(data: loaded.data)
+            }
+        }
+    }
+
+    /// 点击图片：制品走原生图片预览，其余沿用远程文件预览
+    private func openImage() {
+        if artifactReference != nil {
+            guard let remote = resolvedArtifactURL else { return }
+            let title = alt.isEmpty ? "" : alt
+            RemoteMedia.presentImagePreview(
+                items: [ImagePreviewItem(id: remote.absoluteString, url: remote, title: title)],
+                startIndex: 0,
+                remoteFiles: remoteFiles
+            )
+            return
+        }
+        Task { await RemoteMedia.previewRemote(url, displayName: alt.isEmpty ? nil : alt, remoteFiles: remoteFiles) }
     }
 
     private func displaySize(of image: UIImage) -> CGSize {
-        DS.Layout.imageDisplaySize(pixelSize: CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale))
+        if let premeasuredPixelSize, premeasuredPixelSize.width > 0, premeasuredPixelSize.height > 0 {
+            return DS.Layout.imageDisplaySize(pixelSize: premeasuredPixelSize)
+        }
+        return DS.Layout.imageDisplaySize(pixelSize: CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale))
     }
 }
 

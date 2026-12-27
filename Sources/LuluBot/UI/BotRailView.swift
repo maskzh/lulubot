@@ -6,7 +6,7 @@ import SwiftUI
 
 // MARK: - 左侧 Bot 头像栏
 
-/// 主窗口左侧常驻头像栏：上方滚动跨服务器 Bot 列表（置顶优先 + 最近更新时间倒序混排）与「+」新建按钮，底部常驻「快捷键 / 应用设置」
+/// 主窗口左侧常驻头像栏：上方滚动跨服务器 Bot 列表（置顶优先 + 最近更新时间倒序混排）与「+」新建按钮，底部常驻「制品 / 已归档项目 / 快捷键 / 应用设置」
 struct BotRail: View {
     @Bindable var state: AppState
     let isNewBotMenuPresented: Bool
@@ -67,8 +67,17 @@ struct BotRail: View {
             .scrollIndicators(.never)
             .scrollEdgeEffectStyle(.soft, for: .all)
 
-            // 侧边栏底部固定辅助入口：已归档项目 + 快捷键 + 应用设置
+            // 侧边栏底部固定辅助入口：制品 + 已归档项目 + 快捷键 + 应用设置
             VStack(spacing: DS.Spacing.xs) {
+                RailUtilityButton(
+                    symbol: "square.grid.2x2",
+                    accessibilityLabel: L("制品", "Artifacts"),
+                    help: L("制品", "Artifacts"),
+                    isSelected: state.mainDestination == .artifacts
+                ) {
+                    state.openArtifacts()
+                }
+
                 RailUtilityButton(
                     symbol: "archivebox",
                     accessibilityLabel: L("已归档项目", "Archived Projects"),
@@ -223,23 +232,27 @@ struct BotRail: View {
     }
 }
 
-/// 侧边栏底部辅助图标按钮（快捷键、应用设置）：统一 32×32 圆形悬停反馈，视觉克制不抢主操作
+/// 侧边栏底部辅助图标按钮（制品、已归档项目、快捷键、应用设置）：统一 32×32 圆形悬停反馈，视觉克制不抢主操作
 private struct RailUtilityButton: View {
     let symbol: String
     let accessibilityLabel: String
     let help: String
+    var isSelected: Bool = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.callout.weight(.medium))
+                .foregroundStyle(isSelected ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.primary))
                 .frame(width: 32, height: 32)
+                .background(isSelected ? BrandTheme.accent.opacity(0.14) : .clear, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .hoverIconButton()
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help(help)
     }
 }

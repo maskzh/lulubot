@@ -80,6 +80,8 @@ extension AppState {
 
     /// 选中项失效（话题被关闭 / 服务器被移除 / 选中态与默认话题不一致）时顺延到第一项
     func ensureValidSelection() {
+        // 停留在项目主页或制品页时不因后台会话事件把用户踢回聊天
+        guard case .conversation = mainDestination else { return }
         if let selected = selectedConversation, isConversationAvailable(selected) { return }
         guard let first = sortedConversationItems.first else { return }
         selectedConversation = first.ref

@@ -4,19 +4,19 @@ import LuluBotDesign
 import Observation
 import SwiftUI
 
-/// macOS 纯透明无标题栏 Artifact 预览窗：
+/// macOS 纯透明无标题栏网页制品预览窗（仅承接 web 制品的独立预览窗）：
 /// - 启用 `.fullSizeContentView`、`titleVisibility = .hidden`、`titlebarAppearsTransparent = true`、`titlebarSeparatorStyle = .none`，网页直接铺满窗口顶端，不加任何毛玻璃或渐隐遮罩；
 /// - 右侧工具栏仅保留刷新按钮，同时默默同步 `window.title`（供窗口菜单与 Mission Control 识别）以及明暗外观。
 @MainActor
-final class ArtifactWindowController: NSObject, NSToolbarDelegate {
-    static let shared = ArtifactWindowController()
+final class ArtifactWebWindowController: NSObject, NSToolbarDelegate {
+    static let shared = ArtifactWebWindowController()
 
     /// 预览窗口默认尺寸
     private static let defaultSize = NSSize(width: 960, height: 700)
     /// 预览窗口最小尺寸
     private static let minSize = NSSize(width: 520, height: 420)
     /// 窗口位置与尺寸持久化键名
-    private static let frameAutosaveName = "LuluBotArtifactWindowFrame"
+    private static let frameAutosaveName = "LuluBotArtifactWebWindowFrame"
 
     @Observable
     fileprivate final class ViewerState {
@@ -50,7 +50,7 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
     private func ensureWindow() -> NSWindow {
         if let existing = window { return existing }
 
-        let rootView = ArtifactWindowHostView(
+        let rootView = ArtifactWebWindowHostView(
             viewerState: viewerState,
             onTitleChange: { [weak self] title in
                 guard let self, let window = self.window else { return }
@@ -142,8 +142,8 @@ final class ArtifactWindowController: NSObject, NSToolbarDelegate {
     }
 }
 
-private struct ArtifactWindowHostView: View {
-    let viewerState: ArtifactWindowController.ViewerState
+private struct ArtifactWebWindowHostView: View {
+    let viewerState: ArtifactWebWindowController.ViewerState
     let onTitleChange: (String?) -> Void
     let onThemeChange: (ArtifactPageTheme?) -> Void
 

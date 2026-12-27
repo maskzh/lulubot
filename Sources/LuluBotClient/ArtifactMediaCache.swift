@@ -1,4 +1,7 @@
+import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// 制品媒体文件缓存（Mac 与 iOS 共用）：远程内容 HTTP 地址按需下载到本地缓存，供图片封面、图片预览与未知类型兜底预览复用
 @MainActor
@@ -54,4 +57,79 @@ public enum ArtifactMediaCache {
         let cleaned = component.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }
         return cleaned.isEmpty ? "_" : String(cleaned)
     }
+    /// 对话流内联制品图片的缩略图最大长边像素（600px，不直接解原始大图）
+    public static let inlineThumbnailMaxPixelSize: CGFloat = 600
+
+    /// 内联缩略图的内存缓存条数上限
+    private static let inlineThumbnailCacheCountLimit = 128
+
+    /// 内存缓存已解码缩略图数据（键为远程地址）
+    private static let inlineThumbnailCache: NSCache<NSString, ArtifactInlineImageBox> = {
+        let cache = NSCache<NSString, ArtifactInlineImageBox>()
+        cache.countLimit = inlineThumbnailCacheCountLimit
+        return cache
+    }()
+
+    /// 内联缩略图结果（编码后的 JPEG 数据与像素尺寸，可跨线程安全传递）
+    public struct ArtifactInlineImage: Sendable {
+        public let data: Data
+        public let pixelSize: CGSize
+
+        public init(data: Data, pixelSize: CGSize) {
+            self.data = data
+            self.pixelSize = pixelSize
+        }
+    }
+
+    /// NSCache 只保存类实例的包装盒
+    private final class ArtifactInlineImageBox: @unchecked Sendable {
+        let image: ArtifactInlineImage
+
+        init(_ image: ArtifactInlineImage) {
+            self.image = image
+        }
+    }
+
+    /// 读取已缓存的 600px 内联缩略图（未命中返回 nil，不触发网络与解码）
+    public static func cachedInlineImage(for remoteURL: URL) -> ArtifactInlineImage? {
+        inlineThumbnailCache.object(forKey: remoteURL.absoluteString as NSString)?.image
+    }
+
+    /// 下载并按 600px 长边降采样解码为内联缩略图（内存缓存优先，磁盘缓存复用 localURL）
+    public static func loadInlineImage(
+        for remoteURL: URL,
+        maxPixelSize: CGFloat = inlineThumbnailMaxPixelSize
+    ) async -> ArtifactInlineImage? {
+        let key = "\(remoteURL.absoluteString)#\(Int(maxPixelSize))" as NSString
+        if let hit = inlineThumbnailCache.object(forKey: key) { return hit.image }
+        guard let localURL = await localURL(for: remoteURL) else { return nil }
+        guard !Task.isCancelled else { return nil }
+        let decoded = await Task.detached(priority: .userInitiated) {
+            Self.decodeThumbnail(at: localURL, maxPixelSize: maxPixelSize)
+        }.value
+        guard let decoded else { return nil }
+        inlineThumbnailCache.setObject(ArtifactInlineImageBox(decoded), forKey: key)
+        return decoded
+    }
+
+    /// 后台按最大长边降采样解码并编码为 JPEG，供内联图片展示
+    nonisolated private static func decodeThumbnail(at url: URL, maxPixelSize: CGFloat) -> ArtifactInlineImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return ArtifactInlineImage(
+            data: output as Data,
+            pixelSize: CGSize(width: cgImage.width, height: cgImage.height)
+        )
+    }
+
 }

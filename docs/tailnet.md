@@ -27,11 +27,11 @@
 ## 3. 架构
 
 ```
-iPhone / Mac ──tailnet / wss──▶ lulubot server（进程内 tsnet 节点，:443 TLS）──▶ 同进程 HTTP / WebSocket Handler（/v1 与 /generated-content/<id>/）
+iPhone / Mac ──tailnet / wss──▶ lulubot server（进程内 tsnet 节点，:443 TLS）──▶ 同进程 HTTP / WebSocket Handler（/v1 与 /artifacts/<id>/）
 ```
 
 - **进程内直嵌 `tsnet`（macOS / Linux 共用）**：服务端迁至 Go 单二进制 `lulubot`（`server/internal/tailnet/`）后，不再拉起独立的 `lulubot-tailnet` 子进程或额外回环 TCP 转发：
-  - `TSNetController` 直接把 `tsnet.Server.ListenTLS("tcp", ":443")` 挂到同进程的 WebSocket & 生成内容 HTTP Handler 上，零额外进程开销；
+  - `TSNetController` 直接把 `tsnet.Server.ListenTLS("tcp", ":443")` 挂到同进程的 WebSocket & 制品 HTTP Handler 上，零额外进程开销；
   - 开关打开（或 CLI 传入 `--tailnet`）即启动，关闭、退出登录或 server 退出时优雅停机；
   - Linux 与 macOS 统一通过 Go `CGO_ENABLED=0` 构建进单个 `lulubot` 可执行文件。
 - **状态查询与退出登录**：客户端通过 Protocol v9 RPC（`tailnetStatus` / `tailnetLogout`）按需查询节点状态与退出登录，节点状态包含：

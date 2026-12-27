@@ -184,7 +184,7 @@ private final class ChatShellController: NSSplitViewController {
         observeProjectHome()
     }
 
-    /// 监听主区目的地：切换时显示 / 隐藏项目主页宿主并重建对应项目根视图
+    /// 监听主区目的地：切换时显示 / 隐藏主区宿主（项目主页或制品页）并重建对应根视图
     private func observeProjectHome() {
         guard !context.isStandalone, let projectHomeHost else { return }
         let destination = withObservationTracking {
@@ -192,23 +192,40 @@ private final class ChatShellController: NSSplitViewController {
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeProjectHome() }
         }
-        guard let home = destination.projectHome,
-              let connection = state.pool.connection(for: home.serverId),
-              connection.session.mirror.project(id: home.projectId) != nil else {
-            projectHomeHost.isHidden = true
-            projectHomeKey = nil
-            projectHomeHost.rootView = AnyView(EmptyView())
-            return
+        switch destination {
+        case .conversation:
+            hideMainAreaHost()
+        case .artifacts:
+            if projectHomeKey != "artifacts" {
+                projectHomeKey = "artifacts"
+                projectHomeHost.rootView = AnyView(ArtifactsMacView(state: state))
+            }
+            projectHomeHost.isHidden = false
+            showJumpButton(for: nil)
+        case .projectHome(let home):
+            guard let connection = state.pool.connection(for: home.serverId),
+                  connection.session.mirror.project(id: home.projectId) != nil else {
+                hideMainAreaHost()
+                return
+            }
+            if projectHomeKey != home.compositeKey {
+                projectHomeKey = home.compositeKey
+                connection.session.discardDraftThreads(projectId: home.projectId)
+                projectHomeHost.rootView = AnyView(
+                    ChatProjectHomeHostView(state: state, connection: connection, projectId: home.projectId)
+                )
+            }
+            projectHomeHost.isHidden = false
+            showJumpButton(for: nil)
         }
-        if projectHomeKey != home.compositeKey {
-            projectHomeKey = home.compositeKey
-            connection.session.discardDraftThreads(projectId: home.projectId)
-            projectHomeHost.rootView = AnyView(
-                ChatProjectHomeHostView(state: state, connection: connection, projectId: home.projectId)
-            )
-        }
-        projectHomeHost.isHidden = false
-        showJumpButton(for: nil)
+    }
+
+    /// 隐藏主区宿主并清空根视图
+    private func hideMainAreaHost() {
+        guard let projectHomeHost else { return }
+        projectHomeHost.isHidden = true
+        projectHomeKey = nil
+        projectHomeHost.rootView = AnyView(EmptyView())
     }
 
     override func viewDidLayout() {

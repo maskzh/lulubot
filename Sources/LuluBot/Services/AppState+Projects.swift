@@ -18,10 +18,16 @@ extension AppState {
 
     /// 主窗口主区当前有效目的地（项目已不存在时退回对话）
     var mainDestination: MainDestination {
-        guard let home = mainNavigation.destination.projectHome,
-              let connection = pool.connection(for: home.serverId),
-              connection.session.mirror.project(id: home.projectId) != nil else { return .conversation }
-        return .projectHome(home)
+        switch mainNavigation.destination {
+        case .conversation:
+            return .conversation
+        case .artifacts:
+            return .artifacts
+        case .projectHome(let home):
+            guard let connection = pool.connection(for: home.serverId),
+                  connection.session.mirror.project(id: home.projectId) != nil else { return .conversation }
+            return .projectHome(home)
+        }
     }
 
     /// 主窗口当前项目上下文（目的地为项目主页或对话保留的返回上下文，已不存在时为 nil）
@@ -48,6 +54,13 @@ extension AppState {
         mainNavigation.openProjectHome(ProjectHomeRef(serverId: connection.id, projectId: projectId))
         selectedConversation = nil
         pool.connection(for: connection.id)?.session.toast = nil
+        panelFocusRevision += 1
+    }
+
+    /// 左侧栏底部「制品」入口：主区切到跨服务器制品网格
+    func openArtifacts() {
+        mainNavigation.openArtifacts()
+        selectedConversation = nil
         panelFocusRevision += 1
     }
 

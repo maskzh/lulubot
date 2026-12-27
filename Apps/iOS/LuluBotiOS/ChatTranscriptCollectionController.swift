@@ -535,11 +535,18 @@ final class ChatTranscriptCollectionController: UIViewController {
         )
     }
 
-    /// SwiftUI 托管行的内容（单元格显示与离屏测高共用同一份视图，含所属连接的 remoteFiles 环境），末项带列表底部留白
+    /// SwiftUI 托管行的内容（单元格显示与离屏测高共用同一份视图，含所属连接的 remoteFiles 与制品地址解析环境），末项带列表底部留白
     private func hostedContent(for item: ListItem) -> AnyView? {
         let inset = bottomInset(for: item)
+        let session = session
         return rowContent(for: item).map {
-            AnyView($0.padding(.bottom, inset).environment(\.remoteFiles, session.remoteFiles))
+            AnyView(
+                $0.padding(.bottom, inset)
+                    .environment(\.remoteFiles, session.remoteFiles)
+                    .environment(\.artifactURLResolver, ArtifactURLResolver { reference in
+                        session.resolveArtifactHTTPURL(for: reference)
+                    })
+            )
         }
     }
 

@@ -5,52 +5,8 @@ import LuluBotDesign
 import QuickLookUI
 import SwiftUI
 
-/// macOS 制品窗口控制器：从聊天页「更多」进入，按 Bot 汇总展示生成的网页 / 图片 / 视频（与 iOS 制品页同构）
-@MainActor
-final class GeneratedContentWindowController {
-    static let shared = GeneratedContentWindowController()
-
-    /// 窗口默认尺寸
-    private static let defaultSize = NSSize(width: 860, height: 680)
-    /// 窗口最小尺寸
-    private static let minSize = NSSize(width: 460, height: 420)
-    /// 窗口位置与尺寸持久化键名
-    private static let frameAutosaveName = "LuluBotGeneratedContentWindowFrame"
-
-    private let window = ManagedWindow<GeneratedContentWindowRoot>(
-        toolbarIdentifier: "LuluBotGeneratedContentToolbar",
-        frameAutosaveName: GeneratedContentWindowController.frameAutosaveName,
-        minSize: GeneratedContentWindowController.minSize,
-        initialSize: GeneratedContentWindowController.defaultSize
-    )
-    /// 每次打开递增，驱动页面重建搜索词与筛选等状态
-    private var openRevision = 0
-
-    private init() {}
-
-    /// 打开（或复用）制品窗口
-    func open(state: AppState) {
-        openRevision += 1
-        window.show(
-            title: L("制品", "Artifacts"),
-            rootView: GeneratedContentWindowRoot(state: state, revision: openRevision)
-        )
-    }
-}
-
-/// 制品窗口根视图：按打开序号重建页面状态
-struct GeneratedContentWindowRoot: View {
-    let state: AppState
-    let revision: Int
-
-    var body: some View {
-        GeneratedContentMacView(state: state)
-            .id(revision)
-    }
-}
-
 /// 制品页（macOS）：自适应卡片网格展示网页 / 图片 / 视频及扩展类型，支持顶部搜索、类型筛选、右键菜单与删除
-struct GeneratedContentMacView: View {
+struct ArtifactsMacView: View {
     /// 卡片最小宽度（窗口宽度变化时自动决定列数）
     private static let cardMinWidth: CGFloat = 190
     /// 搜索框最大宽度
@@ -92,7 +48,7 @@ struct GeneratedContentMacView: View {
         }
         .background(DS.Surface.pageBackground)
         .alert(
-            L("删除制品？", "Delete Generated Content?"),
+            L("删除制品？", "Delete Artifact?"),
             isPresented: Binding(
                 get: { pendingDelete != nil },
                 set: { if !$0 { pendingDelete = nil } }
@@ -212,7 +168,7 @@ struct GeneratedContentMacView: View {
             ContentUnavailableView(
                 L("未连接服务端", "Not Connected"),
                 systemImage: ServerIcon.cloud.symbolName,
-                description: Text(L("连接服务端后查看制品。", "Connect a server to view generated content."))
+                description: Text(L("连接服务端后查看制品。", "Connect a server to view artifacts."))
             )
         } else if !model.trimmedSearchText.isEmpty {
             ContentUnavailableView.search(text: model.searchText)
@@ -243,7 +199,7 @@ struct GeneratedContentMacView: View {
             errorMessage = L("无法打开预览：服务端地址未就绪", "Can't open preview: server address unavailable")
             return
         }
-        ArtifactWindowController.shared.open(reference: ref, url: url)
+        ArtifactWebWindowController.shared.open(reference: ref, url: url)
     }
 
     /// 图片 / 视频 / 未知类型：下载到本地缓存后走系统快速查看（图片查看、视频播放与文件预览）
