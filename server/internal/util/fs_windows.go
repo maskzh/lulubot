@@ -17,6 +17,11 @@ const (
 
 // WriteFileAtomic 在 Windows 平台使用 renameio/maybe 写入目标文件。
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return writeFileAtomicDurable(path, data, perm)
+}
+
+// writeFileAtomicDurable 在 Windows 平台通过 renameio/maybe 执行持久化写入，供生产路径与单测共用。
+func writeFileAtomicDurable(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), defaultDirPerm); err != nil {
 		return err
 	}

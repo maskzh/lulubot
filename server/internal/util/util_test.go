@@ -8,9 +8,20 @@ import (
 )
 
 func TestWriteFileAtomic(t *testing.T) {
+	assertWriteFileAtomic(t, WriteFileAtomic)
+}
+
+// TestWriteFileAtomicDurable 覆盖真实 renameio 持久写入路径（含 fsync）。
+func TestWriteFileAtomicDurable(t *testing.T) {
+	assertWriteFileAtomic(t, writeFileAtomicDurable)
+}
+
+// assertWriteFileAtomic 校验原子写入的内容、权限与无临时文件残留。
+func assertWriteFileAtomic(t *testing.T, writeFn func(string, []byte, os.FileMode) error) {
+	t.Helper()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "nested", "secret.txt")
-	if err := WriteFileAtomic(target, []byte("hello"), 0o600); err != nil {
+	if err := writeFn(target, []byte("hello"), 0o600); err != nil {
 		t.Fatalf("WriteFileAtomic 写入失败: %v", err)
 	}
 	data, err := os.ReadFile(target)
@@ -28,7 +39,7 @@ func TestWriteFileAtomic(t *testing.T) {
 		t.Fatalf("文件权限不符: got %o, want 600", perm)
 	}
 	// 覆盖写入并检查目录无残留临时文件
-	if err := WriteFileAtomic(target, []byte("updated"), 0o644); err != nil {
+	if err := writeFn(target, []byte("updated"), 0o644); err != nil {
 		t.Fatalf("覆盖写入失败: %v", err)
 	}
 	data, _ = os.ReadFile(target)
