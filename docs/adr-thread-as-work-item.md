@@ -5,6 +5,8 @@
 - 修订对象：`docs/rfc-projects-and-threads.md`（§2.1 / §3.1 / §4 / §5.3 / §6.5 / §7.2）、`docs/protocol-v12.md`（§3.3 / §4 / §9）、新增 `docs/protocol-v13.md`
 - 分支：`feat/project-thread-as-work-item`
 
+> 术语更新（2026-12-27）：界面「话题」已改称「会话」，「默认话题」改称「主会话」，见 [adr-session-terminology.md](adr-session-terminology.md)；本文正文保留原词。
+
 ---
 
 ## 1. 背景与实证
@@ -216,3 +218,10 @@ flowchart LR
 | Step 3 收口 | 删除 BoardCard 全部代码、协议字段与测试；`protocol.Version` 升到 13 | 见 `docs/protocol-v13.md` |
 
 各步任务清单与验收标准见 RFC §7.4。
+
+## 9. 修订记录（2026-12-28）
+
+- **不变量 5 从写入端彻底收口**：项目 `board.jsonl` 只承载协作总线事件（`dispatch` / 跨 Bot `reply` / `note` / `subagent` / `feedback` / `system` / 内部 `read` `wake`），不再双写用户普通对话的 `root` 与面向用户的 `reply`；读取端与派生 `board.jsonl` 发布层对存量日志里遗留的 `root` 及无 `TargetBotID` 的 `reply` 一律对所有成员与 Lead 屏蔽（SQLite 原始事件与 `seq` 不变）。
+- **项目态势快照独立标签与冷启动触发**：项目话题冷启动投递注入 `<board_snapshot root="…" path="…" pending="…">` 态势快照并推进已读水位，与后续增量 `<board>` 事件流分离；热会话续聊不再按 `lastRead == 0` 重复注入快照。快照正文按转义闭合标签后的真实长度严格控制 `<= 4000` 字符。
+- **项目记忆权限挂在命名空间上**：活跃项目所有成员与全局 Lead 均可读写本项目记忆 `project-<id>`；归档中 / 已归档项目对本项目成员与全局 Lead 一律只读；跨项目、非成员与不存在的项目命名空间一律拒绝，`ClearNamespace` 永不触碰 `project-` 前缀。
+- **项目看板协调者视角实时取当前项目负责人**：增量过滤与挂起唤醒判定统一使用当前 `project.LeadBotID`，不再使用历史 `state.CoordinatorBotID`；`pending` 仅统计与当前任务同派单树或归属当前任务 / 当前话题的未完成任务、挂起唤醒与未完成子代理。

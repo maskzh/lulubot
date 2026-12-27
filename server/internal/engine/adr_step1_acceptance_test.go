@@ -532,6 +532,7 @@ func TestADRStep1BoardSnapshotDerivedFromThreads(t *testing.T) {
 	}
 	dispatchTask := protocol.DispatchTask{
 		ID: "task-dispatch", BotID: memberB.ID, BotName: memberB.Name, Prompt: "派单问题", ThreadID: dispatch.ID,
+		FromBotID: &leadID,
 		CreatedAt: protocol.NewTimestamp(now.Add(-4 * time.Minute)), Status: protocol.TaskStatusCompleted,
 		FollowUps: []protocol.TaskFollowUp{}, PostReplies: []protocol.TaskReply{}, Steps: []protocol.TaskStep{},
 		Reply: &protocol.TaskReply{Text: longReply, CreatedAt: protocol.NewTimestamp(now.Add(-3 * time.Minute))},

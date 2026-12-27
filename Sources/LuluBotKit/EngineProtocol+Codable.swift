@@ -98,7 +98,7 @@ extension EngineRequest: Codable {
         case setSecret
         case updateClientPresence
         case testBarkPush
-        case deleteGeneratedContent
+        case deleteArtifact
     }
 
     private enum ParamKey: String, CodingKey {
@@ -434,8 +434,8 @@ extension EngineRequest: Codable {
             var p = try begin(.testBarkPush)
             try p.encodeIfPresent(url, forKey: .url)
             try p.encodeIfPresent(encryptionKey, forKey: .encryptionKey)
-        case .deleteGeneratedContent(let id):
-            var p = try begin(.deleteGeneratedContent)
+        case .deleteArtifact(let id):
+            var p = try begin(.deleteArtifact)
             try p.encode(id, forKey: .id)
         }
     }
@@ -687,8 +687,8 @@ extension EngineRequest: Codable {
                 url: try p.decodeIfPresent(String.self, forKey: .url),
                 encryptionKey: try p.decodeIfPresent(String.self, forKey: .encryptionKey)
             )
-        case .deleteGeneratedContent:
-            return .deleteGeneratedContent(id: try p.decode(String.self, forKey: .id))
+        case .deleteArtifact:
+            return .deleteArtifact(id: try p.decode(String.self, forKey: .id))
         case .snapshot, .refreshBotStates, .reload, .stopServer, .shutdown, .tailnetStatus, .tailnetPeers, .tailnetLogout:
             fatalError("无参方法已在上方返回")
         }

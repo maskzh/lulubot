@@ -53,8 +53,13 @@ public final class EngineMirror {
     public private(set) var isRexInstalled: Bool?
     /// 语音识别是否可用（旧版 server 未上报时为 nil，按不可用处理）
     public private(set) var speechRecognitionAvailable: Bool?
-    /// 服务端同步过来的生成内容列表（覆盖所有 kind，按更新时间倒序）
-    public private(set) var generatedContents: [GeneratedContentMeta] = []
+    /// 服务端同步过来的制品列表（覆盖所有 kind，按更新时间倒序）
+    public private(set) var artifacts: [ArtifactMeta] = []
+
+    /// 按制品 ID 查找当前服务器同步到镜像的制品元数据（不存在或已删除返回 nil）
+    public func artifact(id: String) -> ArtifactMeta? {
+        artifacts.first { $0.id == id }
+    }
 
     /// 已拿到当前 server 的首份快照
     public internal(set) var hasLoadedSnapshot = false
@@ -104,7 +109,7 @@ public final class EngineMirror {
             agentModels: agentModels,
             botUsages: botUsages,
             speechRecognitionAvailable: speechRecognitionAvailable,
-            generatedContents: generatedContents,
+            artifacts: artifacts,
             projects: projects
         )
     }
@@ -198,9 +203,9 @@ public final class EngineMirror {
         case .speechRecognitionAvailable(let next):
             guard speechRecognitionAvailable != next else { return false }
             speechRecognitionAvailable = next
-        case .generatedContents(let next):
-            guard generatedContents != next else { return false }
-            generatedContents = next
+        case .artifacts(let next):
+            guard artifacts != next else { return false }
+            artifacts = next
         case .botModels(let next):
             guard botModels != next else { return false }
             botModels = next
@@ -278,6 +283,55 @@ public final class EngineMirror {
     /// 该 Bot 任一话题下运行中的子 Agent 终端
     public func subagents(for bot: Bot) -> [SubagentTerminalInfo] {
         threads.filter { $0.botId == bot.id }.flatMap { subagentsByThread[$0.id] ?? [] }
+    }
+
+    /// 指定话题下正在等待用户确认的子代理
+    public func blockedSubagents(forThread threadId: String) -> [SubagentTerminalInfo] {
+        subagents(forThread: threadId).filter(\.isWaitingForUser)
+    }
+
+    /// 指定话题下正在工作的子代理
+    public func workingSubagents(forThread threadId: String) -> [SubagentTerminalInfo] {
+        subagents(forThread: threadId).filter(\.isWorking)
+    }
+
+    /// 指定话题下阻塞子代理的一句话摘要（空时返回 nil）
+    public func subagentBlockedSummary(forThread threadId: String) -> String? {
+        let blocked = blockedSubagents(forThread: threadId)
+        guard !blocked.isEmpty else { return nil }
+        if blocked.count == 1 {
+            if let detail = blocked[0].blockedDetailText {
+                return L("子代理等你确认：\(detail)", "Subagent needs input: \(detail)")
+            }
+            return L("子代理等你确认", "Subagent needs input")
+        }
+        return L("\(blocked.count) 个子代理等你确认", "\(blocked.count) subagents need input")
+    }
+
+    /// 指定话题下工作子代理的一句话摘要（空时返回 nil）
+    public func subagentWorkingSummary(forThread threadId: String) -> String? {
+        let working = workingSubagents(forThread: threadId)
+        guard !working.isEmpty else { return nil }
+        if working.count == 1 {
+            let activity = working[0].workingActivityText ?? L("思考中", "Thinking")
+            return L("子代理：\(activity)", "Subagent: \(activity)")
+        }
+        return L("\(working.count) 个子代理工作中", "\(working.count) subagents working")
+    }
+
+    /// 列表头像徽标状态：只聚合私聊话题（不含项目话题），子代理阻塞 / 工作也计入
+    public func listBadgeState(for bot: Bot) -> BotRuntimeState {
+        let ownThreads = threads(for: bot.id)
+        let threadIds = ownThreads.isEmpty ? [bot.id] : ownThreads.map(\.id)
+        let mainState = status(of: bot).state
+        if mainState == .blocked || threadIds.contains(where: { !blockedSubagents(forThread: $0).isEmpty }) {
+            return .blocked
+        }
+        if mainState == .working || mainState == .running
+            || threadIds.contains(where: { earliestPendingByThread[$0] != nil || !workingSubagents(forThread: $0).isEmpty }) {
+            return .working
+        }
+        return mainState
     }
 
     public func agent(for bot: Bot) -> ExternalAgent? {
@@ -533,7 +587,7 @@ extension EngineSnapshot {
             + (readCursors.map { [.readCursors($0)] } ?? [])
             + (isRexInstalled.map { [.rexInstalled($0)] } ?? [])
             + (speechRecognitionAvailable.map { [.speechRecognitionAvailable($0)] } ?? [])
-            + (generatedContents.map { [.generatedContents($0)] } ?? [])
+            + (artifacts.map { [.artifacts($0)] } ?? [])
             + (botModels.map { [.botModels($0)] } ?? [])
             + (agentModels.map { [.agentModels($0)] } ?? [])
             + (botUsages.map { [.botUsages($0)] } ?? [])
@@ -867,13 +921,14 @@ extension EngineMirror {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// 指定话题是否处于忙态：存在未完成任务，或运行态为工作中 / 待处理
+    /// 指定话题是否处于忙态：存在未完成任务、运行态为工作中 / 待处理，或存在活跃子代理
     public func isThreadBusy(_ threadId: String) -> Bool {
         if tasks(for: threadId).contains(where: { $0.status.isPending }) {
             return true
         }
         let state = status(ofThread: threadId).state
-        return state == .working || state == .blocked
+        if state == .working || state == .blocked { return true }
+        return !blockedSubagents(forThread: threadId).isEmpty || !workingSubagents(forThread: threadId).isEmpty
     }
 
     /// Bot 是否处于忙态：任一开放话题处于忙态（含默认话题回退）

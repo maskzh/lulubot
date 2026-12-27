@@ -14,10 +14,11 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// memoryBackendAdapter 将 memory.Client 适配为 mcp.MemoryBackend（携带当前会话的项目记忆权限上下文）。
+// memoryBackendAdapter 将 memory.Client 适配为 mcp.MemoryBackend（项目权限由 memory.Client 命名空间级回调兜底）。
 type memoryBackendAdapter struct {
 	client *memory.Client
-	scope  memory.AccessScope
+	// defaultProjectNamespace 当前话题所属项目的记忆命名空间，用于默认搜索附带本项目范围。
+	defaultProjectNamespace string
 }
 
 func (a *memoryBackendAdapter) Search(ctx context.Context, caller protocol.Bot, query string, namespace *string, limit int) ([]mcp.MemoryRecord, error) {
@@ -25,7 +26,15 @@ func (a *memoryBackendAdapter) Search(ctx context.Context, caller protocol.Bot, 
 	if namespace != nil {
 		ns = *namespace
 	}
-	records, err := a.client.SearchIn(ctx, caller, a.scope, query, ns, limit)
+	var (
+		records []memory.Record
+		err     error
+	)
+	if ns == "" {
+		records, err = a.client.SearchWithDefaultScopes(ctx, caller, query, a.defaultProjectNamespace, limit)
+	} else {
+		records, err = a.client.Search(ctx, caller, query, ns, limit)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +46,7 @@ func (a *memoryBackendAdapter) List(ctx context.Context, caller protocol.Bot, na
 	if namespace != nil {
 		ns = *namespace
 	}
-	records, err := a.client.ListIn(ctx, caller, a.scope, ns, limit)
+	records, err := a.client.List(ctx, caller, ns, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +58,7 @@ func (a *memoryBackendAdapter) Save(ctx context.Context, caller protocol.Bot, ti
 	if namespace != nil {
 		ns = *namespace
 	}
-	rec, err := a.client.SaveIn(ctx, caller, a.scope, title, content, tags, ns)
+	rec, err := a.client.Save(ctx, caller, title, content, tags, ns)
 	if err != nil {
 		return mcp.MemoryRecord{}, err
 	}
@@ -62,7 +71,7 @@ func (a *memoryBackendAdapter) Update(ctx context.Context, caller protocol.Bot, 
 		cp := append([]string(nil), tags...)
 		tagsPtr = &cp
 	}
-	rec, err := a.client.UpdateIn(ctx, caller, a.scope, id, title, content, tagsPtr)
+	rec, err := a.client.Update(ctx, caller, id, title, content, tagsPtr)
 	if err != nil {
 		return mcp.MemoryRecord{}, err
 	}
@@ -70,7 +79,7 @@ func (a *memoryBackendAdapter) Update(ctx context.Context, caller protocol.Bot, 
 }
 
 func (a *memoryBackendAdapter) Delete(ctx context.Context, caller protocol.Bot, id string) error {
-	return a.client.DeleteIn(ctx, caller, a.scope, id)
+	return a.client.Delete(ctx, caller, id)
 }
 
 func convertMemoryRecord(r memory.Record) mcp.MemoryRecord {

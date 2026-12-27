@@ -189,7 +189,12 @@ func runBotUpdate(args []string, stdout, stderr io.Writer) int {
 		bot.Effort = optionalTrimmedString(*effort)
 	}
 	if visited["disabled-tool-groups"] {
-		bot.DisabledToolGroups = splitCommaList(*disabledToolGroups)
+		groups := splitCommaList(*disabledToolGroups)
+		if err := protocol.ValidateDisabledToolGroups(groups); err != nil {
+			_, _ = fmt.Fprintf(stderr, "禁用工具组不合法：%v\n", err)
+			return exitCodeErr
+		}
+		bot.DisabledToolGroups = groups
 	}
 	if _, err := callRPC(protocol.MethodUpdateBot, map[string]any{"bot": bot}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "更新 Bot 失败：%v\n", err)
@@ -207,7 +212,7 @@ func runBotDelete(args []string, stdout, stderr io.Writer) int {
 	botTarget := args[0]
 	fs := flag.NewFlagSet("bot delete", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	purgeData := fs.Bool("purge-data", false, "同时删除该 Bot 的工作区、记忆、任务与生成内容等数据")
+	purgeData := fs.Bool("purge-data", false, "同时删除该 Bot 的工作区、记忆、任务与制品等数据")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitCodeErr
 	}

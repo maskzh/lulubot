@@ -8,8 +8,8 @@ import (
 
 // Bot 归档格式、占位符与安全限制常量。
 const (
-	// FormatVersion 当前 Bot 归档包格式版本号。
-	FormatVersion = 1
+	// FormatVersion 当前 Bot 归档包格式版本号（v2 起制品目录与字段统一为 Artifact）。
+	FormatVersion = 2
 	// ArchiveFileExtension 推荐的 Bot 归档包扩展名。
 	ArchiveFileExtension = ".lulubot-bot.tar.gz"
 	// WorkspacePathPlaceholder 归档内用于替代源工作区绝对路径的可移植占位符。
@@ -31,8 +31,8 @@ const (
 	avatarDirPrefix = "avatar/"
 	// workspaceDirPrefix 归档内工作区子目录前缀。
 	workspaceDirPrefix = "workspace/"
-	// generatedContentsDirPrefix 归档内生成内容子目录前缀。
-	generatedContentsDirPrefix = "generatedContents/"
+	// artifactsDirPrefix 归档内制品子目录前缀。
+	artifactsDirPrefix = "artifacts/"
 	// avatarPlaceholderPrefix bot.json 中标识归档内头像文件的占位符前缀。
 	avatarPlaceholderPrefix = "$LULUBOT_AVATAR/"
 
@@ -85,31 +85,31 @@ var (
 
 // Manifest 描述归档包顶层元数据与资产计数。
 type Manifest struct {
-	FormatVersion            int            `json:"formatVersion"`
-	ExportedAt               string         `json:"exportedAt"`
-	SourceHost               string         `json:"sourceHost,omitempty"`
-	SourceOS                 string         `json:"sourceOS,omitempty"`
-	BotID                    string         `json:"botId"`
-	BotName                  string         `json:"botName"`
-	IncludeGeneratedContents bool           `json:"includeGeneratedContents"`
-	IncludeSecrets           bool           `json:"includeSecrets"`
-	Counts                   ManifestCounts `json:"counts"`
+	FormatVersion    int            `json:"formatVersion"`
+	ExportedAt       string         `json:"exportedAt"`
+	SourceHost       string         `json:"sourceHost,omitempty"`
+	SourceOS         string         `json:"sourceOS,omitempty"`
+	BotID            string         `json:"botId"`
+	BotName          string         `json:"botName"`
+	IncludeArtifacts bool           `json:"includeArtifacts"`
+	IncludeSecrets   bool           `json:"includeSecrets"`
+	Counts           ManifestCounts `json:"counts"`
 }
 
 // ManifestCounts 记录归档包内各类资产的数量。
 type ManifestCounts struct {
-	Memories          int `json:"memories"`
-	Tasks             int `json:"tasks"`
-	Surfaces          int `json:"surfaces"`
-	Schedules         int `json:"schedules"`
-	GeneratedContents int `json:"generatedContents"`
-	WorkspaceFiles    int `json:"workspaceFiles"`
+	Memories       int `json:"memories"`
+	Tasks          int `json:"tasks"`
+	Surfaces       int `json:"surfaces"`
+	Schedules      int `json:"schedules"`
+	Artifacts      int `json:"artifacts"`
+	WorkspaceFiles int `json:"workspaceFiles"`
 }
 
 // ExportOptions 控制单次 Bot 导出行为。
 type ExportOptions struct {
-	// IncludeGeneratedContents 是否打包该 Bot 名下的生成内容（网页、图片、视频等，默认建议 true）。
-	IncludeGeneratedContents bool
+	// IncludeArtifacts 是否打包该 Bot 名下的制品（网页、图片、视频等，默认建议 true）。
+	IncludeArtifacts bool
 	// IncludeSecrets 是否保留 IM 渠道敏感密钥（默认 false，导出时剥离 AppSecret）。
 	IncludeSecrets bool
 	// Now 可选注入时钟，留空使用 time.Now().UTC()。
@@ -134,11 +134,11 @@ type ImportOptions struct {
 
 // ImportResult 描述单次导入完成后的汇总信息与降级/重映射明细。
 type ImportResult struct {
-	Bot                       BotSummary        `json:"bot"`
-	Mode                      ImportMode        `json:"mode"`
-	Counts                    ManifestCounts    `json:"counts"`
-	GeneratedContentIDMapping map[string]string `json:"generatedContentIdMapping,omitempty"`
-	Warnings                  []string          `json:"warnings,omitempty"`
+	Bot               BotSummary        `json:"bot"`
+	Mode              ImportMode        `json:"mode"`
+	Counts            ManifestCounts    `json:"counts"`
+	ArtifactIDMapping map[string]string `json:"artifactIdMapping,omitempty"`
+	Warnings          []string          `json:"warnings,omitempty"`
 }
 
 // BotSummary 返回导入后的关键 Bot 字段摘要。

@@ -11,16 +11,16 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// tailnet、生成内容、服务控制与语音转文字子命令帮助说明。
+// tailnet、制品、服务控制与语音转文字子命令帮助说明。
 const (
 	tailnetCmdUsage = `用法：
   lulubot tailnet status    查看内嵌 Tailscale 节点状态
   lulubot tailnet peers     查看 tailnet 其他设备
   lulubot tailnet logout    退出内嵌 Tailscale 节点登录
 `
-	contentCmdUsage = `用法：
-  lulubot content list [--bot <Bot>] [--kind web|image|video]   列出生成内容
-  lulubot content delete <生成内容 ID>                           删除生成内容
+	artifactCmdUsage = `用法：
+  lulubot artifact list [--bot <Bot>] [--kind web|image|video]   列出制品
+  lulubot artifact delete <制品 ID>                           删除制品
 `
 	serviceCmdUsage = `用法：
   lulubot reload              从磁盘重读服务端状态
@@ -123,42 +123,42 @@ func printTailnetStatus(w io.Writer, st protocol.TailnetStatus) {
 	}
 }
 
-func runContent(args []string, stdout, stderr io.Writer) int {
+func runArtifact(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
-		_, _ = io.WriteString(stdout, contentCmdUsage)
+		_, _ = io.WriteString(stdout, artifactCmdUsage)
 		return exitCodeOK
 	}
 	switch args[0] {
 	case "list":
-		return runContentList(args[1:], stdout, stderr)
+		return runArtifactList(args[1:], stdout, stderr)
 	case "delete":
 		if len(args) != 2 {
-			_, _ = io.WriteString(stderr, contentCmdUsage)
+			_, _ = io.WriteString(stderr, artifactCmdUsage)
 			return exitCodeErr
 		}
 		id := strings.TrimSpace(args[1])
-		if _, err := callRPC(protocol.MethodDeleteGeneratedContent, map[string]any{"id": id}); err != nil {
-			_, _ = fmt.Fprintf(stderr, "删除生成内容失败：%v\n", err)
+		if _, err := callRPC(protocol.MethodDeleteArtifact, map[string]any{"id": id}); err != nil {
+			_, _ = fmt.Fprintf(stderr, "删除制品失败：%v\n", err)
 			return exitCodeErr
 		}
-		_, _ = fmt.Fprintf(stdout, "已删除生成内容 %s\n", id)
+		_, _ = fmt.Fprintf(stdout, "已删除制品 %s\n", id)
 		return exitCodeOK
 	default:
-		_, _ = fmt.Fprintf(stderr, "未知 content 子命令：%s\n%s", args[0], contentCmdUsage)
+		_, _ = fmt.Fprintf(stderr, "未知 artifact 子命令：%s\n%s", args[0], artifactCmdUsage)
 		return exitCodeErr
 	}
 }
 
-func runContentList(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("content list", flag.ContinueOnError)
+func runArtifactList(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("artifact list", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	botFilter := fs.String("bot", "", "只列出指定 Bot 的生成内容")
+	botFilter := fs.String("bot", "", "只列出指定 Bot 的制品")
 	kindFilter := fs.String("kind", "", "只列出指定类型（web / image / video）")
 	if err := fs.Parse(args); err != nil {
 		return exitCodeErr
 	}
 	if fs.NArg() > 0 {
-		_, _ = io.WriteString(stderr, contentCmdUsage)
+		_, _ = io.WriteString(stderr, artifactCmdUsage)
 		return exitCodeErr
 	}
 	snap, err := fetchSnapshot("")
@@ -177,7 +177,7 @@ func runContentList(args []string, stdout, stderr io.Writer) int {
 	}
 	kind := strings.TrimSpace(*kindFilter)
 	count := 0
-	for _, meta := range snap.GeneratedContents {
+	for _, meta := range snap.Artifacts {
 		if botID != "" && (meta.BotID == nil || *meta.BotID != botID) {
 			continue
 		}
@@ -190,7 +190,7 @@ func runContentList(args []string, stdout, stderr io.Writer) int {
 			meta.UpdatedAt.Local().Format(cliListTimeLayout))
 	}
 	if count == 0 {
-		_, _ = fmt.Fprintln(stdout, "没有生成内容")
+		_, _ = fmt.Fprintln(stdout, "没有制品")
 	}
 	return exitCodeOK
 }

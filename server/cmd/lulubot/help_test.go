@@ -24,7 +24,7 @@ func TestCLIHelpAndSkill(t *testing.T) {
 		{"subagent", "list", "--help"},
 		{"schedule", "create", "--help"},
 		{"tailnet", "status", "--help"},
-		{"content", "list", "--help"},
+		{"artifact", "list", "--help"},
 		{"reload", "--help"},
 		{"refresh", "--help"},
 		{"stop", "--help"},

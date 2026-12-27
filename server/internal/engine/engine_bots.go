@@ -496,9 +496,9 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 			if !sharedMemoryWithOther && e.memoryClient != nil {
 				_, _ = e.memoryClient.ClearNamespace(ctx, memoryNamespace)
 			}
-			if generatedContentStore := e.store.GeneratedContentStore(); generatedContentStore != nil {
-				if deleted := generatedContentStore.DeleteByBot(botID); deleted > 0 {
-					e.broadcastGeneratedContents()
+			if artifactStore := e.store.ArtifactStore(); artifactStore != nil {
+				if deleted := artifactStore.DeleteByBot(botID); deleted > 0 {
+					e.broadcastArtifacts()
 				}
 			}
 		})

@@ -236,22 +236,22 @@ type MemoryBackend interface {
 
 // ToolboxConfig 构造 MCPToolbox 所需的全部依赖配置。
 type ToolboxConfig struct {
-	Caller                     protocol.Bot
-	ThreadID                   string
-	TerminalName               string
-	Generation                 int
-	ThreadKind                 string
-	ProjectID                  string
-	IsProjectLead              bool
-	ProjectMemoryNamespace     string
-	CanWriteProjectMemory      bool
-	Agents                     []AgentOption
-	Backend                    Backend
-	GeneratedContents          *store.GeneratedContentStore
-	GeneratedContentBaseURL    string
-	OnGeneratedContentsChanged func()
-	Memory                     MemoryBackend
-	Providers                  *ProviderRegistry
+	Caller                 protocol.Bot
+	ThreadID               string
+	TerminalName           string
+	Generation             int
+	ThreadKind             string
+	ProjectID              string
+	IsProjectLead          bool
+	ProjectMemoryNamespace string
+	ProjectMemoryWritable  bool // 当前项目记忆是否可写（活跃项目为 true，归档/归档中只读）
+	Agents                 []AgentOption
+	Backend                Backend
+	Artifacts              *store.ArtifactStore
+	ArtifactBaseURL        string
+	OnArtifactsChanged     func()
+	Memory                 MemoryBackend
+	Providers              *ProviderRegistry
 }
 
 // AllOptionalToolGroups 返回全部允许在 Bot 级别开关的可选工具组（按展示顺序）。
@@ -277,7 +277,7 @@ func ToolGroupTitle(group string) string {
 	case protocol.ToolGroupCards:
 		return "交互卡片"
 	case protocol.ToolGroupArtifacts:
-		return "生成网页"
+		return "制品"
 	case protocol.ToolGroupCollaboration:
 		return "Bot 协作"
 	case protocol.ToolGroupSchedules:
@@ -288,10 +288,10 @@ func ToolGroupTitle(group string) string {
 		return "记忆"
 	case protocol.ToolGroupAppleServices:
 		return "苹果服务"
-	case protocol.ToolGroupMagpieImage:
-		return "生成图片"
-	case protocol.ToolGroupMagpieVideo:
-		return "生成视频"
+	case protocol.ToolGroupArtifactImage:
+		return "图片制品"
+	case protocol.ToolGroupArtifactVideo:
+		return "视频制品"
 	case protocol.ToolGroupMagpieSearch:
 		return "搜索"
 	default:

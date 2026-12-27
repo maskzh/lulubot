@@ -6,6 +6,8 @@
 - 规划来源：`artifacts-refactor-plan.md`（v2，含 7 项必改与 3 项拍板推荐）
 - 分支：`refactor/artifacts-client-prep`（前置准备批次，不触碰 `server/`）；改名本体待 SQLite 阶段 A 合入后以单分支一次合入
 
+> 术语更新（2026-12-27）：界面「话题」已改称「会话」，「默认话题」改称「主会话」，见 [adr-session-terminology.md](adr-session-terminology.md)；本文正文保留原词。
+
 ---
 
 ## 1. 背景与实证

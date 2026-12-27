@@ -20,8 +20,6 @@ import (
 const (
 	// projectIDShortLength 项目 ID 短键长度。
 	projectIDShortLength = 10
-	// projectBoardRootEventMaxRunes 项目看板 root 事件正文最大字符数。
-	projectBoardRootEventMaxRunes = 2000
 )
 
 // defaultProjectRootDir 新建项目默认目录的根路径（测试中可替换为临时目录）
@@ -160,6 +158,8 @@ func isBotProjectMember(project protocol.Project, bot protocol.Bot) bool {
 		(bot.ProjectID != nil && strings.TrimSpace(*bot.ProjectID) == project.ID))
 }
 
+// isProjectLeadBotLocked 判断 Bot 是否为某个活跃项目的负责人（用于暴露 project_* 与创建项目角色能力）；
+// 注意：它不等于项目记忆读写权限，项目记忆权限统一由 memory.Client 的项目命名空间回调实时判定。
 func (e *Engine) isProjectLeadBotLocked(botID string) bool {
 	return slices.ContainsFunc(e.projects, func(p protocol.Project) bool {
 		return p.LeadBotID == botID && p.Status == protocol.ProjectStatusActive

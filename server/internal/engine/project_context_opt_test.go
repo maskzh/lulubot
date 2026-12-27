@@ -9,17 +9,22 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-// boardSectionFromMessage 从投递给 Agent 的消息中截取 <board> 片段，便于断言注入内容。
+// boardSectionFromMessage 从投递给 Agent 的消息中截取 <board> / <board_snapshot> 片段，便于断言注入内容。
 func boardSectionFromMessage(msg string) string {
 	start := strings.Index(msg, "<board")
 	if start < 0 {
 		return ""
 	}
-	endRel := strings.Index(msg[start:], "</board>")
-	if endRel < 0 {
-		return msg[start:]
+	rest := msg[start:]
+	closing := "</board>"
+	if strings.HasPrefix(rest, "<board_snapshot") {
+		closing = "</board_snapshot>"
 	}
-	return msg[start : start+endRel+len("</board>")]
+	endRel := strings.Index(rest, closing)
+	if endRel < 0 {
+		return rest
+	}
+	return rest[:endRel+len(closing)]
 }
 
 func TestProjectBoardFirstRoundSnapshotAndIncrementalFilter(t *testing.T) {
@@ -39,8 +44,8 @@ func TestProjectBoardFirstRoundSnapshotAndIncrementalFilter(t *testing.T) {
 	startThreadTask(t, h, c, threadA.ID, "甲的普通聊天原句")
 	msgsA := threadMessages(h, h.runner, threadA.ID)
 	snapshotA := boardSectionFromMessage(msgsA[len(msgsA)-1])
-	if snapshotA == "" || !strings.Contains(snapshotA, `<board root="`+project.ID+`"`) {
-		t.Fatalf("新项目话题首轮应注入 <board root=项目 ID> 态势快照:\n%s", msgsA[len(msgsA)-1])
+	if snapshotA == "" || !strings.Contains(snapshotA, `<board_snapshot root="`+project.ID+`"`) {
+		t.Fatalf("新项目话题冷启动应注入 <board_snapshot root=项目 ID> 态势快照:\n%s", msgsA[len(msgsA)-1])
 	}
 	if !strings.Contains(snapshotA, "甲话题") {
 		t.Fatalf("成员首轮态势应包含本人开放话题:\n%s", snapshotA)
@@ -79,8 +84,8 @@ func TestProjectBoardFirstRoundSnapshotAndIncrementalFilter(t *testing.T) {
 			t.Fatalf("Lead 首轮态势不应包含 %q:\n%s", forbidden, snapshotLead)
 		}
 	}
-	if len([]rune(snapshotLead)) > 4500 {
-		t.Fatalf("首轮态势快照超出字符预算: %d", len([]rune(snapshotLead)))
+	if len([]rune(snapshotLead)) > 4000 {
+		t.Fatalf("态势快照超出字符预算: %d", len([]rune(snapshotLead)))
 	}
 
 	// 完成首轮任务后进入后续增量：无关话题 root 被过滤，高信号协作事件实时到达

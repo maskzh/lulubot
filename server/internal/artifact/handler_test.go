@@ -1,4 +1,4 @@
-package generatedcontent
+package artifact
 
 import (
 	"net/http"
@@ -9,11 +9,11 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-func TestGeneratedContentHandlerRoutesWebSandbox(t *testing.T) {
-	cs := store.NewGeneratedContentStore(t.TempDir())
+func TestArtifactHandlerRoutesWebSandbox(t *testing.T) {
+	cs := store.NewArtifactStore(t.TempDir())
 	htmlV1 := "<h1>v1</h1>"
 	htmlV2 := "<h1>v2</h1>"
-	if _, err := cs.PublishGeneratedContent(store.GeneratedContentPublishParams{
+	if _, err := cs.PublishArtifact(store.ArtifactPublishParams{
 		ID:    "calc",
 		Title: "Calc",
 		HTML:  &htmlV1,
@@ -21,7 +21,7 @@ func TestGeneratedContentHandlerRoutesWebSandbox(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("发布 v1 失败: %v", err)
 	}
-	if _, err := cs.PublishGeneratedContent(store.GeneratedContentPublishParams{
+	if _, err := cs.PublishArtifact(store.ArtifactPublishParams{
 		ID:    "calc",
 		Title: "Calc v2",
 		HTML:  &htmlV2,
@@ -31,7 +31,7 @@ func TestGeneratedContentHandlerRoutesWebSandbox(t *testing.T) {
 
 	h := NewHandler(cs)
 
-	// 非 /generated-content/ 路径（含旧 /a/ 前缀）返回 426 Upgrade Required
+	// 非 /artifacts/ 路径（含旧 /a/ 前缀）返回 426 Upgrade Required
 	for _, uri := range []string{"/health", "/other/calc/", "/a/calc/"} {
 		req := httptest.NewRequest(http.MethodGet, uri, nil)
 		rec := httptest.NewRecorder()
@@ -42,11 +42,11 @@ func TestGeneratedContentHandlerRoutesWebSandbox(t *testing.T) {
 	}
 
 	// POST 返回 405
-	req := httptest.NewRequest(http.MethodPost, "/generated-content/calc/", nil)
+	req := httptest.NewRequest(http.MethodPost, "/artifacts/calc/", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST /generated-content/ 应返回 405, got %d", rec.Code)
+		t.Fatalf("POST /artifacts/ 应返回 405, got %d", rec.Code)
 	}
 
 	// 缺尾斜杠 301 重定向
@@ -54,8 +54,8 @@ func TestGeneratedContentHandlerRoutesWebSandbox(t *testing.T) {
 		uri  string
 		want string
 	}{
-		{"/generated-content/calc", "/generated-content/calc/"},
-		{"/generated-content/calc/v1", "/generated-content/calc/v1/"},
+		{"/artifacts/calc", "/artifacts/calc/"},
+		{"/artifacts/calc/v1", "/artifacts/calc/v1/"},
 	} {
 		req = httptest.NewRequest(http.MethodGet, tc.uri, nil)
 		rec = httptest.NewRecorder()
@@ -65,27 +65,27 @@ func TestGeneratedContentHandlerRoutesWebSandbox(t *testing.T) {
 		}
 	}
 
-	// GET /generated-content/ 最新版本入口与安全头校验
-	req = httptest.NewRequest(http.MethodGet, "/generated-content/calc/", nil)
+	// GET /artifacts/ 最新版本入口与安全头校验
+	req = httptest.NewRequest(http.MethodGet, "/artifacts/calc/", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Body.String() != htmlV2 {
-		t.Fatalf("GET /generated-content/calc/ 结果异常: code=%d body=%q", rec.Code, rec.Body.String())
+		t.Fatalf("GET /artifacts/calc/ 结果异常: code=%d body=%q", rec.Code, rec.Body.String())
 	}
 	assertSandboxHeaders(t, rec)
 
 	// HEAD 不返回主体但带 Content-Length 与安全头
-	req = httptest.NewRequest(http.MethodHead, "/generated-content/calc/v1/app.js", nil)
+	req = httptest.NewRequest(http.MethodHead, "/artifacts/calc/v1/app.js", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Body.Len() != 0 || rec.Header().Get("Content-Type") != "application/javascript; charset=utf-8" {
-		t.Fatalf("HEAD /generated-content/calc/v1/app.js 异常: code=%d body=%d ct=%s", rec.Code, rec.Body.Len(), rec.Header().Get("Content-Type"))
+		t.Fatalf("HEAD /artifacts/calc/v1/app.js 异常: code=%d body=%d ct=%s", rec.Code, rec.Body.Len(), rec.Header().Get("Content-Type"))
 	}
 	assertSandboxHeaders(t, rec)
 
 	// 路径穿越返回 400 且携带沙箱头
-	req = httptest.NewRequest(http.MethodGet, "/generated-content/calc/%2e%2e/meta.json", nil)
-	req.RequestURI = "/generated-content/calc/%2e%2e/meta.json"
+	req = httptest.NewRequest(http.MethodGet, "/artifacts/calc/%2e%2e/meta.json", nil)
+	req.RequestURI = "/artifacts/calc/%2e%2e/meta.json"
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -94,7 +94,7 @@ func TestGeneratedContentHandlerRoutesWebSandbox(t *testing.T) {
 	assertSandboxHeaders(t, rec)
 
 	// 不存在的内容返回 404 且携带安全头
-	req = httptest.NewRequest(http.MethodGet, "/generated-content/missing/", nil)
+	req = httptest.NewRequest(http.MethodGet, "/artifacts/missing/", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -103,17 +103,17 @@ func TestGeneratedContentHandlerRoutesWebSandbox(t *testing.T) {
 	assertSandboxHeaders(t, rec)
 }
 
-func TestGeneratedContentHandlerMediaMIMEAndRangeStreaming(t *testing.T) {
-	cs := store.NewGeneratedContentStore(t.TempDir())
+func TestArtifactHandlerMediaMIMEAndRangeStreaming(t *testing.T) {
+	cs := store.NewArtifactStore(t.TempDir())
 	h := NewHandler(cs)
 
-	video, err := cs.CreateSingleFile("video", store.GeneratedContentMediaParams{
+	video, err := cs.CreateSingleFile("video", store.ArtifactMediaParams{
 		Data: []byte("0123456789"), Extension: ".mp4", MimeType: "video/mp4", Title: "视频",
 	})
 	if err != nil {
 		t.Fatalf("创建视频失败: %v", err)
 	}
-	videoPath := "/generated-content/" + video.ID + "/v1/content.mp4"
+	videoPath := "/artifacts/" + video.ID + "/v1/content.mp4"
 	req := httptest.NewRequest(http.MethodGet, videoPath, nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -158,21 +158,21 @@ func TestGeneratedContentHandlerMediaMIMEAndRangeStreaming(t *testing.T) {
 	}
 
 	// 图片按 MIME 返回；未知 kind 也走同一路由并可读取
-	image, err := cs.CreateSingleFile("image", store.GeneratedContentMediaParams{Data: []byte("png"), Extension: ".png", MimeType: "image/png", Title: "图片"})
+	image, err := cs.CreateSingleFile("image", store.ArtifactMediaParams{Data: []byte("png"), Extension: ".png", MimeType: "image/png", Title: "图片"})
 	if err != nil {
 		t.Fatalf("创建图片失败: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodGet, "/generated-content/"+image.ID+"/v1/content.png", nil)
+	req = httptest.NewRequest(http.MethodGet, "/artifacts/"+image.ID+"/v1/content.png", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || rec.Body.String() != "png" {
 		t.Fatalf("图片响应异常: code=%d ct=%q body=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 	}
-	custom, err := cs.CreateSingleFile("model-3d", store.GeneratedContentMediaParams{Data: []byte("glb"), Extension: ".glb", Title: "模型"})
+	custom, err := cs.CreateSingleFile("model-3d", store.ArtifactMediaParams{Data: []byte("glb"), Extension: ".glb", Title: "模型"})
 	if err != nil {
 		t.Fatalf("创建扩展类型失败: %v", err)
 	}
-	req = httptest.NewRequest(http.MethodGet, "/generated-content/"+custom.ID+"/v1/content.glb", nil)
+	req = httptest.NewRequest(http.MethodGet, "/artifacts/"+custom.ID+"/v1/content.glb", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/octet-stream" || rec.Body.String() != "glb" {

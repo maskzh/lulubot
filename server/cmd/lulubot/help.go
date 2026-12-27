@@ -69,7 +69,7 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 - lulubot subagent list [--bot <Bot>]
 - lulubot schedule list [Bot]
 - lulubot tailnet status | tailnet peers
-- lulubot content list [--bot <Bot>] [--kind web|image|video]
+- lulubot artifact list [--bot <Bot>] [--kind web|image|video]
 - lulubot project list | project show <项目>
 - lulubot thread list [Bot] [--project <项目>] [--all]
 
@@ -139,9 +139,9 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 - lulubot schedule enable <任务ID或名称> | schedule disable <任务ID或名称>
 - lulubot schedule delete <任务ID或名称>
 
-### Tailnet / 生成内容 / 服务
+### Tailnet / 制品 / 服务
 - lulubot tailnet logout
-- lulubot content delete <生成内容 ID>
+- lulubot artifact delete <制品 ID>
 - lulubot reload                     从磁盘重读服务端状态
 - lulubot refresh                    刷新所有 Bot 运行状态
 - lulubot stop [--shutdown]          停止服务（默认仅退出当前进程，--shutdown 彻底停托管运行时）
@@ -218,8 +218,8 @@ func cliUsageFor(cmd string) string {
 		return scheduleCmdUsage
 	case "tailnet":
 		return tailnetCmdUsage
-	case "content":
-		return contentCmdUsage
+	case "artifact":
+		return artifactCmdUsage
 	case "project":
 		return projectCmdUsage
 	case "thread":

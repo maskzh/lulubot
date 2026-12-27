@@ -314,13 +314,13 @@ public enum DS {
             Color(red: avatarNeutralLight.red, green: avatarNeutralLight.green, blue: avatarNeutralLight.blue, opacity: avatarNeutralLight.alpha)
             #endif
         }()
-        /// 生成内容卡片封面占位底色（等效 iOS 的 secondarySystemBackground：浅色 systemGray6、深色 #1C1C1E）
-        public static let contentCoverFill = dynamicColor(
+        /// 制品卡片封面占位底色（等效 iOS 的 secondarySystemBackground：浅色 systemGray6、深色 #1C1C1E）
+        public static let artifactCoverFill = dynamicColor(
             light: InlineTokenRGBA(0.949, 0.949, 0.969, 1),
             dark: InlineTokenRGBA(0.110, 0.110, 0.118, 1)
         )
-        /// 生成内容卡片角标底色（等效 iOS 的 systemBackground 88% 不透明：浅色白、深色黑）
-        public static let contentBadgeFill = dynamicColor(
+        /// 制品卡片角标底色（等效 iOS 的 systemBackground 88% 不透明：浅色白、深色黑）
+        public static let artifactBadgeFill = dynamicColor(
             light: InlineTokenRGBA(1, 1, 1, 0.88),
             dark: InlineTokenRGBA(0, 0, 0, 0.88)
         )

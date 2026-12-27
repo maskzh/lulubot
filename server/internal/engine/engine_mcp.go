@@ -7,7 +7,6 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/magpie"
 	"github.com/maskzh/lulubot/server/internal/mcp"
-	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/secrets"
 )
@@ -87,6 +86,36 @@ func (e *Engine) handleMCPCall(ctx context.Context, botID, sessionKey, toolName,
 	return tb.Call(ctx, toolName, argumentsJSON)
 }
 
+// projectMemoryAccess 实时判定调用方对项目记忆命名空间的读写权限，供 memory.Client 兜底。
+func (e *Engine) projectMemoryAccess(caller protocol.Bot, namespace string) (canRead, canWrite bool) {
+	if !strings.HasPrefix(namespace, protocol.ProjectMemoryNamespacePrefix) {
+		return false, false
+	}
+	if !e.doSync(func() {
+		canRead, canWrite = e.projectMemoryAccessLocked(caller, namespace)
+	}) {
+		return false, false
+	}
+	return canRead, canWrite
+}
+
+// projectMemoryAccessLocked 判定项目记忆权限：本项目成员与全局 Lead 可读，仅活跃项目可写，不存在的项目一律拒绝。
+func (e *Engine) projectMemoryAccessLocked(caller protocol.Bot, namespace string) (canRead, canWrite bool) {
+	projectID := strings.TrimPrefix(namespace, protocol.ProjectMemoryNamespacePrefix)
+	project, ok := e.findProjectLocked(projectID)
+	if !ok {
+		return false, false
+	}
+	bot, ok := e.findBotLocked(caller.ID)
+	if !ok {
+		return false, false
+	}
+	if !e.isGlobalLeadLocked(bot.ID) && !isBotProjectMember(project, bot) {
+		return false, false
+	}
+	return true, project.Status == protocol.ProjectStatusActive
+}
+
 func (e *Engine) buildToolboxLocked(caller protocol.Bot, thread protocol.Thread) *mcp.Toolbox {
 	installedSet := make(map[string]struct{}, len(e.installedAgentIDs))
 	for _, id := range e.installedAgentIDs {
@@ -108,20 +137,20 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, thread protocol.Thread)
 	}
 	projectID := ""
 	projectMemoryNamespace := ""
-	canWriteProjectMemory := false
+	projectMemoryWritable := false
 	if project, ok := e.projectOfThreadLocked(thread); ok {
 		projectID = project.ID
-		// 项目记忆命名空间仅对项目成员或全局 Lead 有效，避免跨项目越权读写
+		// 项目记忆命名空间仅对项目成员或全局 Lead 有效；真正读写权限由 memory.Client 命名空间级回调实时兜底
 		if caller.IsLead || isBotProjectMember(project, caller) {
 			projectMemoryNamespace = project.MemoryNamespace()
 		}
-		// 归档/归档中项目记忆只读，且只有全局 Lead 或本项目负责人可写
-		canWriteProjectMemory = project.Status == protocol.ProjectStatusActive && (caller.IsLead || project.LeadBotID == caller.ID)
+		// 活跃项目所有成员可写，归档/归档中项目只读
+		projectMemoryWritable = project.Status == protocol.ProjectStatusActive
 	}
 	if e.memoryClient != nil && e.memoryClient.Available() {
 		memBackend = &memoryBackendAdapter{
-			client: e.memoryClient,
-			scope:  memory.AccessScope{ProjectNamespace: projectMemoryNamespace, CanWriteProject: canWriteProjectMemory},
+			client:                  e.memoryClient,
+			defaultProjectNamespace: projectMemoryNamespace,
 		}
 	}
 	var providers *mcp.ProviderRegistry
@@ -141,24 +170,26 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, thread protocol.Thread)
 		providers.RegisterGeneration(mcp.NewMagpieGenerationProvider(magpieCfg))
 		providers.RegisterSearch(mcp.NewMagpieSearchProvider(magpieCfg))
 	}
+	// 项目 Lead 标记只用于暴露 project_* 管理与创建项目角色工具（单聊中也能为某项目建角色），
+	// 与项目记忆权限无关；项目记忆权限统一由 memory.Client 的命名空间级回调按实时项目状态判定。
 	isProjectLead := e.isProjectLeadBotLocked(caller.ID)
 	return mcp.NewToolbox(mcp.ToolboxConfig{
-		Caller:                     caller,
-		ThreadID:                   thread.ID,
-		TerminalName:               terminalName,
-		Generation:                 thread.Generation,
-		ThreadKind:                 thread.Kind,
-		ProjectID:                  projectID,
-		IsProjectLead:              isProjectLead,
-		ProjectMemoryNamespace:     projectMemoryNamespace,
-		CanWriteProjectMemory:      canWriteProjectMemory,
-		Agents:                     agentOpts,
-		Backend:                    &engineMCPBackend{eng: e},
-		GeneratedContents:          e.store.GeneratedContentStore(),
-		GeneratedContentBaseURL:    e.currentGeneratedContentBaseURL(),
-		OnGeneratedContentsChanged: func() { e.broadcastGeneratedContents() },
-		Memory:                     memBackend,
-		Providers:                  providers,
+		Caller:                 caller,
+		ThreadID:               thread.ID,
+		TerminalName:           terminalName,
+		Generation:             thread.Generation,
+		ThreadKind:             thread.Kind,
+		ProjectID:              projectID,
+		IsProjectLead:          isProjectLead,
+		ProjectMemoryNamespace: projectMemoryNamespace,
+		ProjectMemoryWritable:  projectMemoryWritable,
+		Agents:                 agentOpts,
+		Backend:                &engineMCPBackend{eng: e},
+		Artifacts:              e.store.ArtifactStore(),
+		ArtifactBaseURL:        e.currentArtifactBaseURL(),
+		OnArtifactsChanged:     func() { e.broadcastArtifacts() },
+		Memory:                 memBackend,
+		Providers:              providers,
 	})
 }
 

@@ -5,7 +5,7 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// 首页共享筛选状态：对话 / 项目 / 搜索三个 Tab 共用同一服务器筛选
+/// 首页共享筛选状态：对话 / 项目 / 制品 / 搜索四个 Tab 共用同一服务器筛选
 @MainActor
 @Observable
 final class HomeFilterState {
@@ -60,7 +60,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
 
     @MainActor
     final class Controller: UIViewController {
-        /// 顶栏筛选按钮图标（与生成内容页筛选按钮一致）
+        /// 顶栏筛选按钮图标
         private static let filterSymbolName = "line.3.horizontal.decrease"
 
         private var serverIcon: ServerIcon = .cloud

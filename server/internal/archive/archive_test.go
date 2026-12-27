@@ -198,8 +198,8 @@ func setupSourceServer(t *testing.T) (*store.SQLStore, *fakeMemoryBackend, proto
 		t.Fatal(err)
 	}
 
-	// 生成内容：1 个网页属于本 Bot（含两版），1 个属于其他 Bot（不应导出）
-	if _, err := st.GeneratedContentStore().PublishGeneratedContent(store.GeneratedContentPublishParams{
+	// 制品：1 个网页属于本 Bot（含两版），1 个属于其他 Bot（不应导出）
+	if _, err := st.ArtifactStore().PublishArtifact(store.ArtifactPublishParams{
 		ID:      "demo-report",
 		Title:   "报表 v1",
 		BotID:   strPtr(bot.ID),
@@ -208,7 +208,7 @@ func setupSourceServer(t *testing.T) (*store.SQLStore, *fakeMemoryBackend, proto
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.GeneratedContentStore().PublishGeneratedContent(store.GeneratedContentPublishParams{
+	if _, err := st.ArtifactStore().PublishArtifact(store.ArtifactPublishParams{
 		ID:      "demo-report",
 		Title:   "报表 v2",
 		BotID:   strPtr(bot.ID),
@@ -217,7 +217,7 @@ func setupSourceServer(t *testing.T) (*store.SQLStore, *fakeMemoryBackend, proto
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.GeneratedContentStore().PublishGeneratedContent(store.GeneratedContentPublishParams{
+	if _, err := st.ArtifactStore().PublishArtifact(store.ArtifactPublishParams{
 		ID:      "other-bot-art",
 		Title:   "其他 Bot 作品",
 		BotID:   strPtr("bot-other"),
@@ -234,23 +234,23 @@ func setupSourceServer(t *testing.T) (*store.SQLStore, *fakeMemoryBackend, proto
 	return st, mem, bot
 }
 
-func TestExportImportRoundtrip_CrossServerWithGeneratedContentsAndFallback(t *testing.T) {
+func TestExportImportRoundtrip_CrossServerWithArtifactsAndFallback(t *testing.T) {
 	srcStore, srcMem, srcBot := setupSourceServer(t)
 
 	var buf bytes.Buffer
 	manifest, err := Export(context.Background(), Dependencies{
-		Store:                 srcStore,
-		GeneratedContentStore: srcStore.GeneratedContentStore(),
-		Memory:                srcMem,
+		Store:         srcStore,
+		ArtifactStore: srcStore.ArtifactStore(),
+		Memory:        srcMem,
 	}, srcBot.ID, &buf, ExportOptions{
-		IncludeGeneratedContents: true,
-		IncludeSecrets:           false,
+		IncludeArtifacts: true,
+		IncludeSecrets:   false,
 	})
 	if err != nil {
 		t.Fatalf("Export 失败：%v", err)
 	}
 	if manifest.Counts.Memories != 1 || manifest.Counts.Tasks != 1 || manifest.Counts.Surfaces != 1 ||
-		manifest.Counts.Schedules != 1 || manifest.Counts.GeneratedContents != 1 || manifest.Counts.WorkspaceFiles != 3 {
+		manifest.Counts.Schedules != 1 || manifest.Counts.Artifacts != 1 || manifest.Counts.WorkspaceFiles != 3 {
 		t.Fatalf("Manifest 计数不符合预期：%+v", manifest.Counts)
 	}
 
@@ -268,9 +268,9 @@ func TestExportImportRoundtrip_CrossServerWithGeneratedContentsAndFallback(t *te
 	dstMem := &fakeMemoryBackend{}
 
 	res, err := Import(context.Background(), Dependencies{
-		Store:                 dstStore,
-		GeneratedContentStore: dstStore.GeneratedContentStore(),
-		Memory:                dstMem,
+		Store:         dstStore,
+		ArtifactStore: dstStore.ArtifactStore(),
+		Memory:        dstMem,
 	}, bytes.NewReader(buf.Bytes()), ImportOptions{
 		Mode:              ImportModeRestore,
 		InstalledAgentIDs: []string{"pi"},
@@ -281,7 +281,7 @@ func TestExportImportRoundtrip_CrossServerWithGeneratedContentsAndFallback(t *te
 	if res.Bot.ID != srcBot.ID || res.Bot.AgentID != "pi" {
 		t.Fatalf("导入结果不符合预期：%+v", res.Bot)
 	}
-	if res.Counts.GeneratedContents != 1 || res.Counts.Memories != 1 || res.Counts.Tasks != 1 || res.Counts.Schedules != 1 {
+	if res.Counts.Artifacts != 1 || res.Counts.Memories != 1 || res.Counts.Tasks != 1 || res.Counts.Schedules != 1 {
 		t.Fatalf("导入计数不符合预期：%+v", res.Counts)
 	}
 
@@ -332,15 +332,15 @@ func TestExportImportRoundtrip_CrossServerWithGeneratedContentsAndFallback(t *te
 	}
 
 	// 验证网页内容两版均已恢复
-	artMeta, err := dstStore.GeneratedContentStore().LoadMeta("demo-report")
+	artMeta, err := dstStore.ArtifactStore().LoadMeta("demo-report")
 	if err != nil {
-		t.Fatalf("生成内容未恢复：%v", err)
+		t.Fatalf("制品未恢复：%v", err)
 	}
 	if artMeta.CurrentVersion != 2 || len(artMeta.Versions) != 2 {
-		t.Fatalf("生成内容版本不完整：%+v", artMeta)
+		t.Fatalf("制品版本不完整：%+v", artMeta)
 	}
-	if _, err := dstStore.GeneratedContentStore().LoadMeta("other-bot-art"); err == nil {
-		t.Fatalf("其他 Bot 的生成内容不应被导出")
+	if _, err := dstStore.ArtifactStore().LoadMeta("other-bot-art"); err == nil {
+		t.Fatalf("其他 Bot 的制品不应被导出")
 	}
 
 	// 验证记忆已恢复到目标命名空间
@@ -351,9 +351,9 @@ func TestExportImportRoundtrip_CrossServerWithGeneratedContentsAndFallback(t *te
 
 	// 再次 restore 应报冲突
 	_, err = Import(context.Background(), Dependencies{
-		Store:                 dstStore,
-		GeneratedContentStore: dstStore.GeneratedContentStore(),
-		Memory:                dstMem,
+		Store:         dstStore,
+		ArtifactStore: dstStore.ArtifactStore(),
+		Memory:        dstMem,
 	}, bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeRestore})
 	if !errors.Is(err, ErrBotAlreadyExists) {
 		t.Fatalf("重复 restore 应返回 ErrBotAlreadyExists，实际：%v", err)
@@ -361,9 +361,9 @@ func TestExportImportRoundtrip_CrossServerWithGeneratedContentsAndFallback(t *te
 
 	// clone 模式应分配新 ID、重映射 Artifact ID 且不抢占 Lead
 	cloneRes, err := Import(context.Background(), Dependencies{
-		Store:                 dstStore,
-		GeneratedContentStore: dstStore.GeneratedContentStore(),
-		Memory:                dstMem,
+		Store:         dstStore,
+		ArtifactStore: dstStore.ArtifactStore(),
+		Memory:        dstMem,
 	}, bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeClone})
 	if err != nil {
 		t.Fatalf("Clone 导入失败：%v", err)
@@ -371,18 +371,18 @@ func TestExportImportRoundtrip_CrossServerWithGeneratedContentsAndFallback(t *te
 	if cloneRes.Bot.ID == gotBot.ID {
 		t.Fatalf("Clone 应分配新 Bot ID")
 	}
-	if cloneRes.GeneratedContentIDMapping["demo-report"] != "demo-report-2" {
-		t.Fatalf("Clone 生成内容 ID 冲突应自动重映射为 demo-report-2，实际：%+v", cloneRes.GeneratedContentIDMapping)
+	if cloneRes.ArtifactIDMapping["demo-report"] != "demo-report-2" {
+		t.Fatalf("Clone 制品 ID 冲突应自动重映射为 demo-report-2，实际：%+v", cloneRes.ArtifactIDMapping)
 	}
-	if _, err := dstStore.GeneratedContentStore().LoadMeta("demo-report-2"); err != nil {
-		t.Fatalf("重映射后的生成内容 demo-report-2 不存在：%v", err)
+	if _, err := dstStore.ArtifactStore().LoadMeta("demo-report-2"); err != nil {
+		t.Fatalf("重映射后的制品 demo-report-2 不存在：%v", err)
 	}
 
 	// overwrite 模式应幂等覆盖且不重复写记忆
 	_, err = Import(context.Background(), Dependencies{
-		Store:                 dstStore,
-		GeneratedContentStore: dstStore.GeneratedContentStore(),
-		Memory:                dstMem,
+		Store:         dstStore,
+		ArtifactStore: dstStore.ArtifactStore(),
+		Memory:        dstMem,
 	}, bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeOverwrite})
 	if err != nil {
 		t.Fatalf("Overwrite 导入失败：%v", err)
@@ -413,7 +413,7 @@ func TestImportRejectsZipSlip(t *testing.T) {
 
 	st := mustOpenTestStore(t, filepath.Join(t.TempDir(), "home"))
 	_ = st.Bootstrap()
-	_, err := Import(context.Background(), Dependencies{Store: st, GeneratedContentStore: st.GeneratedContentStore()}, bytes.NewReader(buf.Bytes()), ImportOptions{})
+	_, err := Import(context.Background(), Dependencies{Store: st, ArtifactStore: st.ArtifactStore()}, bytes.NewReader(buf.Bytes()), ImportOptions{})
 	if !errors.Is(err, ErrInvalidArchive) {
 		t.Fatalf("越界路径应返回 ErrInvalidArchive，实际：%v", err)
 	}

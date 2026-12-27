@@ -521,6 +521,13 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             .environment(\.openURL, openURLAction)
             .environment(\.fileLocationActions, ChatTranscriptView.fileLocationActions(remoteFiles: connection.session.remoteFiles))
             .environment(\.remoteFiles, connection.session.remoteFiles)
+            .environment(\.artifactURLResolver, ArtifactURLResolver { [session = connection.session] reference in
+                session.resolveArtifactHTTPURL(for: reference)
+            })
+            .environment(\.artifactMetaProvider, ArtifactMetaProvider { [mirror = connection.session.mirror] id in
+                mirror.artifact(id: id)
+            })
+            .environment(\.artifactServerId, connection.id)
             .environment(\.chatFontSize, state.clientPreferences.chatFontSize)
         guard reportsHeight else { return AnyView(environment) }
         return AnyView(environment.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in

@@ -34,11 +34,13 @@ public final class ConversationModels {
         if let existing = models[conversationId] { return existing }
         // 远程时文件在 server 上，视为存在、用到时再下载（按当前连接的 RemoteFiles 实例隔离）
         let remoteFiles = self.remoteFiles
+        let mirror = self.mirror
         let model = BotConversationModel(
             botId: conversationId,
             fileExists: { remoteFiles.fileExists($0) },
             homeDirectory: { remoteFiles.homeDirectory },
-            showsReplyActions: showsReplyActions
+            showsReplyActions: showsReplyActions,
+            artifactMetaProvider: { [weak mirror] id in mirror?.artifact(id: id) }
         )
         model.invalidateLocalizedCache(chatFontSize: chatFontSize)
         model.update(tasks: mirror.tasks(for: conversationId))
@@ -79,6 +81,9 @@ public final class ConversationModels {
             A2UISurfaceControllerCache.prewarm(mirror.railIds.flatMap { mirror.surfaces(for: $0) }, scope: prewarmScope)
         case .threadStatuses:
             for (id, model) in models { model.update(runtimeStatus: mirror.threadStatuses[id]) }
+        case .artifacts:
+            // 制品元数据变化/删除：让受影响对话的预编译与行高缓存失效（未引用变化的条目直接复用）
+            for model in models.values { model.refreshArtifacts() }
         default:
             break
         }

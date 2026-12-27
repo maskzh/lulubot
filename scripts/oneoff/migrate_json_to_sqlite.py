@@ -7,6 +7,8 @@ TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2})(?:\.(\d+))?([Zz]|
 ZERO_MS = -62135596800000  # Go time.Time 零值的毫秒时间戳
 JSON = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
 TS_KEYS = {"createdAt", "updatedAt", "completedAt", "startedAt", "lastActiveAt", "lastFiredAt", "nextFireAt", "fireAt", "archivedAt", "timestamp", "ts", "statusSince", "keyExpiry", "since", "fiveHourResetsAt", "sevenDayResetsAt"}
+# 允许写入 SQLite v1 的可选工具组白名单（含 JSON 时代合法旧名 magpieImage / magpieVideo，改名统一由 Go migrateSQLiteV2 负责；真正未知组名拒绝导入）。
+OPTIONAL_TOOL_GROUPS = {"cards", "artifacts", "collaboration", "schedules", "subagents", "memory", "appleServices", "artifactImage", "artifactVideo", "magpieImage", "magpieVideo", "magpieSearch"}
 TS_SKIP_SUBTREES = {"data", "context", "components"}
 BENIGN_ANOMS = {"history_thread_id_filled"}
 def now_ms(raw):
@@ -30,6 +32,15 @@ def validate_ts(obj, label):
         elif isinstance(v, list):
             for i, x in enumerate(v): walk(x, f"{path}[{i}]")
     walk(obj, "$")
+def validate_disabled_tool_groups(bot, bid):
+    if "disabledToolGroups" not in bot: return
+    groups = bot.get("disabledToolGroups")
+    if groups is None: return
+    if not isinstance(groups, list): raise SystemExit(f"Bot {bid} 的 disabledToolGroups 不是数组")
+    for group in groups:
+        if not isinstance(group, str): raise SystemExit(f"Bot {bid} 的 disabledToolGroups 含非字符串项: {group!r}")
+        if group != "core" and group not in OPTIONAL_TOOL_GROUPS:
+            raise SystemExit(f"Bot {bid} 的 disabledToolGroups 含未知工具组: {group!r}")
 def validate_schedule(sc, label):
     validate_ts(sc, label)
     kind = sc.get("kind")
@@ -171,6 +182,7 @@ def main():
         if not isinstance(rid, str) or not rid: skip(anoms, "bot", f"#{i+1}", "缺少 id", "invalid"); mark_dirty(bots_path); continue
         if rid in bot_ids: skip(anoms, "bot", rid, "重复 Bot ID，保留首次出现", "invalid"); mark_dirty(bots_path); continue
         validate_ts(b, f"bot {rid}")
+        validate_disabled_tool_groups(b, rid)
         bot_ids.add(rid); bot_raw_by_id[rid] = b
         bots.append({"id": rid, "is_lead": 1 if b.get("isLead") else 0, "created_ms": now_ms(b.get("createdAt")), "ord": len(bots), "body": JSON(b)})
     counts["bots"] = [len(bots_raw), len(bots)]

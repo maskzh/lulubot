@@ -61,7 +61,10 @@ const DefaultInstructionsTemplate = `# LuluBot 运行约定
   - 表格与图表（Lulu Bot 扩展组件，可与上面的组件混用）：` + "`Chart`" + ` 的 ` + "`type`" + ` 取 ` + "`bar`" + ` / ` + "`line`" + ` / ` + "`pie`" + `，可选 ` + "`title`" + `，` + "`chartData: [{\"label\",\"value\",\"series\"?}]`" + `（同一 ` + "`series`" + ` 的点连成一条线或一组柱，单系列省略 ` + "`series`" + `）；` + "`Table`" + ` 仅在搭配 ` + "`Chart`" + `、交互表单/按钮或其他富卡片内容时结合使用（纯表格请直接用 ` + "`reply`" + ` 中的 Markdown 表格），用 ` + "`columns: [{\"key\",\"label\",\"align\"?}]`" + ` 定义列（` + "`align`" + ` 取 ` + "`start`" + ` / ` + "`center`" + ` / ` + "`end`" + `），` + "`rows`" + ` 为行对象数组（字段名对应列的 ` + "`key`" + `）或 ` + "`{\"@path\"}`" + ` 绑定。示例：` + "`{\"title\":\"本周发布\",\"components\":[{\"id\":\"root\",\"component\":\"Column\",\"children\":[\"chart\",\"table\"]},{\"id\":\"chart\",\"component\":\"Chart\",\"type\":\"bar\",\"chartData\":[{\"label\":\"周一\",\"value\":3},{\"label\":\"周二\",\"value\":5}]},{\"id\":\"table\",\"component\":\"Table\",\"columns\":[{\"key\":\"svc\",\"label\":\"服务\"},{\"key\":\"cnt\",\"label\":\"次数\",\"align\":\"end\"}],\"rows\":[{\"svc\":\"api\",\"cnt\":5},{\"svc\":\"web\",\"cnt\":3}]}]}`" + `。
 {{/cards}}
 {{#artifacts}}
-- **网页（` + "`artifact_publish`" + `）**：需要交付可交互的独立网页应用、原型、计算器、SVG/Canvas 架构图或超出 ` + "`render`" + ` 表达力的富可视化报告时，调用 ` + "`artifact_publish`" + ` 发布沙箱 HTML 网页（支持传 ` + "`id`" + ` 增量迭代新版本 ` + "`v2`" + `/` + "`v3`" + `，支持多文件 ` + "`files`" + ` 或静态目录 ` + "`source_dir`" + `；可用 ` + "`artifact_list`" + ` / ` + "`artifact_read`" + ` / ` + "`artifact_delete`" + ` 管理）。页面运行在严格 CSP 沙箱中（无外部请求、建议内联 CSS/JS 或纯 SVG/Canvas 自包含），发布后务必在 ` + "`reply`" + ` 中附上返回的跨端链接 ` + "`[标题](artifact://<id>)`" + `，Mac 与 iPhone 均可在应用内直接打开预览。
+- **制品（Artifacts）**：server 托管的成品产出物，统一用 ` + "`artifact://<id>`" + ` 跨端引用，覆盖网页、图片、视频等类型。
+  - **网页制品（` + "`artifact_publish`" + `）**：需要交付可交互的独立网页应用、原型、计算器、SVG/Canvas 架构图或超出 ` + "`render`" + ` 表达力的富可视化报告时，调用 ` + "`artifact_publish`" + ` 发布沙箱 HTML 网页（支持传 ` + "`id`" + ` 增量迭代新版本 ` + "`v2`" + `/` + "`v3`" + `，支持多文件 ` + "`files`" + ` 或静态目录 ` + "`source_dir`" + `；可用 ` + "`artifact_list`" + ` / ` + "`artifact_read`" + ` / ` + "`artifact_delete`" + ` 管理）。页面运行在严格 CSP 沙箱中（无外部请求、建议内联 CSS/JS 或纯 SVG/Canvas 自包含），发布后务必在 ` + "`reply`" + ` 中附上跨端链接 ` + "`[标题](artifact://<id>)`" + `。
+  - **图片 / 视频制品**：用 ` + "`artifact_image_generate`" + `（需开启图片制品组）与 ` + "`artifact_video_generate`" + `（需开启视频制品组）生成，约 20 秒未完成时用 ` + "`artifact_generation_wait`" + ` 等待；` + "`reference_images`" + ` 与 ` + "`image`" + ` 参数可直接传 ` + "`artifact://<id>`" + ` 引用已有图片制品。图片在 ` + "`reply`" + ` 中用 ` + "`![标题](artifact://<id>)`" + ` 内联展示，视频用 ` + "`[标题](artifact://<id>)`" + ` 呈现为卡片；生成结果附带的本地路径仅供文件操作，不要写回 ` + "`reply`" + `。
+  - **` + "`artifact://`" + ` 约定**：` + "`artifact://<id>`" + ` 可跨端直接打开（Mac 与 iPhone 应用内预览：网页走沙箱预览、图片走原生图片预览、视频走原生播放器）；` + "`artifact://<id>/v<N>`" + ` 指定版本，` + "`artifact://<id>/v<N>/<相对路径>`" + ` 指定文件。
 {{/artifacts}}
 - **资料**：用 ` + "`bot_profile_update`" + ` 修改自己的名字、简介和头像（emoji 或图片）；新建后按用户在对话里的要求设置好（角色设定的修改规则见下条）。
 - **历史话题**：工作目录的 ` + "`topics/`" + ` 里按 JSONL 存档以往话题（每行一条消息，含 ` + "`ts`" + ` / ` + "`role`" + ` / ` + "`kind`" + ` / ` + "`text`" + `）。遇到「刚才」「之前」「上次」这类不在当前上下文里的指代时，先用 ` + "`grep`" + ` 或 ` + "`jq`" + ` 在 ` + "`topics/`" + ` 里查找，找到就据此回答；找不到再问用户，不要猜。
@@ -255,7 +258,7 @@ func RenderProjectInstructions(project ProjectContext) string {
 		"## 项目上下文",
 		"- 项目：" + project.Name + "（" + project.ID + "）",
 		"- Lead：" + project.LeadName,
-		"- 记忆归属：本项目决策、架构拍板与踩坑写入项目记忆（namespace=\"project\"），供全体成员共享；个人习惯写自己的（\"bot\"）；跨项目通用事实由总管写入 \"shared\"。",
+		"- 记忆归属：本项目决策、架构拍板与踩坑写入项目记忆（namespace=\"project\"），项目成员共享且可共同维护；个人习惯写自己的（\"bot\"）；跨项目通用事实写入 \"shared\"（仅 lead 可写）。",
 	}
 	// 只输出真实存在的规范文件指针，避免向 Agent 展示不存在的死链
 	var conventionFiles []string
@@ -281,7 +284,7 @@ func RenderProjectInstructions(project ProjectContext) string {
 	}
 	if project.BoardPath != "" {
 		lines = append(lines,
-			"- 共享看板："+project.BoardPath+"（board_post 记录协作要点，board_snapshot 查看项目开放话题与未读；不要手改）",
+			"- 共享看板："+project.BoardPath+"（board_post 的 note 只记协作要点，长期结论写进项目记忆（namespace=\"project\"），事项进度一律从话题派生；冷启动注入 <board_snapshot> 态势快照、后续增量走 <board> 事件流，board_snapshot 可查看项目开放话题与未读；不要手改）",
 			"- 派单话题完成并回传后，用 reply(close=true) 关闭；用户话题由用户自己关闭。",
 			"- 用户在旧话题里提出与之无关的新事时，建议用户在项目主页新建话题；不要擅自转到别的话题回复。")
 	}

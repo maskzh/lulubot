@@ -37,50 +37,69 @@ func (e *Engine) buildTaskDeliveryPayloadLocked(task protocol.DispatchTask, bot 
 	if boardKey == "" {
 		boardKey = ptrValue(task.RootTaskID)
 	}
-	boardSection := ""
 	maxBoardSeq := 0
-	if boardKey != "" {
-		owners := e.threadOwnerMapLocked()
-		projects := e.threadProjectMapLocked()
-		boardSection, maxBoardSeq = e.formatBoardContextForTask(task, bot, threadID, boardKey, owners, projects)
+	buildMsg := func(coldStart bool) string {
+		boardSection := ""
+		if boardKey != "" {
+			owners := e.threadOwnerMapLocked()
+			projects := e.threadProjectMapLocked()
+			var seq int
+			boardSection, seq = e.formatBoardContextForTask(task, bot, threadID, boardKey, owners, projects, coldStart)
+			if seq > maxBoardSeq {
+				maxBoardSeq = seq
+			}
+		}
+		origin := e.originAttrsForTaskLocked(task)
+		msg := ""
+		switch kind {
+		case deliveryKindDeliver:
+			msg = formatDispatchEnvelopeWithBoard(task, origin, boardSection, token)
+		case deliveryKindFollowup:
+			if fu != nil {
+				msg = formatFollowUpEnvelope(*fu, task, origin, token)
+			}
+		case deliveryKindReminder:
+			msg = formatReplyReminderEnvelope(task, origin, token)
+		}
+		if hint := e.sameTargetDirHintLocked(threadID); hint != "" {
+			msg = hint + "\n\n" + msg
+		}
+		return msg
 	}
-	origin := e.originAttrsForTaskLocked(task)
-	msg := ""
 	csKind := coldStartEnvelopeDispatch
 	excludeFU := ""
-	switch kind {
-	case deliveryKindDeliver:
-		msg = formatDispatchEnvelopeWithBoard(task, origin, boardSection, token)
-	case deliveryKindFollowup:
+	if kind == deliveryKindFollowup {
+		csKind = coldStartEnvelopeFollowUp
 		if fu != nil {
-			msg = formatFollowUpEnvelope(*fu, task, origin, token)
-			csKind = coldStartEnvelopeFollowUp
 			excludeFU = fu.ID
 		}
-	case deliveryKindReminder:
-		msg = formatReplyReminderEnvelope(task, origin, token)
+	} else if kind == deliveryKindReminder {
 		csKind = coldStartEnvelopeReminder
 	}
-	if hint := e.sameTargetDirHintLocked(threadID); hint != "" {
-		msg = hint + "\n\n" + msg
+	msg := buildMsg(false)
+	coldMsg := msg
+	coldHistMsg := msg
+	if boardKey != "" {
+		coldMsg = buildMsg(true)
+		coldHistMsg = coldMsg
 	}
 	history := e.coldStartHistoryInputForSend(task, csKind, excludeFU)
-	coldMsg := msg
 	if history.Allowed {
-		coldMsg = e.augmentColdStartMessage(threadID, msg, history)
+		coldHistMsg = e.augmentColdStartMessage(threadID, coldMsg, history)
 	}
 	payload := deliveryPayload{
-		TaskID:           task.ID,
-		ThreadID:         threadID,
-		Message:          msg,
-		ColdStartMessage: coldMsg,
-		SendToken:        token,
-		RetryEpoch:       epoch,
-		BotID:            bot.ID,
-		BotName:          bot.Name,
-		BoardKey:         boardKey,
-		IsProjectBoard:   isProject,
-		BoardMaxSeq:      maxBoardSeq,
+		TaskID:                  task.ID,
+		ThreadID:                threadID,
+		Message:                 msg,
+		ColdStartMessage:        coldMsg,
+		ColdStartHistoryMessage: coldHistMsg,
+		SendToken:               token,
+		RetryEpoch:              epoch,
+		BotID:                   bot.ID,
+		BotName:                 bot.Name,
+		BoardKey:                boardKey,
+		IsProjectBoard:          isProject,
+		BoardMaxSeq:             maxBoardSeq,
 	}
 	if fu != nil {
 		cp := *fu

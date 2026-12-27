@@ -96,7 +96,7 @@ func (p *magpieGenerationProvider) formatOutcome(ctx context.Context, result *sd
 				texts = append(texts, c.Text)
 			}
 		case *sdkmcp.ImageContent:
-			if converted, ok := decodeMagpieImage(c); ok {
+			if converted, ok := decodeMagpieEmbeddedImage(c); ok {
 				media = append(media, converted)
 			}
 		case *sdkmcp.ResourceLink:
@@ -122,7 +122,7 @@ func (p *magpieGenerationProvider) formatOutcome(ctx context.Context, result *sd
 	duration := extractDurationMs(joined)
 	if duration != nil {
 		for i := range media {
-			if media[i].Kind == protocol.GeneratedContentKindVideo && media[i].DurationMs == nil {
+			if media[i].Kind == protocol.ArtifactKindVideo && media[i].DurationMs == nil {
 				media[i].DurationMs = duration
 			}
 		}
@@ -187,10 +187,10 @@ func (p *magpieGenerationProvider) downloadMedia(ctx context.Context, text strin
 		mediaType, _, _ := mime.ParseMediaType(contentType)
 		item := GeneratedMedia{Data: data, MIMEType: mediaType}
 		if strings.HasPrefix(mediaType, "image/") {
-			item.Kind = protocol.GeneratedContentKindImage
+			item.Kind = protocol.ArtifactKindImage
 			item.Width, item.Height = imageDimensions(data)
 		} else if strings.HasPrefix(mediaType, "video/") {
-			item.Kind = protocol.GeneratedContentKindVideo
+			item.Kind = protocol.ArtifactKindVideo
 		} else {
 			continue
 		}
@@ -321,8 +321,8 @@ func callMagpieTool(ctx context.Context, cfg *MagpieProviderConfig, mcpServer, t
 	return result, nil
 }
 
-// decodeMagpieImage 解码 MCP ImageContent 为媒体载荷（兼容原始字节与 Base64 文本）。
-func decodeMagpieImage(img *sdkmcp.ImageContent) (GeneratedMedia, bool) {
+// decodeMagpieEmbeddedImage 解码 MCP ImageContent 为媒体载荷（兼容原始字节与 Base64 文本）。
+func decodeMagpieEmbeddedImage(img *sdkmcp.ImageContent) (GeneratedMedia, bool) {
 	data := img.Data
 	if !hasImageMagic(data) {
 		if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(data))); err == nil {
@@ -338,7 +338,7 @@ func decodeMagpieImage(img *sdkmcp.ImageContent) (GeneratedMedia, bool) {
 	}
 	width, height := imageDimensions(data)
 	return GeneratedMedia{
-		Kind:     protocol.GeneratedContentKindImage,
+		Kind:     protocol.ArtifactKindImage,
 		Data:     data,
 		MIMEType: mimeType,
 		Width:    width,

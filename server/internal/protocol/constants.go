@@ -2,8 +2,8 @@ package protocol
 
 // 线协议核心参数常量。
 const (
-	// Version 当前线协议版本号（Protocol v13）。
-	Version = 13
+	// Version 当前线协议版本号（Protocol v14）。
+	Version = 14
 	// DefaultPort 远程 WebSocket 与同端口 HTTP 服务的默认监听端口。
 	DefaultPort = 7788
 	// HistoryLimitPerConversation 单会话推给客户端的最近任务窗口条数上限。
@@ -22,8 +22,8 @@ const (
 	FileChunkSize = 4 << 20
 	// WebSocketPath 远程 WebSocket 握手路径。
 	WebSocketPath = "/v1"
-	// GeneratedContentHTTPPrefix 同端口生成内容的统一 HTTP 挂载路径前缀。
-	GeneratedContentHTTPPrefix = "/generated-content/"
+	// ArtifactHTTPPrefix 同端口制品的统一 HTTP 挂载路径前缀。
+	ArtifactHTTPPrefix = "/artifacts/"
 )
 
 // 标准 RPC 错误码常量。
@@ -219,8 +219,8 @@ const (
 	MethodUpdateClientPresence = "updateClientPresence"
 	// MethodTestBarkPush 发送 Bark 测试推送方法。
 	MethodTestBarkPush = "testBarkPush"
-	// MethodDeleteGeneratedContent 删除指定生成内容方法。
-	MethodDeleteGeneratedContent = "deleteGeneratedContent"
+	// MethodDeleteArtifact 删除指定制品方法。
+	MethodDeleteArtifact = "deleteArtifact"
 	// MethodCreateProject 新建项目方法。
 	MethodCreateProject = "createProject"
 	// MethodUpdateProject 更新项目属性方法。
@@ -293,8 +293,8 @@ const (
 	EventClearNotifications = "clearNotifications"
 	// EventToast 轻量提示事件。
 	EventToast = "toast"
-	// EventGeneratedContents 全量生成内容列表替换事件。
-	EventGeneratedContents = "generatedContents"
+	// EventArtifacts 全量制品列表替换事件。
+	EventArtifacts = "artifacts"
 	// EventProjects 显式项目列表与看板摘要替换事件。
 	EventProjects = "projects"
 )

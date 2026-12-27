@@ -730,12 +730,12 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 	// Apple / macOS 系统能力工具组
 	allTools = append(allTools, buildAppleServiceTools(caller, backend)...)
 
-	// 生成内容（网页）工具组
-	allTools = append(allTools, buildGeneratedContentTools(caller, cfg.GeneratedContents, cfg.GeneratedContentBaseURL, cfg.OnGeneratedContentsChanged)...)
+	// 制品工具组
+	allTools = append(allTools, buildArtifactTools(caller, cfg.Artifacts, cfg.ArtifactBaseURL, cfg.OnArtifactsChanged)...)
 
 	// 长期记忆工具组（仅在提供 MemoryBackend 时暴露）
 	if cfg.Memory != nil {
-		allTools = append(allTools, buildMemoryTools(caller, cfg.Memory, cfg.ProjectMemoryNamespace, cfg.CanWriteProjectMemory)...)
+		allTools = append(allTools, buildMemoryTools(caller, cfg.Memory, cfg.ProjectMemoryNamespace, cfg.ProjectMemoryWritable)...)
 	}
 
 	// Lead 专属 Bot 管理工具（归属 core 工具组）：全局 Lead 或项目 lead
@@ -976,7 +976,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 	}
 	if cfg.Providers != nil {
 		if generation := cfg.Providers.Generation(); generation != nil {
-			allTools = append(allTools, buildGenerationTools(caller, cfg.GeneratedContents, cfg.OnGeneratedContentsChanged, generation)...)
+			allTools = append(allTools, buildGenerationTools(caller, cfg.Artifacts, cfg.OnArtifactsChanged, generation)...)
 		}
 		if search := cfg.Providers.Search(); search != nil {
 			allTools = append(allTools, buildSearchTools(search)...)
@@ -997,7 +997,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		parts = append(parts, "用 bot_list / bot_message_send 与其他 Bot 协作")
 	}
 	if IsToolGroupEnabled(caller, protocol.ToolGroupArtifacts) {
-		parts = append(parts, "用 artifact_publish / artifact_list / artifact_read / artifact_delete 发布与管理生成网页")
+		parts = append(parts, "用 artifact_publish / artifact_list / artifact_read / artifact_delete 发布与管理制品（网页、图片、视频等）")
 	}
 	if IsToolGroupEnabled(caller, protocol.ToolGroupSchedules) {
 		parts = append(parts, "用 schedule_create / schedule_list / schedule_update / schedule_delete 管理持久化定时任务")
@@ -1007,8 +1007,8 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 	}
 	if cfg.Providers != nil {
 		var capabilityParts []string
-		if cfg.Providers.Generation() != nil && (IsToolGroupEnabled(caller, protocol.ToolGroupMagpieImage) || IsToolGroupEnabled(caller, protocol.ToolGroupMagpieVideo)) {
-			capabilityParts = append(capabilityParts, "用 generate_image / generate_video 生成图片与视频，未就绪时用 generation_result 取结果")
+		if cfg.Providers.Generation() != nil && (IsToolGroupEnabled(caller, protocol.ToolGroupArtifactImage) || IsToolGroupEnabled(caller, protocol.ToolGroupArtifactVideo)) {
+			capabilityParts = append(capabilityParts, "用 artifact_image_generate / artifact_video_generate 生成图片与视频，未就绪时用 artifact_generation_wait 取结果")
 		}
 		if cfg.Providers.Search() != nil && IsToolGroupEnabled(caller, protocol.ToolGroupMagpieSearch) {
 			capabilityParts = append(capabilityParts, "用 web_search / web_fetch 联网搜索与抓取网页")

@@ -17,7 +17,7 @@
 
 ---
 
-**Lulu Bot** 是一个跨 macOS / iOS / Linux 的本地优先多 Bot 协作与编码 Agent 调度平台：常驻管理 Claude Code、Codex、Antigravity、Pi 等外部 Agent，提供原生桌面端与移动端对话体验、系统级上下文采集、编码子 Agent 编排、定时任务、长期记忆、生成内容（网页 / 图片 / 视频）统一存储与 HTTP 托管，以及内置 Tailscale 远程接入。
+**Lulu Bot** 是一个跨 macOS / iOS / Linux 的本地优先多 Bot 协作与编码 Agent 调度平台：常驻管理 Claude Code、Codex、Antigravity、Pi 等外部 Agent，提供原生桌面端与移动端对话体验、系统级上下文采集、编码子 Agent 编排、定时任务、长期记忆、制品（Artifacts，网页 / 图片 / 视频）统一存储与 HTTP 托管，以及内置 Tailscale 远程接入。
 
 > 完整开源，[MIT License](./LICENSE)。
 
@@ -47,7 +47,7 @@
 | 🧠 **外部 Agent 托管** | 统一接入 Claude Code、Codex、Antigravity、Pi，支持模型切换与思考等级（effort）配置 |
 | 🛠️ **编码子 Agent 编排** | 通过 MCP 工具在任意代码仓库启动、等待、追问、打断与停止子 Agent，不污染目标仓库配置 |
 | 💬 **多端原生体验** | macOS 原生桌面端（菜单栏常驻、全局快捷键）与 iOS 原生 App，共享聊天行模型与设计系统，支持多服务器连接 |
-| 🎨 **生成内容** | Bot 生成的网页（沙箱托管）、图片、视频统一存入生成内容库，Mac / iOS 内直接预览，按 Bot 归类 |
+| 🎨 **制品** | Bot 生成的网页（沙箱托管）、图片、视频统一存入制品库，Mac / iOS 独立制品入口直接预览与搜索 |
 | 🗓️ **定时任务与长期记忆** | 原生托管定时任务（cron / 延时 / 定点），内置 [ai-memory](https://github.com/alphaonedev/ai-memory-mcp)，支持私有与共享记忆 |
 | 📡 **IM 与通知** | 飞书 / Lark 私聊与群聊驱动 Bot，Bark 推送；支持 DeepSeek / Magpie 语音转文字输入 |
 | 🪟 **系统能力桥接** | 日历、提醒事项、备忘录、快捷指令、剪贴板等 Mac 系统能力由连接中的 Mac App 反向承接 |
@@ -64,7 +64,7 @@
            ▼
 ┌──────────────── lulubot server（Go 单二进制）────────────────┐
 │  事件引擎 · 任务生命周期 · 群聊 · 定时任务 · 飞书 IM · 记忆   │
-│  MCP 工具箱 · 生成内容 HTTP 托管（严格沙箱）· 内嵌 tsnet 节点  │
+│  MCP 工具箱 · 制品 HTTP 托管（严格沙箱）· 内嵌 tsnet 节点  │
 │                                                              │
 │  herdr-core ──▶ Claude Code / Codex / Antigravity / Pi       │
 │  ai-memory  ──▶ 按 Bot 命名空间的长期记忆                     │
@@ -80,8 +80,8 @@
 | `Sources/LuluBotClient/` | Mac / iOS 共用的多服务器客户端状态层：连接池、事件镜像、草稿、远程文件缓存 |
 | `Sources/LuluBotDesign/` | Mac / iOS 共用的 SwiftUI 设计系统（DS 令牌、头像、Markdown、聊天行模型与渲染、A2UI 卡片等） |
 | `Sources/LuluBot/` | macOS 26/27 原生桌面端（菜单栏常驻、多 Bot 窗口、系统能力桥接、设置） |
-| `Apps/iOS/` | iOS 26+ 原生 App（Xcode 工程）：对话列表、聊天页、生成内容页、语音输入、内置 Tailscale |
-| `server/` | Go 1.27 单二进制 `lulubot` server：常驻事件引擎、MCP 工具、IM（飞书 / Lark）、定时任务、记忆、生成内容托管与内嵌 `tsnet` 节点 |
+| `Apps/iOS/` | iOS 26+ 原生 App（Xcode 工程）：对话列表、聊天页、独立制品 Tab、语音输入、内置 Tailscale |
+| `server/` | Go 1.27 单二进制 `lulubot` server：常驻事件引擎、MCP 工具、IM（飞书 / Lark）、定时任务、记忆、制品托管与内嵌 `tsnet` 节点 |
 | `Tools/tailnet/` | iOS 内置 Tailscale 静态库源码（独立 Go module，构建产物不入库） |
 | `Tests/` | Swift Testing 单元测试与跨语言联调测试 |
 | `docs/` | 架构与协议文档：[protocol-v11.md](docs/protocol-v11.md)、[server-client.md](docs/server-client.md)、[tailnet.md](docs/tailnet.md)、[deploy-linux.md](docs/deploy-linux.md)、[PRD.md](docs/PRD.md) |
@@ -172,7 +172,7 @@ Linux 部署、交叉编译与 systemd 配置见 [docs/deploy-linux.md](docs/dep
 | `lulubot group <list\|create\|rename\|delete\|remove-member\|send>` | 群聊管理 |
 | `lulubot schedule <list\|create\|update\|run\|enable\|disable\|delete>` | 定时任务管理 |
 | `lulubot tailnet <status\|peers\|logout>` | 内嵌 Tailscale 节点状态、设备与登录管理 |
-| `lulubot content <list\|delete>` | 生成内容列表与删除 |
+| `lulubot artifact <list\|delete>` | 制品列表与删除 |
 | `lulubot reload` / `refresh` / `stop [--shutdown]` | 重载磁盘状态、刷新 Bot 状态、停止服务 |
 | `lulubot transcribe <音频文件>` | 调用服务端语音转文字 |
 | `lulubot mcp [serve]` / `mcp call <Bot> <工具名> [--args JSON]` | stdio MCP 代理入口或调用内置 MCP 工具 |
@@ -191,12 +191,12 @@ Bot 通过 MCP 工具箱获得能力，可按 Bot 配置启停各工具组：
 | 定时任务 | `schedule_create` `schedule_list` `schedule_update` `schedule_delete` |
 | 编码子 Agent | `subagent_start` `subagent_models` `subagent_list` `subagent_wait` `subagent_read` `subagent_send` `subagent_interrupt` `subagent_stop` |
 | Bot 管理（Lead） | `bot_create` `bot_update` `bot_delete` |
-| 生成内容与搜索 | `artifact_publish` `artifact_list` `artifact_read` `artifact_delete`；`generate_image` `generate_video` `generation_result`；`web_search` `web_fetch` |
+| 制品与搜索 | `artifact_publish` `artifact_image_generate` `artifact_video_generate` `artifact_generation_wait` `artifact_list` `artifact_read` `artifact_delete`；`web_search` `web_fetch` |
 | Mac 系统能力 | `calendar_events_list` `calendar_events_create`、`reminders_list` `reminders_create` `reminders_complete`、`notes_search` `notes_create`、`clipboard_read` `clipboard_write`、`shortcuts_list` `shortcuts_run`、`system_open` |
 
 ## 📁 数据与安全
 
-- 运行时数据目录默认 `~/.lulubot`（配置、会话、生成内容、记忆、日志等），可通过 `LULUBOT_HOME` 覆盖。
+- 运行时数据目录默认 `~/.lulubot`（配置、会话、制品、记忆、日志等），可通过 `LULUBOT_HOME` 覆盖。
 - 密钥（如 `DEEPSEEK_API_KEY`、`BARK_PUSH_URL`、`BARK_ENCRYPTION_KEY`）支持环境变量、macOS 钥匙串或本地 `config/secrets.json`（`0600` 权限），不会写入日志或下发到客户端。
 - 本机 MCP HTTP 入口只绑定回环地址并校验 Bearer 令牌；远程 WebSocket 支持令牌鉴权，推荐配合 Tailscale ACL 使用，详见 [docs/tailnet.md](docs/tailnet.md)。
 - 请勿将裸 WebSocket 端口直接暴露到公网。

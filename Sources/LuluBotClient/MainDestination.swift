@@ -7,6 +7,8 @@ public enum MainDestination: Hashable, Sendable {
     case conversation
     /// 项目主页
     case projectHome(ProjectHomeRef)
+    /// 制品页（跨服务器制品网格）
+    case artifacts
 }
 
 public extension MainDestination {
@@ -48,6 +50,24 @@ public struct MainNavigationState: Equatable, Sendable {
     public mutating func openProjectHome(_ ref: ProjectHomeRef) {
         destination = .projectHome(ref)
         projectContext = nil
+    }
+
+    /// 进入制品页（一级入口，不携带 Bot 过滤参数）
+    public mutating func openArtifacts() {
+        destination = .artifacts
+        projectContext = nil
+    }
+
+    /// 按生效目的地解析选中会话引用：非对话目的地返回 nil（不回退首会话），对话目的地优先当前选中，失效时回退首项
+    public func resolveConversationRef<Ref>(
+        selected: Ref?,
+        effectiveDestination: MainDestination? = nil,
+        isAvailable: (Ref) -> Bool,
+        fallback: () -> Ref?
+    ) -> Ref? {
+        guard (effectiveDestination ?? destination) == .conversation else { return nil }
+        if let selected, isAvailable(selected) { return selected }
+        return fallback()
     }
 
     /// 自动顺延选中会话时退出项目主页，但保留项目返回上下文（与旧版保留 selectedProjectHome 一致）

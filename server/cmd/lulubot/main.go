@@ -66,7 +66,7 @@ const cliUsage = `用法：
   lulubot subagent <list|stop> ...                                                                                     编码子代理查看与停止
   lulubot schedule <list|create|update|run|enable|disable|delete> ...                                                  定时任务管理
   lulubot tailnet <status|peers|logout>                                                                                内嵌 Tailscale 节点管理
-  lulubot content <list|delete> ...                                                                                    生成内容管理
+  lulubot artifact <list|delete> ...                                                                                    制品管理
   lulubot project <list|show|create|update|invite|remove-member|archive> ...                                            项目与共享看板管理
   lulubot thread <list|create|rename|close> ...                                                                        话题管理
   lulubot reload | refresh | stop [--shutdown]                                                                         重载状态、刷新运行状态或停止服务
@@ -139,8 +139,8 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runSchedule(rest, stdout, stderr)
 	case "tailnet":
 		return runTailnet(rest, stdout, stderr)
-	case "content":
-		return runContent(rest, stdout, stderr)
+	case "artifact":
+		return runArtifact(rest, stdout, stderr)
 	case "project":
 		return runProject(rest, stdout, stderr)
 	case "thread":
@@ -188,7 +188,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	runtime.SanitizeServerProcessEnv()
 	fs := flag.NewFlagSet("server", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	listenRaw := fs.String("listen", "", "远程 WebSocket 与 生成内容 HTTP 监听地址（如 127.0.0.1:7788）")
+	listenRaw := fs.String("listen", "", "远程 WebSocket 与 制品 HTTP 监听地址（如 127.0.0.1:7788）")
 	token := fs.String("token", "", "可选远程访问鉴权令牌")
 	mcpPort := fs.Int("mcp-port", transport.DefaultMCPPort, "本机 Streamable HTTP MCP 监听端口（0 取随机端口，负数禁用并退回 stdio）")
 	enableTailnet := fs.Bool("tailnet", false, "启用内嵌 Tailscale（tsnet）远程访问节点")
@@ -267,16 +267,16 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 
 	socketPath := filepath.Join(st.RunDir(), socketFileName)
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:            socketPath,
-		ListenAddr:            listenAddr,
-		Token:                 *token,
-		Build:                 build,
-		GeneratedContentStore: st.GeneratedContentStore(),
-		ArchiveHandler:        eng,
-		Handler:               eng,
-		Logf:                  logOut,
-		OnStop:                makeServerOnStop(eng, st, logErr),
-		InstanceLock:          instanceLock,
+		SocketPath:     socketPath,
+		ListenAddr:     listenAddr,
+		Token:          *token,
+		Build:          build,
+		ArtifactStore:  st.ArtifactStore(),
+		ArchiveHandler: eng,
+		Handler:        eng,
+		Logf:           logOut,
+		OnStop:         makeServerOnStop(eng, st, logErr),
+		InstanceLock:   instanceLock,
 	})
 	if err := srv.Start(); err != nil {
 		_ = st.Close()
@@ -287,18 +287,18 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 
 	eng.SetMacInvoker(srv.InvokeMac)
 	if wsAddr := srv.WebSocketAddr(); wsAddr != "" {
-		if baseURL := generatedContentBaseURLForListenAddr(wsAddr); baseURL != "" {
-			eng.SetGeneratedContentBaseURL(baseURL)
+		if baseURL := artifactBaseURLForListenAddr(wsAddr); baseURL != "" {
+			eng.SetArtifactBaseURL(baseURL)
 		}
 	} else {
-		// 未指定 --listen 时默认仅在本机回环 127.0.0.1:7788 托管生成内容预览（不开放 WebSocket RPC，端口冲突时仅告警）
+		// 未指定 --listen 时默认仅在本机回环 127.0.0.1:7788 托管制品预览（不开放 WebSocket RPC，端口冲突时仅告警）
 		loopbackAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(protocol.DefaultPort))
-		if boundAddr, err := srv.StartGeneratedContentHTTPListener(loopbackAddr); err == nil {
-			if baseURL := generatedContentBaseURLForListenAddr(boundAddr); baseURL != "" {
-				eng.SetGeneratedContentBaseURL(baseURL)
+		if boundAddr, err := srv.StartArtifactHTTPListener(loopbackAddr); err == nil {
+			if baseURL := artifactBaseURLForListenAddr(boundAddr); baseURL != "" {
+				eng.SetArtifactBaseURL(baseURL)
 			}
 		} else {
-			logErr("本机生成内容 HTTP 回环监听（%s）启动失败：%v", loopbackAddr, err)
+			logErr("本机制品 HTTP 回环监听（%s）启动失败：%v", loopbackAddr, err)
 		}
 	}
 	if *mcpPort >= 0 {
@@ -624,7 +624,7 @@ func currentBuildID() string {
 	return fmt.Sprintf("%d-%d", info.Size(), info.ModTime().Unix())
 }
 
-func generatedContentBaseURLForListenAddr(addr string) string {
+func artifactBaseURLForListenAddr(addr string) string {
 	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil || port == "" {
 		return ""

@@ -44,7 +44,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     let serverId: String
     let conversationId: String
     private let onOpenDetail: () -> Void
-    private let onOpenGeneratedContent: () -> Void
     /// 切到指定话题（由导航宿主替换栈顶聊天页）
     private let onSelectThread: (String) -> Void
 
@@ -103,7 +102,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         conversationId: String,
         dynamicTypeSize: DynamicTypeSize,
         onOpenDetail: @escaping () -> Void,
-        onOpenGeneratedContent: @escaping () -> Void,
         onSelectThread: @escaping (String) -> Void
     ) {
         self.session = session
@@ -112,7 +110,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         self.conversationId = conversationId
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenDetail = onOpenDetail
-        self.onOpenGeneratedContent = onOpenGeneratedContent
         self.onSelectThread = onSelectThread
         self.transcriptController = ChatTranscriptCollectionController(
             session: session,
@@ -733,14 +730,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             return
         }
         lastMenuState = (showsRex, status, isDefaultThread)
-        var elements: [MenuElement] = [
-            .action(
-                title: L("查看生成内容", "View Generated Content"),
-                icon: .systemImage("square.grid.2x2")
-            ) { [weak self] in
-                self?.onOpenGeneratedContent()
-            },
-        ]
+        var elements: [MenuElement] = []
         if showsRex {
             elements.append(.action(title: L("用 Rex 打开", "Open in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
                 self?.session.openInRex(target.bot)
@@ -757,8 +747,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         // 更多按钮兼作连接状态指示：连接中图标呼吸闪动，异常时换成空心感叹号
         let item = UIBarButtonItem(
             image: UIImage(systemName: status.isFailing ? ServerConnectionStatus.warningSymbol : "ellipsis"),
-            // 连接中或异常时用菜单标题给出状态说明
-            menu: NativeMenuBuilder.uiMenu(MenuModel(title: status == .connected ? "" : status.title, elements: elements))
+            // 连接中或异常时用菜单标题给出状态说明；无可用动作时仍保留状态按钮但不弹空菜单
+            menu: elements.isEmpty
+                ? nil
+                : NativeMenuBuilder.uiMenu(MenuModel(title: status == .connected ? "" : status.title, elements: elements))
         )
         if status == .connecting {
             item.addSymbolEffect(.pulse)
@@ -917,16 +909,14 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     private func presentArtifact(_ artifact: ArtifactReference) {
         mentionOverlayController.dismissForModalPresentation()
-        guard let httpURL = session.resolveGeneratedContentHTTPURL(for: artifact) else { return }
-        let viewer = ArtifactViewerContent(
+        ArtifactPreviewPresenter.present(
             reference: artifact,
-            url: httpURL,
-            onClose: { [weak self] in self?.dismiss(animated: true) }
+            meta: mirror.artifact(id: artifact.id),
+            serverId: serverId,
+            session: session,
+            from: self,
+            dynamicTypeSize: dynamicTypeSize
         )
-        .dynamicTypeSize(dynamicTypeSize)
-        let host = UIHostingController(rootView: viewer)
-        host.sheetPresentationController?.prefersGrabberVisible = true
-        present(host, animated: true)
     }
 
     nonisolated func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {

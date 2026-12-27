@@ -12,7 +12,6 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/envelope"
 	"github.com/maskzh/lulubot/server/internal/protocol"
-	"github.com/maskzh/lulubot/server/internal/store"
 )
 
 // 冷启动历史问答补注相关常量。
@@ -317,24 +316,6 @@ func (e *Engine) submitNewTask(task protocol.DispatchTask, bot protocol.Bot, aft
 		if err := e.upsertTaskLocked(task); err != nil {
 			submitErr = err
 			return
-		}
-		if task.FromBotID == nil && task.SenderBotID == nil && task.Label == nil {
-			if project, ok := e.projectOfThreadLocked(th); ok && project.Status == protocol.ProjectStatusActive {
-				_, _, _ = e.appendBoardEntryLocked(project.ID, store.BoardEntry{
-					Timestamp:      task.CreatedAt,
-					Kind:           store.BoardEntryKindRoot,
-					TurnID:         task.TurnID,
-					TaskID:         task.ID,
-					FromBotID:      protocol.BoardUserActorID,
-					FromName:       boardUserSenderName,
-					FromThreadID:   task.ThreadID,
-					TargetBotID:    bot.ID,
-					TargetName:     bot.Name,
-					TargetThreadID: task.ThreadID,
-					Text:           truncateRunes(strings.TrimSpace(task.UserFacingPrompt()), projectBoardRootEventMaxRunes),
-					DedupKey:       "root-task:" + task.ID,
-				})
-			}
 		}
 		if afterStore != nil {
 			afterStore()

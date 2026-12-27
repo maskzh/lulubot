@@ -135,7 +135,7 @@ public struct MarkdownBlockView: View, Equatable {
                 .padding(.top, level <= 2 ? DS.Spacing.sm : DS.Spacing.xxs)
                 .fixedSize(horizontal: false, vertical: true)
         case .image(let alt, let url):
-            MarkdownImageRendering.view(alt: alt, url: url, pixelSize: imagePixelSizes[url.path])
+            MarkdownImageRendering.view(alt: alt, url: url, pixelSize: imagePixelSizes[ArtifactReference.pixelSizeKey(for: url)])
         case .codeBlock(let language, let code):
             CodeBlockView(language: language, code: code, chatFontSize: chatFontSize)
         case .blockQuote(let children):

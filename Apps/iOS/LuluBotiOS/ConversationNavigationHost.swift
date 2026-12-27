@@ -5,7 +5,7 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// iOS 端原生导航容器：原生 `UITabBarController` 承接「对话 / 项目 / 搜索」三个 Tab，每个 Tab 各自持有 `UINavigationController`
+/// iOS 端原生导航容器：原生 `UITabBarController` 承接「对话 / 项目 / 制品 / 搜索」四个 Tab，每个 Tab 各自持有 `UINavigationController`
 /// 完成原生推入动画与侧滑返回；并复用与 Mac 同构的 `ConversationMountPool` 在空闲时预挂载顶部会话的 `ChatViewController`
 struct ConversationNavigationHost: UIViewControllerRepresentable {
     let state: MobileState
@@ -38,6 +38,8 @@ private enum HomeTabID: String {
     case chats
     /// 项目 Tab
     case projects
+    /// 制品 Tab
+    case artifacts
     /// 全局搜索 Tab
     case search
 }
@@ -121,7 +123,7 @@ final class ConversationStackContainerController: UIViewController {
         startObservingNavigationRequest()
     }
 
-    /// 搭建原生 Tab Bar：对话、项目两个内容 Tab 与独立原生搜索角色，全部登记进 Tab 注册表
+    /// 搭建原生 Tab Bar：对话、项目、制品三个内容 Tab 与独立原生搜索角色，全部登记进 Tab 注册表
     private func setupTabs() {
         let chats = registerHostingTab(
             id: .chats,
@@ -147,6 +149,7 @@ final class ConversationStackContainerController: UIViewController {
             },
             makeRoot: { [weak self] in self?.makeRootView(section: .projects) ?? AnyView(EmptyView()) }
         )
+        let artifacts = registerArtifactsTab()
         let search = registerHostingTab(
             id: .search,
             rootTitle: L("搜索", "Search"),
@@ -158,7 +161,7 @@ final class ConversationStackContainerController: UIViewController {
             },
             makeRoot: { [weak self] in self?.makeSearchRootView() ?? AnyView(EmptyView()) }
         )
-        tabEntries = [chats, projects, search]
+        tabEntries = [chats, projects, artifacts, search]
         configureSearchController()
         homeTabs.tabs = tabEntries.map(\.tab)
         // 固定为底部 Tab Bar 模式，避免 iPad 上自动切换成侧栏
@@ -169,6 +172,8 @@ final class ConversationStackContainerController: UIViewController {
         switch ProcessInfo.processInfo.environment["LULUBOT_DEBUG_HOME_SECTION"] {
         case HomeTabID.projects.rawValue:
             homeTabs.selectedTab = projects.tab
+        case HomeTabID.artifacts.rawValue:
+            homeTabs.selectedTab = artifacts.tab
         case HomeTabID.search.rawValue:
             homeTabs.selectedTab = search.tab
         default:
@@ -207,18 +212,47 @@ final class ConversationStackContainerController: UIViewController {
         )
     }
 
+    /// 登记「制品」Tab：使用 UIKit 根页 `ArtifactsViewController`，字号变化时显式刷新其 SwiftUI 根视图
+    private func registerArtifactsTab() -> HomeTabEntry {
+        let controller = ArtifactsViewController(
+            state: state,
+            filter: filterState,
+            dynamicTypeSize: dynamicTypeSize,
+            onOpenSettings: onOpenSettings
+        )
+        let nav = UINavigationController(rootViewController: controller)
+        configureHomeRoot(controller, title: L("制品", "Artifacts"), navigationBar: nav.navigationBar)
+        nav.view.backgroundColor = DS.Surface.pageBackgroundUIColor
+        nav.navigationBar.tintColor = .label
+        nav.delegate = self
+        let tab = UITab(
+            title: L("制品", "Artifacts"),
+            image: UIImage(systemName: "square.grid.2x2"),
+            identifier: HomeTabID.artifacts.rawValue
+        ) { _ in nav }
+        return HomeTabEntry(
+            id: .artifacts,
+            navigationController: nav,
+            rootController: controller,
+            tab: tab,
+            updateDynamicTypeSize: { [weak controller] size in
+                controller?.updateDynamicTypeSize(size)
+            }
+        )
+    }
+
     /// 按标识查找已登记的 Tab
     private func tabEntry(_ id: HomeTabID) -> HomeTabEntry? {
         tabEntries.first { $0.id == id }
     }
 
     /// 首页根页导航项：标题左对齐（browser 样式）、更大标题字号与图标返回
-    private func configureHomeRoot(_ host: UIHostingController<AnyView>, title: String, navigationBar: UINavigationBar) {
-        host.navigationItem.title = title
-        host.navigationItem.largeTitleDisplayMode = .never
-        host.navigationItem.style = .browser
-        applyHomeTitleFont(to: host.navigationItem, navigationBar: navigationBar)
-        host.navigationItem.backButtonDisplayMode = .minimal
+    private func configureHomeRoot(_ controller: UIViewController, title: String, navigationBar: UINavigationBar) {
+        controller.navigationItem.title = title
+        controller.navigationItem.largeTitleDisplayMode = .never
+        controller.navigationItem.style = .browser
+        applyHomeTitleFont(to: controller.navigationItem, navigationBar: navigationBar)
+        controller.navigationItem.backButtonDisplayMode = .minimal
     }
 
     /// 在 setupTabs 阶段就把搜索控制器挂到搜索 Tab 根页导航项，保证首次点击独立搜索按钮即可激活搜索框
@@ -259,7 +293,7 @@ final class ConversationStackContainerController: UIViewController {
         tabEntries.map(\.navigationController)
     }
 
-    /// 当前选中 Tab 的导航栈：推入聊天页 / 详情页 / 生成内容页都落在当前 Tab 的栈内
+    /// 当前选中 Tab 的导航栈：推入聊天页 / 详情页都落在当前 Tab 的栈内
     private var activeNavigationController: UINavigationController {
         if let selected = homeTabs.selectedTab,
            let entry = tabEntries.first(where: { $0.tab === selected }) {
@@ -331,7 +365,7 @@ final class ConversationStackContainerController: UIViewController {
                 vc.updateDynamicTypeSize(dynamicTypeSize)
             }
             for nav in allNavigationControllers {
-                for vc in nav.viewControllers.compactMap({ $0 as? GeneratedContentViewController }) {
+                for vc in nav.viewControllers.compactMap({ $0 as? ArtifactsViewController }) {
                     vc.updateDynamicTypeSize(dynamicTypeSize)
                 }
                 for vc in nav.viewControllers.compactMap({ $0 as? ProjectHomeHostingController }) {
@@ -529,23 +563,16 @@ final class ConversationStackContainerController: UIViewController {
         activeNavigationController.pushViewController(vc, animated: true)
     }
 
-    /// 推入当前会话所属 Bot 的生成内容页（聊天页「更多」菜单入口）
-    private func pushGeneratedContent(for ref: ConversationRef) {
-        guard let connection = state.pool.connection(for: ref),
-              let bot = connection.session.mirror.target(for: ref.conversationId)?.bot else { return }
-        let filter = GeneratedContentBotFilter(serverId: connection.id, botId: bot.id, botName: bot.name)
-        let nav = activeNavigationController
-        // 生成内容页顶栏无标题，返回按钮只显示图标（返回按钮样式由栈中上一页的导航项决定）
-        nav.topViewController?.navigationItem.backButtonDisplayMode = .minimal
-        let vc = GeneratedContentViewController(
-            state: state,
-            filter: filter,
-            dynamicTypeSize: dynamicTypeSize,
-            remoteFiles: connection.session.remoteFiles,
-            onOpenSettings: { [weak self] in self?.onOpenSettings() }
+    /// 搜索结果里的制品按 kind 统一分派预览
+    private func presentArtifact(_ entry: ArtifactEntry) {
+        ArtifactPreviewPresenter.present(
+            reference: ArtifactReference(id: entry.meta.id),
+            meta: entry.meta,
+            serverId: entry.serverId,
+            session: entry.connection.session,
+            from: self,
+            dynamicTypeSize: dynamicTypeSize
         )
-        vc.hidesBottomBarWhenPushed = true
-        nav.pushViewController(vc, animated: true)
     }
 
     private func makeRootView(section: HomeSection) -> AnyView {
@@ -588,6 +615,9 @@ final class ConversationStackContainerController: UIViewController {
                 },
                 onOpenProject: { [weak self] connection, projectId in
                     self?.pushProjectHome(for: connection, projectId: projectId)
+                },
+                onOpenArtifact: { [weak self] entry in
+                    self?.presentArtifact(entry)
                 }
             )
             .dynamicTypeSize(dynamicTypeSize)
@@ -627,7 +657,6 @@ final class ConversationStackContainerController: UIViewController {
             conversationId: ref.conversationId,
             dynamicTypeSize: dynamicTypeSize,
             onOpenDetail: { [weak self] in self?.pushDetail(for: ref) },
-            onOpenGeneratedContent: { [weak self] in self?.pushGeneratedContent(for: ref) },
             onSelectThread: { [weak self] threadId in
                 self?.replaceTopConversation(
                     with: ConversationRef(serverId: connection.id, conversationId: threadId)

@@ -227,7 +227,7 @@ type Store interface {
 	BumpSchedulePauseVersion(scheduleID string) (int64, error)
 	InsertBoardDelivery(d BoardDelivery) error
 	ListPendingBoardDeliveries(threadID string) ([]BoardDelivery, error)
-	GeneratedContentStore() *GeneratedContentStore
+	ArtifactStore() *ArtifactStore
 }
 
 var _ Store = (*SQLStore)(nil)

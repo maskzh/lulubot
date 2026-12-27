@@ -9,7 +9,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-func TestMigrateV1ToV2PreservesDataAndIntegrity(t *testing.T) {
+func TestMigrateV1ToV3PreservesDataAndIntegrity(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state", SQLiteDBFileName)
 	if err := ensureSQLiteFile(dbPath); err != nil {
@@ -44,8 +44,8 @@ func TestMigrateV1ToV2PreservesDataAndIntegrity(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 	var version int
-	if err := st.writeDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 2 {
-		t.Fatalf("迁移后 user_version 应为 2，实际 %d err=%v", version, err)
+	if err := st.writeDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+		t.Fatalf("迁移后 user_version 应为 3，实际 %d err=%v", version, err)
 	}
 	if bots := st.LoadBots(); len(bots) != 1 || bots[0].ID != "b1" {
 		t.Fatalf("迁移应保留 v1 数据，实际 %+v", bots)
@@ -54,6 +54,73 @@ func TestMigrateV1ToV2PreservesDataAndIntegrity(t *testing.T) {
 		var name string
 		if err := st.writeDB.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name); err != nil {
 			t.Fatalf("缺少表 %s: %v", table, err)
+		}
+	}
+	var integrity string
+	if err := st.writeDB.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		t.Fatalf("integrity_check 失败: %q err=%v", integrity, err)
+	}
+	rows, err := st.writeDB.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatalf("foreign_key_check 失败: %v", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		t.Fatal("foreign_key_check 应无违规行")
+	}
+}
+
+func TestMigrateV2ToV3PreservesMainV2AndData(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "state", SQLiteDBFileName)
+	if err := ensureSQLiteFile(dbPath); err != nil {
+		t.Fatalf("创建数据库文件失败: %v", err)
+	}
+	raw, err := sql.Open(sqliteDriverName, sqliteWriteDSN(dbPath))
+	if err != nil {
+		t.Fatalf("打开原始数据库失败: %v", err)
+	}
+	raw.SetMaxOpenConns(1)
+	tx, err := raw.Begin()
+	if err != nil {
+		t.Fatalf("开启事务失败: %v", err)
+	}
+	if err := migrateSQLiteV1(tx); err != nil {
+		t.Fatalf("执行 v1 迁移失败: %v", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO bots(id, is_lead, created_ms, ord, body) VALUES('b2', 1, 1, 0, '{"id":"b2","name":"Lulu","agentId":"codex","disabledToolGroups":["magpieImage","magpieVideo"]}')`); err != nil {
+		t.Fatalf("写入 v1 bot 失败: %v", err)
+	}
+	if err := migrateSQLiteV2(tx); err != nil {
+		t.Fatalf("执行 main v2 迁移失败: %v", err)
+	}
+	if _, err := tx.Exec("PRAGMA user_version = 2"); err != nil {
+		t.Fatalf("写入 user_version=2 失败: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("提交 v2 事务失败: %v", err)
+	}
+	_ = raw.Close()
+
+	st, err := Open(root)
+	if err != nil {
+		t.Fatalf("打开并迁移 v2 数据库失败: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	var version int
+	if err := st.writeDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
+		t.Fatalf("v2→v3 迁移后 user_version 应为 3，实际 %d err=%v", version, err)
+	}
+	bots := st.LoadBots()
+	if len(bots) != 1 || len(bots[0].DisabledToolGroups) != 2 ||
+		bots[0].DisabledToolGroups[0] != protocol.ToolGroupArtifactImage ||
+		bots[0].DisabledToolGroups[1] != protocol.ToolGroupArtifactVideo {
+		t.Fatalf("v2 工具组迁移结果应保留，实际 %+v", bots)
+	}
+	for _, table := range []string{"deliveries", "board_deliveries"} {
+		var name string
+		if err := st.writeDB.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name); err != nil {
+			t.Fatalf("v2→v3 缺少表 %s: %v", table, err)
 		}
 	}
 	var integrity string

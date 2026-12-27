@@ -186,8 +186,8 @@ public enum EngineRequest: Sendable {
     case updateClientPresence(platform: String, isActive: Bool, focusedConversationId: String?)
     /// 发送一条 Bark 测试推送（url / encryptionKey 为 nil 时分别回退已保存配置）
     case testBarkPush(url: String? = nil, encryptionKey: String? = nil)
-    /// 删除指定生成内容
-    case deleteGeneratedContent(id: String)
+    /// 删除指定制品
+    case deleteArtifact(id: String)
 }
 
 /// lulubot-server 对请求的应答
@@ -243,8 +243,8 @@ public enum InboundServerFrame: Sendable {
 }
 
 public enum EngineProtocol {
-    /// 协议版本：Protocol v13 为按话题寻址的跨语言显式 JSON-RPC 风格线协议
-    public static let version = 13
+    /// 协议版本：Protocol v14 为按话题寻址的跨语言显式 JSON-RPC 风格线协议
+    public static let version = 14
 
     /// 每个会话推给客户端的最近消息条数（更早的客户端从不显示，不推）
     public static let historyLimitPerConversation = 50

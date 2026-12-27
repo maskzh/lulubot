@@ -59,6 +59,49 @@ extension SubagentTerminalInfo {
         return status.state
     }
 
+    /// 是否正在等待用户确认（存活且处于阻塞态）
+    public var isWaitingForUser: Bool {
+        isLive && status.state == .blocked
+    }
+
+    /// 是否处于工作态（存活且工作中 / 运行中 / 启动中）
+    public var isWorking: Bool {
+        isLive && (status.state == .working || status.state == .running || isStartingIdle)
+    }
+
+    /// 等待确认时的一句话说明（单行折叠阻塞消息，空时返回 nil）
+    public var blockedDetailText: String? {
+        guard isWaitingForUser else { return nil }
+        for candidate in [status.blocked?.message, status.message] {
+            guard let line = candidate.map(Self.singleLine), !line.isEmpty else { continue }
+            return line
+        }
+        return nil
+    }
+
+    /// 工作时的一句话动态文案（单行折叠，仅工作态返回）
+    public var workingActivityText: String? {
+        guard isWorking else { return nil }
+        if isStartingIdle { return L("启动中…", "Starting…") }
+        let command = status.foregroundCommand.map(Self.singleLine).flatMap { $0.isEmpty ? nil : $0 }
+        switch status.state {
+        case .working:
+            if let message = status.message.map(Self.singleLine), !message.isEmpty { return message }
+            if let command { return L("运行 \(command)", "Running \(command)") }
+            return L("思考中", "Thinking")
+        case .running:
+            if let command { return L("运行 \(command)", "Running \(command)") }
+            return L("运行中", "Running")
+        default:
+            return nil
+        }
+    }
+
+    /// 折叠换行与连续空白为单行文本
+    private static func singleLine(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
     public func elapsed(after previous: Self?, observedAt: Date) -> SubagentElapsed? {
         guard isLive else { return nil }
         let prior = previous.flatMap { snapshot -> Self? in

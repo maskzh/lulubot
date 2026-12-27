@@ -315,11 +315,11 @@ func newSubagentHarnessWithMaxWakes(t *testing.T, maxWakes int) (*testHarness, *
 	}
 	sock := filepath.Join(root, "s.sock")
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:            sock,
-		Build:                 "sub-test",
-		GeneratedContentStore: st.GeneratedContentStore(),
-		Handler:               eng,
-		MacInvokeTimeout:      1 * time.Second,
+		SocketPath:       sock,
+		Build:            "sub-test",
+		ArtifactStore:    st.ArtifactStore(),
+		Handler:          eng,
+		MacInvokeTimeout: 1 * time.Second,
 	})
 	if err := srv.Start(); err != nil {
 		eng.Stop()

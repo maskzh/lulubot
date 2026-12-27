@@ -129,6 +129,12 @@ func TestCLICoreCommands(t *testing.T) {
 		t.Fatalf("bot update 未生效: %q", out)
 	}
 	assertCLIOK(t, "bot", "update", "助手2", "--disabled-tool-groups", "")
+	for _, bad := range []string{"magpieImage", "magpieVideo", "future_group"} {
+		code, out, errOut := runCoreCLI(t, "bot", "update", "助手2", "--disabled-tool-groups", bad)
+		if code == exitCodeOK || !strings.Contains(errOut, "未知工具组") {
+			t.Fatalf("bot update 遇未知工具组 %q 应拒绝: code=%d stdout=%s stderr=%s", bad, code, out, errOut)
+		}
+	}
 	assertCLIOK(t, "bot", "switch-agent", "助手2", "claude-code")
 	assertCLIOK(t, "bot", "reset-context", "助手2")
 	if out := assertCLIOK(t, "bot", "create", "--agent", "codex"); !strings.Contains(out, "已创建 Bot") {
@@ -218,9 +224,9 @@ func TestCLICoreCommands(t *testing.T) {
 	}
 	assertCLIOK(t, "tailnet", "logout")
 
-	// 生成内容、服务控制与 MCP 调用
-	if out := assertCLIOK(t, "content", "list"); !strings.Contains(out, "没有生成内容") {
-		t.Fatalf("content list 输出不符: %q", out)
+	// 制品、服务控制与 MCP 调用
+	if out := assertCLIOK(t, "artifact", "list"); !strings.Contains(out, "没有制品") {
+		t.Fatalf("artifact list 输出不符: %q", out)
 	}
 	assertCLIOK(t, "reload")
 	assertCLIOK(t, "refresh")

@@ -96,10 +96,10 @@ func TestHookStepsStayInMemoryUntilReplyOrStop(t *testing.T) {
 	}
 	sock := newShortSocketPath(t, "lb-step-*")
 	srv := transport.NewServer(transport.ServerConfig{
-		SocketPath:            sock,
-		Build:                 "perf-test",
-		GeneratedContentStore: st.GeneratedContentStore(),
-		Handler:               eng,
+		SocketPath:    sock,
+		Build:         "perf-test",
+		ArtifactStore: st.ArtifactStore(),
+		Handler:       eng,
 	})
 	if err := srv.Start(); err != nil {
 		eng.Stop()

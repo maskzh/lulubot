@@ -88,38 +88,48 @@ type threadStopWaiter struct {
 	ch         chan error
 }
 
+// workerEnsureCache Worker 内缓存本轮已完成 EnsureSession 的结果，供紧随其后的投递复用。
+type workerEnsureCache struct {
+	deliveryID string
+	thread     protocol.Thread
+	bot        protocol.Bot
+	agent      protocol.ExternalAgent
+	result     ensureSessionResult
+}
+
 // deliveryPayload 入队时一次性构造的不可变载荷。
 type deliveryPayload struct {
-	TaskID           string                 `json:"task_id,omitempty"`
-	ThreadID         string                 `json:"thread_id,omitempty"`
-	FollowUpID       string                 `json:"followup_id,omitempty"`
-	FollowUp         *protocol.TaskFollowUp `json:"followup,omitempty"`
-	Message          string                 `json:"message,omitempty"`
-	ColdStartMessage string                 `json:"cold_start_message,omitempty"`
-	SendToken        string                 `json:"send_token,omitempty"`
-	RetryEpoch       int                    `json:"retry_epoch,omitempty"`
-	BotID            string                 `json:"bot_id,omitempty"`
-	BotName          string                 `json:"bot_name,omitempty"`
-	BoardKey         string                 `json:"board_key,omitempty"`
-	IsProjectBoard   bool                   `json:"is_project_board,omitempty"`
-	BoardMaxSeq      int                    `json:"board_max_seq,omitempty"`
-	ScheduleID       string                 `json:"schedule_id,omitempty"`
-	BatchID          string                 `json:"batch_id,omitempty"`
-	PauseVersion     int64                  `json:"pause_version,omitempty"`
-	ScheduleManual   bool                   `json:"schedule_manual,omitempty"`
-	AutoDisabledEnd  bool                   `json:"auto_disabled_end,omitempty"`
-	Generation       int                    `json:"generation,omitempty"`
-	TerminalName     string                 `json:"terminal_name,omitempty"`
-	CWD              string                 `json:"cwd,omitempty"`
-	Mode             string                 `json:"mode,omitempty"`
-	Reason           string                 `json:"reason,omitempty"`
-	Keys             []string               `json:"keys,omitempty"`
-	Answer           string                 `json:"answer,omitempty"`
-	BlockedPrint     string                 `json:"blocked_fingerprint,omitempty"`
-	StatusSinceMs    int64                  `json:"status_since_ms,omitempty"`
-	PreviousAwait    *int                   `json:"previous_await,omitempty"`
-	ReconcileOnly    bool                   `json:"reconcile_only,omitempty"`
-	NextRetryMs      int64                  `json:"next_retry_ms,omitempty"`
+	TaskID                  string                 `json:"task_id,omitempty"`
+	ThreadID                string                 `json:"thread_id,omitempty"`
+	FollowUpID              string                 `json:"followup_id,omitempty"`
+	FollowUp                *protocol.TaskFollowUp `json:"followup,omitempty"`
+	Message                 string                 `json:"message,omitempty"`
+	ColdStartMessage        string                 `json:"cold_start_message,omitempty"`
+	ColdStartHistoryMessage string                 `json:"cold_start_history_message,omitempty"`
+	SendToken               string                 `json:"send_token,omitempty"`
+	RetryEpoch              int                    `json:"retry_epoch,omitempty"`
+	BotID                   string                 `json:"bot_id,omitempty"`
+	BotName                 string                 `json:"bot_name,omitempty"`
+	BoardKey                string                 `json:"board_key,omitempty"`
+	IsProjectBoard          bool                   `json:"is_project_board,omitempty"`
+	BoardMaxSeq             int                    `json:"board_max_seq,omitempty"`
+	ScheduleID              string                 `json:"schedule_id,omitempty"`
+	BatchID                 string                 `json:"batch_id,omitempty"`
+	PauseVersion            int64                  `json:"pause_version,omitempty"`
+	ScheduleManual          bool                   `json:"schedule_manual,omitempty"`
+	AutoDisabledEnd         bool                   `json:"auto_disabled_end,omitempty"`
+	Generation              int                    `json:"generation,omitempty"`
+	TerminalName            string                 `json:"terminal_name,omitempty"`
+	CWD                     string                 `json:"cwd,omitempty"`
+	Mode                    string                 `json:"mode,omitempty"`
+	Reason                  string                 `json:"reason,omitempty"`
+	Keys                    []string               `json:"keys,omitempty"`
+	Answer                  string                 `json:"answer,omitempty"`
+	BlockedPrint            string                 `json:"blocked_fingerprint,omitempty"`
+	StatusSinceMs           int64                  `json:"status_since_ms,omitempty"`
+	PreviousAwait           *int                   `json:"previous_await,omitempty"`
+	ReconcileOnly           bool                   `json:"reconcile_only,omitempty"`
+	NextRetryMs             int64                  `json:"next_retry_ms,omitempty"`
 }
 
 // deliveryJob 交给 Worker 的只读任务单元。
@@ -185,6 +195,7 @@ func deliveryKindTimeout(kind string, p deliveryPayload) time.Duration {
 
 // runThreadWorker 每话题唯一串行 Worker 主循环：只消费不可变载荷并按 (id, attempt) 回报。
 func (e *Engine) runThreadWorker(w *threadWorkerState) {
+	var ensured *workerEnsureCache
 	for {
 		if e.ctx.Err() != nil {
 			return
@@ -194,20 +205,27 @@ func (e *Engine) runThreadWorker(w *threadWorkerState) {
 			return
 		}
 		if res.needEnsure {
-			err := e.ensureSessionForJob(res.job)
+			thread, bot, agent, ensureRes, err := e.ensureSessionForJob(res.job)
 			if err != nil {
 				if errors.Is(err, errDeliveryInvalid) {
 					continue
 				}
 				e.failPendingDelivery(res.job, err)
+				continue
 			}
+			ensured = &workerEnsureCache{deliveryID: res.job.Delivery.ID, thread: thread, bot: bot, agent: agent, result: ensureRes}
 			continue
 		}
 		job := res.job
 		if job == nil {
 			continue
 		}
-		outcome := e.executeDeliveryJob(job)
+		cached := ensured
+		if cached != nil && cached.deliveryID != job.Delivery.ID {
+			cached = nil
+		}
+		ensured = nil
+		outcome := e.executeDeliveryJob(job, cached)
 		e.finishDeliveryJob(job, outcome)
 	}
 }
@@ -222,7 +240,7 @@ func (e *Engine) workerStopTerminal(ctx context.Context, termName string) error 
 	return e.runtime.StopTerminal(ctx, termName)
 }
 
-func (e *Engine) executeDeliveryJob(job *deliveryJob) deliveryOutcome {
+func (e *Engine) executeDeliveryJob(job *deliveryJob, cached *workerEnsureCache) deliveryOutcome {
 	ctx := job.ctx
 	if ctx == nil {
 		ctx = e.ctx
@@ -244,7 +262,18 @@ func (e *Engine) executeDeliveryJob(job *deliveryJob) deliveryOutcome {
 			return deliveryOutcome{State: deliveryStateFailed, Result: "herdr 运行时不可用"}
 		}
 		validate := func() error { return e.validateAttemptBeforeIO(job) }
-		thread, bot, agent, ensureRes, err := e.ensureThreadSessionForWorker(ctx, job.Delivery.ThreadID, validate)
+		var (
+			thread    protocol.Thread
+			bot       protocol.Bot
+			agent     protocol.ExternalAgent
+			ensureRes ensureSessionResult
+			err       error
+		)
+		if cached != nil {
+			thread, bot, agent, ensureRes = cached.thread, cached.bot, cached.agent, cached.result
+		} else {
+			thread, bot, agent, ensureRes, err = e.ensureThreadSessionForWorker(ctx, job.Delivery.ThreadID, validate)
+		}
 		if err != nil {
 			if errors.Is(err, errDeliveryInvalid) {
 				e.supersedeSendingDelivery(job, "发送前复验失效")
@@ -267,8 +296,13 @@ func (e *Engine) executeDeliveryJob(job *deliveryJob) deliveryOutcome {
 		termName := thread.Run.TerminalName
 		cwd := adapter.ThreadCWD(thread, agent.Integration)
 		msg := p.Message
-		if ensureRes.DidStart && strings.TrimSpace(p.ColdStartMessage) != "" {
-			msg = p.ColdStartMessage
+		if ensureRes.DidStart {
+			if strings.TrimSpace(p.ColdStartMessage) != "" {
+				msg = p.ColdStartMessage
+			}
+			if ensureRes.ColdStart && strings.TrimSpace(p.ColdStartHistoryMessage) != "" {
+				msg = p.ColdStartHistoryMessage
+			}
 		}
 		var preState string
 		var preTurn *int

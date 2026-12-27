@@ -23,9 +23,9 @@ import (
 
 // Dependencies 归档导出与导入共同依赖的持久化组件。
 type Dependencies struct {
-	Store                 store.Store
-	GeneratedContentStore *store.GeneratedContentStore
-	Memory                memory.Backend
+	Store         store.Store
+	ArtifactStore *store.ArtifactStore
+	Memory        memory.Backend
 }
 
 type workspaceFileEntry struct {
@@ -34,7 +34,7 @@ type workspaceFileEntry struct {
 	info    os.FileInfo
 }
 
-// Export 将指定 Bot 的元信息、工作区、记忆、单聊任务/卡片/定时任务与可选生成内容打包为 tar.gz 流。
+// Export 将指定 Bot 的元信息、工作区、记忆、单聊任务/卡片/定时任务与可选制品打包为 tar.gz 流。
 func Export(ctx context.Context, deps Dependencies, botID string, w io.Writer, opts ExportOptions) (Manifest, error) {
 	if deps.Store == nil {
 		return Manifest{}, fmt.Errorf("store 不能为空")
@@ -92,29 +92,29 @@ func Export(ctx context.Context, deps Dependencies, botID string, w io.Writer, o
 		return Manifest{}, fmt.Errorf("扫描工作区失败：%w", err)
 	}
 
-	// 5. 收集生成内容列表（按 meta.botId 过滤，覆盖所有 kind）
-	var generatedContents []protocol.GeneratedContentMeta
-	if opts.IncludeGeneratedContents && deps.GeneratedContentStore != nil {
-		generatedContents = deps.GeneratedContentStore.List(bot.ID)
+	// 5. 收集制品列表（按 meta.botId 过滤，覆盖所有 kind）
+	var artifacts []protocol.ArtifactMeta
+	if opts.IncludeArtifacts && deps.ArtifactStore != nil {
+		artifacts = deps.ArtifactStore.List(bot.ID)
 	}
 
 	host, _ := os.Hostname()
 	manifest := Manifest{
-		FormatVersion:            FormatVersion,
-		ExportedAt:               now.Format(rfc3339UTCFormat),
-		SourceHost:               host,
-		SourceOS:                 runtime.GOOS,
-		BotID:                    bot.ID,
-		BotName:                  bot.Name,
-		IncludeGeneratedContents: opts.IncludeGeneratedContents,
-		IncludeSecrets:           opts.IncludeSecrets,
+		FormatVersion:    FormatVersion,
+		ExportedAt:       now.Format(rfc3339UTCFormat),
+		SourceHost:       host,
+		SourceOS:         runtime.GOOS,
+		BotID:            bot.ID,
+		BotName:          bot.Name,
+		IncludeArtifacts: opts.IncludeArtifacts,
+		IncludeSecrets:   opts.IncludeSecrets,
 		Counts: ManifestCounts{
-			Memories:          len(memories),
-			Tasks:             len(tasks),
-			Surfaces:          len(surfaces),
-			Schedules:         len(schedules),
-			GeneratedContents: len(generatedContents),
-			WorkspaceFiles:    len(wsFiles),
+			Memories:       len(memories),
+			Tasks:          len(tasks),
+			Surfaces:       len(surfaces),
+			Schedules:      len(schedules),
+			Artifacts:      len(artifacts),
+			WorkspaceFiles: len(wsFiles),
 		},
 	}
 
@@ -202,18 +202,18 @@ func Export(ctx context.Context, deps Dependencies, botID string, w io.Writer, o
 		}
 	}
 
-	if opts.IncludeGeneratedContents && deps.GeneratedContentStore != nil {
-		for _, meta := range generatedContents {
+	if opts.IncludeArtifacts && deps.ArtifactStore != nil {
+		for _, meta := range artifacts {
 			if err := ctx.Err(); err != nil {
 				_ = tw.Close()
 				_ = gzw.Close()
 				return Manifest{}, err
 			}
-			generatedContentDir := filepath.Join(deps.GeneratedContentStore.Dir(), meta.ID)
-			if err := writeDirectoryToTar(tw, generatedContentDir, generatedContentsDirPrefix+meta.ID+"/"); err != nil {
+			artifactDir := filepath.Join(deps.ArtifactStore.Dir(), meta.ID)
+			if err := writeDirectoryToTar(tw, artifactDir, artifactsDirPrefix+meta.ID+"/"); err != nil {
 				_ = tw.Close()
 				_ = gzw.Close()
-				return Manifest{}, fmt.Errorf("打包生成内容 %s 失败：%w", meta.ID, err)
+				return Manifest{}, fmt.Errorf("打包制品 %s 失败：%w", meta.ID, err)
 			}
 		}
 	}

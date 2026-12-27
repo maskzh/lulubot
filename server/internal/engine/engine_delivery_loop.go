@@ -1133,15 +1133,14 @@ func (e *Engine) handleUnsentFollowupTx(s *txSession, d store.Delivery, p delive
 	return nil
 }
 
-func (e *Engine) ensureSessionForJob(job *deliveryJob) error {
+func (e *Engine) ensureSessionForJob(job *deliveryJob) (protocol.Thread, protocol.Bot, protocol.ExternalAgent, ensureSessionResult, error) {
 	if job == nil {
-		return errDeliveryInvalid
+		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, errDeliveryInvalid
 	}
 	ctx, cancel := context.WithTimeout(e.ctx, deliveryIOTimeout)
 	defer cancel()
 	validate := func() error { return e.validateAttemptBeforeIO(job) }
-	_, _, _, _, err := e.ensureThreadSessionForWorker(ctx, job.Delivery.ThreadID, validate)
-	return err
+	return e.ensureThreadSessionForWorker(ctx, job.Delivery.ThreadID, validate)
 }
 
 func (e *Engine) validateAttemptBeforeIO(job *deliveryJob) error {

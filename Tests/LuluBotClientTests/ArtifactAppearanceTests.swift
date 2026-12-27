@@ -188,7 +188,7 @@ struct ArtifactAppearanceTests {
         }
 
         let coordinator = ArtifactWebCoordinator(
-            artifactBaseURL: URL(string: "http://127.0.0.1/generated-content/theme-test/")!,
+            artifactBaseURL: URL(string: "http://127.0.0.1/artifacts/theme-test/")!,
             onTitle: { _ in },
             onLoading: { _ in },
             onError: { _ in },
@@ -231,7 +231,7 @@ struct ArtifactAppearanceTests {
           <body>Theme Test</body>
         </html>
         """
-        webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1/generated-content/theme-test/"))
+        webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1/artifacts/theme-test/"))
 
         let initialMatched = await waitUntil(timeout: Self.waitTimeout) {
             observedThemes.last??.isDark == false
@@ -279,7 +279,7 @@ struct ArtifactAppearanceTests {
 
         var currentPageTheme: ArtifactPageTheme?
         let coordinator = ArtifactWebCoordinator(
-            artifactBaseURL: URL(string: "http://127.0.0.1/generated-content/toggle-test/")!,
+            artifactBaseURL: URL(string: "http://127.0.0.1/artifacts/toggle-test/")!,
             onTitle: { _ in },
             onLoading: { _ in },
             onError: { _ in },
@@ -310,7 +310,7 @@ struct ArtifactAppearanceTests {
           <body style="background-color: rgb(255, 255, 255);">Toggle Test</body>
         </html>
         """
-        webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1/generated-content/toggle-test/"))
+        webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1/artifacts/toggle-test/"))
 
         let loadedLight = await waitUntil(timeout: Self.waitTimeout) {
             currentPageTheme?.isDark == false
