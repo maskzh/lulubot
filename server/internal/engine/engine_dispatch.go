@@ -79,41 +79,43 @@ func (e *Engine) mutateTask(taskID string, mutate func(tk *protocol.DispatchTask
 
 // mutateTaskCond 在单事务内条件修改并持久化任务，提交后按 CommitSeq 局部应用镜像；写盘失败显式返回错误。
 func (e *Engine) mutateTaskCond(taskID string, mutate func(tk *protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error) {
+	if tx := e.activeTxOnLoop(); tx != nil {
+		return e.mutateTaskCondTx(tx, taskID, mutate)
+	}
 	var updated protocol.DispatchTask
 	var ok bool
 	var err error
 	if runErr := e.runOnLoop(func() {
-		e.taskStoreMu.Lock()
-		defer e.taskStoreMu.Unlock()
-		var res store.TaskCommitResult
-		res, err = e.store.CommitTasks(func(tx store.TaskTx) error {
-			rec, found, getErr := tx.GetTask(taskID)
-			if getErr != nil || !found {
-				return getErr
-			}
-			cand := rec.Task
-			if !mutate(&cand) {
-				return nil
-			}
-			if _, putErr := tx.PutTask(cand); putErr != nil {
-				return putErr
-			}
-			updated = cand
-			ok = true
-			return nil
+		err = e.commitLocked(func(s *txSession) error {
+			var txErr error
+			updated, ok, txErr = e.mutateTaskCondTx(s, taskID, mutate)
+			return txErr
 		})
-		if err != nil {
-			updated = protocol.DispatchTask{}
-			ok = false
-			return
-		}
-		if ok && res.CommitSeq != 0 {
-			e.applyTaskCommitLocked(res, true)
-		}
 	}); runErr != nil {
 		return protocol.DispatchTask{}, false, runErr
 	}
-	return updated, ok, err
+	if err != nil {
+		return protocol.DispatchTask{}, false, err
+	}
+	return updated, ok, nil
+}
+
+// mutateTaskCondTx 在给定事务会话内条件修改任务并更新内存镜像。
+func (e *Engine) mutateTaskCondTx(s *txSession, taskID string, mutate func(tk *protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error) {
+	rec, found, getErr := s.tx.GetTask(taskID)
+	if getErr != nil || !found {
+		return protocol.DispatchTask{}, false, s.abort(getErr)
+	}
+	cand := rec.Task
+	if !mutate(&cand) {
+		return rec.Task, false, nil
+	}
+	put, putErr := s.PutTask(cand)
+	if putErr != nil {
+		return protocol.DispatchTask{}, false, putErr
+	}
+	e.applyTaskUpsertMemoryLocked(cand, put.Seq)
+	return cand, true, nil
 }
 
 // --- 话题任务投递 ---
@@ -608,9 +610,10 @@ func (e *Engine) markWorkingLocked(threadID string, bot protocol.Bot) {
 		e.threadStatuses[threadID] = st
 		if th, _, found := e.findThreadLocked(threadID); found {
 			th.LastActiveAt = protocol.NowTimestamp()
-			if _, idx, ok := e.findThreadLocked(threadID); ok {
-				e.threads[idx] = th
-				_ = e.store.UpsertThread(th)
+			if s := e.activeTxOnLoop(); s != nil {
+				_ = s.PutThread(th)
+			} else {
+				_ = e.commitOnLoop(func(s *txSession) error { return s.PutThread(th) })
 			}
 		}
 		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})

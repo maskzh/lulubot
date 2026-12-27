@@ -30,7 +30,7 @@ const (
 	sqliteJournalSizeLimitBytes = 67108864           // sqliteJournalSizeLimitBytes WAL 日志文件大小上限（64 MiB）。
 	sqliteMmapSizeBytes         = 268435456          // sqliteMmapSizeBytes 读连接 mmap 窗口大小（256 MiB）。
 	sqliteTaskLoadDecodeWorkers = 4                  // sqliteTaskLoadDecodeWorkers 并行解码任务记录的 worker 数。
-	currentSQLiteSchemaVersion  = 1                  // currentSQLiteSchemaVersion 当前 SQLite schema 版本号。
+	currentSQLiteSchemaVersion  = 2                  // currentSQLiteSchemaVersion 当前 SQLite schema 版本号。
 	sqliteDriverName            = "sqlite"           // sqliteDriverName database/sql 注册的 SQLite 驱动名。
 	storeDirPerm                = os.FileMode(0o755) // storeDirPerm 存储目录默认权限。
 	storeFilePerm               = os.FileMode(0o644) // storeFilePerm 存储文件默认权限。
@@ -55,6 +55,17 @@ type SQLStore struct {
 	checkpointOnClose bool
 	boardMu           sync.Mutex
 	boardLocks        map[string]*sync.Mutex
+	txOpHook          func(op string) error
+}
+
+// SetTxOpHook 安装事务写操作故障注入钩子（测试用）。
+func (s *SQLStore) SetTxOpHook(fn func(op string) error) { s.txOpHook = fn }
+
+func (s *SQLStore) runTxOpHook(op string) error {
+	if s.txOpHook != nil {
+		return s.txOpHook(op)
+	}
+	return nil
 }
 
 type sqlStorePaths struct {
@@ -184,7 +195,7 @@ func ensureSQLiteFile(dbPath string) error {
 
 type schemaMigration func(tx *sql.Tx) error
 
-var sqliteMigrations = []schemaMigration{migrateSQLiteV1}
+var sqliteMigrations = []schemaMigration{migrateSQLiteV1, migrateSQLiteV2}
 
 func migrateSQLiteSchema(db *sql.DB) error {
 	tx, err := db.BeginTx(context.Background(), nil)
@@ -260,6 +271,51 @@ func migrateSQLiteV1(tx *sql.Tx) error {
 	}
 	return nil
 }
+func migrateSQLiteV2(tx *sql.Tx) error {
+	stmts := []string{
+		`CREATE TABLE deliveries (
+			seq INTEGER PRIMARY KEY AUTOINCREMENT,
+			id TEXT NOT NULL UNIQUE,
+			thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+			kind TEXT NOT NULL CHECK (kind IN ('deliver','followup','reminder','schedule','interrupt','stop','keys')),
+			priority INTEGER NOT NULL DEFAULT 0,
+			task_id TEXT,
+			ref_id TEXT,
+			dedup_key TEXT NOT NULL,
+			generation INTEGER NOT NULL DEFAULT 0,
+			state TEXT NOT NULL CHECK (state IN ('pending','sending','done','failed','indeterminate','superseded')),
+			attempt INTEGER NOT NULL DEFAULT 0,
+			turn_before INTEGER,
+			send_token TEXT,
+			payload TEXT NOT NULL,
+			result TEXT,
+			created_ms INTEGER NOT NULL,
+			updated_ms INTEGER NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX deliveries_open_dedup ON deliveries(dedup_key) WHERE state IN ('pending','sending')`,
+		`CREATE INDEX deliveries_open_thread ON deliveries(thread_id, priority DESC, seq) WHERE state IN ('pending','sending')`,
+		`CREATE INDEX deliveries_task ON deliveries(task_id) WHERE task_id IS NOT NULL`,
+		`CREATE INDEX deliveries_gc ON deliveries(updated_ms) WHERE state NOT IN ('pending','sending')`,
+		`CREATE TABLE board_deliveries (
+			board_key TEXT NOT NULL,
+			event_seq INTEGER NOT NULL,
+			target_thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+			wake_task_id TEXT,
+			state TEXT NOT NULL CHECK (state IN ('pending','enqueued','delivered','dropped')),
+			created_ms INTEGER NOT NULL,
+			updated_ms INTEGER NOT NULL,
+			PRIMARY KEY (board_key, event_seq, target_thread_id)
+		) WITHOUT ROWID`,
+		`CREATE INDEX board_deliveries_pending ON board_deliveries(target_thread_id, board_key, event_seq) WHERE state IN ('pending','enqueued')`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *SQLStore) RootDir() string     { return s.rootDir }
 func (s *SQLStore) RunDir() string      { return s.runDir }
 func (s *SQLStore) LogsDir() string     { return s.logsDir }
@@ -337,6 +393,13 @@ func (s *SQLStore) nowTimestamp() protocol.Timestamp {
 	}
 	return protocol.NowTimestamp()
 }
+
+// checkReadGuard 严格读守卫：持有写事务的同协程访问只读连接池直接 panic。
+func (s *SQLStore) checkReadGuard() {
+	if owner := s.txOwner.Load(); owner != 0 && owner == goroutineID() {
+		panic("strict read guard: 写事务内禁止经只读池读取 SQLStore")
+	}
+}
 func goroutineID() int64 {
 	var buf [64]byte
 	n := runtime.Stack(buf[:], false)
@@ -363,9 +426,18 @@ func (s *SQLStore) withWriteTx(fn func(tx *sql.Tx) error) error {
 	if err != nil {
 		return err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
 	if err := fn(tx); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }

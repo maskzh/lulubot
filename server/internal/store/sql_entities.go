@@ -15,7 +15,10 @@ import (
 	"strings"
 )
 
-func (s *SQLStore) LoadBots() []protocol.Bot { return orEmpty(loadBotsFromQuery(s.readDB)) }
+func (s *SQLStore) LoadBots() []protocol.Bot {
+	s.checkReadGuard()
+	return orEmpty(loadBotsFromQuery(s.readDB))
+}
 func loadBotsFromQuery(q queryer) ([]protocol.Bot, error) {
 	return queryBodies[protocol.Bot](q, `SELECT body FROM bots ORDER BY ord ASC`)
 }
@@ -210,8 +213,12 @@ func (s *SQLStore) SetLead(botID string) error {
 		return nil
 	})
 }
-func (s *SQLStore) LoadThreads() []protocol.Thread { return orEmpty(loadThreadsFromQuery(s.readDB)) }
+func (s *SQLStore) LoadThreads() []protocol.Thread {
+	s.checkReadGuard()
+	return orEmpty(loadThreadsFromQuery(s.readDB))
+}
 func (s *SQLStore) LoadThreadsChecked() ([]protocol.Thread, error) {
+	s.checkReadGuard()
 	return loadThreadsFromQuery(s.readDB)
 }
 func loadThreadsFromQuery(q queryer) ([]protocol.Thread, error) {
@@ -246,6 +253,8 @@ func (s *SQLStore) UpsertThread(thread protocol.Thread) error {
 	return s.withWriteTx(func(tx *sql.Tx) error { return upsertThreadRowTx(tx, thread) })
 }
 func (s *SQLStore) LoadProjects() ([]protocol.Project, error) {
+	s.checkReadGuard()
+	s.checkReadGuard()
 	projects, err := queryBodies[protocol.Project](s.readDB, `SELECT body FROM projects ORDER BY ord ASC`)
 	if err != nil {
 		return nil, err
@@ -327,6 +336,8 @@ func readConfigJSON[T any](path string, fallback T) T {
 	return out
 }
 func (s *SQLStore) LoadAgents() []protocol.ExternalAgent {
+	s.checkReadGuard()
+	s.checkReadGuard()
 	custom := readConfigJSON[[]protocol.ExternalAgent](s.agentsFile, []protocol.ExternalAgent{})
 	builtins := protocol.BuiltinAgents()
 	customByID := make(map[string]protocol.ExternalAgent, len(custom))

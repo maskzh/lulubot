@@ -14,7 +14,18 @@ type TaskTx interface {
 	UpsertThread(thread protocol.Thread) error
 	PurgeBotStateForOverwrite(botID string) error
 	PutSurface(surface protocol.BotSurface, archivedTaskID *string) error
+	DismissActiveBlockingSurfaces(predicate func(protocol.BotSurface) bool) (bool, error)
 	UpsertSchedule(schedule protocol.BotSchedule) error
+	CreateSchedule(schedule protocol.BotSchedule) error
+	DeleteSchedule(id string) (bool, error)
+	InsertDelivery(d Delivery) (Delivery, error)
+	GetDelivery(id string) (Delivery, bool, error)
+	ListOpenDeliveries(threadID string) ([]Delivery, error)
+	MarkDeliverySending(id string, generation int, turnBefore *int, nowMs int64) (Delivery, bool, error)
+	AckDelivery(id string, attempt int, state, result string, nowMs int64) (bool, error)
+	SetDeliveryState(id string, fromStates []string, toState, result string, nowMs int64) (bool, error)
+	SchedulePauseVersion(scheduleID string) (int64, error)
+	BumpSchedulePauseVersion(scheduleID string, nowMs int64) (int64, error)
 }
 
 type TaskRecord struct {
@@ -23,11 +34,16 @@ type TaskRecord struct {
 }
 
 type TaskCommitResult struct {
-	CommitSeq        uint64
-	Upserted         []TaskRecord
-	Archived         []string
-	ArchivedSurfaces []string
-	Deleted          []string
+	CommitSeq         uint64
+	Upserted          []TaskRecord
+	Archived          []string
+	ArchivedSurfaces  []string
+	Deleted           []string
+	UpsertedThreads   []protocol.Thread
+	UpsertedSurfaces  []protocol.BotSurface
+	UpsertedBots      []protocol.Bot
+	UpsertedSchedules []protocol.BotSchedule
+	DeletedSchedules  []string
 }
 
 type DeletedBot struct {
@@ -46,27 +62,92 @@ func (t *taskTxImpl) markChanged(err error) error {
 	return nil
 }
 func (t *taskTxImpl) UpsertBot(bot protocol.Bot) error {
+	if err := t.s.runTxOpHook("upsert_bot"); err != nil {
+		return err
+	}
 	_, err := upsertBotRowTx(t.tx, bot)
-	return t.markChanged(err)
+	if err != nil {
+		return err
+	}
+	t.result.UpsertedBots = append(t.result.UpsertedBots, bot)
+	return t.markChanged(nil)
 }
 func (t *taskTxImpl) UpsertThread(thread protocol.Thread) error {
-	return t.markChanged(upsertThreadRowTx(t.tx, thread))
+	if err := t.s.runTxOpHook("upsert_thread"); err != nil {
+		return err
+	}
+	if err := upsertThreadRowTx(t.tx, thread); err != nil {
+		return err
+	}
+	t.result.UpsertedThreads = append(t.result.UpsertedThreads, thread)
+	return t.markChanged(nil)
 }
 func (t *taskTxImpl) UpsertSchedule(schedule protocol.BotSchedule) error {
-	return t.markChanged(upsertScheduleRowTx(t.tx, schedule))
+	if err := t.s.runTxOpHook("upsert_schedule"); err != nil {
+		return err
+	}
+	if err := upsertScheduleRowTx(t.tx, schedule); err != nil {
+		return err
+	}
+	t.result.UpsertedSchedules = append(t.result.UpsertedSchedules, schedule)
+	return t.markChanged(nil)
+}
+func (t *taskTxImpl) CreateSchedule(schedule protocol.BotSchedule) error {
+	if err := t.s.runTxOpHook("upsert_schedule"); err != nil {
+		return err
+	}
+	if err := createScheduleRowTx(t.tx, schedule); err != nil {
+		return err
+	}
+	t.result.UpsertedSchedules = append(t.result.UpsertedSchedules, schedule)
+	return t.markChanged(nil)
+}
+func (t *taskTxImpl) DeleteSchedule(id string) (bool, error) {
+	if err := t.s.runTxOpHook("delete_schedule"); err != nil {
+		return false, err
+	}
+	deleted, err := deleteScheduleTx(t.tx, id)
+	if err != nil {
+		return false, err
+	}
+	if deleted {
+		t.result.DeletedSchedules = append(t.result.DeletedSchedules, id)
+		t.changed = true
+	}
+	return deleted, nil
 }
 func (t *taskTxImpl) PurgeBotStateForOverwrite(botID string) error {
 	return t.markChanged(purgeBotStateForOverwriteTx(t.tx, botID))
 }
 func (t *taskTxImpl) PutSurface(surface protocol.BotSurface, archivedTaskID *string) error {
+	if err := t.s.runTxOpHook("upsert_surface"); err != nil {
+		return err
+	}
 	if err := validateBotThreadRefs(t.tx, surface.BotID, surface.ThreadID); err != nil {
 		return err
 	}
 	if err := upsertSurfaceOrdTx(t.tx, surface, archivedTaskID); err != nil {
 		return err
 	}
+	t.result.UpsertedSurfaces = append(t.result.UpsertedSurfaces, surface)
 	t.changed = true
 	return nil
+}
+func (t *taskTxImpl) DismissActiveBlockingSurfaces(predicate func(protocol.BotSurface) bool) (bool, error) {
+	if err := t.s.runTxOpHook("dismiss_surfaces"); err != nil {
+		return false, err
+	}
+	changed, updated, err := dismissActiveBlockingSurfacesTx(t.tx, t.s.nowTimestamp(), predicate)
+	if err != nil {
+		return false, err
+	}
+	for _, sf := range updated {
+		t.result.UpsertedSurfaces = append(t.result.UpsertedSurfaces, sf)
+	}
+	if changed {
+		t.changed = true
+	}
+	return changed, nil
 }
 func (s *SQLStore) CommitTasks(fn func(tx TaskTx) error) (TaskCommitResult, error) {
 	var result TaskCommitResult

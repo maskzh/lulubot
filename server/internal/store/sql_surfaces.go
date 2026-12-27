@@ -9,6 +9,7 @@ func loadActiveSurfacesTx(q queryer) ([]protocol.BotSurface, error) {
 	return queryBodies[protocol.BotSurface](q, `SELECT body FROM surfaces WHERE archived=0 ORDER BY ord ASC`)
 }
 func (s *SQLStore) LoadSurfaces() []protocol.BotSurface {
+	s.checkReadGuard()
 	return orEmpty(loadActiveSurfacesTx(s.readDB))
 }
 func surfaceArgs(sf protocol.BotSurface) (body string, threadID, taskID any, updatedMS int64, err error) {
@@ -64,29 +65,37 @@ func (s *SQLStore) UpsertSurface(surface protocol.BotSurface) error {
 		return pruneActiveSurfacesTx(tx)
 	})
 }
+func dismissActiveBlockingSurfacesTx(tx *sql.Tx, now protocol.Timestamp, predicate func(protocol.BotSurface) bool) (bool, []protocol.BotSurface, error) {
+	surfaces, err := loadActiveSurfacesTx(tx)
+	if err != nil {
+		return false, nil, err
+	}
+	var updated []protocol.BotSurface
+	for i := range surfaces {
+		if surfaces[i].Mode == protocol.SurfaceModeBlocking &&
+			surfaces[i].Status == protocol.SurfaceStatusActive && predicate(surfaces[i]) {
+			surfaces[i].Status = protocol.SurfaceStatusDismissed
+			surfaces[i].UpdatedAt = now
+			if err := upsertSurfaceOrdTx(tx, surfaces[i], nil); err != nil {
+				return false, nil, err
+			}
+			updated = append(updated, surfaces[i])
+		}
+	}
+	if len(updated) == 0 {
+		return false, nil, nil
+	}
+	if err := pruneActiveSurfacesTx(tx); err != nil {
+		return false, nil, err
+	}
+	return true, updated, nil
+}
 func (s *SQLStore) DismissActiveBlockingSurfaces(predicate func(protocol.BotSurface) bool) (bool, error) {
 	changed := false
 	err := s.withWriteTx(func(tx *sql.Tx) error {
-		surfaces, err := loadActiveSurfacesTx(tx)
-		if err != nil {
-			return err
-		}
-		now := s.nowTimestamp()
-		for i := range surfaces {
-			if surfaces[i].Mode == protocol.SurfaceModeBlocking &&
-				surfaces[i].Status == protocol.SurfaceStatusActive && predicate(surfaces[i]) {
-				surfaces[i].Status = protocol.SurfaceStatusDismissed
-				surfaces[i].UpdatedAt = now
-				if err := upsertSurfaceOrdTx(tx, surfaces[i], nil); err != nil {
-					return err
-				}
-				changed = true
-			}
-		}
-		if !changed {
-			return nil
-		}
-		return pruneActiveSurfacesTx(tx)
+		var err error
+		changed, _, err = dismissActiveBlockingSurfacesTx(tx, s.nowTimestamp(), predicate)
+		return err
 	})
 	return changed, err
 }

@@ -184,7 +184,7 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 		},
 	}
 	return schedule.NewScheduler(
-		e.store,
+		engineSchedulerStore{Store: e.store, e: e},
 		hooks,
 		schedule.WithClock(e.clock),
 		schedule.WithCheckInterval(e.scheduleCheckInterval),

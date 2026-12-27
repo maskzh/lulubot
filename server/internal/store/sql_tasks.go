@@ -306,6 +306,7 @@ func (s *SQLStore) UpsertTask(task protocol.DispatchTask) error {
 	return err
 }
 func (s *SQLStore) LoadTasksWithSeq() ([]TaskRecord, uint64, error) {
+	s.checkReadGuard()
 	tx, err := s.readDB.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, 0, err
@@ -384,9 +385,11 @@ func decodeTaskRecordsParallel(bodies []string, records []TaskRecord) error {
 	return nil
 }
 func (s *SQLStore) LoadTasks() []protocol.DispatchTask {
+	s.checkReadGuard()
 	return orEmpty(queryBodies[protocol.DispatchTask](s.readDB, `SELECT body FROM tasks WHERE archived=0 ORDER BY created_ms DESC, seq DESC`))
 }
 func (s *SQLStore) FindTaskByID(conversationID, taskID string) (protocol.DispatchTask, bool) {
+	s.checkReadGuard()
 	if taskID == "" {
 		return protocol.DispatchTask{}, false
 	}
@@ -410,6 +413,7 @@ func (s *SQLStore) FindTaskByID(conversationID, taskID string) (protocol.Dispatc
 	return protocol.DispatchTask{}, false
 }
 func (s *SQLStore) LoadTaskHistory(conversationID string, beforeTaskID *string, limit int) protocol.TaskHistoryPage {
+	s.checkReadGuard()
 	empty := protocol.TaskHistoryPage{Tasks: []protocol.DispatchTask{}, Surfaces: []protocol.BotSurface{}}
 	if limit < 0 {
 		limit = 0
@@ -482,6 +486,7 @@ func (s *SQLStore) LoadTaskHistory(conversationID string, beforeTaskID *string, 
 	return protocol.TaskHistoryPage{Tasks: tasks, Surfaces: surfaces, HasMore: hasMore}
 }
 func (s *SQLStore) LoadArchivedTaskRecordsForThread(threadID string) ([]TaskRecord, []protocol.BotSurface, error) {
+	s.checkReadGuard()
 	if strings.TrimSpace(threadID) == "" {
 		return nil, nil, nil
 	}
@@ -525,6 +530,7 @@ func (s *SQLStore) LoadArchivedTaskRecordsForThread(threadID string) ([]TaskReco
 	return records, surfaces, err
 }
 func (s *SQLStore) LoadArchivedTasksForThread(threadID string) ([]protocol.DispatchTask, []protocol.BotSurface, error) {
+	s.checkReadGuard()
 	records, surfaces, err := s.LoadArchivedTaskRecordsForThread(threadID)
 	tasks := make([]protocol.DispatchTask, len(records))
 	for i := range records {
@@ -554,5 +560,6 @@ func (s *SQLStore) PurgeBotStateForOverwrite(botID string) error {
 	return s.withWriteTx(func(tx *sql.Tx) error { return purgeBotStateForOverwriteTx(tx, botID) })
 }
 func (s *SQLStore) ListBoardKeys() ([]string, error) {
+	s.checkReadGuard()
 	return queryStrings(s.readDB, `SELECT board_key FROM board_state ORDER BY board_key ASC`)
 }

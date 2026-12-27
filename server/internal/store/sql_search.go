@@ -24,6 +24,7 @@ type searchTopicEntry struct {
 }
 
 func (s *SQLStore) LoadSearchableMessages() []SearchableMessage {
+	s.checkReadGuard()
 	messages := make([]SearchableMessage, 0)
 	seen := make(map[string]struct{})
 	appendMessage := func(msg SearchableMessage) {

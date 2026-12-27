@@ -25,10 +25,9 @@ func currentGoroutineID() int64 {
 	return 0
 }
 
-// runOnLoop 把任务写事务与镜像更新路由到单写者主循环执行（主循环未启动或已退出时直接执行）。
+// runOnLoop 把任务写事务与镜像更新路由到单写者主循环执行。
 func (e *Engine) runOnLoop(fn func()) error {
-	loopGID := e.loopGID.Load()
-	if loopGID == 0 || loopGID == currentGoroutineID() {
+	if loopGID := e.loopGID.Load(); loopGID != 0 && loopGID == currentGoroutineID() {
 		fn()
 		return nil
 	}
@@ -144,22 +143,67 @@ func (e *Engine) broadcastTaskWindowLocked(oldWindow, newWindow []protocol.Dispa
 
 // upsertTaskCommitLocked 通过单事务提交新增/更新任务并应用镜像。
 func (e *Engine) upsertTaskCommitLocked(task protocol.DispatchTask, broadcast bool) (store.TaskCommitResult, error) {
+	if s := e.activeTxOnLoop(); s != nil {
+		rec, err := s.PutTask(task)
+		if err != nil {
+			return store.TaskCommitResult{}, err
+		}
+		e.applyTaskUpsertMemoryLocked(task, rec.Seq)
+		return store.TaskCommitResult{CommitSeq: e.lastCommitSeq, Upserted: []store.TaskRecord{rec}}, nil
+	}
 	var res store.TaskCommitResult
 	var err error
 	if runErr := e.runOnLoop(func() {
-		e.taskStoreMu.Lock()
-		defer e.taskStoreMu.Unlock()
-		res, err = e.store.CommitTasks(func(tx store.TaskTx) error {
-			_, putErr := tx.PutTask(task)
-			return putErr
+		err = e.commitLocked(func(s *txSession) error {
+			rec, putErr := s.PutTask(task)
+			if putErr != nil {
+				return putErr
+			}
+			e.applyTaskUpsertMemoryLocked(task, rec.Seq)
+			res = store.TaskCommitResult{CommitSeq: e.lastCommitSeq + 1, Upserted: []store.TaskRecord{rec}}
+			return nil
 		})
-		if err == nil && res.CommitSeq != 0 {
-			e.applyTaskCommitLocked(res, broadcast)
-		}
 	}); runErr != nil {
 		return store.TaskCommitResult{}, runErr
 	}
-	return res, err
+	if err != nil {
+		return store.TaskCommitResult{}, err
+	}
+	return res, nil
+}
+
+// applyTaskUpsertMemoryLocked 将任务写入内存镜像并重排（保留进行中任务的内存 Steps，不广播）。
+func (e *Engine) applyTaskUpsertMemoryLocked(task protocol.DispatchTask, seq int64) {
+	if e.taskSeqs == nil {
+		e.taskSeqs = make(map[string]int64)
+	}
+	oldIdx := -1
+	for i := range e.tasks {
+		if e.tasks[i].ID == task.ID {
+			oldIdx = i
+			break
+		}
+	}
+	if oldIdx >= 0 && protocol.IsPendingTaskStatus(task.Status) && len(e.tasks[oldIdx].Steps) > 0 {
+		task.Steps = append([]protocol.TaskStep(nil), e.tasks[oldIdx].Steps...)
+	}
+	if oldIdx >= 0 {
+		e.tasks[oldIdx] = task
+	} else {
+		e.tasks = append(e.tasks, task)
+	}
+	e.taskSeqs[task.ID] = seq
+	sort.SliceStable(e.tasks, func(i, j int) bool {
+		im, jm := e.tasks[i].CreatedAt.UnixMilli(), e.tasks[j].CreatedAt.UnixMilli()
+		if im != jm {
+			return im > jm
+		}
+		si, sj := e.taskSeqs[e.tasks[i].ID], e.taskSeqs[e.tasks[j].ID]
+		if si != sj {
+			return si > sj
+		}
+		return e.tasks[i].ID < e.tasks[j].ID
+	})
 }
 
 // upsertTaskLocked 提交任务并广播变更。

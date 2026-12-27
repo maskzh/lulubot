@@ -90,119 +90,136 @@ func (e *Engine) patchSurfaceToIMAsync(surface protocol.BotSurface, source proto
 
 // handleIncomingIMCardAction 处理飞书等 IM 平台的交互卡片回调，在 ACK 预算内完成落盘与双端联动。
 func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, event im.CardActionEvent) *im.CardActionResponse {
-	var target *protocol.BotSurface
-	for _, sf := range e.store.LoadSurfaces() {
-		if sf.ID == event.SurfaceID && sf.BotID == botID {
-			cp := sf
-			target = &cp
-			break
-		}
-	}
-	if target == nil {
-		return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片已失效"}
-	}
-	if target.IMSource != nil {
-		if event.ChannelID != "" && target.IMSource.ChannelID != event.ChannelID {
-			return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片来源渠道不匹配"}
-		}
-		if event.ChatID != "" && target.IMSource.ChatID != event.ChatID {
-			return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片来源会话不匹配"}
-		}
-	}
-	if target.IMMessageID != nil && *target.IMMessageID != "" && event.MessageID != "" && *target.IMMessageID != event.MessageID {
-		return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片消息已过期"}
-	}
-	if target.Status != protocol.SurfaceStatusActive {
-		notice := "该卡片已取消"
-		if target.Status == protocol.SurfaceStatusResolved {
-			notice = "该卡片已提交"
-		}
-		return &im.CardActionResponse{ToastType: "info", ToastContent: notice, UpdatedSurface: target}
-	}
 	var (
-		callbackThread protocol.Thread
-		callbackBot    protocol.Bot
-		valid          bool
+		response         *im.CardActionResponse
+		callbackThread   protocol.Thread
+		callbackBot      protocol.Bot
+		record           protocol.SurfaceActionRecord
+		updatedSurface   protocol.BotSurface
+		dispatchCallback bool
 	)
 	if !e.doSync(func() {
+		var target *protocol.BotSurface
+		for _, sf := range e.surfaces {
+			if sf.ID == event.SurfaceID && sf.BotID == botID {
+				cp := cloneSurfaceSnapshot(sf)
+				target = &cp
+				break
+			}
+		}
+		if target == nil {
+			response = &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片已失效"}
+			return
+		}
+		if target.IMSource != nil {
+			if event.ChannelID != "" && target.IMSource.ChannelID != event.ChannelID {
+				response = &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片来源渠道不匹配"}
+				return
+			}
+			if event.ChatID != "" && target.IMSource.ChatID != event.ChatID {
+				response = &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片来源会话不匹配"}
+				return
+			}
+		}
+		if target.IMMessageID != nil && *target.IMMessageID != "" && event.MessageID != "" && *target.IMMessageID != event.MessageID {
+			response = &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片消息已过期"}
+			return
+		}
+		if target.Status != protocol.SurfaceStatusActive {
+			notice := "该卡片已取消"
+			if target.Status == protocol.SurfaceStatusResolved {
+				notice = "该卡片已提交"
+			}
+			response = &im.CardActionResponse{ToastType: "info", ToastContent: notice, UpdatedSurface: target}
+			return
+		}
+		var valid bool
 		callbackThread, valid = e.surfaceCallbackThreadLocked(*target)
 		if valid {
 			callbackBot, valid = e.findBotLocked(target.BotID)
 		}
-	}) || !valid {
-		return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片已失效"}
-	}
-
-	mergedData := mergeIMFormData(event.FormData, target.Data, target.Components)
-	recordData := mergedData
-	if recordData == nil {
-		recordData = event.FormData
-	}
-	now := protocol.NewTimestamp(e.clock().UTC())
-	record := protocol.SurfaceActionRecord{
-		Name:      event.ActionName,
-		Context:   event.Context,
-		Data:      recordData,
-		Timestamp: now,
-	}
-
-	applied := false
-	var alreadyResolved *protocol.BotSurface
-	updated, ok := e.mutateSurface(target.ID, func(cur *protocol.BotSurface) {
-		if cur.Status != protocol.SurfaceStatusActive {
-			cp := *cur
-			alreadyResolved = &cp
+		if !valid {
+			response = &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片已失效"}
 			return
 		}
-		cur.LastAction = &record
-		if mergedData != nil {
-			cur.Data = mergedData
+		mergedData := mergeIMFormData(event.FormData, target.Data, target.Components)
+		recordData := mergedData
+		if recordData == nil {
+			recordData = event.FormData
 		}
-		if cur.IMMessageID == nil && event.MessageID != "" {
-			mid := event.MessageID
-			cur.IMMessageID = &mid
+		now := protocol.NewTimestamp(e.clock().UTC())
+		record = protocol.SurfaceActionRecord{
+			Name:      event.ActionName,
+			Context:   event.Context,
+			Data:      recordData,
+			Timestamp: now,
 		}
-		if cur.Mode == protocol.SurfaceModeBlocking {
-			cur.Status = protocol.SurfaceStatusResolved
+		var alreadyResolved *protocol.BotSurface
+		applied := false
+		if err := e.commitLocked(func(s *txSession) error {
+			for i := range e.surfaces {
+				if e.surfaces[i].ID != target.ID {
+					continue
+				}
+				cur := cloneSurfaceSnapshot(e.surfaces[i])
+				if cur.Status != protocol.SurfaceStatusActive {
+					cp := cur
+					alreadyResolved = &cp
+					return nil
+				}
+				cur.LastAction = &record
+				if mergedData != nil {
+					cur.Data = mergedData
+				}
+				if cur.IMMessageID == nil && event.MessageID != "" {
+					mid := event.MessageID
+					cur.IMMessageID = &mid
+				}
+				if cur.Mode == protocol.SurfaceModeBlocking {
+					cur.Status = protocol.SurfaceStatusResolved
+				}
+				cur.UpdatedAt = now
+				if err := s.PutSurface(cur, nil); err != nil {
+					return err
+				}
+				updatedSurface = cur
+				applied = true
+				s.AfterCommit(func() { e.notifySurfaceWaiter(cur.ID) })
+				return nil
+			}
+			return nil
+		}); err != nil {
+			response = &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片已失效"}
+			return
 		}
-		cur.UpdatedAt = now
-		applied = true
-	})
-	if !ok {
+		if !applied {
+			notice := "该卡片已取消"
+			if alreadyResolved != nil && alreadyResolved.Status == protocol.SurfaceStatusResolved {
+				notice = "该卡片已提交"
+			}
+			response = &im.CardActionResponse{ToastType: "info", ToastContent: notice, UpdatedSurface: alreadyResolved}
+			return
+		}
+		e.surfaceSync.syncedIMUpdated[updatedSurface.ID] = updatedSurface.UpdatedAt.Time
+		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updatedSurface.BotID})
+		if updatedSurface.Mode == protocol.SurfaceModeBlocking {
+			cp := updatedSurface
+			response = &im.CardActionResponse{
+				ToastType:      "success",
+				ToastContent:   fmt.Sprintf("已提交（%s）", event.ActionName),
+				UpdatedSurface: &cp,
+			}
+			return
+		}
+		if callbackBot.ID != "" {
+			dispatchCallback = true
+		}
+		response = &im.CardActionResponse{ToastType: "info", ToastContent: "已收到，处理中"}
+	}) {
 		return &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片已失效"}
 	}
-	if !applied {
-		notice := "该卡片已取消"
-		if alreadyResolved != nil && alreadyResolved.Status == protocol.SurfaceStatusResolved {
-			notice = "该卡片已提交"
-		}
-		return &im.CardActionResponse{ToastType: "info", ToastContent: notice, UpdatedSurface: alreadyResolved}
-	}
-
-	e.notifySurfaceWaiter(updated.ID)
-
-	e.doSync(func() {
-		e.surfaceSync.syncedIMUpdated[updated.ID] = updated.UpdatedAt.Time
-		e.reloadSurfacesLocked(true)
-		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.BotID})
-	})
-	var callbackBotPtr *protocol.Bot
-	if updated.Mode != protocol.SurfaceModeBlocking && callbackBot.ID != "" {
-		cp := callbackBot
-		callbackBotPtr = &cp
-	}
-
-	if updated.Mode == protocol.SurfaceModeBlocking {
-		cp := updated
-		return &im.CardActionResponse{
-			ToastType:      "success",
-			ToastContent:   fmt.Sprintf("已提交（%s）", event.ActionName),
-			UpdatedSurface: &cp,
-		}
-	}
-
-	if callbackBotPtr != nil {
-		callbackSource := updated.IMSource
+	if dispatchCallback {
+		callbackSource := updatedSurface.IMSource
 		if callbackSource == nil {
 			src := protocol.IMMessageSource{
 				ChannelID:   event.ChannelID,
@@ -213,9 +230,12 @@ func (e *Engine) handleIncomingIMCardAction(_ context.Context, botID string, eve
 			}
 			callbackSource = &src
 		}
-		e.dispatchInteractiveSurfaceCallbackWithIMSource(updated, record, *callbackBotPtr, callbackThread, callbackSource)
+		e.dispatchInteractiveSurfaceCallbackWithIMSource(updatedSurface, record, callbackBot, callbackThread, callbackSource)
 	}
-	return &im.CardActionResponse{ToastType: "info", ToastContent: "已收到，处理中"}
+	if response == nil {
+		response = &im.CardActionResponse{ToastType: "warning", ToastContent: "卡片已失效"}
+	}
+	return response
 }
 
 func findIMReplyCard(task protocol.DispatchTask, surfaces []protocol.BotSurface) (protocol.BotSurface, bool) {

@@ -112,16 +112,33 @@ func (e *Engine) broadcastThreadLocked(thread protocol.Thread) {
 
 // insertThreadLocked 持久化新话题，写入成功后再加入内存并广播。
 func (e *Engine) insertThreadLocked(thread protocol.Thread) error {
-	if err := e.store.UpsertThread(thread); err != nil {
-		return err
+	if s := e.activeTxOnLoop(); s != nil {
+		return s.PutThread(thread)
 	}
-	e.threads = append(e.threads, cloneThread(thread))
-	e.broadcastThreadLocked(thread)
-	return nil
+	return e.commitOnLoop(func(s *txSession) error { return s.PutThread(thread) })
 }
 
 // mutateThreadLocked 统一话题写入口：先构造新值并原子写盘，成功后才替换内存并广播；写盘失败不改内存不广播。
 func (e *Engine) mutateThreadLocked(threadID string, mutate func(*protocol.Thread) bool) (protocol.Thread, bool, error) {
+	if s := e.activeTxOnLoop(); s != nil {
+		return e.mutateThreadTxLocked(s, threadID, mutate)
+	}
+	var (
+		updated protocol.Thread
+		changed bool
+		err     error
+	)
+	if runErr := e.commitOnLoop(func(s *txSession) error {
+		var txErr error
+		updated, changed, txErr = e.mutateThreadTxLocked(s, threadID, mutate)
+		return txErr
+	}); runErr != nil {
+		return protocol.Thread{}, false, runErr
+	}
+	return updated, changed, err
+}
+
+func (e *Engine) mutateThreadTxLocked(s *txSession, threadID string, mutate func(*protocol.Thread) bool) (protocol.Thread, bool, error) {
 	th, idx, ok := e.findThreadLocked(threadID)
 	if !ok {
 		return protocol.Thread{}, false, nil
@@ -132,11 +149,10 @@ func (e *Engine) mutateThreadLocked(threadID string, mutate func(*protocol.Threa
 	}
 	next.ID = threadID
 	next.UpdatedAt = protocol.NowTimestamp()
-	if err := e.store.UpsertThread(next); err != nil {
+	if err := s.PutThread(next); err != nil {
 		return protocol.Thread{}, false, err
 	}
-	e.threads[idx] = next
-	e.broadcastThreadLocked(next)
+	_ = idx
 	return cloneThread(next), true, nil
 }
 

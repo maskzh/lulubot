@@ -30,6 +30,7 @@ func (s *SQLStore) BoardFilePath(rootTaskID string) string {
 }
 
 func (s *SQLStore) BoardExists(rootTaskID string) bool {
+	s.checkReadGuard()
 	if ValidateBoardRootTaskID(rootTaskID) != nil {
 		return false
 	}
@@ -267,6 +268,7 @@ func (s *SQLStore) AppendSubagentBoardReport(rootTaskID string, entry BoardEntry
 }
 
 func (s *SQLStore) LoadBoardEntries(rootTaskID string) ([]BoardEntry, error) {
+	s.checkReadGuard()
 	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
 		return nil, err
 	}
@@ -286,6 +288,7 @@ func (s *SQLStore) LoadBoardEntries(rootTaskID string) ([]BoardEntry, error) {
 }
 
 func (s *SQLStore) FindBoardEntryByDedupKey(rootTaskID, dedupKey string) (BoardEntry, bool, error) {
+	s.checkReadGuard()
 	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
 		return BoardEntry{}, false, err
 	}
@@ -308,6 +311,7 @@ func (s *SQLStore) FindBoardEntryByDedupKey(rootTaskID, dedupKey string) (BoardE
 }
 
 func (s *SQLStore) LoadBoardState(rootTaskID string) (BoardState, error) {
+	s.checkReadGuard()
 	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
 		return BoardState{}, err
 	}
@@ -405,6 +409,7 @@ func (s *SQLStore) loadBoardStates() ([]boardStateKV, error) {
 }
 
 func (s *SQLStore) ListPendingBoardsForThread(threadID string) ([]string, error) {
+	s.checkReadGuard()
 	trimmedThreadID := strings.TrimSpace(threadID)
 	if trimmedThreadID == "" {
 		return nil, nil
@@ -423,6 +428,7 @@ func (s *SQLStore) ListPendingBoardsForThread(threadID string) ([]string, error)
 }
 
 func (s *SQLStore) ListWatchedSubagents() (map[string]WatchedSubagentRef, error) {
+	s.checkReadGuard()
 	states, err := s.loadBoardStates()
 	if err != nil {
 		return nil, err

@@ -1632,10 +1632,9 @@ func (e *Engine) createProjectCircuitBreakSurfaceLocked(project protocol.Project
 		Mode: protocol.SurfaceModeBlocking, Status: protocol.SurfaceStatusActive, Title: &title, Components: components,
 		Data: map[string]protocol.A2UIValue{"projectId": str(project.ID), "reason": str(reason)}, CreatedAt: now, UpdatedAt: now,
 	}
-	e.surfaceStoreMu.Lock()
-	err := e.store.UpsertSurface(surface)
-	e.surfaceStoreMu.Unlock()
-	if err == nil {
+	if err := e.commitOnLoop(func(s *txSession) error {
+		return s.PutSurface(surface, nil)
+	}); err == nil {
 		e.reloadSurfacesLocked(true)
 	}
 }

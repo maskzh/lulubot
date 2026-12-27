@@ -151,14 +151,17 @@ type Engine struct {
 	helpers                 adapter.Helpers
 	mcpHTTPServer           *mcp.HTTPServer
 
-	// 串行化对 tasks.json 与 surfaces.json 的读改写，防止后台并发写入丢更新
-	taskStoreMu    sync.Mutex
-	surfaceStoreMu sync.Mutex
-
 	// 任务提交序镜像（按下发 CommitSeq 连续应用）
 	lastCommitSeq uint64
 	taskSeqs      map[string]int64
 	loopGID       atomic.Int64
+
+	// 进行中的事务会话（仅 runLoop 单协程读写）
+	activeTx *txSession
+	// txApplyFailureHook 测试注入：模拟提交成功后本地恢复失败。
+	txApplyFailureHook func() error
+	// fatalErr 记录 fail-closed 停机原因。
+	fatalErr error
 
 	// herdr 终端状态刷新的按终端去重与合并调度器（不同终端并发刷新，同终端突发事件合并）
 	refreshMu       sync.Mutex
@@ -219,6 +222,7 @@ type Engine struct {
 	stopOnce        sync.Once
 	stopPersistOnce sync.Once
 	shutdownOnce    sync.Once
+	stopChOnce      sync.Once
 	stopCh          chan struct{}
 	doneCh          chan struct{}
 	bgWG            sync.WaitGroup
@@ -448,7 +452,7 @@ func (e *Engine) Start() error {
 	if initErr := e.bootstrapLocked(); initErr != nil {
 		e.stopOnce.Do(func() {
 			e.cancel()
-			close(e.stopCh)
+			e.stopChOnce.Do(func() { close(e.stopCh) })
 			close(e.doneCh)
 		})
 		return initErr
@@ -507,7 +511,7 @@ func (e *Engine) Stop() {
 		e.doSync(func() {
 			e.turnState.stopAllTimers()
 		})
-		close(e.stopCh)
+		e.stopChOnce.Do(func() { close(e.stopCh) })
 	})
 	<-e.doneCh
 	e.bgWG.Wait()
@@ -520,15 +524,13 @@ func (e *Engine) Stop() {
 
 // persistPendingTaskStepsOnStop 主循环退出后直接串行提交未结单任务的内存步骤，不依赖 runOnLoop。
 func (e *Engine) persistPendingTaskStepsOnStop() {
-	e.taskStoreMu.Lock()
-	defer e.taskStoreMu.Unlock()
 	for _, tk := range e.tasks {
 		if !protocol.IsPendingTaskStatus(tk.Status) || len(tk.Steps) == 0 {
 			continue
 		}
 		steps := append([]protocol.TaskStep(nil), tk.Steps...)
-		_, err := e.store.CommitTasks(func(tx store.TaskTx) error {
-			rec, ok, err := tx.GetTask(tk.ID)
+		err := e.commitOffLoop(func(s *txSession) error {
+			rec, ok, err := s.tx.GetTask(tk.ID)
 			if err != nil || !ok {
 				return err
 			}
@@ -537,7 +539,7 @@ func (e *Engine) persistPendingTaskStepsOnStop() {
 			}
 			cand := rec.Task
 			cand.Steps = steps
-			_, err = tx.PutTask(cand)
+			_, err = s.PutTask(cand)
 			return err
 		})
 		if err != nil {
@@ -722,7 +724,11 @@ func (e *Engine) bootstrapLocked() error {
 	_, _ = e.store.EnsureLead()
 
 	e.reloadLocked(false)
-	e.normalizeStaleBlockingSurfacesLocked()
+	if err := e.commitBootstrap(func(s *txSession) error {
+		return e.normalizeStaleBlockingSurfacesTx(s)
+	}); err != nil {
+		return err
+	}
 	e.threadActivities = make(map[string]protocol.BotActivity)
 	e.initializeReadCursorsIfNeededLocked(e.clock().UTC())
 	for _, sf := range e.surfaces {

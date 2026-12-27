@@ -102,165 +102,182 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller mcp.Caller, pa
 		surfaceID = strings.TrimSpace(*params.SurfaceID)
 	}
 
-	var resolvedTaskID *string
-	var linkedTask *protocol.DispatchTask
-	if params.TaskID != nil && strings.TrimSpace(*params.TaskID) != "" {
-		tid := strings.TrimSpace(*params.TaskID)
-		for _, tk := range b.eng.store.LoadTasks() {
-			if tk.ID == tid {
-				cp := tk
-				linkedTask = &cp
+	var (
+		resolvedTaskID  *string
+		linkedTask      *protocol.DispatchTask
+		candidateSurf   protocol.BotSurface
+		interactiveMode bool
+		existingErr     error
+	)
+	if !b.eng.doSync(func() {
+		if params.TaskID != nil && strings.TrimSpace(*params.TaskID) != "" {
+			tid := strings.TrimSpace(*params.TaskID)
+			for _, tk := range b.eng.tasks {
+				if tk.ID == tid {
+					cp := cloneTaskSnapshot(tk)
+					linkedTask = &cp
+					break
+				}
+			}
+			if linkedTask == nil {
+				existingErr = mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", tid)}
+				return
+			}
+			if linkedTask.BotID != caller.Bot.ID || (caller.ThreadID != "" && linkedTask.ThreadID != caller.ThreadID) {
+				existingErr = mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于当前话题", tid)}
+				return
+			}
+			resolvedTaskID = &tid
+		} else {
+			for i := range b.eng.tasks {
+				tk := b.eng.tasks[i]
+				if tk.BotID == caller.Bot.ID && tk.ThreadID == caller.ThreadID && tk.Status == protocol.TaskStatusRunning && tk.IMSource != nil {
+					if linkedTask == nil || tk.CreatedAt.After(linkedTask.CreatedAt.Time) {
+						cp := cloneTaskSnapshot(tk)
+						linkedTask = &cp
+					}
+				}
+			}
+			if linkedTask != nil {
+				tid := linkedTask.ID
+				resolvedTaskID = &tid
+			}
+		}
+
+		nowTS := protocol.NewTimestamp(b.eng.clock().UTC())
+		mode := params.Mode
+		if mode == "" {
+			mode = protocol.SurfaceModeInteractive
+		}
+		interactiveMode = mode == protocol.SurfaceModeInteractive
+
+		var existing *protocol.BotSurface
+		for _, sf := range b.eng.surfaces {
+			if sf.ID == surfaceID {
+				cp := cloneSurfaceSnapshot(sf)
+				existing = &cp
 				break
 			}
 		}
-		if linkedTask == nil {
-			return "", mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", tid)}
-		}
-		if linkedTask.BotID != caller.Bot.ID || (caller.ThreadID != "" && linkedTask.ThreadID != caller.ThreadID) {
-			return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于当前话题", tid)}
-		}
-		resolvedTaskID = &tid
-	} else {
-		for _, tk := range b.eng.store.LoadTasks() {
-			if tk.BotID == caller.Bot.ID && tk.ThreadID == caller.ThreadID && tk.Status == protocol.TaskStatusRunning && tk.IMSource != nil {
-				if linkedTask == nil || tk.CreatedAt.After(linkedTask.CreatedAt.Time) {
-					cp := tk
-					linkedTask = &cp
-				}
-			}
-		}
-		if linkedTask != nil {
-			tid := linkedTask.ID
-			resolvedTaskID = &tid
-		}
-	}
-
-	nowTS := protocol.NewTimestamp(b.eng.clock().UTC())
-	mode := params.Mode
-	if mode == "" {
-		mode = protocol.SurfaceModeInteractive
-	}
-
-	var waiterCh chan struct{}
-	if mode == protocol.SurfaceModeBlocking {
-		// 先注册唤醒通道再落盘，避免刚落盘即提交造成的唤醒竞态
-		waiterCh = b.eng.registerBlockingSurfaceWaiter(surfaceID)
-		defer b.eng.unregisterBlockingSurfaceWaiter(surfaceID, waiterCh)
-	}
-
-	b.eng.surfaceStoreMu.Lock()
-	var existing *protocol.BotSurface
-	for _, sf := range b.eng.store.LoadSurfaces() {
-		if sf.ID == surfaceID {
-			cp := sf
-			existing = &cp
-			break
-		}
-	}
-	var surface protocol.BotSurface
-	if existing != nil {
-		existingThreadID := b.eng.surfaceThreadID(*existing)
-		if existing.BotID != caller.Bot.ID || existingThreadID != caller.ThreadID {
-			b.eng.surfaceStoreMu.Unlock()
-			return "", mcp.ToolError{Message: fmt.Sprintf("卡片 %s 不属于当前话题", surfaceID)}
-		}
-		if existing.Generation != 0 && existing.Generation != caller.Generation {
-			b.eng.surfaceStoreMu.Unlock()
-			return "", mcp.ToolError{Message: fmt.Sprintf("卡片 %s 属于旧代次，不能跨代次更新", surfaceID)}
-		}
-		var targetIMSource *protocol.IMMessageSource
-		if linkedTask != nil {
-			targetIMSource = linkedTask.IMSource
-		}
-		if existing.IMSource != nil || existing.IMMessageID != nil {
-			sameIM := existing.IMSource != nil && targetIMSource != nil &&
-				existing.IMSource.ChannelID == targetIMSource.ChannelID &&
-				existing.IMSource.ChatID == targetIMSource.ChatID
-			// 仅当调用方传入了明确的新 task_id 且目标会话与原 IM 会话不一致时拒绝跨会话复用
-			if (resolvedTaskID != nil && (existing.TaskID == nil || *existing.TaskID != *resolvedTaskID)) && !sameIM {
-				b.eng.surfaceStoreMu.Unlock()
-				return "", mcp.ToolError{Message: fmt.Sprintf("卡片 %s 已绑定到其他会话，不能跨会话复用，请省略 surface_id 创建新卡片", surfaceID)}
-			}
-		}
-		surface = *existing
-		surface.Components = params.Components
-		if params.Data != nil {
-			surface.Data = params.Data
-		}
-		if params.Title != nil && strings.TrimSpace(*params.Title) != "" {
-			t := strings.TrimSpace(*params.Title)
-			surface.Title = &t
-		}
-		if resolvedTaskID != nil {
-			surface.TaskID = resolvedTaskID
-		}
-		if targetIMSource != nil && existing.IMMessageID == nil {
-			surface.IMSource = targetIMSource
-		}
-		surface.ThreadID = caller.ThreadID
-		surface.Generation = caller.Generation
-		surface.Mode = mode
-		surface.Status = protocol.SurfaceStatusActive
-		if mode == protocol.SurfaceModeInteractive {
-			surface.LastAction = nil
-		}
-		surface.IMReplyText = nil
-		surface.UpdatedAt = nowTS
-	} else {
-		var titlePtr *string
-		if params.Title != nil && strings.TrimSpace(*params.Title) != "" {
-			t := strings.TrimSpace(*params.Title)
-			titlePtr = &t
-		}
-		var imSrc *protocol.IMMessageSource
-		if linkedTask != nil {
-			imSrc = linkedTask.IMSource
-		}
-		surface = protocol.BotSurface{
-			ID:         surfaceID,
-			BotID:      caller.Bot.ID,
-			ThreadID:   caller.ThreadID,
-			Generation: caller.Generation,
-			TaskID:     resolvedTaskID,
-			IMSource:   imSrc,
-			Mode:       mode,
-			Status:     protocol.SurfaceStatusActive,
-			Title:      titlePtr,
-			Components: params.Components,
-			Data:       params.Data,
-			CreatedAt:  nowTS,
-			UpdatedAt:  nowTS,
-		}
-	}
-	upsertErr := b.eng.store.UpsertSurface(surface)
-	b.eng.surfaceStoreMu.Unlock()
-	if upsertErr != nil {
-		return "", upsertErr
-	}
-
-	if mode == protocol.SurfaceModeInteractive && resolvedTaskID != nil {
-		b.eng.mutateTask(*resolvedTaskID, func(tk *protocol.DispatchTask) {
-			if tk.Reply == nil {
+		var surface protocol.BotSurface
+		if existing != nil {
+			existingThreadID := b.eng.surfaceThreadID(*existing)
+			if existing.BotID != caller.Bot.ID || existingThreadID != caller.ThreadID {
+				existingErr = mcp.ToolError{Message: fmt.Sprintf("卡片 %s 不属于当前话题", surfaceID)}
 				return
 			}
-			if !slices.Contains(tk.Reply.SurfaceIDs, surface.ID) {
-				tk.Reply.SurfaceIDs = append(tk.Reply.SurfaceIDs, surface.ID)
+			if existing.Generation != 0 && existing.Generation != caller.Generation {
+				existingErr = mcp.ToolError{Message: fmt.Sprintf("卡片 %s 属于旧代次，不能跨代次更新", surfaceID)}
+				return
 			}
-		})
+			var targetIMSource *protocol.IMMessageSource
+			if linkedTask != nil {
+				targetIMSource = linkedTask.IMSource
+			}
+			if existing.IMSource != nil || existing.IMMessageID != nil {
+				sameIM := existing.IMSource != nil && targetIMSource != nil &&
+					existing.IMSource.ChannelID == targetIMSource.ChannelID &&
+					existing.IMSource.ChatID == targetIMSource.ChatID
+				if (resolvedTaskID != nil && (existing.TaskID == nil || *existing.TaskID != *resolvedTaskID)) && !sameIM {
+					existingErr = mcp.ToolError{Message: fmt.Sprintf("卡片 %s 已绑定到其他会话，不能跨会话复用，请省略 surface_id 创建新卡片", surfaceID)}
+					return
+				}
+			}
+			surface = *existing
+			surface.Components = params.Components
+			if params.Data != nil {
+				surface.Data = params.Data
+			}
+			if params.Title != nil && strings.TrimSpace(*params.Title) != "" {
+				t := strings.TrimSpace(*params.Title)
+				surface.Title = &t
+			}
+			if resolvedTaskID != nil {
+				surface.TaskID = resolvedTaskID
+			}
+			if targetIMSource != nil && existing.IMMessageID == nil {
+				surface.IMSource = targetIMSource
+			}
+			surface.ThreadID = caller.ThreadID
+			surface.Generation = caller.Generation
+			surface.Mode = mode
+			surface.Status = protocol.SurfaceStatusActive
+			if mode == protocol.SurfaceModeInteractive {
+				surface.LastAction = nil
+			}
+			surface.IMReplyText = nil
+			surface.UpdatedAt = nowTS
+		} else {
+			var titlePtr *string
+			if params.Title != nil && strings.TrimSpace(*params.Title) != "" {
+				t := strings.TrimSpace(*params.Title)
+				titlePtr = &t
+			}
+			var imSrc *protocol.IMMessageSource
+			if linkedTask != nil {
+				imSrc = linkedTask.IMSource
+			}
+			surface = protocol.BotSurface{
+				ID:         surfaceID,
+				BotID:      caller.Bot.ID,
+				ThreadID:   caller.ThreadID,
+				Generation: caller.Generation,
+				TaskID:     resolvedTaskID,
+				IMSource:   imSrc,
+				Mode:       mode,
+				Status:     protocol.SurfaceStatusActive,
+				Title:      titlePtr,
+				Components: params.Components,
+				Data:       params.Data,
+				CreatedAt:  nowTS,
+				UpdatedAt:  nowTS,
+			}
+		}
+		candidateSurf = surface
+		if err := b.eng.commitLocked(func(s *txSession) error {
+			if err := s.PutSurface(candidateSurf, nil); err != nil {
+				return err
+			}
+			if interactiveMode && resolvedTaskID != nil {
+				_, _, err := b.eng.mutateTaskCondTx(s, *resolvedTaskID, func(tk *protocol.DispatchTask) bool {
+					if tk.Reply == nil {
+						return false
+					}
+					if !slices.Contains(tk.Reply.SurfaceIDs, candidateSurf.ID) {
+						tk.Reply.SurfaceIDs = append(tk.Reply.SurfaceIDs, candidateSurf.ID)
+					}
+					return true
+				})
+				return err
+			}
+			return nil
+		}); err != nil {
+			existingErr = err
+			return
+		}
+	}) {
+		return "", mcp.ToolError{Message: "引擎正在停止"}
+	}
+	if existingErr != nil {
+		return "", existingErr
 	}
 	b.notifyStoreChanged()
 
-	if mode == protocol.SurfaceModeInteractive {
+	if interactiveMode {
 		return encodeCardResponseJSON(map[string]any{
-			"surface_id": surface.ID,
-			"status":     surface.Status,
+			"surface_id": candidateSurf.ID,
+			"status":     candidateSurf.Status,
 		}), nil
 	}
+
+	var waiterCh chan struct{}
+	waiterCh = b.eng.registerBlockingSurfaceWaiter(surfaceID)
+	defer b.eng.unregisterBlockingSurfaceWaiter(surfaceID, waiterCh)
 
 	dismissIfActive := func() {
 		b.eng.doSync(func() {
 			b.eng.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool {
-				return sf.ID == surface.ID
+				return sf.ID == surfaceID
 			})
 		})
 	}
@@ -269,7 +286,7 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller mcp.Caller, pa
 	defer timer.Stop()
 
 	for {
-		cur := b.loadSurface(surface.ID)
+		cur := b.loadSurface(surfaceID)
 		if cur == nil || cur.Status == protocol.SurfaceStatusDismissed {
 			return "用户取消了交互卡片（未作答）。请按你的判断继续，或换个方式询问。", nil
 		}
@@ -310,13 +327,17 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller mcp.Caller, pa
 }
 
 func (b *engineMCPBackend) loadSurface(surfaceID string) *protocol.BotSurface {
-	for _, sf := range b.eng.store.LoadSurfaces() {
-		if sf.ID == surfaceID {
-			cp := sf
-			return &cp
+	var found *protocol.BotSurface
+	b.eng.doSync(func() {
+		for _, sf := range b.eng.surfaces {
+			if sf.ID == surfaceID {
+				cp := cloneSurfaceSnapshot(sf)
+				found = &cp
+				return
+			}
 		}
-	}
-	return nil
+	})
+	return found
 }
 
 func encodeCardResponseJSON(obj map[string]any) string {

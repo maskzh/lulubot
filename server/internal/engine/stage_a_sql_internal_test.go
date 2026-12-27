@@ -31,7 +31,9 @@ type stageAFaultStore struct {
 }
 
 func newStageAFaultStore(st *store.SQLStore) *stageAFaultStore {
-	return &stageAFaultStore{SQLStore: st, fails: make(map[string]*stageAFaultRule)}
+	f := &stageAFaultStore{SQLStore: st, fails: make(map[string]*stageAFaultRule)}
+	st.SetTxOpHook(func(op string) error { return f.check(op) })
+	return f
 }
 
 func (f *stageAFaultStore) setFail(op string, remaining int) {

@@ -9,63 +9,76 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// mutateSurface 在卡片写锁下原子读取、修改并保存指定卡片。
+// mutateSurface 在单写者主循环事务内原子读取、修改并保存指定卡片。
 func (e *Engine) mutateSurface(surfaceID string, mutate func(sf *protocol.BotSurface)) (protocol.BotSurface, bool) {
-	e.surfaceStoreMu.Lock()
-	defer e.surfaceStoreMu.Unlock()
-
-	surfaces := e.store.LoadSurfaces()
-	for i := range surfaces {
-		if surfaces[i].ID != surfaceID {
-			continue
+	var (
+		updated protocol.BotSurface
+		ok      bool
+	)
+	if runErr := e.commitOnLoop(func(s *txSession) error {
+		surfaces, err := s.tx.LoadSurfaces()
+		if err != nil {
+			return err
 		}
-		sf := surfaces[i]
-		mutate(&sf)
-		if err := e.store.UpsertSurface(sf); err != nil {
-			return protocol.BotSurface{}, false
-		}
-		return sf, true
-	}
-	return protocol.BotSurface{}, false
-}
-
-// mutateSurfaceValidated 在主循环与卡片写锁内同时核对请求参数、当前卡片及所属话题代次，通过后才写盘。
-func (e *Engine) mutateSurfaceValidated(request protocol.BotSurface, mutate func(sf *protocol.BotSurface)) (updated protocol.BotSurface, thread protocol.Thread, bot protocol.Bot, ok bool, found bool) {
-	if !e.doSync(func() {
-		e.surfaceStoreMu.Lock()
-		defer e.surfaceStoreMu.Unlock()
-
-		surfaces := e.store.LoadSurfaces()
 		for i := range surfaces {
-			if surfaces[i].ID != request.ID {
+			if surfaces[i].ID != surfaceID {
 				continue
 			}
-			found = true
-			cur := surfaces[i]
-			if request.BotID != "" && request.BotID != cur.BotID {
-				return
+			sf := cloneSurfaceSnapshot(surfaces[i])
+			mutate(&sf)
+			if err := s.PutSurface(sf, nil); err != nil {
+				return err
 			}
-			if request.ThreadID != "" && request.ThreadID != e.surfaceThreadID(cur) {
-				return
-			}
-			if request.Generation != 0 && request.Generation != cur.Generation {
-				return
-			}
-			th, valid := e.surfaceCallbackThreadLocked(cur)
-			if !valid {
-				return
-			}
-			b, exists := e.findBotLocked(cur.BotID)
-			if !exists {
-				return
-			}
-			mutate(&cur)
-			if err := e.store.UpsertSurface(cur); err != nil {
-				return
-			}
-			updated, thread, bot, ok = cur, th, b, true
-			return
+			updated, ok = sf, true
+			return nil
 		}
+		return nil
+	}); runErr != nil {
+		return protocol.BotSurface{}, false
+	}
+	return updated, ok
+}
+
+// mutateSurfaceValidated 在主循环事务内同时核对请求参数、当前卡片及所属话题代次，通过后才写盘。
+func (e *Engine) mutateSurfaceValidated(request protocol.BotSurface, mutate func(sf *protocol.BotSurface)) (updated protocol.BotSurface, thread protocol.Thread, bot protocol.Bot, ok bool, found bool) {
+	if !e.doSync(func() {
+		_ = e.commitLocked(func(s *txSession) error {
+			surfaces, loadErr := s.tx.LoadSurfaces()
+			if loadErr != nil {
+				return loadErr
+			}
+			for i := range surfaces {
+				cur := cloneSurfaceSnapshot(surfaces[i])
+				if cur.ID != request.ID {
+					continue
+				}
+				found = true
+				if request.BotID != "" && request.BotID != cur.BotID {
+					return nil
+				}
+				if request.ThreadID != "" && request.ThreadID != e.surfaceThreadID(cur) {
+					return nil
+				}
+				if request.Generation != 0 && request.Generation != cur.Generation {
+					return nil
+				}
+				th, valid := e.surfaceCallbackThreadLocked(cur)
+				if !valid {
+					return nil
+				}
+				b, exists := e.findBotLocked(cur.BotID)
+				if !exists {
+					return nil
+				}
+				mutate(&cur)
+				if err := s.PutSurface(cur, nil); err != nil {
+					return err
+				}
+				updated, thread, bot, ok = cur, th, b, true
+				return nil
+			}
+			return nil
+		})
 	}) {
 		return
 	}
@@ -88,7 +101,7 @@ func (e *Engine) wakeAllBlockingSurfaceWaiters() {
 	e.surfaceWaiters.wakeAll()
 }
 
-func (e *Engine) normalizeStaleBlockingSurfacesLocked() {
+func (e *Engine) normalizeStaleBlockingSurfacesTx(s *txSession) error {
 	pendingTaskIDs := make(map[string]struct{})
 	pendingBotIDs := make(map[string]struct{})
 	knownTaskIDs := make(map[string]struct{}, len(e.tasks))
@@ -99,7 +112,7 @@ func (e *Engine) normalizeStaleBlockingSurfacesLocked() {
 			pendingBotIDs[tk.BotID] = struct{}{}
 		}
 	}
-	e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool {
+	_, err := e.dismissActiveBlockingSurfacesTx(s, func(sf protocol.BotSurface) bool {
 		if sf.TaskID != nil {
 			if _, known := knownTaskIDs[*sf.TaskID]; known {
 				_, pending := pendingTaskIDs[*sf.TaskID]
@@ -109,26 +122,31 @@ func (e *Engine) normalizeStaleBlockingSurfacesLocked() {
 		_, botPending := pendingBotIDs[sf.BotID]
 		return !botPending
 	})
+	return err
 }
 
 func (e *Engine) dismissActiveBlockingSurfacesLocked(predicate func(protocol.BotSurface) bool) {
-	e.surfaceStoreMu.Lock()
-	surfaces := e.store.LoadSurfaces()
-	var dismissedIDs []string
-	for _, sf := range surfaces {
-		if sf.Mode == protocol.SurfaceModeBlocking && sf.Status == protocol.SurfaceStatusActive && predicate(sf) {
-			dismissedIDs = append(dismissedIDs, sf.ID)
-		}
+	if s := e.activeTxOnLoop(); s != nil {
+		_, _ = e.dismissActiveBlockingSurfacesTx(s, predicate)
+		return
 	}
-	changed, _ := e.store.DismissActiveBlockingSurfaces(predicate)
-	e.surfaceStoreMu.Unlock()
+	_ = e.commitOnLoop(func(s *txSession) error {
+		_, err := e.dismissActiveBlockingSurfacesTx(s, predicate)
+		return err
+	})
+}
 
-	if changed {
-		e.reloadSurfacesLocked(true)
-		for _, id := range dismissedIDs {
-			e.notifySurfaceWaiter(id)
-		}
+func (e *Engine) dismissActiveBlockingSurfacesTx(s *txSession, predicate func(protocol.BotSurface) bool) (bool, error) {
+	changed, dismissed, err := s.DismissActiveBlockingSurfaces(predicate)
+	if err != nil || !changed {
+		return changed, err
 	}
+	s.AfterCommit(func() {
+		for _, sf := range dismissed {
+			e.notifySurfaceWaiter(sf.ID)
+		}
+	})
+	return true, nil
 }
 
 func (e *Engine) dismissActiveBlockingSurfacesForEndedTaskLocked(task protocol.DispatchTask) {

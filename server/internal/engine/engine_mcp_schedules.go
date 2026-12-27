@@ -60,7 +60,7 @@ func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, 
 		} else {
 			item.ThreadID = bot.ID
 		}
-		if err := b.eng.store.CreateSchedule(item); err != nil {
+		if err := b.eng.commitOnLoop(func(tx *txSession) error { return tx.CreateSchedule(item) }); err != nil {
 			createErr = err
 			return
 		}
@@ -162,7 +162,7 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, 
 			if updateErr != nil {
 				return
 			}
-			updateErr = b.eng.store.UpdateSchedule(updated)
+			updateErr = b.eng.commitOnLoop(func(tx *txSession) error { return tx.UpsertSchedule(updated) })
 			if updateErr == nil {
 				b.eng.reloadSchedulesLocked(true, false)
 			}
@@ -230,9 +230,15 @@ func (b *engineMCPBackend) ScheduleDelete(_ context.Context, caller mcp.Caller, 
 			return "", err
 		}
 	} else {
-		if _, err := b.eng.store.DeleteSchedule(targetID); err != nil {
+		var deleted bool
+		if err := b.eng.commitOnLoop(func(tx *txSession) error {
+			var txErr error
+			deleted, txErr = tx.DeleteSchedule(targetID)
+			return txErr
+		}); err != nil {
 			return "", err
 		}
+		_ = deleted
 		b.notifyStoreChanged()
 	}
 	return fmt.Sprintf("已删除定时任务「%s」（%s）。", existing.Name, existing.ID), nil
