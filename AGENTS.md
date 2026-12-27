@@ -278,8 +278,8 @@ cp -R dist/LuluBot.app /Applications/LuluBot.app
 sleep 1
 pgrep -l LuluBot
 
-# 3'. worktree / 分支验收：不装进 /Applications，用隔离数据目录直接运行 dist 包（见下方「本机运行开发版」）
-LULUBOT_HOME="$(mktemp -d /tmp/lulubot-dev.XXXX)" dist/LuluBot.app/Contents/MacOS/LuluBot
+# 3'. worktree / 分支验收：不装进 /Applications，用隔离沙箱脚本运行 dist 包（退出自动停掉对应 server / herdr-core 并清理状态目录）
+./scripts/run-sandbox.sh
 
 # 4. iOS 端（Xcode 工程引用仓库根的 SwiftPM 包；真机需在 Xcode 里为 LuluBotiOS target 选签名 Team）
 #    a2ui 自带构建插件与宏：命令行需跳过信任校验（在 Xcode 里首次构建时点「信任」也可）
