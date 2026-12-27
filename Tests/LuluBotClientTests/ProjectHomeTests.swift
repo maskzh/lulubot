@@ -201,8 +201,11 @@ struct ProjectHomeTests {
         let rows = mirror.projectHomeRows(projectId: "prj-1")
         #expect(rows.map(\.id) == ["t-waiting", "t-working", "t-idle-new", "t-idle-old", "t-self", "t-dispatch"])
         #expect(rows[0].statusLevel == .waitingConfirmation)
-        #expect(rows[0].statusText == L("等你确认", "Needs Input"))
+        // 阻塞时展示会话上报的阻塞消息
+        #expect(rows[0].statusText == "等待确认")
         #expect(rows[1].statusLevel == .working)
+        // 工作中无自报状态、工具活动与前台命令时回退「思考中」
+        #expect(rows[1].statusText == L("思考中", "Thinking"))
         #expect(rows[2].statusLevel == .idle)
         #expect(rows[2].detailText == "最新空闲回复")
         #expect(rows[2].previewText == "Lumi\(L("：", ": "))最新空闲回复")
@@ -529,5 +532,135 @@ struct ProjectHomeTests {
         let missing = await session.reopenThread(threadId: "missing")
         #expect(missing == nil)
         #expect(session.toast?.contains("话题不存在") == true)
+    }
+
+    // MARK: - 话题行实时动态文案
+
+    @Test("工作中话题行依次展示自报状态、工具活动、前台命令、离线启动与默认「思考中」")
+    func workingRowsShowRealtimeActivity() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        let role = makeBot("role", name: "Claude", projectId: "prj-1")
+        mirror.apply(.bots([lead, role]))
+        mirror.apply(.agents([
+            ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)
+        ]))
+        mirror.apply(.projects([makeProject()]))
+        let thread = makeThread("t-working", botId: "role", lastActiveAt: 2)
+        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+        mirror.apply(.tasks([
+            replyTask("old", bot: "role", thread: "t-working", at: 1, text: "旧回复"),
+            pendingTask("pending", bot: "role", thread: "t-working", at: 2)
+        ]))
+
+        func row() -> ProjectHomeRow {
+            mirror.projectHomeRows(projectId: "prj-1").first { $0.id == "t-working" }!
+        }
+
+        // 1. 自报状态优先
+        mirror.apply(.threadStatuses(["t-working": BotRuntimeStatus(state: .working, message: "正在写代码")]))
+        #expect(row().statusLevel == .working)
+        #expect(row().statusText == "正在写代码")
+        #expect(row().detailText == "正在写代码")
+
+        // 2. 无自报状态时展示钩子上报的工具活动
+        mirror.apply(.threadActivities([
+            "t-working": BotActivity(
+                botId: "role", kind: .editingFile, detail: "App.swift",
+                updatedAt: baseDate.addingTimeInterval(2)
+            )
+        ]))
+        mirror.apply(.threadStatuses(["t-working": BotRuntimeStatus(state: .working)]))
+        #expect(row().statusText == L("编辑 App.swift", "Editing App.swift"))
+
+        // 3. 无自报状态与工具活动时展示前台命令
+        mirror.apply(.threadActivities([:]))
+        mirror.apply(.threadStatuses([
+            "t-working": BotRuntimeStatus(state: .working, foregroundCommand: "swift test")
+        ]))
+        #expect(row().statusText == L("运行 swift test", "Running swift test"))
+
+        // 4. 离线状态下有进行中任务时展示启动 Agent
+        mirror.apply(.threadStatuses([:]))
+        #expect(row().statusLevel == .working)
+        #expect(row().statusText == L("启动 Codex", "Starting Codex"))
+
+        // 5. 无任何动态时回退「思考中」
+        mirror.apply(.threadStatuses(["t-working": BotRuntimeStatus(state: .working)]))
+        #expect(row().statusText == L("思考中", "Thinking"))
+    }
+
+    @Test("等你确认话题行展示阻塞消息、阻塞卡片标题，空时回退「等你确认」")
+    func waitingRowsShowBlockingContext() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        let role = makeBot("role", name: "Claude", projectId: "prj-1")
+        mirror.apply(.bots([lead, role]))
+        mirror.apply(.projects([makeProject()]))
+        let thread = makeThread("t-wait", botId: "role", lastActiveAt: 2)
+        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+        mirror.apply(.tasks([replyTask("old", bot: "role", thread: "t-wait", at: 1, text: "旧回复")]))
+
+        func row() -> ProjectHomeRow {
+            mirror.projectHomeRows(projectId: "prj-1").first { $0.id == "t-wait" }!
+        }
+        func surface(title: String?) -> BotSurface {
+            BotSurface(
+                id: "s-1", botId: "role", threadId: "t-wait",
+                mode: .blocking, status: .active, title: title, components: []
+            )
+        }
+
+        // 1. 阻塞消息折叠换行与多余空白，且优先于阻塞卡片标题
+        mirror.apply(.surfaces([surface(title: "确认部署")]))
+        mirror.apply(.threadStatuses([
+            "t-wait": BotRuntimeStatus(state: .blocked, message: "等待确认\n\n  授权 ")
+        ]))
+        #expect(row().statusLevel == .waitingConfirmation)
+        #expect(row().statusText == "等待确认 授权")
+
+        // 2. 阻塞消息为空时回退阻塞卡片标题
+        mirror.apply(.threadStatuses(["t-wait": BotRuntimeStatus(state: .blocked, message: "   ")]))
+        #expect(row().statusText == L("等你确认：确认部署", "Needs Input: 确认部署"))
+
+        // 3. 仅无阻塞消息的阻塞卡片标题也按同样格式展示，并折叠标题换行
+        mirror.apply(.surfaces([surface(title: "确认部署\n方案")]))
+        mirror.apply(.threadStatuses([:]))
+        #expect(row().statusLevel == .waitingConfirmation)
+        #expect(row().statusText == L("等你确认：确认部署 方案", "Needs Input: 确认部署 方案"))
+
+        // 4. 卡片标题为空回退「等你确认」
+        mirror.apply(.surfaces([surface(title: "   ")]))
+        #expect(row().statusText == L("等你确认", "Needs Input"))
+
+        // 5. 阻塞消息与卡片标题都为空回退「等你确认」
+        mirror.apply(.surfaces([]))
+        mirror.apply(.threadStatuses(["t-wait": BotRuntimeStatus(state: .blocked, message: "\n ")]))
+        #expect(row().statusText == L("等你确认", "Needs Input"))
+    }
+
+    @Test("空闲话题行摘要折叠换行与连续空白，已完成行同样折叠")
+    func idleSummaryCollapsesWhitespace() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        mirror.apply(.bots([lead]))
+        mirror.apply(.projects([makeProject()]))
+        let idleThread = makeThread("t-idle", botId: "lead", lastActiveAt: 10)
+        let closedThread = makeThread("t-closed", botId: "lead", status: .closed, lastActiveAt: 5)
+        mirror.apply(.threads(ThreadDelta(upserted: [idleThread], removedIds: [])))
+        mirror.apply(.tasks([
+            replyTask("idle", bot: "lead", thread: "t-idle", at: 9, text: "  第一行\n\n第二行\t 第三行  "),
+            replyTask("closed", bot: "lead", thread: "t-closed", at: 4, text: "已\n完成   回复")
+        ]))
+        mirror.applyClosedThreads(projectId: "prj-1", threads: [closedThread], nextCursor: nil, append: false)
+
+        let idleRow = mirror.projectHomeRows(projectId: "prj-1").first { $0.id == "t-idle" }!
+        #expect(idleRow.statusLevel == .idle)
+        #expect(idleRow.summary == "第一行 第二行 第三行")
+        #expect(idleRow.detailText == "第一行 第二行 第三行")
+        #expect(idleRow.previewText == "Lumi\(L("：", ": "))第一行 第二行 第三行")
+
+        let closedRow = mirror.closedProjectRows(projectId: "prj-1").first!
+        #expect(closedRow.summary == "已 完成 回复")
     }
 }
