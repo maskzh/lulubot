@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 精简 Bot 信息向下弹出框：点击顶部当前 Bot 胶囊展开，编辑名称/简介、管理基础信息及 Lead/删除操作
+/// 精简 Bot 信息向下弹出框：点击顶部当前会话标题展开，编辑名称/简介、管理基础信息及 Lead/删除操作
 struct BotInfoPopover: View {
     let botId: String
     let connection: MacConnection

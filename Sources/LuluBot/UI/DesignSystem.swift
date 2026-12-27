@@ -15,7 +15,7 @@ extension BrandTheme {
 
 /// 全应用统一的窗口尺寸与浮层边距规范（主窗口、Bot 独立窗口、设置窗口共用，杜绝边距不一致）
 enum WindowLayout {
-    /// 顶部浮动栏（Bot 胶囊 / 设置分页 / 右上角按钮）与底部输入框共用的垂直外边距
+    /// 顶部浮动栏（会话标题 / 设置分页 / 右上角按钮）与底部输入框共用的垂直外边距
     static let edgeVerticalInset: CGFloat = 14
     /// 顶部右侧按钮与底部输入框共用的水平外边距
     static let edgeHorizontalInset: CGFloat = 16

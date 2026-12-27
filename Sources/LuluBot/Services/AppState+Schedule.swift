@@ -30,7 +30,7 @@ extension AppState {
         (connection ?? localConnection).session.mirror.scheduleAlertLevel(for: bot)
     }
 
-    /// 顶栏胶囊 Tooltip 中展示的定时任务异常补充提示（逻辑与 iOS 共用）
+    /// 顶栏会话标题 Tooltip 中展示的定时任务异常补充提示（逻辑与 iOS 共用）
     func scheduleAlertSummary(for bot: Bot, on connection: MacConnection? = nil) -> String? {
         (connection ?? localConnection).session.mirror.scheduleAlertSummary(for: bot)
     }

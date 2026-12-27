@@ -18,7 +18,7 @@ private enum CameraPhotoEncoding {
 /// - 消息流：`ChatTranscriptCollectionController`（原生 `UICollectionView` + `TranscriptScrollEngine`）
 /// - 底部栏：独立 `UIHostingController<ChatBottomDock>`，原生锚定 `view.keyboardLayoutGuide.topAnchor`，
 ///   配 `UIScrollEdgeElementContainerInteraction` 驱动底部柔边虚化，键盘与多行变化单路径同步 `contentInset.bottom`
-/// - 顶栏：原生 `navigationItem.titleView` 胶囊 + `rightBarButtonItem` 菜单
+/// - 顶栏：原生 `navigationItem.titleView` 无底色会话标题 + `rightBarButtonItem` 菜单
 @MainActor
 final class ChatViewController: UIViewController, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
     /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_DETAIL 让打开的会话直接进入详细信息（截图验收用）
@@ -58,6 +58,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var dockHost: UIHostingController<AnyView>!
     private var dockHeightConstraint: NSLayoutConstraint!
     private var titleHost: UIHostingController<AnyView>!
+    /// 顶栏标题可用最大宽度（导航栏宽度扣除左右按钮安全区）
+    private var titleMaxWidth: CGFloat = 0
     private var jumpButtonHost: UIHostingController<AnyView>!
     /// 录音浮层：独立浮在输入栏上方，不占输入栏布局（避免出现时输入框跳动）
     /// 录音浮层宿主（点按录音时显示在输入栏上方，带 ✕ 取消按钮）
@@ -190,6 +192,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        syncTitleMaxWidth()
         guard dockHost.view.superview === view, !dockHost.view.isHidden else {
             transcriptController.updateBottomOverlayHeight(0)
             mentionOverlayController.updateLayout()
@@ -238,9 +241,9 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         titleHost.safeAreaRegions = []
         titleHost.view.backgroundColor = .clear
         navigationItem.titleView = titleHost.view
-        // 胶囊不再套 SwiftUI Button，用 UIKit 手势识别短按 / 长按，避免与交互式玻璃内部手势打架
+        // 标题不套 SwiftUI Button，用 UIKit 手势识别短按 / 长按，命中区域覆盖整块标题
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleTitleLongPress(_:)))
-        longPress.minimumPressDuration = SessionHeaderCapsuleMetrics.longPressDuration
+        longPress.minimumPressDuration = SessionHeaderGestureMetrics.longPressDuration
         longPress.delegate = self
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTitleTap))
         tap.require(toFail: longPress)
@@ -250,19 +253,19 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         refreshTrailingMenu()
     }
 
-    /// 顶栏胶囊短按：与单聊一致打开 Bot 详情
+    /// 顶栏标题短按：与单聊一致打开 Bot 详情
     @objc private func handleTitleTap() {
         onOpenDetail()
     }
 
-    /// 顶栏胶囊长按：与单聊一致弹出话题列表，并给出轻触感反馈
+    /// 顶栏标题长按：与单聊一致弹出话题列表，并给出轻触感反馈
     @objc private func handleTitleLongPress(_ recognizer: UILongPressGestureRecognizer) {
         guard recognizer.state == .began else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         presentThreadSwitcher()
     }
 
-    /// 让胶囊手势可与交互式玻璃内部手势并行识别，避免触摸被其中一方吞掉
+    /// 让标题手势可与其他手势并行识别，避免触摸被其中一方吞掉
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         true
     }
@@ -383,11 +386,24 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         observeVoiceRecording()
     }
 
+    /// 按页面宽度更新顶栏标题可用宽度，只在宽度变化时重建标题宿主（避免布局回调内反复重建）
+    private func syncTitleMaxWidth() {
+        guard titleHost != nil, view.bounds.width > 0 else { return }
+        let next = max(0, view.bounds.width - DS.Control.sessionHeaderNavSideClearance * 2)
+        guard abs(next - titleMaxWidth) > 0.5 else { return }
+        titleMaxWidth = next
+        titleHost.rootView = makeTitleRootView()
+    }
+
     private func makeTitleRootView() -> AnyView {
-        AnyView(
-            ChatHeaderCapsuleView(
+        let pageWidth = view.bounds.width > 0 ? view.bounds.width : (navigationController?.view.bounds.width ?? 0)
+        let fallbackWidth = max(0, pageWidth - DS.Control.sessionHeaderNavSideClearance * 2)
+        let maxWidth = titleMaxWidth > 0 ? titleMaxWidth : fallbackWidth
+        return AnyView(
+            ChatHeaderTitleView(
                 mirror: mirror,
                 conversationId: conversationId,
+                maxWidth: maxWidth,
                 onOpenDetail: { [weak self] in self?.onOpenDetail() },
                 onOpenTopics: { [weak self] in
                     DispatchQueue.main.async { self?.presentThreadSwitcher() }

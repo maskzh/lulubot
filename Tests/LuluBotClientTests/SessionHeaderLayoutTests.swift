@@ -5,43 +5,208 @@ import LuluBotCore
 import SwiftUI
 import Testing
 
-@Suite("会话胶囊：超长名称截断不溢出")
+@Suite("会话标题：无底色双行布局与超长截断")
 @MainActor
 struct SessionHeaderLayoutTests {
-    /// 超长 Bot 名 / 话题名
+    /// 超长 Bot 名
     private static let longName = String(repeating: "很长的名字、", count: 20)
+    /// 超长话题标题
+    private static let longTopic = String(repeating: "很长的项目话题标题、", count: 10)
+    /// 模拟导航栏左右按钮之间的可用宽度
+    private static let constrainedWidth: CGFloat = 220
+    /// 宽松上限：短内容应保持紧凑而不是撑满上限
+    private static let generousWidth: CGFloat = 600
 
-    private func fittingWidth<V: View>(_ view: V) -> CGFloat {
-        NSHostingView(rootView: view).fittingSize.width
+    private func fittingSize<V: View>(_ view: V) -> CGSize {
+        NSHostingView(rootView: view).fittingSize
     }
 
-    private func fittingHeight<V: View>(_ view: V) -> CGFloat {
-        NSHostingView(rootView: view).fittingSize.height
+    /// 记录三栏顶栏各子视图在窗口坐标系中的 frame（用真实 NSView 探测，便于断言布局结果）
+    private final class BarFramesStore {
+        var frames: [String: CGRect] = [:]
+    }
+
+    /// 背景探测视图：布局后把自身 frame 换算到窗口坐标记入 store
+    private struct FrameProbe: NSViewRepresentable {
+        let key: String
+        let store: BarFramesStore
+
+        func makeNSView(context: Context) -> ProbeView {
+            let view = ProbeView()
+            view.key = key
+            view.store = store
+            return view
+        }
+
+        func updateNSView(_ nsView: ProbeView, context: Context) {
+            nsView.key = key
+            nsView.store = store
+        }
+    }
+
+    private final class ProbeView: NSView {
+        var key = ""
+        var store: BarFramesStore?
+
+        override func layout() {
+            super.layout()
+            guard let store else { return }
+            store.frames[key] = convert(bounds, to: nil)
+        }
+    }
+
+    /// 按 Mac 顶栏三栏布局（左按钮槽 + 带优先级的标题 + 右按钮槽）排版并返回各子视图 frame
+    private func layoutBar<H: View>(
+        header: H,
+        width: CGFloat,
+        leadingWidth: CGFloat,
+        trailingWidth: CGFloat
+    ) -> [String: CGRect] {
+        let store = BarFramesStore()
+        let bar = HStack(spacing: DS.Spacing.md) {
+            Color.clear
+                .frame(width: leadingWidth, height: 36)
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(FrameProbe(key: "leading", store: store))
+            header
+                .background(FrameProbe(key: "header", store: store))
+                .layoutPriority(1)
+            Color.clear
+                .frame(width: trailingWidth, height: 36)
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .background(FrameProbe(key: "trailing", store: store))
+        }
+        .frame(width: width, alignment: .leading)
+        let host = NSHostingView(rootView: bar)
+        host.frame = CGRect(x: 0, y: 0, width: width, height: 36)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: width, height: 36),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+        window.contentView = nil
+        return store.frames
+    }
+
+    private func topicHeader(botName: String, topic: String, model: BotModelSummary? = nil) -> some View {
+        let bot = Bot(id: "b", name: botName, agentId: "codex", workspacePath: "/tmp/group-layout", avatar: "🐱")
+        let agent = ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)
+        return BotSessionHeader(
+            bot: bot,
+            status: BotRuntimeStatus(state: .idle),
+            agent: agent,
+            threadTitle: topic,
+            modelSummary: model
+        )
+    }
+
+    private func defaultHeader(botName: String, model: BotModelSummary? = nil) -> some View {
+        let bot = Bot(id: "b", name: botName, agentId: "codex", workspacePath: "/tmp/group-layout", avatar: "🐱")
+        let agent = ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)
+        return BotSessionHeader(
+            bot: bot,
+            status: BotRuntimeStatus(state: .idle),
+            agent: agent,
+            modelSummary: model,
+            enabledScheduleCount: 2,
+            openTopicCount: 3
+        )
     }
 
     @Test("顶栏定时任务与话题数徽标等高")
     func scheduleAndTopicBadgesHaveEqualHeight() {
-        let scheduleHeight = fittingHeight(BotScheduleBadge(enabledCount: 2))
-        let topicHeight = fittingHeight(BotTopicBadge(openCount: 3, hasOtherActivity: true))
+        let scheduleHeight = fittingSize(BotScheduleBadge(enabledCount: 2)).height
+        let topicHeight = fittingSize(BotTopicBadge(openCount: 3, hasOtherActivity: true)).height
         #expect(abs(scheduleHeight - topicHeight) < 0.001, "定时任务徽标高 \(scheduleHeight)，话题数徽标高 \(topicHeight)")
     }
 
-    @Test("顶栏 Bot 胶囊：超长名字截断（含 Agent 图标与定时任务标签）")
-    func botHeaderTruncatesLongName() {
-        let bot = Bot(id: "b", name: Self.longName, agentId: "codex", workspacePath: "/tmp/group-layout", avatar: "🐱")
-        let agent = ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)
-        let plainWidth = fittingWidth(BotSessionHeader(bot: bot, status: BotRuntimeStatus(state: .idle), agent: nil))
-        #expect(plainWidth <= DS.Control.sessionHeaderTitleMaxWidth + DS.Avatar.md + DS.Spacing.md * 2 + 40)
+    @Test("默认话题：超长名字在受限宽度内截断且保持两行高度")
+    func defaultHeaderTruncatesLongName() {
+        let long = fittingSize(defaultHeader(botName: Self.longName).frame(maxWidth: Self.constrainedWidth))
+        let short = fittingSize(defaultHeader(botName: "Lumi").frame(maxWidth: Self.constrainedWidth))
+        #expect(long.width <= Self.constrainedWidth + 0.001)
+        #expect(abs(long.height - short.height) < 0.001, "超长名字不应折行：长 \(long.height)，短 \(short.height)")
+    }
 
-        let fullWidth = fittingWidth(BotSessionHeader(
-            bot: bot,
-            status: BotRuntimeStatus(state: .idle),
-            agent: agent,
-            enabledScheduleCount: 2
-        ))
-        // 带品牌图标和定时任务标签时同样受控截断，且比无图标版本略宽
-        #expect(fullWidth > plainWidth)
-        #expect(fullWidth <= DS.Control.sessionHeaderTitleMaxWidth + DS.Avatar.md + DS.Spacing.md * 2 + 96)
+    @Test("默认话题：短名字保持紧凑，不占满可用宽度")
+    func defaultHeaderStaysCompact() {
+        let model = BotModelSummary(displayName: "Flash", rawModelId: "deepseek/deepseek-v4-flash", effort: .high)
+        let size = fittingSize(defaultHeader(botName: "Lumi", model: model).frame(maxWidth: Self.generousWidth))
+        #expect(size.width < Self.generousWidth)
+        #expect(size.width >= DS.Avatar.md)
+    }
+
+    @Test("非默认话题：长标题自然截断、短标题紧凑，行高不变")
+    func topicHeaderTruncatesLongTitle() {
+        let long = fittingSize(topicHeader(botName: "Lumi", topic: Self.longTopic).frame(maxWidth: Self.constrainedWidth))
+        let short = fittingSize(topicHeader(botName: "Lumi", topic: "短话题").frame(maxWidth: Self.generousWidth))
+        #expect(long.width <= Self.constrainedWidth + 0.001)
+        #expect(short.width < Self.generousWidth)
+        #expect(abs(long.height - short.height) < 0.001, "超长标题不应折行：长 \(long.height)，短 \(short.height)")
+    }
+
+    @Test("非默认话题：模型名超长时仍为单行双行高，不撑破受限宽度")
+    func topicHeaderKeepsSingleLineSubtitleWithLongModel() {
+        let longModel = BotModelSummary(
+            displayName: String(repeating: "超长模型名称", count: 8),
+            rawModelId: "deepseek/deepseek-v4-flash",
+            effort: .high
+        )
+        let withModel = fittingSize(
+            topicHeader(botName: "Lumi", topic: "短话题", model: longModel)
+                .frame(maxWidth: Self.constrainedWidth)
+        )
+        let withoutModel = fittingSize(
+            topicHeader(botName: "Lumi", topic: "短话题")
+                .frame(maxWidth: Self.constrainedWidth)
+        )
+        #expect(withModel.width <= Self.constrainedWidth + 0.001)
+        #expect(abs(withModel.height - withoutModel.height) < 0.001, "模型名不应折行：\(withModel.height) vs \(withoutModel.height)")
+    }
+
+    @Test("Mac 顶栏三栏：长标题吃满左右按钮之间空间、短标题居中且均不重叠")
+    func macBarGivesTitlePriorityAndKeepsShortTitleCentered() throws {
+        // 最小窗口宽 520pt 扣除左右边距 2×16pt；右侧按权限警告 + 话题 / 更多两个按钮估算
+        let barWidth: CGFloat = 488
+        let leadingWidth: CGFloat = 36
+        let trailingWidth: CGFloat = 104
+        let expectedLongWidth = barWidth - leadingWidth - trailingWidth - DS.Spacing.md * 2
+
+        let longFrames = layoutBar(
+            header: topicHeader(botName: "Lumi", topic: Self.longTopic),
+            width: barWidth,
+            leadingWidth: leadingWidth,
+            trailingWidth: trailingWidth
+        )
+        let longHeader = try #require(longFrames["header"])
+        let longLeading = try #require(longFrames["leading"])
+        let longTrailing = try #require(longFrames["trailing"])
+        #expect(longHeader.width >= expectedLongWidth - 4 && longHeader.width <= expectedLongWidth + 0.5, "长标题应吃满按钮间剩余宽度：\(longHeader.width) vs \(expectedLongWidth)")
+        #expect(longHeader.minX >= longLeading.maxX - 0.5, "长标题不应与左侧按钮重叠")
+        #expect(longHeader.maxX <= longTrailing.minX + 0.5, "长标题不应与右侧按钮重叠")
+        #expect(longTrailing.width >= trailingWidth - 0.5, "右侧按钮组不应被压窄")
+        #expect(abs((longHeader.minX - longLeading.maxX) - (longTrailing.minX - longHeader.maxX)) < 1, "长标题两侧间距应相等")
+
+        let shortFrames = layoutBar(
+            header: topicHeader(botName: "Lumi", topic: "短话题"),
+            width: barWidth,
+            leadingWidth: leadingWidth,
+            trailingWidth: trailingWidth
+        )
+        let shortHeader = try #require(shortFrames["header"])
+        let shortLeading = try #require(shortFrames["leading"])
+        let shortTrailing = try #require(shortFrames["trailing"])
+        #expect(shortHeader.width < expectedLongWidth - 40, "短标题应保持紧凑")
+        #expect(shortHeader.minX >= shortLeading.maxX - 0.5)
+        #expect(shortHeader.maxX <= shortTrailing.minX + 0.5)
+        #expect(abs((shortHeader.minX - shortLeading.maxX) - (shortTrailing.minX - shortHeader.maxX)) < 1, "短标题应居中平衡")
     }
 }
 #endif

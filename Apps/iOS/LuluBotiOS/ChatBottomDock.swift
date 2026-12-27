@@ -24,27 +24,27 @@ final class ChatComposerFocusBridge {
     }
 }
 
-/// 顶栏会话胶囊的共享手势参数
-enum SessionHeaderCapsuleMetrics {
-    /// 长按弹出话题 / 成员与话题列表的触发时长（秒）
+/// 顶栏会话标题的共享手势参数
+enum SessionHeaderGestureMetrics {
+    /// 长按弹出话题列表的触发时长（秒）
     static let longPressDuration: TimeInterval = 0.45
 }
 
-/// 顶栏 Bot 胶囊按钮（独立子视图，只订阅顶栏所需的状态）；短按打开 Bot 详情，长按弹出话题列表
-struct ChatHeaderCapsuleView: View {
+/// 顶栏会话标题视图（无底色，独立子视图，只订阅顶栏所需的状态）；短按打开 Bot 详情，长按弹出话题列表
+struct ChatHeaderTitleView: View {
     let mirror: EngineMirror
     let conversationId: String
+    /// 标题可用最大宽度（由导航栏宽度扣除左右按钮安全区得出）
+    let maxWidth: CGFloat
     let onOpenDetail: () -> Void
     let onOpenTopics: () -> Void
 
     var body: some View {
         if let target = mirror.target(for: conversationId) {
+            // 固定占满左右按钮间的可用宽度并居中内容：短标题紧凑居中，长标题在剩余空间内尾部截断
             content(for: target)
-                .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
-                .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
-                .frame(height: DS.Control.capsuleHeight)
-                .contentShape(.capsule)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .frame(width: maxWidth, alignment: .center)
+                .contentShape(Rectangle())
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(.default) { onOpenDetail() }

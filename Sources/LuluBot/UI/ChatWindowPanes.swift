@@ -195,7 +195,7 @@ struct ChatRailPane: View {
 
 // MARK: - 顶栏
 
-/// 对话区顶栏（盖在标题栏一行）：主区项目主页顶栏或会话胶囊、返回项目主页、Bot 信息、权限提示、置顶与 ⌘K 更多菜单
+/// 对话区顶栏（盖在标题栏一行）：主区项目主页顶栏或会话标题、返回项目主页、Bot 信息、权限提示、置顶与 ⌘K 更多菜单
 struct ChatTopBarPane: View {
     @Bindable var state: AppState
     let context: ChatWindowContext
@@ -272,38 +272,66 @@ struct ChatTopBarPane: View {
             .onChange(of: context.botInfoToggle) { _, _ in isBotInfoPresented.toggle() }
     }
 
-    /// 顶部浮动 Liquid Glass 操作栏：共用 GlassEffectContainer 合并玻璃采样，与底部输入框严格等距等高
+    /// 顶部操作栏：项目主页沿用原居中结构；会话页为无底色标题 + 两侧玻璃控件，三栏左右等宽侧槽保证短标题居中、长标题截断且不重叠
+    @ViewBuilder
     private func bar() -> some View {
-        GlassEffectContainer(spacing: DS.Spacing.md) {
-            ZStack {
-                if let home = context.projectHomeRef,
-                   let connection = context.projectHomeConnection,
-                   let project = connection.session.mirror.project(id: home.projectId) {
+        if let home = context.projectHomeRef,
+           let connection = context.projectHomeConnection,
+           let project = connection.session.mirror.project(id: home.projectId) {
+            GlassEffectContainer(spacing: DS.Spacing.md) {
+                ZStack {
                     projectHomeCenter(project: project, connection: connection)
-                } else if let target = context.target {
-                    sessionCapsule(target)
+                    HStack(spacing: DS.Spacing.md) {
+                        if context.showsBackToProjectHome {
+                            backToProjectHomeButton
+                        }
+                        Spacer(minLength: 0)
+                        permissionWarningButton
+                        trailingControls
+                    }
                 }
-                HStack(spacing: DS.Spacing.md) {
+            }
+        } else {
+            HStack(spacing: DS.Spacing.md) {
+                GlassEffectContainer(spacing: DS.Spacing.md) {
                     if context.showsBackToProjectHome {
                         backToProjectHomeButton
                     }
-                    Spacer(minLength: 0)
-                    if !state.missingPermissions.isEmpty {
-                        Button(action: actions.onShowPermissions) {
-                            Image(systemName: "exclamationmark.triangle")
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(.orange)
-                                .frame(width: WindowLayout.controlHeight, height: WindowLayout.controlHeight)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .accessibilityLabel(L("缺少系统权限", "Missing Permissions"))
-                        .help(L("缺少系统权限", "Missing Permissions"))
-                    }
-                    trailingControls
                 }
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let target = context.target {
+                    // 标题优先占用空间：长标题吃满左右按钮之间的剩余宽度并自然截断，短标题居中
+                    sessionHeaderButton(target)
+                        .layoutPriority(1)
+                }
+                GlassEffectContainer(spacing: DS.Spacing.md) {
+                    HStack(spacing: DS.Spacing.md) {
+                        permissionWarningButton
+                        trailingControls
+                    }
+                }
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
+        }
+    }
+
+    /// 顶栏系统权限警告按钮（放在玻璃容器内保持与其他玻璃按钮一致的按压反馈）
+    @ViewBuilder
+    private var permissionWarningButton: some View {
+        if !state.missingPermissions.isEmpty {
+            Button(action: actions.onShowPermissions) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.orange)
+                    .frame(width: WindowLayout.controlHeight, height: WindowLayout.controlHeight)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel(L("缺少系统权限", "Missing Permissions"))
+            .help(L("缺少系统权限", "Missing Permissions"))
         }
     }
 
@@ -365,66 +393,34 @@ struct ChatTopBarPane: View {
         .frame(maxHeight: DS.Layout.popoverMaxHeight)
     }
 
-    private func sessionCapsule(_ target: ChatTarget) -> some View {
+    /// 聊天页顶栏中部无底色会话标题：点击弹出 Bot 详情，悬停铺共享浅底，右键保留窗口与终端入口
+    private func sessionHeaderButton(_ target: ChatTarget) -> some View {
         let connection = context.connection
-        let mirror = connection?.session.mirror
-        return HStack(spacing: 0) {
-            Button { isBotInfoPresented.toggle() } label: {
-                if let connection, let mirror {
-                    let topicItems = mirror.switchItems(for: target.bot)
-                    BotSessionHeader(
-                        bot: target.bot,
-                        status: mirror.status(of: target.thread, bot: target.bot),
-                        agent: mirror.agent(for: target.bot),
-                        threadTitle: target.thread.isDefault ? nil : target.thread.title,
-                        modelSummary: mirror.modelSummary(for: target.bot),
-                        enabledScheduleCount: state.enabledScheduleCount(for: target.bot, on: connection),
-                        scheduleAlertLevel: state.scheduleAlertLevel(for: target.bot, on: connection),
-                        scheduleAlertSummary: state.scheduleAlertSummary(for: target.bot, on: connection),
-                        openTopicCount: topicItems.count,
-                        hasOtherTopicActivity: topicItems.contains {
-                            $0.thread.id != target.thread.id && ($0.isBusy || $0.unreadCount > 0)
-                        }
-                    )
-                    .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
-                    .frame(height: WindowLayout.controlHeight)
-                    .contentShape(Rectangle())
-                }
-            }
-            .buttonStyle(.plain)
-
+        return Button { isBotInfoPresented.toggle() } label: {
             if let connection {
-                Button {
-                    presentThreadMenu(for: target, connection: connection)
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: Self.topicButtonWidth, height: WindowLayout.controlHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .nativeMenuAnchor(threadMenuAnchor)
-                .accessibilityLabel(L("切换话题", "Switch Topic"))
-                .help(L("切换话题", "Switch Topic"))
-
-                Button {
-                    state.startNewTopic(for: target.bot, from: target.thread.id, on: connection)
-                } label: {
-                    Image(systemName: "plus.bubble")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: Self.topicButtonWidth, height: WindowLayout.controlHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L("新话题", "New Topic"))
-                .help(L("新话题 (⌥⌘N)", "New Topic (⌥⌘N)"))
-                .padding(.trailing, DS.Spacing.xs)
+                let mirror = connection.session.mirror
+                let topicItems = mirror.switchItems(for: target.bot)
+                BotSessionHeader(
+                    bot: target.bot,
+                    status: mirror.status(of: target.thread, bot: target.bot),
+                    agent: mirror.agent(for: target.bot),
+                    threadTitle: target.thread.isDefault ? nil : target.thread.title,
+                    modelSummary: mirror.modelSummary(for: target.bot),
+                    enabledScheduleCount: state.enabledScheduleCount(for: target.bot, on: connection),
+                    scheduleAlertLevel: state.scheduleAlertLevel(for: target.bot, on: connection),
+                    scheduleAlertSummary: state.scheduleAlertSummary(for: target.bot, on: connection),
+                    openTopicCount: topicItems.count,
+                    hasOtherTopicActivity: topicItems.contains {
+                        $0.thread.id != target.thread.id && ($0.isBusy || $0.unreadCount > 0)
+                    }
+                )
+                .padding(.horizontal, DS.Spacing.sm)
+                .frame(height: WindowLayout.controlHeight)
+                .contentShape(Rectangle())
             }
         }
-        .frame(height: WindowLayout.controlHeight)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .buttonStyle(.plain)
+        .hoverRow(in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
         .popover(isPresented: $isBotInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             if let connection {
                 BotInfoPopover(
@@ -445,7 +441,7 @@ struct ChatTopBarPane: View {
         .nativeContextActions { contextActions(for: target, connection: connection) }
     }
 
-    /// 顶栏会话胶囊的右键菜单：新窗口、终端 / Rex 入口
+    /// 顶栏会话标题的右键菜单：新窗口、终端 / Rex 入口
     private func contextActions(for target: ChatTarget, connection: MacConnection?) -> MenuModel {
         var elements: [MenuElement] = []
         if let onOpenWindow = actions.onOpenWindow, let ref = context.ref {
@@ -472,9 +468,6 @@ struct ChatTopBarPane: View {
         }
         return MenuModel(elements: elements)
     }
-
-    /// 顶栏会话胶囊里话题切换 / 新话题两个小按钮的宽度
-    private static let topicButtonWidth: CGFloat = 26
 
     /// 在话题切换按钮处弹出当前 Bot 的开放话题菜单
     private func presentThreadMenu(for target: ChatTarget, connection: MacConnection, anchor: NativeMenuAnchorBox? = nil) {

@@ -2,9 +2,9 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-// 对话页的外框组件：顶部 Bot 胶囊、用户气泡外观、输入框发送 / 停止按钮（Mac 与 iOS 共用）
+// 对话页的外框组件：顶部无底色会话标题、用户气泡外观、输入框发送 / 停止按钮（Mac 与 iOS 共用）
 
-/// Bot 定时任务状态胶囊：启用计数与告警色（顶部会话胶囊与 iOS 首页列表共用）
+/// Bot 定时任务状态胶囊：启用计数与告警色（顶部会话标题与 iOS 首页列表共用）
 public struct BotScheduleBadge: View {
     let enabledCount: Int
     let alertLevel: ScheduleAlertLevel?
@@ -62,7 +62,7 @@ public struct BotScheduleBadge: View {
     }
 }
 
-/// Bot 开放话题数微胶囊：多话题时展示计数，其他话题有忙碌或未读时高亮（顶部会话胶囊共用）
+/// Bot 开放话题数微胶囊：多话题时展示计数，其他话题有忙碌或未读时高亮（顶部会话标题共用）
 public struct BotTopicBadge: View {
     let openCount: Int
     /// 当前话题之外是否存在忙碌或有未读的开放话题
@@ -96,7 +96,9 @@ public struct BotTopicBadge: View {
     }
 }
 
-/// 顶部居中的当前 Bot 胶囊内容：头像（右下角状态徽标）+ 上行（名称 + Agent 品牌图标 + 定时任务徽标 + 话题数徽标）+ 下行（非默认话题显示话题标题，否则显示可选模型名 + 思考等级图标）
+/// 顶部无底色的当前 Bot 会话标题：头像（右下角状态徽标）+ 左对齐双行
+/// - 非默认话题：上行话题标题，下行 Bot 名 + Agent 图标 +（可选）模型名与思考等级
+/// - 默认话题：上行 Bot 名 + Agent 图标 + 定时任务 / 话题数徽标，下行模型名与思考等级
 public struct BotSessionHeader: View {
     let bot: Bot
     let status: BotRuntimeStatus
@@ -138,66 +140,100 @@ public struct BotSessionHeader: View {
     private static let avatarSize: CGFloat = DS.Avatar.md
     /// 名称右侧 Agent 品牌图标边长（略小于正文字高，视觉克制不抢名称焦点）
     private static let agentIconSize: CGFloat = DS.FontSize.sm
-    /// 双行态名称与模型副标题之间的紧凑垂直间距（贴紧排版，保证 17pt 标题仍能放进 36pt/44pt 胶囊）
+    /// 双行态主副标题之间的紧凑垂直间距
     private static let twoLineSpacing: CGFloat = 0
+    /// 副标题行内图标与文字间距
+    private static let subtitleSpacing: CGFloat = DS.Spacing.xs
 
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
             VStack(alignment: .leading, spacing: Self.twoLineSpacing) {
-                HStack(spacing: DS.Spacing.sm) {
-                    Text(bot.name)
-                        .font(.body.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
-                        .fixedSize(horizontal: true, vertical: false)
-                    // Agent 图标始终紧贴标题右侧；模型副标题行只保留模型名与思考仪表盘
-                    if let agent {
-                        AgentBrandIcon(agent: agent, size: Self.agentIconSize)
-                            .accessibilityLabel(agent.name)
-                    }
-                    BotScheduleBadge(
-                        enabledCount: enabledScheduleCount,
-                        alertLevel: scheduleAlertLevel
-                    )
-                    BotTopicBadge(
-                        openCount: openTopicCount,
-                        hasOtherActivity: hasOtherTopicActivity
-                    )
-                }
                 if let threadTitle, !threadTitle.isEmpty {
-                    HStack(spacing: DS.Spacing.xs) {
-                        Image(systemName: "bubble.left")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text(threadTitle)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    .frame(maxWidth: DS.Control.sessionHeaderSubtitleMaxWidth, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
-                } else if let modelSummary {
-                    HStack(spacing: DS.Control.modelTagIconSpacing) {
-                        ModelProviderIcon(provider: modelSummary.provider)
-                        Text(modelSummary.displayName)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        if let effort = modelSummary.effort {
-                            BotEffortIcon(effort: effort)
-                        }
-                    }
-                    .frame(maxWidth: DS.Control.sessionHeaderSubtitleMaxWidth, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
+                    topicLines(threadTitle: threadTitle)
+                } else {
+                    defaultLines
                 }
             }
         }
-        .padding(.trailing, DS.Spacing.xs)
         .help(helpText)
+    }
+
+    /// 非默认话题：上行话题标题（主色加粗），下行 Bot 名 + Agent 图标 + 可选模型摘要
+    private func topicLines(threadTitle: String) -> some View {
+        VStack(alignment: .leading, spacing: Self.twoLineSpacing) {
+            Text(threadTitle)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            HStack(spacing: Self.subtitleSpacing) {
+                // Bot 名与 Agent 图标优先完整展示，模型名空间不足时尾部截断
+                Text(bot.name)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                if let agent {
+                    AgentBrandIcon(agent: agent, size: Self.agentIconSize)
+                        .accessibilityLabel(agent.name)
+                        .layoutPriority(1)
+                }
+                if let modelSummary {
+                    Text("·")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    ModelProviderIcon(provider: modelSummary.provider)
+                    Text(modelSummary.displayName)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let effort = modelSummary.effort {
+                        BotEffortIcon(effort: effort)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 默认话题：上行 Bot 名 + Agent 图标 + 定时任务 / 话题数徽标，下行模型摘要
+    private var defaultLines: some View {
+        VStack(alignment: .leading, spacing: Self.twoLineSpacing) {
+            HStack(spacing: Self.subtitleSpacing) {
+                Text(bot.name)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let agent {
+                    AgentBrandIcon(agent: agent, size: Self.agentIconSize)
+                        .accessibilityLabel(agent.name)
+                }
+                BotScheduleBadge(
+                    enabledCount: enabledScheduleCount,
+                    alertLevel: scheduleAlertLevel
+                )
+                BotTopicBadge(
+                    openCount: openTopicCount,
+                    hasOtherActivity: hasOtherTopicActivity
+                )
+            }
+            if let modelSummary {
+                HStack(spacing: Self.subtitleSpacing) {
+                    ModelProviderIcon(provider: modelSummary.provider)
+                    Text(modelSummary.displayName)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let effort = modelSummary.effort {
+                        BotEffortIcon(effort: effort)
+                    }
+                }
+            }
+        }
     }
 
     private var helpText: String {
