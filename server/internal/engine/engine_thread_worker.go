@@ -113,6 +113,8 @@ type deliveryPayload struct {
 	BoardKey                string                 `json:"board_key,omitempty"`
 	IsProjectBoard          bool                   `json:"is_project_board,omitempty"`
 	BoardMaxSeq             int                    `json:"board_max_seq,omitempty"`
+	BoardLedgerBoard        string                 `json:"board_ledger_board,omitempty"`
+	BoardLedgerSeqs         []int                  `json:"board_ledger_seqs,omitempty"`
 	ScheduleID              string                 `json:"schedule_id,omitempty"`
 	BatchID                 string                 `json:"batch_id,omitempty"`
 	PauseVersion            int64                  `json:"pause_version,omitempty"`

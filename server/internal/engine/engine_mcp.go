@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -306,160 +307,204 @@ func taskBelongsToCaller(task protocol.DispatchTask, caller mcp.Caller) error {
 	return nil
 }
 
-// Reply 完成任务并回传结论；支持单聊带追发覆盖归档前回复、Bot 协作补充转交与派单话题 close。
+// Reply 完成任务并回传结论；任务完成、看板事件、board_deliveries 与 queued 回传任务在同一事务落地。
 func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, text, title string, closeThread bool) (string, error) {
 	if err := b.validateCaller(caller); err != nil {
 		return "", err
 	}
-
-	var task *protocol.DispatchTask
-	for _, tk := range b.eng.store.LoadTasks() {
-		if tk.ID == taskID {
-			cp := tk
-			task = &cp
-			break
-		}
-	}
-	if task == nil {
-		return "", mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", taskID)}
-	}
-	if err := taskBelongsToCaller(*task, caller); err != nil {
-		return "", err
-	}
 	body := strings.TrimSpace(text)
-	var requester *protocol.Bot
-	if task.FromBotID != nil {
-		for _, cand := range b.eng.store.LoadBots() {
-			if cand.ID == *task.FromBotID {
-				cp := cand
-				requester = &cp
-				break
-			}
-		}
-	}
 	now := b.eng.clock().UTC()
 	nowTS := protocol.NewTimestamp(now)
 
-	if task.Reply != nil {
-		if task.FromBotID == nil && len(task.FollowUps) > 0 {
-			if body == "" {
-				return alreadyRepliedMessage, nil
+	var (
+		replyResult    string
+		replyErr       error
+		completedTask  protocol.DispatchTask
+		requesterName  string
+		supplementUser bool
+		didComplete    bool
+	)
+	if !b.eng.doSync(func() {
+		replyErr = b.eng.commitLocked(func(s *txSession) error {
+			if err := b.validateCallerLocked(caller); err != nil {
+				return err
 			}
-			var allInteractive []string
-			for _, sf := range b.eng.store.LoadSurfaces() {
-				if sf.Mode == protocol.SurfaceModeInteractive && sf.TaskID != nil && *sf.TaskID == taskID {
-					allInteractive = append(allInteractive, sf.ID)
+			rec, found, getErr := s.tx.GetTask(taskID)
+			if getErr != nil {
+				return getErr
+			}
+			if !found {
+				return mcp.ToolError{Message: fmt.Sprintf("没有找到任务 %s", taskID)}
+			}
+			task := rec.Task
+			if err := taskBelongsToCaller(task, caller); err != nil {
+				return err
+			}
+			var requester *protocol.Bot
+			if task.FromBotID != nil {
+				if cand, ok := b.eng.findBotLocked(strings.TrimSpace(*task.FromBotID)); ok {
+					cp := cand
+					requester = &cp
 				}
 			}
-			_, replaced, err := b.eng.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
-				if tk.Reply == nil || tk.Status == protocol.TaskStatusCancelled || tk.Status == protocol.TaskStatusFailed {
+			if task.Reply != nil {
+				if task.FromBotID == nil && len(task.FollowUps) > 0 {
+					if body == "" {
+						replyResult = alreadyRepliedMessage
+						return nil
+					}
+					surfaces, surfErr := s.tx.LoadSurfaces()
+					if surfErr != nil {
+						return surfErr
+					}
+					var allInteractive []string
+					for _, sf := range surfaces {
+						if sf.Mode == protocol.SurfaceModeInteractive && sf.TaskID != nil && *sf.TaskID == taskID {
+							allInteractive = append(allInteractive, sf.ID)
+						}
+					}
+					updated, replaced, repErr := b.eng.mutateTaskCondTx(s, taskID, func(tk *protocol.DispatchTask) bool {
+						if tk.Reply == nil || tk.Status == protocol.TaskStatusCancelled || tk.Status == protocol.TaskStatusFailed {
+							return false
+						}
+						tk.PostReplies = append(tk.PostReplies, *tk.Reply)
+						sortTaskRepliesByTime(tk.PostReplies)
+						usedSurfaces := make(map[string]struct{})
+						for _, pr := range tk.PostReplies {
+							for _, sid := range pr.SurfaceIDs {
+								usedSurfaces[sid] = struct{}{}
+							}
+						}
+						var newSurfaces []string
+						for _, sid := range allInteractive {
+							if _, used := usedSurfaces[sid]; !used {
+								newSurfaces = append(newSurfaces, sid)
+							}
+						}
+						tk.Reply = &protocol.TaskReply{Text: body, CreatedAt: nowTS, SurfaceIDs: newSurfaces}
+						return true
+					})
+					if repErr != nil {
+						return repErr
+					}
+					if !replaced {
+						replyResult = alreadyRepliedMessage
+						return nil
+					}
+					if _, _, appendErr := b.eng.appendBoardReplyTx(s, updated, caller.Bot, body, fmt.Sprintf("reply-followup:%s:%d", taskID, now.UnixNano())); appendErr != nil {
+						return appendErr
+					}
+					replyResult = "补充回复已送达用户。"
+					supplementUser = true
+					return nil
+				}
+				if requester == nil || body == "" {
+					replyResult = alreadyRepliedMessage
+					return nil
+				}
+				if suppErr := b.eng.forwardBotSupplementTx(s, caller.Bot, *requester, task, body, now); suppErr != nil {
+					return suppErr
+				}
+				requesterName = requester.Name
+				replyResult = fmt.Sprintf("补充已转交给「%s」，原任务已完成。", requester.Name)
+				return nil
+			}
+			if !protocol.IsPendingTaskStatus(task.Status) {
+				return mcp.ToolError{Message: fmt.Sprintf("任务 %s 已停止", taskID)}
+			}
+			if body == "" {
+				return mcp.ToolError{Message: "回复不能为空"}
+			}
+			surfaces, surfErr := s.tx.LoadSurfaces()
+			if surfErr != nil {
+				return surfErr
+			}
+			var linkedSurfaces []string
+			for _, sf := range surfaces {
+				if sf.Mode == protocol.SurfaceModeInteractive && sf.TaskID != nil && *sf.TaskID == taskID {
+					linkedSurfaces = append(linkedSurfaces, sf.ID)
+				}
+			}
+			stopped := false
+			already := false
+			memSteps := b.eng.taskStepsLocked(taskID)
+			_, setOK, setErr := b.eng.mutateTaskCondTx(s, taskID, func(tk *protocol.DispatchTask) bool {
+				if tk.Reply != nil {
+					already = true
 					return false
 				}
-				tk.PostReplies = append(tk.PostReplies, *tk.Reply)
-				sortTaskRepliesByTime(tk.PostReplies)
-				usedSurfaces := make(map[string]struct{})
-				for _, pr := range tk.PostReplies {
-					for _, sid := range pr.SurfaceIDs {
-						usedSurfaces[sid] = struct{}{}
-					}
+				if !protocol.IsPendingTaskStatus(tk.Status) {
+					stopped = true
+					return false
 				}
-				var newSurfaces []string
-				for _, sid := range allInteractive {
-					if _, used := usedSurfaces[sid]; !used {
-						newSurfaces = append(newSurfaces, sid)
-					}
+				if len(memSteps) > 0 {
+					tk.Steps = append([]protocol.TaskStep(nil), memSteps...)
 				}
-				tk.Reply = &protocol.TaskReply{Text: body, CreatedAt: nowTS, SurfaceIDs: newSurfaces}
+				tk.Reply = &protocol.TaskReply{Text: body, CreatedAt: nowTS, SurfaceIDs: linkedSurfaces}
 				return true
 			})
-			if err != nil {
-				return "", err
+			if setErr != nil {
+				return setErr
 			}
-			if !replaced {
-				return alreadyRepliedMessage, nil
+			if stopped {
+				return mcp.ToolError{Message: fmt.Sprintf("任务 %s 已停止", taskID)}
 			}
-			if err := b.eng.appendBoardReply(*task, caller.Bot, body, fmt.Sprintf("reply-followup:%s:%d", task.ID, now.UnixNano())); err != nil {
-				return "", err
+			if already || !setOK {
+				replyResult = alreadyRepliedMessage
+				return nil
 			}
-			b.notifyTasksChanged()
-			return "补充回复已送达用户。", nil
+			updated, ok, completeErr := b.eng.completeTaskInTx(s, taskID, 0)
+			if completeErr != nil {
+				return completeErr
+			}
+			if !ok {
+				replyResult = alreadyRepliedMessage
+				return nil
+			}
+			completedTask = updated
+			didComplete = true
+			if requester != nil {
+				requesterName = requester.Name
+				replyResult = fmt.Sprintf("已回传给「%s」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。", requester.Name)
+			} else if len(task.FollowUps) > 0 {
+				replyResult = "已送达用户。如还有尚未处理的补充消息，处理完后再调用一次 reply。"
+			} else {
+				replyResult = "已送达用户，任务已完成。不需要再次调用 reply。"
+			}
+			return nil
+		})
+	}) {
+		return "", mcp.ToolError{Message: "引擎正在停止"}
+	}
+	if replyErr != nil {
+		if errors.Is(replyErr, ErrRouteUnavailable) {
+			return "", fmt.Errorf("%w：原任务保持运行可重试：%v", ErrRouteUnavailable, replyErr)
 		}
-		if requester == nil || body == "" {
-			return alreadyRepliedMessage, nil
+		return "", replyErr
+	}
+	if didComplete {
+		b.notifyTasksChanged()
+		titleThreadID := completedTask.ThreadID
+		if strings.TrimSpace(titleThreadID) == "" {
+			titleThreadID = caller.ThreadID
 		}
-		if err := b.forwardBotSupplement(caller.Bot, *requester, *task, body); err != nil {
-			return "", err
+		if strings.TrimSpace(title) != "" {
+			b.eng.upgradeAutoThreadTitle(titleThreadID, title, autoTitleReplyMaxRunes)
+		} else {
+			b.eng.tryUpgradeTitleFromClaudeSession(titleThreadID)
 		}
-		return fmt.Sprintf("补充已转交给「%s」，原任务已完成。", requester.Name), nil
-	}
-
-	if !protocol.IsPendingTaskStatus(task.Status) {
-		return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 已停止", taskID)}
-	}
-	if body == "" {
-		return "", mcp.ToolError{Message: "回复不能为空"}
-	}
-
-	var linkedSurfaces []string
-	for _, sf := range b.eng.store.LoadSurfaces() {
-		if sf.Mode == protocol.SurfaceModeInteractive && sf.TaskID != nil && *sf.TaskID == taskID {
-			linkedSurfaces = append(linkedSurfaces, sf.ID)
+		if closeThread {
+			notice, closeErr := b.eng.closeDispatchThreadAfterReply(caller, completedTask)
+			if closeErr != nil {
+				return "", closeErr
+			}
+			replyResult += "\n" + notice
 		}
+	} else if supplementUser {
+		b.notifyTasksChanged()
 	}
-	stopped := false
-	memSteps := b.snapshotTaskSteps(taskID)
-	_, setOK, err := b.eng.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
-		if tk.Reply != nil {
-			return false
-		}
-		if !protocol.IsPendingTaskStatus(tk.Status) {
-			stopped = true
-			return false
-		}
-		if len(memSteps) > 0 {
-			tk.Steps = append([]protocol.TaskStep(nil), memSteps...)
-		}
-		tk.Reply = &protocol.TaskReply{Text: body, CreatedAt: nowTS, SurfaceIDs: linkedSurfaces}
-		return true
-	})
-	if err != nil {
-		return "", err
-	}
-	if stopped {
-		return "", mcp.ToolError{Message: fmt.Sprintf("任务 %s 已停止", taskID)}
-	}
-	if !setOK {
-		return alreadyRepliedMessage, nil
-	}
-	if err := b.eng.appendBoardReply(*task, caller.Bot, body, "reply:"+task.ID); err != nil {
-		return "", err
-	}
-	b.notifyTasksChanged()
-	titleThreadID := task.ThreadID
-	if strings.TrimSpace(titleThreadID) == "" {
-		titleThreadID = caller.ThreadID
-	}
-	if strings.TrimSpace(title) != "" {
-		b.eng.upgradeAutoThreadTitle(titleThreadID, title, autoTitleReplyMaxRunes)
-	} else {
-		b.eng.tryUpgradeTitleFromClaudeSession(titleThreadID)
-	}
-
-	closeNotice := ""
-	if closeThread {
-		notice, closeErr := b.eng.closeDispatchThreadAfterReply(caller, *task)
-		if closeErr != nil {
-			return "", closeErr
-		}
-		closeNotice = "\n" + notice
-	}
-	if requester != nil {
-		return fmt.Sprintf("已回传给「%s」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。", requester.Name) + closeNotice, nil
-	}
-	if len(task.FollowUps) > 0 {
-		return "已送达用户。如还有尚未处理的补充消息，处理完后再调用一次 reply。" + closeNotice, nil
-	}
-	return "已送达用户，任务已完成。不需要再次调用 reply。" + closeNotice, nil
+	_ = requesterName
+	return replyResult, nil
 }
 
 // closeDispatchThreadAfterReply 在 reply 已落盘后按 ADR §5.2 四条件校验并关闭派单话题：

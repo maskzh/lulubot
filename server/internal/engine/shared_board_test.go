@@ -1182,9 +1182,14 @@ func TestBoardFailReflow(t *testing.T) {
 		}
 		return false
 	})
-	waitUntil(t, 2*time.Second, "WorkerA 挂起 WorkerB 失败回流的 pendingWake", func() bool {
-		st, err := h.store.LoadBoardState(rootTask.ID)
-		return err == nil && st.PendingWakeByThread[taskA.ThreadID] && st.PendingWakeRequesterByThread[taskA.ThreadID] == lead.ID
+	waitUntil(t, 2*time.Second, "WorkerA 收到 WorkerB 失败回流的 queued 唤醒任务", func() bool {
+		for _, tk := range h.store.LoadTasks() {
+			if tk.ThreadID == taskA.ThreadID && tk.Status == protocol.TaskStatusQueued &&
+				tk.FromBotID != nil && *tk.FromBotID == lead.ID && tk.ID != taskA.ID {
+				return true
+			}
+		}
+		return false
 	})
 
 	// WorkerA 此时仍处于 taskA running，WorkerB 的失败回流应挂起在 WorkerA 的 pendingWake 上；

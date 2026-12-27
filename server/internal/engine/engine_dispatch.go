@@ -510,15 +510,15 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 				s.AfterCommit(func() { e.cancelActiveAttempt(threadID) })
 			}
 		}
+		if err := e.routeFailedOrCancelledTaskTx(s, updated, true, reason); err != nil {
+			return err
+		}
 		s.AfterCommit(func() {
 			e.turnState.cancelSettle(task.ID)
 			e.archiveTopicTaskLocked(updated)
 			e.clearWorkingBadgeIfIdleLocked(updated)
-			e.routeFailedOrCancelledTaskLocked(updated, true, reason)
 			e.flushThreadQueueLocked(threadID)
-			if flushWakes {
-				e.flushPendingBoardWakesLocked(threadID)
-			}
+			_ = flushWakes
 		})
 		return nil
 	})

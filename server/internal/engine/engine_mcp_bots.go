@@ -729,62 +729,9 @@ func (b *engineMCPBackend) DeleteBot(_ context.Context, caller mcp.Caller, botNa
 
 func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, origTask protocol.DispatchTask, body string) error {
 	now := b.eng.clock().UTC()
-	senderID := caller.ID
-	dp := body
-	var rootTaskID *string
-	if origTask.RootTaskID != nil && strings.TrimSpace(*origTask.RootTaskID) != "" {
-		r := *origTask.RootTaskID
-		rootTaskID = &r
-	}
-	parentID := origTask.ID
-	targetThreadID := ""
-	if origTask.FromThreadID != nil {
-		targetThreadID = strings.TrimSpace(*origTask.FromThreadID)
-	}
-	if targetThreadID == "" {
-		targetThreadID = requester.ID
-	}
-	task := protocol.DispatchTask{
-		ID:            makeTaskID(now),
-		BotID:         requester.ID,
-		BotName:       requester.Name,
-		Prompt:        body,
-		DisplayPrompt: &dp,
-		SenderBotID:   &senderID,
-		RootTaskID:    rootTaskID,
-		ParentTaskID:  &parentID,
-		ThreadID:      targetThreadID,
-		RelayDepth:    origTask.RelayDepth + 1,
-		CreatedAt:     protocol.NewTimestamp(now),
-		Status:        protocol.TaskStatusQueued,
-		FollowUps:     []protocol.TaskFollowUp{},
-		PostReplies:   []protocol.TaskReply{},
-		Steps:         []protocol.TaskStep{},
-	}
-	if rootTaskID != nil {
-		if _, _, err := b.eng.appendBoardEntryRawLocked(*rootTaskID, store.BoardEntry{
-			Timestamp:    protocol.NewTimestamp(now),
-			Kind:         store.BoardEntryKindReply,
-			TaskID:       task.ID,
-			ParentTaskID: origTask.ID,
-			FromBotID:    caller.ID,
-			FromName:     caller.Name,
-			TargetBotID:  requester.ID,
-			TargetName:   requester.Name,
-			Text:         body,
-			Depth:        origTask.RelayDepth,
-			DedupKey:     "supplement:" + task.ID,
-		}); err != nil {
-			return err
-		}
-	}
-	if err := b.eng.upsertTaskLocked(task); err != nil {
-		return err
-	}
-	b.eng.doSync(func() {
-		b.eng.enqueueOrDeliverTaskLocked(task, requester)
+	return b.eng.withTx(func(s *txSession) error {
+		return b.eng.forwardBotSupplementTx(s, caller, requester, origTask, body, now)
 	})
-	return nil
 }
 
 func (b *engineMCPBackend) storeAvatar(raw string, bot protocol.Bot) (string, error) {

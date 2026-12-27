@@ -38,9 +38,12 @@ func (e *Engine) buildTaskDeliveryPayloadLocked(task protocol.DispatchTask, bot 
 		boardKey = ptrValue(task.RootTaskID)
 	}
 	maxBoardSeq := 0
+	ledgerSection, ledgerBoard, ledgerSeqs := e.buildLedgerBoardSectionLocked(task, threadID, boardKey)
 	buildMsg := func(coldStart bool) string {
 		boardSection := ""
-		if boardKey != "" {
+		if ledgerSection != "" {
+			boardSection = ledgerSection
+		} else if boardKey != "" {
 			owners := e.threadOwnerMapLocked()
 			projects := e.threadProjectMapLocked()
 			var seq int
@@ -100,6 +103,8 @@ func (e *Engine) buildTaskDeliveryPayloadLocked(task protocol.DispatchTask, bot 
 		BoardKey:                boardKey,
 		IsProjectBoard:          isProject,
 		BoardMaxSeq:             maxBoardSeq,
+		BoardLedgerBoard:        ledgerBoard,
+		BoardLedgerSeqs:         ledgerSeqs,
 	}
 	if fu != nil {
 		cp := *fu

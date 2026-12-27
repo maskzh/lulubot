@@ -730,7 +730,7 @@ func TestSubagentWakeBudget(t *testing.T) {
 	lead, rootID, subID := startAsyncSub(t, h, c, runner, "测试子代理唤醒预算", "持续汇报", "budget")
 	finishLeadTasks(t, h, c, lead.ID, "已启动")
 
-	// 第 1 次完成汇报：消耗唯一 1 次自动唤醒预算并唤醒 Lead
+	// 第 1 次完成汇报：子代理唤醒独立计数，不消耗 Bot 间协作预算
 	runner.mu.Lock()
 	runner.subagents[subID].State = protocol.BotStateIdle
 	runner.subagents[subID].Turn = 2
@@ -740,39 +740,27 @@ func TestSubagentWakeBudget(t *testing.T) {
 	waitUntil(t, 2*time.Second, "Lead 收到第 1 次子代理汇报", func() bool { return len(botMessages(h, runner, lead.ID)) == 2 })
 	finishLeadTasks(t, h, c, lead.ID, "收到第一轮")
 
-	// 第 2 次汇报：超过唤醒上限触发熔断，只发一次系统熔断通知且不再继续唤醒
+	// 第 2 次汇报：即使 MaxBoardWakes=1 也不应误杀子代理独立唤醒，更不应熔断 Bot 间协作
 	runner.mu.Lock()
 	runner.subagents[subID].State = protocol.BotStateIdle
 	runner.subagents[subID].Turn = 3
 	runner.subagents[subID].Output = "第二轮汇报"
 	runner.mu.Unlock()
 	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	waitUntil(t, 2*time.Second, "Lead 收到熔断通知", func() bool { return len(botMessages(h, runner, lead.ID)) == 3 })
-	if !strings.Contains(botMessages(h, runner, lead.ID)[2], "协作自动唤醒次数已达上限") {
-		t.Fatalf("超过唤醒上限应熔断并通知协调者:\n%s", botMessages(h, runner, lead.ID)[2])
+	waitUntil(t, 2*time.Second, "Lead 收到第 2 次子代理汇报", func() bool { return len(botMessages(h, runner, lead.ID)) == 3 })
+	if !strings.Contains(botMessages(h, runner, lead.ID)[2], "第二轮汇报") {
+		t.Fatalf("第 2 次子代理汇报应正常送达:\n%s", botMessages(h, runner, lead.ID)[2])
 	}
-	finishLeadTasks(t, h, c, lead.ID, "已处理熔断")
-
-	// 第 3 次汇报：已熔断，不得再唤醒 Lead
-	runner.mu.Lock()
-	runner.subagents[subID].State = protocol.BotStateIdle
-	runner.subagents[subID].Turn = 4
-	runner.subagents[subID].Output = "第三轮汇报"
-	runner.mu.Unlock()
-	_ = c.call(protocol.MethodRefreshBotStates, map[string]any{})
-	time.Sleep(80 * time.Millisecond)
-	if got := len(botMessages(h, runner, lead.ID)); got != 3 {
-		t.Fatalf("熔断后不应继续唤醒 Lead，实际消息数 %d", got)
-	}
+	finishLeadTasks(t, h, c, lead.ID, "收到第二轮")
 	st, err := h.store.LoadBoardState(rootID)
 	if err != nil {
 		t.Fatalf("读取板状态失败: %v", err)
 	}
-	if !st.CircuitBroken {
-		t.Fatalf("BoardState 应标记 CircuitBroken=true")
+	if st.CircuitBroken {
+		t.Fatalf("子代理独立计数不应触发 Bot 间 CircuitBroken: %+v", st)
 	}
-	if st.WakeCount != 1 {
-		t.Fatalf("唤醒计数应停在预算上限 1，实际 %d", st.WakeCount)
+	if st.WakeCount != 0 {
+		t.Fatalf("子代理唤醒不消耗 Bot 间 WakeCount，实际 %d", st.WakeCount)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -506,7 +505,7 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 	return nil
 }
 
-// applyDeletedBotEntitiesLocked 按 DeletedBot 结果同步清理内存实体、项目成员与看板 PendingWake 引用。
+// applyDeletedBotEntitiesLocked 按 DeletedBot 结果同步清理内存实体与项目成员。
 func (e *Engine) applyDeletedBotEntitiesLocked(botID string, deleted store.DeletedBot, threadIDs []string) {
 	bots := make([]protocol.Bot, 0, len(e.bots))
 	for _, b := range e.bots {
@@ -571,56 +570,6 @@ func (e *Engine) applyDeletedBotEntitiesLocked(botID string, deleted store.Delet
 	}
 	if projectsChanged {
 		e.broadcastProjectsLocked()
-	}
-	e.cleanupDeletedBotBoardRefsLocked(botID, threadIDs, deleted.TaskIDs)
-}
-
-// cleanupDeletedBotBoardRefsLocked 清理全部看板中指向被删 Bot/话题/任务的 PendingWake 引用。
-func (e *Engine) cleanupDeletedBotBoardRefsLocked(botID string, threadIDs, taskIDs []string) {
-	keys, err := e.store.ListBoardKeys()
-	if err != nil {
-		log.Printf("[engine] 读取看板列表失败：%v", err)
-		return
-	}
-	threadSet := make(map[string]struct{}, len(threadIDs)+1)
-	threadSet[botID] = struct{}{}
-	for _, id := range threadIDs {
-		threadSet[id] = struct{}{}
-	}
-	taskSet := make(map[string]struct{}, len(taskIDs))
-	for _, id := range taskIDs {
-		taskSet[id] = struct{}{}
-	}
-	for _, key := range keys {
-		if _, _, err := e.store.UpdateBoardState(key, func(state *store.BoardState) bool {
-			changed := false
-			for tid := range state.PendingWakeByThread {
-				if _, gone := threadSet[tid]; gone {
-					delete(state.PendingWakeByThread, tid)
-					changed = true
-				}
-			}
-			for tid, req := range state.PendingWakeRequesterByThread {
-				if _, gone := threadSet[tid]; gone || req == botID {
-					delete(state.PendingWakeRequesterByThread, tid)
-					changed = true
-				}
-			}
-			for tid, taskID := range state.PendingWakeTaskIDByThread {
-				if _, gone := threadSet[tid]; gone {
-					delete(state.PendingWakeTaskIDByThread, tid)
-					changed = true
-					continue
-				}
-				if _, gone := taskSet[taskID]; gone {
-					delete(state.PendingWakeTaskIDByThread, tid)
-					changed = true
-				}
-			}
-			return changed
-		}); err != nil {
-			log.Printf("[engine] 清理看板 %s 中已删 Bot 的 PendingWake 引用失败：%v", key, err)
-		}
 	}
 }
 

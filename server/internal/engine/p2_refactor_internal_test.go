@@ -72,22 +72,31 @@ func TestP2SiblingSubagentReportsWakeIndependently(t *testing.T) {
 			return
 		}
 		e.tasks = append(e.tasks, protocol.DispatchTask{ID: "busy-task", BotID: lead.ID, ThreadID: th.ID, Status: protocol.TaskStatusRunning})
-		for _, child := range []string{"child-a", "child-b"} {
-			entry := store.BoardEntry{
-				Kind:         store.BoardEntryKindSubagent,
-				TaskID:       child,
-				ParentTaskID: "parent",
-				FromName:     subagentBoardSenderPrefix + child,
-				TargetBotID:  lead.ID,
-				Text:         child + " 汇报",
-				DedupKey:     "subagent-turn:" + child + ":2",
+		reportErr = e.commitLocked(func(s *txSession) error {
+			for _, child := range []string{"child-a", "child-b"} {
+				entry := store.BoardEntry{
+					Kind:         store.BoardEntryKindSubagent,
+					TaskID:       child,
+					ParentTaskID: "parent",
+					FromName:     subagentBoardSenderPrefix + child,
+					TargetBotID:  lead.ID,
+					Text:         child + " 汇报",
+					DedupKey:     "subagent-turn:" + child + ":2",
+				}
+				res, _, _, err := s.AppendSubagentBoardReport(project.ID, entry, func(*store.BoardState) bool { return true })
+				if err != nil {
+					return err
+				}
+				if _, err := e.enqueueBoardWakeTx(s, boardWakeSpec{
+					BoardKey: project.ID, Target: lead, TargetThreadID: th.ID, SenderID: lead.ID,
+					ParentTaskID: "parent", TurnID: "turn-x", Prompt: entry.Text,
+					CountWake: true, Subagent: true, EventSeq: res.Seq, DedupKey: "wake:" + entry.DedupKey + ":" + lead.ID,
+				}); err != nil {
+					return err
+				}
 			}
-			if _, updated, err := st.AppendSubagentBoardReport(project.ID, entry, func(*store.BoardState) bool { return true }); err != nil || !updated {
-				reportErr = err
-				return
-			}
-			e.enqueueProjectBoardWakeLocked(project, lead, th.ID, lead.ID, nil, "parent", "turn-x", 0, entry.Text, "wake:"+entry.DedupKey+":"+lead.ID, true, "")
-		}
+			return nil
+		})
 	})
 	if reportErr != nil {
 		t.Fatalf("子代理汇报登记失败: %v", reportErr)
@@ -106,8 +115,8 @@ func TestP2SiblingSubagentReportsWakeIndependently(t *testing.T) {
 		t.Fatalf("同父任务两个独立子代理应产生 2 条 wake 日志，实际 %d: %+v", wakes, entries)
 	}
 	state, err := st.LoadBoardState(project.ID)
-	if err != nil || state.WakeCountByTurn["turn-x"] != 2 {
-		t.Fatalf("同回合同父任务两个子代理都应计预算: state=%+v err=%v", state, err)
+	if err != nil || state.WakeCountByTurn["turn-x"] != 0 {
+		t.Fatalf("子代理唤醒应独立计数，不消耗 Bot 间协作预算: state=%+v err=%v", state, err)
 	}
 }
 
@@ -201,17 +210,12 @@ func TestP2BusySubagentWakePreservesTurnAndArchivedRejectsReport(t *testing.T) {
 	}
 	run(1)
 	state, err := st.LoadBoardState(project.ID)
-	if err != nil || state.WakeCountByTurn["original-turn"] != 1 {
-		t.Fatalf("首轮子代理汇报应计入原回合预算: %+v err=%v", state, err)
+	if err != nil || state.WakeCountByTurn["original-turn"] != 0 {
+		t.Fatalf("子代理唤醒不应消耗 Bot 间回合预算: %+v err=%v", state, err)
 	}
-	pendingTaskID := state.PendingWakeTaskIDByThread[th.ID]
-	e.doSync(func() {
-		e.tasks = nil
-		e.flushPendingBoardWakesLocked(th.ID)
-	})
 	found := false
 	for _, tk := range st.LoadTasks() {
-		if tk.ID == pendingTaskID {
+		if tk.BotID == lead.ID && tk.ThreadID == th.ID && tk.ParentTaskID != nil && *tk.ParentTaskID == "parent" {
 			found = true
 			if tk.TurnID != "original-turn" {
 				t.Fatalf("忙时挂起唤醒应在原回合投递: got=%s", tk.TurnID)
@@ -219,7 +223,7 @@ func TestP2BusySubagentWakePreservesTurnAndArchivedRejectsReport(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("挂起唤醒任务应已创建: taskID=%q", pendingTaskID)
+		t.Fatalf("子代理汇报应创建 queued 唤醒任务")
 	}
 	if res, err := e.archiveProject(archiveProjectParams{ProjectID: project.ID, Confirm: true}); err != nil || !res.Archived {
 		t.Fatalf("归档失败: %+v err=%v", res, err)
@@ -279,19 +283,15 @@ func TestP2PendingWakeCircuitUsesOriginalTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			taskID := "pending-wake-task"
-			if _, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{
-				Kind: store.BoardEntryKindWake, TurnID: "original-turn", TaskID: taskID,
-				TargetBotID: lead.ID, TargetName: lead.Name, TargetThreadID: th.ID,
-				Text: "子代理汇报唤醒", DedupKey: "wake:subagent-turn:child:1:" + lead.ID,
-			}); err != nil {
+			report, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{
+				Kind: store.BoardEntryKindSubagent, TaskID: "sub-child", ParentTaskID: "parent",
+				FromName: subagentBoardSenderPrefix + "sub-child", TargetBotID: lead.ID,
+				TurnID: "original-turn", Text: "子代理汇报唤醒", DedupKey: "subagent-turn:child:1",
+			})
+			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := st.UpsertBoardState(project.ID, func(state *store.BoardState) bool {
-				state.PendingWakeByThread[th.ID] = true
-				state.PendingWakeTaskIDByThread[th.ID] = taskID
-				return true
-			}); err != nil {
+			if err := st.InsertBoardDelivery(store.BoardDelivery{BoardKey: project.ID, EventSeq: report.Seq, TargetThreadID: th.ID, State: "pending"}); err != nil {
 				t.Fatal(err)
 			}
 			if _, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{
@@ -300,18 +300,15 @@ func TestP2PendingWakeCircuitUsesOriginalTurn(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{
-				Kind: store.BoardEntryKindNote, TurnID: "other-turn", FromBotID: "other-member", Text: "另一回合更新",
-			}); err != nil {
-				t.Fatal(err)
-			}
-			e.doSync(func() { e.flushPendingBoardWakesLocked(th.ID) })
+			e.doSync(func() {
+				_ = e.commitLocked(func(s *txSession) error { return e.resumePendingBoardDeliveriesTx(s) })
+			})
 			found := false
 			for _, tk := range st.LoadTasks() {
-				if tk.ID == taskID {
+				if tk.BotID == lead.ID && tk.ThreadID == th.ID {
 					found = true
 					if tk.TurnID != "original-turn" {
-						t.Fatalf("挂起唤醒应在原回合投递: got=%s", tk.TurnID)
+						t.Fatalf("恢复唤醒应在原回合投递: got=%s", tk.TurnID)
 					}
 				}
 			}

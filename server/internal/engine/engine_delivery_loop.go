@@ -240,13 +240,15 @@ func (e *Engine) enforcePreemptTimeoutLocked(threadID string, workerID int64, de
 	if cur := e.workers[threadID]; cur != nil && cur.id == workerID {
 		delete(e.workers, threadID)
 	}
-	_ = e.commitLocked(func(s *txSession) error {
+	if err := e.commitLocked(func(s *txSession) error {
 		th, _, ok := e.findThreadLocked(threadID)
 		if !ok || th.Run == nil {
 			return nil
 		}
 		return e.enqueueStopTxLocked(s, threadID, th.Run.Generation, true, "isolate", timeNowMs(e))
-	})
+	}); err != nil {
+		log.Printf("[delivery] 隔离旧代强停入队失败 %s：%v", threadID, err)
+	}
 	e.kickThreadWorkerLocked(threadID)
 }
 
@@ -337,10 +339,13 @@ func (e *Engine) applyDeliveryOutcomeTx(s *txSession, d store.Delivery, p delive
 	case deliveryKindDeliver:
 		switch outcome.State {
 		case deliveryStateDone:
+			if err := e.finishBoardLedgerDeliveryTx(s, d, p, nowMs); err != nil {
+				return err
+			}
 			if err := e.applyAwaitBaselineIfLatestTx(s, d, p, outcome, nowMs); err != nil {
 				return err
 			}
-			if p.BoardMaxSeq > 0 && p.BoardKey != "" {
+			if p.BoardLedgerBoard == "" && p.BoardMaxSeq > 0 && p.BoardKey != "" {
 				s.AfterCommit(func() { e.markBoardReadAfterDeliveryLocked(p) })
 			}
 		case deliveryStateFailed, deliveryStateIndeterminate:
@@ -361,6 +366,9 @@ func (e *Engine) applyDeliveryOutcomeTx(s *txSession, d store.Delivery, p delive
 	case deliveryKindFollowup:
 		switch outcome.State {
 		case deliveryStateDone:
+			if err := e.finishBoardLedgerDeliveryTx(s, d, p, nowMs); err != nil {
+				return err
+			}
 			if err := e.applyAwaitBaselineIfLatestTx(s, d, p, outcome, nowMs); err != nil {
 				return err
 			}
@@ -388,6 +396,9 @@ func (e *Engine) applyDeliveryOutcomeTx(s *txSession, d store.Delivery, p delive
 	case deliveryKindReminder:
 		switch outcome.State {
 		case deliveryStateDone:
+			if err := e.finishBoardLedgerDeliveryTx(s, d, p, nowMs); err != nil {
+				return err
+			}
 			if err := e.applyAwaitBaselineIfLatestTx(s, d, p, outcome, nowMs); err != nil {
 				return err
 			}
@@ -722,6 +733,12 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 		if !found || task.Task.Status != protocol.TaskStatusRunning || task.Task.ConversationID() != d.ThreadID {
 			return supersede("任务已取消或结束")
 		}
+		if err := e.deliveryTaskPartiesErrLocked(th, task.Task); err != nil {
+			if _, _, failErr := e.failTaskInTx(s, p.TaskID, err.Error(), nowMs); failErr != nil {
+				return claimSupersede, failErr
+			}
+			return supersede(err.Error())
+		}
 		rows, err := s.tx.ListDeliveriesForTask(p.TaskID)
 		if err != nil {
 			return claimSupersede, err
@@ -748,6 +765,12 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 		}
 		if !found {
 			return supersede("任务不存在")
+		}
+		if err := e.deliveryTaskPartiesErrLocked(th, task.Task); err != nil {
+			if _, _, failErr := e.failTaskInTx(s, p.TaskID, err.Error(), nowMs); failErr != nil {
+				return claimSupersede, failErr
+			}
+			return supersede(err.Error())
 		}
 		if !taskHasFollowUp(task.Task, p.FollowUpID) {
 			return supersede("追问已被处理")
@@ -795,6 +818,12 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 		}
 		if !found || task.Task.Status != protocol.TaskStatusRunning || task.Task.Reply != nil {
 			return supersede("任务已结束或已回复")
+		}
+		if err := e.deliveryTaskPartiesErrLocked(th, task.Task); err != nil {
+			if _, _, failErr := e.failTaskInTx(s, p.TaskID, err.Error(), nowMs); failErr != nil {
+				return claimSupersede, failErr
+			}
+			return supersede(err.Error())
 		}
 		rows, err := s.tx.ListDeliveriesForTask(p.TaskID)
 		if err != nil {
@@ -915,6 +944,32 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 	return supersede("未知投递类型")
 }
 
+// deliveryTaskPartiesErrLocked 校验项目内协作任务双方（上游/直接发送方与目标 Bot）仍为活跃项目成员。
+func (e *Engine) deliveryTaskPartiesErrLocked(th protocol.Thread, task protocol.DispatchTask) error {
+	projectID := ptrValue(th.ProjectID)
+	if projectID == "" {
+		return nil
+	}
+	project, found := e.findProjectLocked(projectID)
+	if !found || project.Status != protocol.ProjectStatusActive {
+		return fmt.Errorf("话题所属项目已归档或正在归档")
+	}
+	target, ok := e.findBotLocked(task.BotID)
+	if !ok || !isBotProjectMember(project, target) {
+		return fmt.Errorf("目标 Bot 已不是项目成员")
+	}
+	for _, id := range []string{ptrValue(task.FromBotID), ptrValue(task.SenderBotID)} {
+		if id == "" || id == task.BotID {
+			continue
+		}
+		bot, exists := e.findBotLocked(id)
+		if !exists || !isBotProjectMember(project, bot) {
+			return fmt.Errorf("协作上游已不是项目成员")
+		}
+	}
+	return nil
+}
+
 func (e *Engine) deliveryThreadTargetErrLocked(th protocol.Thread, ok bool) error {
 	if !ok {
 		return fmt.Errorf("话题不存在")
@@ -966,11 +1021,12 @@ func (e *Engine) failTaskInTx(s *txSession, taskID, reason string, nowMs int64) 
 	if err != nil || !ok {
 		return updated, ok, err
 	}
+	if err := e.routeFailedOrCancelledTaskTx(s, updated, false, reason); err != nil {
+		return protocol.DispatchTask{}, false, err
+	}
 	s.AfterCommit(func() {
-		e.turnState.cancelSettle(taskID)
 		e.archiveTopicTaskLocked(updated)
 		e.clearWorkingBadgeIfIdleLocked(updated)
-		e.routeFailedOrCancelledTaskLocked(updated, false, reason)
 		e.forwardFailureToIMIfNeededLocked(updated, reason)
 		if bot, found := e.findBotLocked(updated.BotID); found {
 			r := reason
@@ -982,7 +1038,6 @@ func (e *Engine) failTaskInTx(s *txSession, taskID, reason string, nowMs int64) 
 			e.notifyLocked(bot, protocol.BotNotificationKind{Kind: protocol.NotifyKindTaskFailed, Reason: &r}, convID)
 		}
 		e.flushThreadQueueLocked(updated.ThreadID)
-		e.flushPendingBoardWakesLocked(updated.ThreadID)
 	})
 	return updated, true, nil
 }

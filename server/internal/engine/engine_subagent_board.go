@@ -181,19 +181,21 @@ func (e *Engine) recordAsyncSubagentDispatch(
 	parentIDStr string,
 ) error {
 	now := protocol.NewTimestamp(e.clock().UTC())
-	_, _, err := e.appendBoardEntryRawLocked(rootID, store.BoardEntry{
-		Timestamp:    now,
-		Kind:         store.BoardEntryKindDispatch,
-		TaskID:       termName,
-		ParentTaskID: parentIDStr,
-		FromBotID:    caller.ID,
-		FromName:     caller.Name,
-		TargetName:   termName,
-		Text:         fmt.Sprintf("[异步子代理 %s (%s) @ %s] %s", termName, agentID, cwd, strings.TrimSpace(taskPrompt)),
-		Depth:        0,
-		DedupKey:     "subagent-start:" + termName,
+	return e.withTx(func(s *txSession) error {
+		_, _, err := e.appendBoardEntryTx(s, rootID, store.BoardEntry{
+			Timestamp:    now,
+			Kind:         store.BoardEntryKindDispatch,
+			TaskID:       termName,
+			ParentTaskID: parentIDStr,
+			FromBotID:    caller.ID,
+			FromName:     caller.Name,
+			TargetName:   termName,
+			Text:         fmt.Sprintf("[异步子代理 %s (%s) @ %s] %s", termName, agentID, cwd, strings.TrimSpace(taskPrompt)),
+			Depth:        0,
+			DedupKey:     "subagent-start:" + termName,
+		})
+		return err
 	})
-	return err
 }
 
 // markAsyncSubagentStarted 在首条任务投递成功后结束启动中状态并记录基线 turn；需通过启动标识校验。
@@ -384,40 +386,15 @@ func (e *Engine) cleanupFailedAsyncStart(ctx context.Context, rootID, termName, 
 		return fmt.Errorf("子代理启动登记已变化，放弃按名清理")
 	}
 	if err := e.stopSubagentWithBoundedContext(ctx, termName); err != nil {
-		_ = e.markStartingSubagentStopFailed(rootID, termName, launchID)
+		if markErr := e.markStartingSubagentStopFailed(rootID, termName, launchID); markErr != nil {
+			log.Printf("[subagent] 标记启动失败子代理 %s 待停状态失败：%v", termName, markErr)
+		}
 		return err
 	}
 	if _, err := e.rollbackAsyncSubagentWatch(rootID, termName, launchID); err != nil {
 		return fmt.Errorf("回滚子代理登记失败：%w", err)
 	}
 	return nil
-}
-
-// resetAsyncSubagentWatchOnSend 在对已挂板的异步子代理再次发送指令后推进基线 turn，以便下一轮完成后继续自动唤醒。
-func (e *Engine) resetAsyncSubagentWatchOnSend(subagentID string, currentTurn int) {
-	watched, err := e.store.ListWatchedSubagents()
-	if err != nil {
-		return
-	}
-	ref, ok := watched[subagentID]
-	if !ok {
-		return
-	}
-	_, _, _ = e.store.UpdateBoardState(ref.RootTaskID, func(state *store.BoardState) bool {
-		w, exists := state.Subagents[subagentID]
-		if !exists || w.Completed || w.Stopping || w.Starting {
-			return false
-		}
-		nextBaseline := max(w.AwaitTurnAfter, w.LastReportedTurn)
-		if currentTurn > nextBaseline {
-			nextBaseline = currentTurn
-		}
-		w.AwaitTurnAfter = nextBaseline
-		w.LastBlockedNotified = false
-		w.Completed = false
-		state.Subagents[subagentID] = w
-		return true
-	})
 }
 
 // unregisterAsyncSubagentWatch 在终端确认停止后按启动标识校验并注销追踪，避免发送冗余退出提醒；写盘失败返回错误。
@@ -457,20 +434,19 @@ func (e *Engine) unregisterAsyncSubagentWatch(subagentID, rootID, launchID strin
 }
 
 func (e *Engine) submitSubagentBoardReport(rootID string, entry store.BoardEntry, mutate func(*store.BoardState) bool) (inserted, updated bool, err error) {
-	submitted := e.doSync(func() {
-		if isProjectBoardKey(rootID) {
-			if project, ok := e.findProjectLocked(rootID); !ok || project.Status != protocol.ProjectStatusActive {
-				return
-			}
+	if isProjectBoardKey(rootID) {
+		if project, ok := e.findProjectLocked(rootID); !ok || project.Status != protocol.ProjectStatusActive {
+			return false, false, nil
 		}
-		inserted, updated, err = e.store.AppendSubagentBoardReport(rootID, entry, mutate)
-		if err == nil && inserted {
-			e.publishBoardLocked(rootID)
-		}
-	})
-	if !submitted {
-		return false, false, fmt.Errorf("引擎正在停止")
 	}
+	err = e.withTx(func(s *txSession) error {
+		_, ins, upd, appendErr := s.AppendSubagentBoardReport(rootID, entry, mutate)
+		if appendErr != nil {
+			return appendErr
+		}
+		inserted, updated = ins, upd
+		return nil
+	})
 	return inserted, updated, err
 }
 
@@ -506,20 +482,24 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 		}
 	}
 
-	type wakeAction struct {
-		rootID       string
-		ownerBotID   string
-		threadID     string
-		subagentID   string
-		parentTaskID string
-		text         string
-		dedupKey     string
-	}
-	var actions []wakeAction
-
 	for subagentID, ref := range watched {
 		watch := ref.Watch
 		rootID := ref.RootTaskID
+		if watch.PendingSend != nil {
+			cleared, _, resolveErr := e.resolveSubagentPendingSend(ctx, subagentID, ref, false)
+			if resolveErr != nil {
+				log.Printf("[subagent] 未决发送恢复 %s 暂未完成：%v", subagentID, resolveErr)
+				continue
+			}
+			if cleared {
+				ref, found, err := e.findWatchedSubagent(subagentID)
+				if err != nil || !found {
+					continue
+				}
+				watch = ref.Watch
+				rootID = ref.RootTaskID
+			}
+		}
 
 		// 已记录停止意图：重试停止并确认消失后回滚登记，绝不发送自然退出通知
 		if watch.Stopping {
@@ -554,12 +534,16 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 						continue
 					}
 					if stopErr := e.stopSubagentWithBoundedContext(ctx, subagentID); stopErr != nil {
-						_ = e.markStartingSubagentStopFailed(rootID, subagentID, watch.LaunchID)
+						if markErr := e.markStartingSubagentStopFailed(rootID, subagentID, watch.LaunchID); markErr != nil {
+							log.Printf("[subagent] 标记启动超时子代理 %s 待停状态失败：%v", subagentID, markErr)
+						}
 						log.Printf("[subagent] 清理超时启动子代理 %s 失败，保留待停重试：%v", subagentID, stopErr)
 						lock.Unlock()
 						continue
 					}
-					_, _ = e.rollbackAsyncSubagentWatch(rootID, subagentID, watch.LaunchID)
+					if _, rbErr := e.rollbackAsyncSubagentWatch(rootID, subagentID, watch.LaunchID); rbErr != nil {
+						log.Printf("[subagent] 回滚超时启动子代理 %s 登记失败：%v", subagentID, rbErr)
+					}
 					lock.Unlock()
 					continue
 				}
@@ -603,7 +587,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 						Text:         text,
 						DedupKey:     "subagent-exit:" + subagentID,
 					}
-					_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+					_, _, updateErr := e.submitSubagentReportWithWakeTx(rootID, entry, func(state *store.BoardState) bool {
 						w, exists := state.Subagents[subagentID]
 						if !exists || w.Completed || w.Stopping || !w.Starting {
 							return false
@@ -620,21 +604,22 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 						}
 						state.Subagents[subagentID] = w
 						return true
-					})
+					}, watch.OwnerBotID, subagentID, true)
 					if updateErr != nil {
 						log.Printf("[subagent] 记录已退出启动中登记 %s 最终结果失败，继续重试：%v", subagentID, updateErr)
 						continue
 					}
-					if updated {
-						actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text, dedupKey: entry.DedupKey})
-					}
 					lock := e.terminalOpMutex(subagentID)
 					lock.Lock()
-					_, _ = e.rollbackAsyncSubagentWatch(rootID, subagentID, watch.LaunchID)
+					if _, rbErr := e.rollbackAsyncSubagentWatch(rootID, subagentID, watch.LaunchID); rbErr != nil {
+						log.Printf("[subagent] 回滚已退出子代理 %s 登记失败：%v", subagentID, rbErr)
+					}
 					lock.Unlock()
 					continue
 				}
-				_, _ = e.rollbackAsyncSubagentWatch(rootID, subagentID, watch.LaunchID)
+				if _, rbErr := e.rollbackAsyncSubagentWatch(rootID, subagentID, watch.LaunchID); rbErr != nil {
+					log.Printf("[subagent] 回滚已退出子代理 %s 登记失败：%v", subagentID, rbErr)
+				}
 				continue
 			}
 		}
@@ -661,7 +646,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					Text:         text,
 					DedupKey:     dedupKey,
 				}
-				_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+				_, updated, updateErr := e.submitSubagentReportWithWakeTx(rootID, entry, func(state *store.BoardState) bool {
 					w, exists := state.Subagents[subagentID]
 					if !exists || w.Completed || w.Starting || w.Stopping || w.LastBlockedNotified {
 						return false
@@ -675,24 +660,24 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					}
 					state.Subagents[subagentID] = w
 					return true
-				})
+				}, watch.OwnerBotID, subagentID, true)
 				if updateErr != nil || !updated {
 					continue
 				}
-				actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text, dedupKey: dedupKey})
 				continue
 			}
 
 			// 离开阻塞态后重置阻塞提醒标记
 			if watch.LastBlockedNotified {
-				_, _, _ = e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
-					w, exists := state.Subagents[subagentID]
-					if !exists || w.Completed || w.Starting || w.Stopping || !w.LastBlockedNotified || w.LaunchID != watch.LaunchID {
-						return false
-					}
-					w.LastBlockedNotified = false
-					state.Subagents[subagentID] = w
-					return true
+				_ = e.commitOnLoop(func(s *txSession) error {
+					_, _, err := e.updateSubagentWatchTx(s, rootID, subagentID, func(w *store.SubagentWatch) bool {
+						if w.Completed || w.Starting || w.Stopping || !w.LastBlockedNotified || w.LaunchID != watch.LaunchID {
+							return false
+						}
+						w.LastBlockedNotified = false
+						return true
+					})
+					return err
 				})
 			}
 
@@ -716,7 +701,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					Text:         text,
 					DedupKey:     dedupKey,
 				}
-				_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+				_, _, updateErr := e.submitSubagentReportWithWakeTx(rootID, entry, func(state *store.BoardState) bool {
 					w, exists := state.Subagents[subagentID]
 					if !exists || w.Completed || w.Starting || w.Stopping {
 						return false
@@ -734,13 +719,10 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 					}
 					state.Subagents[subagentID] = w
 					return true
-				})
+				}, watch.OwnerBotID, subagentID, true)
 				if updateErr != nil {
 					log.Printf("[subagent] 写入子代理 %s 本轮汇报失败，将继续重试：%v", subagentID, updateErr)
 					continue
-				}
-				if updated {
-					actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text, dedupKey: dedupKey})
 				}
 			}
 			continue
@@ -771,20 +753,22 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 
 		label, summary, modNano := e.subagentReportSummary(ctx, rootID, watch)
 		if alreadyReportedClean {
-			_, claimed, updateErr := e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
-				w, exists := state.Subagents[subagentID]
-				if !exists || w.Completed || w.Starting || w.Stopping || w.LaunchID != watch.LaunchID {
-					return false
-				}
-				w.Completed = true
-				if modNano > w.LastReportedFileModNano {
-					w.LastReportedFileModNano = modNano
-				}
-				state.Subagents[subagentID] = w
-				return true
+			updateErr := e.commitOnLoop(func(s *txSession) error {
+				_, _, err := e.updateSubagentWatchTx(s, rootID, subagentID, func(w *store.SubagentWatch) bool {
+					if w.Completed || w.Starting || w.Stopping || w.LaunchID != watch.LaunchID {
+						return false
+					}
+					w.Completed = true
+					if modNano > w.LastReportedFileModNano {
+						w.LastReportedFileModNano = modNano
+					}
+					return true
+				})
+				return err
 			})
-			_ = claimed
-			_ = updateErr
+			if updateErr != nil {
+				log.Printf("[subagent] 标记子代理 %s 清理完成失败，将继续重试：%v", subagentID, updateErr)
+			}
 			continue
 		}
 
@@ -806,7 +790,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			Text:         text,
 			DedupKey:     "subagent-exit:" + subagentID,
 		}
-		_, updated, updateErr := e.submitSubagentBoardReport(rootID, entry, func(state *store.BoardState) bool {
+		_, _, updateErr := e.submitSubagentReportWithWakeTx(rootID, entry, func(state *store.BoardState) bool {
 			w, exists := state.Subagents[subagentID]
 			if !exists || w.Completed || w.Starting || w.Stopping || w.LaunchID != watch.LaunchID {
 				return false
@@ -817,61 +801,12 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			}
 			state.Subagents[subagentID] = w
 			return true
-		})
+		}, watch.OwnerBotID, subagentID, true)
 		if updateErr != nil {
 			log.Printf("[subagent] 写入子代理 %s 退出汇报失败，将继续重试：%v", subagentID, updateErr)
 			continue
 		}
-		if updated {
-			actions = append(actions, wakeAction{rootID: rootID, ownerBotID: watch.OwnerBotID, threadID: watch.ParentThreadID, subagentID: subagentID, parentTaskID: watch.ParentTaskID, text: text, dedupKey: entry.DedupKey})
-		}
 	}
-
-	if len(actions) == 0 {
-		return
-	}
-	e.doSync(func() {
-		for _, act := range actions {
-			owner, ok := e.findBotLocked(act.ownerBotID)
-			if !ok {
-				continue
-			}
-			targetThreadID := act.threadID
-			if targetThreadID == "" {
-				targetThreadID = owner.ID
-			}
-			isProjectBoard := isProjectBoardKey(act.rootID)
-			parentTaskID := act.subagentID
-			turnID := ""
-			dedupKey := ""
-			if isProjectBoard {
-				parentTaskID = act.parentTaskID
-				if act.parentTaskID != "" {
-					if parentTask, found := e.findTaskLockedByID(act.parentTaskID); found {
-						turnID = parentTask.TurnID
-					}
-				}
-				if turnID == "" {
-					turnID = e.currentTurnIDForThreadLocked(targetThreadID)
-				}
-				dedupKey = "wake:" + act.dedupKey + ":" + owner.ID
-			}
-			_, _ = e.enqueueOrDeliverBoardWakeLocked(
-				act.rootID,
-				owner,
-				targetThreadID,
-				owner.ID,
-				nil,
-				parentTaskID,
-				turnID,
-				0,
-				act.text,
-				dedupKey,
-				true,
-				"",
-			)
-		}
-	})
 }
 
 func subagentEffectiveTurn(info protocol.SubagentTerminalInfo) int {

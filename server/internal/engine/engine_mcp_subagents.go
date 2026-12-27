@@ -393,14 +393,47 @@ func (b *engineMCPBackend) SubagentSend(ctx context.Context, caller mcp.Caller, 
 	if !owned.IsLive {
 		return "", mcp.ToolError{Message: fmt.Sprintf("子代理「%s」已结束运行，无法继续发送消息", trimmedID)}
 	}
-	if err := b.eng.runtime.DispatchToTerminal(ctx, trimmedID, trimmedMsg, owned.CWD, force); err != nil {
-		return "", mcp.ToolError{Message: err.Error()}
-	}
+	lock := b.eng.terminalOpMutex(trimmedID)
+	lock.Lock()
+	defer lock.Unlock()
 	curTurn := subagentEffectiveTurn(owned)
 	if latest := b.eng.runtime.GetSubagentInfo(ctx, trimmedID); latest != nil {
 		curTurn = max(curTurn, subagentEffectiveTurn(*latest))
 	}
-	b.eng.resetAsyncSubagentWatchOnSend(trimmedID, curTurn)
+	if ref, watched, watchErr := b.eng.findWatchedSubagent(trimmedID); watchErr != nil {
+		return "", mcp.ToolError{Message: watchErr.Error()}
+	} else if watched && ref.Watch.PendingSend != nil {
+		cleared, sent, resolveErr := b.eng.resolveSubagentPendingSend(ctx, trimmedID, ref, force)
+		if resolveErr != nil {
+			return "", mcp.ToolError{Message: resolveErr.Error()}
+		}
+		if cleared && sent {
+			return "", mcp.ToolError{Message: fmt.Sprintf("子代理「%s」上次未决发送经确认已送达，请等待其完成本轮后再发送，避免重复投递", trimmedID)}
+		}
+	}
+	rootID, token, seq, managed, prepErr := b.eng.prepareSubagentSendTx(caller.Bot.ID, caller.ThreadID, trimmedID, trimmedMsg, curTurn, force)
+	if prepErr != nil {
+		if rootID == "" {
+			return "", mcp.ToolError{Message: prepErr.Error()}
+		}
+		return "", mcp.ToolError{Message: prepErr.Error()}
+	}
+	if !managed {
+		if err := b.eng.runtime.DispatchToTerminal(ctx, trimmedID, trimmedMsg, owned.CWD, force); err != nil {
+			return "", mcp.ToolError{Message: err.Error()}
+		}
+		return fmt.Sprintf("已发送给子代理「%s」。可用 `subagent_wait` 等待它完成本轮。", trimmedID), nil
+	}
+	sendMsg := trimmedMsg + "\n\n<!-- lulubot send=\"" + token + "\" -->"
+	if err := b.eng.runtime.DispatchToTerminal(ctx, trimmedID, sendMsg, owned.CWD, force); err != nil {
+		if rbErr := b.eng.rollbackSubagentSendTx(rootID, trimmedID, "", seq, token); rbErr != nil {
+			return "", mcp.ToolError{Message: fmt.Sprintf("%v；回滚发送前登记失败：%v", err, rbErr)}
+		}
+		return "", mcp.ToolError{Message: err.Error()}
+	}
+	if cErr := b.eng.confirmSubagentSendTx(rootID, trimmedID, "", seq, token); cErr != nil {
+		log.Printf("[subagent] 确认子代理 %s 发送登记失败，保留未决记录供恢复：%v", trimmedID, cErr)
+	}
 	return fmt.Sprintf("已发送给子代理「%s」。可用 `subagent_wait` 等待它完成本轮。", trimmedID), nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
@@ -21,6 +22,7 @@ type txSession struct {
 	abortErr    error
 	broadcasts  []func()
 	afterCommit []func()
+	boardKeys   map[string]bool
 }
 
 // txSnapshot 事务开始前的内存镜像深拷贝快照，用于回滚时零污染恢复。
@@ -225,6 +227,16 @@ func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
 	for _, cb := range s.broadcasts {
 		cb()
 	}
+	if len(s.boardKeys) > 0 {
+		keys := make([]string, 0, len(s.boardKeys))
+		for k := range s.boardKeys {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			e.publishBoardLocked(k)
+		}
+	}
 	for _, cb := range s.afterCommit {
 		cb()
 	}
@@ -422,6 +434,82 @@ func (s *txSession) ListOpenDeliveries(threadID string) ([]store.Delivery, error
 func (s *txSession) GetDelivery(id string) (store.Delivery, bool, error) {
 	d, ok, err := s.tx.GetDelivery(id)
 	return d, ok, s.abort(err)
+}
+
+func (s *txSession) touchBoard(boardKey string) {
+	if s.boardKeys == nil {
+		s.boardKeys = make(map[string]bool)
+	}
+	s.boardKeys[boardKey] = true
+}
+
+func (s *txSession) LoadBoardEntries(boardKey string) ([]store.BoardEntry, error) {
+	entries, err := s.tx.LoadBoardEntries(boardKey)
+	return entries, s.abort(err)
+}
+
+func (s *txSession) LoadBoardState(boardKey string) (store.BoardState, bool, error) {
+	st, exists, err := s.tx.LoadBoardState(boardKey)
+	return st, exists, s.abort(err)
+}
+
+func (s *txSession) AppendBoardEntry(boardKey string, entry store.BoardEntry) (store.BoardEntry, bool, error) {
+	res, inserted, err := s.tx.AppendBoardEntry(boardKey, entry)
+	if err != nil {
+		return store.BoardEntry{}, false, s.abort(err)
+	}
+	if inserted {
+		s.touchBoard(boardKey)
+	}
+	return res, inserted, nil
+}
+
+func (s *txSession) AppendSubagentBoardReport(boardKey string, entry store.BoardEntry, mutate func(*store.BoardState) bool) (store.BoardEntry, bool, bool, error) {
+	res, inserted, updated, err := s.tx.AppendSubagentBoardReport(boardKey, entry, mutate)
+	if err != nil {
+		return store.BoardEntry{}, false, false, s.abort(err)
+	}
+	if inserted || updated {
+		s.touchBoard(boardKey)
+	}
+	return res, inserted, updated, nil
+}
+
+func (s *txSession) UpdateBoardState(boardKey string, mutate func(*store.BoardState) bool) (store.BoardState, bool, error) {
+	st, updated, err := s.tx.UpdateBoardState(boardKey, mutate)
+	if err != nil {
+		return store.BoardState{}, false, s.abort(err)
+	}
+	if updated {
+		s.touchBoard(boardKey)
+	}
+	return st, updated, nil
+}
+
+func (s *txSession) InsertBoardDelivery(d store.BoardDelivery) (bool, error) {
+	inserted, err := s.tx.InsertBoardDelivery(d)
+	return inserted, s.abort(err)
+}
+
+func (s *txSession) ListBoardDeliveries(boardKey, threadID string, states []string) ([]store.BoardDelivery, error) {
+	items, err := s.tx.ListBoardDeliveries(boardKey, threadID, states)
+	return items, s.abort(err)
+}
+
+func (s *txSession) ListAllBoardDeliveries(states []string) ([]store.BoardDelivery, error) {
+	items, err := s.tx.ListAllBoardDeliveries(states)
+	return items, s.abort(err)
+}
+
+func (s *txSession) SetBoardDeliveryState(boardKey string, eventSeq int, targetThreadID string, fromStates []string, toState string, wakeTaskID *string, nowMs int64) (bool, error) {
+	ok, err := s.tx.SetBoardDeliveryState(boardKey, eventSeq, targetThreadID, fromStates, toState, wakeTaskID, nowMs)
+	if err != nil {
+		return false, s.abort(err)
+	}
+	if ok {
+		s.touchBoard(boardKey)
+	}
+	return ok, nil
 }
 
 func (s *txSession) applyThreadMemory(thread protocol.Thread) {

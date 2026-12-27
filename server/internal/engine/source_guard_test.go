@@ -512,3 +512,163 @@ func bad(e *Engine) { e.findThreadLocked("t") }`,
 		}
 	}
 }
+
+// b2BannedIgnoredCalls B2 起禁止忽略返回值（赋值 _ 或裸调用）的提交/唤醒/发件箱入口。
+var b2BannedIgnoredCalls = map[string]bool{
+	"commitLocked": true, "EnqueueDelivery": true, "enqueueOrDeliverBoardWakeLocked": true,
+}
+
+// b2BannedWakeNames 旧版看板挂起唤醒字段与函数名，B2 起禁止残留。
+var b2BannedWakeNames = map[string]bool{
+	"markBoardPendingWakeLocked": true, "flushPendingBoardWakesLocked": true,
+}
+
+func isB2BannedCallName(expr ast.Expr) string {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return ""
+	}
+	switch fun := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		return fun.Sel.Name
+	case *ast.Ident:
+		return fun.Name
+	}
+	return ""
+}
+
+func checkB2Violation(fileName, src string) []guardViolation {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, fileName, src, 0)
+	if err != nil {
+		return []guardViolation{{File: fileName, Msg: "解析失败：" + err.Error()}}
+	}
+	var out []guardViolation
+	report := func(n ast.Node, msg string) {
+		pos := fset.Position(n.Pos())
+		out = append(out, guardViolation{File: fileName, Line: pos.Line, Msg: msg})
+	}
+	// aliases 记录被赋值为禁止忽略返回值的函数别名，防止通过变量间接裸调或赋给 _ 绕过守卫。
+	aliases := map[string]bool{}
+	exprName := func(expr ast.Expr) string {
+		switch v := expr.(type) {
+		case *ast.SelectorExpr:
+			return v.Sel.Name
+		case *ast.Ident:
+			return v.Name
+		}
+		return ""
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.Ident:
+			if strings.HasPrefix(node.Name, "PendingWake") || b2BannedWakeNames[node.Name] {
+				report(node, "禁止残留旧看板挂起唤醒符号 "+node.Name)
+			}
+		case *ast.BasicLit:
+			if node.Kind == token.STRING && strings.Contains(node.Value, "PendingWake") {
+				report(node, "禁止残留旧看板挂起唤醒字面量")
+			}
+		case *ast.AssignStmt:
+			if node.Tok == token.DEFINE && len(node.Lhs) == 1 && len(node.Rhs) == 1 {
+				if id, ok := node.Lhs[0].(*ast.Ident); ok {
+					if base := exprName(node.Rhs[0]); b2BannedIgnoredCalls[base] {
+						aliases[id.Name] = true
+					} else {
+						delete(aliases, id.Name)
+					}
+				}
+			}
+			for i, lhs := range node.Lhs {
+				id, ok := lhs.(*ast.Ident)
+				if !ok || id.Name != "_" || i >= len(node.Rhs) {
+					continue
+				}
+				name := isB2BannedCallName(node.Rhs[i])
+				if name == "" {
+					name = exprName(node.Rhs[i])
+				}
+				if b2BannedIgnoredCalls[name] || aliases[name] {
+					report(node, "禁止将 "+name+" 的返回值赋给 _")
+				}
+			}
+		case *ast.ExprStmt:
+			name := isB2BannedCallName(node.X)
+			if b2BannedIgnoredCalls[name] {
+				report(node, "禁止裸调用忽略 "+name+" 返回值")
+			} else if aliases[name] {
+				report(node, "禁止经别名 "+name+" 裸调用忽略返回值")
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func TestB2SourceGuardCodeClean(t *testing.T) {
+	root := filepath.Join("..", "..")
+	err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if info.IsDir() {
+			if info.Name() == ".git" || info.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, v := range checkB2Violation(path, string(raw)) {
+			t.Errorf("%s:%d %s", v.File, v.Line, v.Msg)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestB2SourceGuardRejectsCounterexamples(t *testing.T) {
+	cases := map[string]string{
+		"pendingWakeField": `package engine
+func bad(e *Engine) { _ = e.store.LoadBoardState("b") }`,
+		"pendingWakeIdent": `package engine
+func bad(e *Engine) { _ = e.PendingWakeByThread }`,
+		"markPending": `package engine
+func bad(e *Engine) { e.markBoardPendingWakeLocked("b", "t", "", "") }`,
+		"flushPending": `package engine
+func bad(e *Engine) { e.flushPendingBoardWakesLocked("t") }`,
+		"assignCommitUnderscore": `package engine
+func bad(e *Engine) { _ = e.commitLocked(func(s *txSession) error { return nil }) }`,
+		"assignEnqueueUnderscore": `package engine
+func bad(e *Engine, d store.Delivery) { _ = e.EnqueueDelivery(d) }`,
+		"bareCommitCall": `package engine
+func bad(e *Engine) { e.commitLocked(func(s *txSession) error { return nil }) }`,
+		"bareWakeCall": `package engine
+func bad(e *Engine) { e.enqueueOrDeliverBoardWakeLocked() }`,
+		"bareEnqueueDelivery": `package engine
+func bad(e *Engine, d store.Delivery) { e.EnqueueDelivery(d) }`,
+		"aliasCommitBare": `package engine
+func bad(e *Engine) { fn := e.commitLocked; fn(func(s *txSession) error { return nil }) }`,
+		"aliasCommitUnderscore": `package engine
+func bad(e *Engine) { fn := e.commitLocked; _ = fn(func(s *txSession) error { return nil }) }`,
+	}
+	for name, src := range cases {
+		if name == "pendingWakeField" {
+			// 该反例用于确认合法读板调用不被误报，不应拦截
+			if got := checkB2Violation(name+".go", src); len(got) != 0 {
+				t.Fatalf("合法用例 %s 不应被拦截: %+v", name, got)
+			}
+			continue
+		}
+		if violations := checkB2Violation(name+".go", src); len(violations) == 0 {
+			t.Fatalf("B2 反例 %s 应被源码守卫拦截", name)
+		}
+	}
+}

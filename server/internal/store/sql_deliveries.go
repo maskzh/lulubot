@@ -445,34 +445,9 @@ func (s *SQLStore) BumpSchedulePauseVersion(scheduleID string) (int64, error) {
 	return next, err
 }
 
-// InsertBoardDelivery 写入一条看板事件消费台账行。
-func (s *SQLStore) InsertBoardDelivery(d BoardDelivery) error {
-	s.checkReadGuard()
-	if d.State == "" {
-		d.State = "pending"
-	}
-	now := TimestampMillis(s.nowTimestamp())
-	if d.CreatedMs == 0 {
-		d.CreatedMs = now
-	}
-	if d.UpdatedMs == 0 {
-		d.UpdatedMs = d.CreatedMs
-	}
-	return s.withWriteTx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO board_deliveries(board_key,event_seq,target_thread_id,wake_task_id,state,created_ms,updated_ms)
-			VALUES(?,?,?,?,?,?,?)`, d.BoardKey, d.EventSeq, d.TargetThreadID, nullableTextPtr(d.WakeTaskID), d.State, d.CreatedMs, d.UpdatedMs)
-		return err
-	})
-}
+const boardDeliveryColumns = `board_key,event_seq,target_thread_id,wake_task_id,state,created_ms,updated_ms`
 
-// ListPendingBoardDeliveries 按 (话题, 看板, seq) 读取未完成消费的看板事件台账。
-func (s *SQLStore) ListPendingBoardDeliveries(threadID string) ([]BoardDelivery, error) {
-	s.checkReadGuard()
-	rows, err := s.readDB.Query(`SELECT board_key,event_seq,target_thread_id,wake_task_id,state,created_ms,updated_ms
-		FROM board_deliveries WHERE state IN ('pending','enqueued') AND target_thread_id=? ORDER BY board_key ASC, event_seq ASC`, threadID)
-	if err != nil {
-		return nil, err
-	}
+func scanBoardDeliveries(rows *sql.Rows) ([]BoardDelivery, error) {
 	defer rows.Close()
 	out := make([]BoardDelivery, 0)
 	for rows.Next() {
@@ -488,4 +463,144 @@ func (s *SQLStore) ListPendingBoardDeliveries(threadID string) ([]BoardDelivery,
 		out = append(out, b)
 	}
 	return out, rows.Err()
+}
+
+func placeholdersN(n int) string {
+	if n <= 0 {
+		return "''"
+	}
+	parts := make([]string, n)
+	for i := range parts {
+		parts[i] = "?"
+	}
+	return strings.Join(parts, ",")
+}
+
+func listBoardDeliveriesQ(q queryer, boardKey, threadID string, states []string) ([]BoardDelivery, error) {
+	query := `SELECT ` + boardDeliveryColumns + ` FROM board_deliveries WHERE 1=1`
+	args := make([]any, 0, len(states)+4)
+	if boardKey != "" {
+		query += ` AND board_key=?`
+		args = append(args, boardKey)
+	}
+	if threadID != "" {
+		query += ` AND target_thread_id=?`
+		args = append(args, threadID)
+	}
+	if len(states) > 0 {
+		query += ` AND state IN (` + placeholdersN(len(states)) + `)`
+		for _, st := range states {
+			args = append(args, st)
+		}
+	}
+	query += ` ORDER BY board_key ASC, event_seq ASC`
+	rows, err := q.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return scanBoardDeliveries(rows)
+}
+
+func insertBoardDeliveryTx(tx *sql.Tx, d BoardDelivery) (bool, error) {
+	if d.State == "" {
+		d.State = "pending"
+	}
+	now := time.Now().UTC().UnixMilli()
+	if d.CreatedMs == 0 {
+		d.CreatedMs = now
+	}
+	if d.UpdatedMs == 0 {
+		d.UpdatedMs = d.CreatedMs
+	}
+	res, err := tx.Exec(`INSERT OR IGNORE INTO board_deliveries(board_key,event_seq,target_thread_id,wake_task_id,state,created_ms,updated_ms)
+		VALUES(?,?,?,?,?,?,?)`, d.BoardKey, d.EventSeq, d.TargetThreadID, nullableTextPtr(d.WakeTaskID), d.State, d.CreatedMs, d.UpdatedMs)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func setBoardDeliveryStateTx(tx *sql.Tx, boardKey string, eventSeq int, targetThreadID string, fromStates []string, toState string, wakeTaskID *string, nowMs int64) (bool, error) {
+	if len(fromStates) == 0 {
+		return false, fmt.Errorf("%w: SetBoardDeliveryState 缺少来源状态", ErrPreconditionFailed)
+	}
+	query := `UPDATE board_deliveries SET state=?, updated_ms=?`
+	args := []any{toState, nowMs}
+	if wakeTaskID != nil {
+		query += `, wake_task_id=?`
+		args = append(args, nullableTextPtr(wakeTaskID))
+	}
+	query += ` WHERE board_key=? AND event_seq=? AND target_thread_id=? AND state IN (` + placeholdersN(len(fromStates)) + `)`
+	args = append(args, boardKey, eventSeq, targetThreadID)
+	for _, st := range fromStates {
+		args = append(args, st)
+	}
+	res, err := tx.Exec(query, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (t *taskTxImpl) InsertBoardDelivery(d BoardDelivery) (bool, error) {
+	if err := t.s.runTxOpHook("insert_board_delivery"); err != nil {
+		return false, err
+	}
+	inserted, err := insertBoardDeliveryTx(t.tx, d)
+	if err != nil {
+		return false, err
+	}
+	if inserted {
+		t.changed = true
+	}
+	return inserted, nil
+}
+
+func (t *taskTxImpl) ListBoardDeliveries(boardKey, threadID string, states []string) ([]BoardDelivery, error) {
+	return listBoardDeliveriesQ(t.tx, boardKey, threadID, states)
+}
+
+func (t *taskTxImpl) ListAllBoardDeliveries(states []string) ([]BoardDelivery, error) {
+	return listBoardDeliveriesQ(t.tx, "", "", states)
+}
+
+func (t *taskTxImpl) SetBoardDeliveryState(boardKey string, eventSeq int, targetThreadID string, fromStates []string, toState string, wakeTaskID *string, nowMs int64) (bool, error) {
+	if err := t.s.runTxOpHook("set_board_delivery_state"); err != nil {
+		return false, err
+	}
+	ok, err := setBoardDeliveryStateTx(t.tx, boardKey, eventSeq, targetThreadID, fromStates, toState, wakeTaskID, nowMs)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		t.changed = true
+	}
+	return ok, nil
+}
+
+// InsertBoardDelivery 写入一条看板事件消费台账行（同 event_id 幂等去重）。
+func (s *SQLStore) InsertBoardDelivery(d BoardDelivery) error {
+	s.checkReadGuard()
+	return s.withWriteTx(func(tx *sql.Tx) error {
+		_, err := insertBoardDeliveryTx(tx, d)
+		return err
+	})
+}
+
+// ListPendingBoardDeliveries 按 (话题, 看板, seq) 读取未完成消费的看板事件台账。
+func (s *SQLStore) ListPendingBoardDeliveries(threadID string) ([]BoardDelivery, error) {
+	s.checkReadGuard()
+	return listBoardDeliveriesQ(s.readDB, "", threadID, []string{"pending", "enqueued"})
+}
+
+// ListBoardDeliveriesByWakeTask 读取绑定到指定唤醒任务的看板事件台账行。
+func (s *SQLStore) ListBoardDeliveriesByWakeTask(wakeTaskID string) ([]BoardDelivery, error) {
+	s.checkReadGuard()
+	rows, err := s.readDB.Query(`SELECT `+boardDeliveryColumns+` FROM board_deliveries WHERE wake_task_id=? ORDER BY board_key ASC, event_seq ASC`, wakeTaskID)
+	if err != nil {
+		return nil, err
+	}
+	return scanBoardDeliveries(rows)
 }

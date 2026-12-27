@@ -36,7 +36,17 @@ func (e *Engine) prepareStartupReconcileBootstrap() error {
 	e.startupInterrupts = nil
 	e.startupKickThreads = make(map[string]bool)
 	nowMs := timeNowMs(e)
+	legacyFlags, legacyErr := e.store.ListLegacyWakeFlags()
+	if legacyErr != nil {
+		return legacyErr
+	}
 	return e.commitBootstrap(func(s *txSession) error {
+		if err := e.migrateLegacyBoardWakesTx(s, legacyFlags); err != nil {
+			return err
+		}
+		if err := e.resumePendingBoardDeliveriesTx(s); err != nil {
+			return err
+		}
 		open, err := s.ListOpenDeliveries("")
 		if err != nil {
 			return err

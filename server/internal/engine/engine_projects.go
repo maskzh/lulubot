@@ -622,7 +622,7 @@ func (e *Engine) archiveProject(params archiveProjectParams) (result protocol.Pr
 				return err
 			}
 		}
-		e.clearBoardPendingWakesLocked(project.ID)
+		e.clearProjectBoardDeliveriesLocked(project.ID)
 		var stopErr error
 		stops, stopErr = e.stopProjectThreadsLocked(projectID, "")
 		return stopErr
@@ -714,13 +714,19 @@ func (e *Engine) stopThreadRunsAndVerify(stops []projectThreadStop) error {
 	return nil
 }
 
-func (e *Engine) clearBoardPendingWakesLocked(boardKey string) {
-	_, _, _ = e.store.UpdateBoardState(boardKey, func(st *store.BoardState) bool {
-		if len(st.PendingWakeByThread)+len(st.PendingWakeRequesterByThread)+len(st.PendingWakeTaskIDByThread) == 0 {
-			return false
+func (e *Engine) clearProjectBoardDeliveriesLocked(boardKey string) {
+	nowMs := timeNowMs(e)
+	_ = e.withTx(func(s *txSession) error {
+		rows, err := s.ListBoardDeliveries(boardKey, "", []string{"pending", "enqueued"})
+		if err != nil {
+			return err
 		}
-		st.PendingWakeByThread, st.PendingWakeRequesterByThread, st.PendingWakeTaskIDByThread = map[string]bool{}, map[string]string{}, map[string]string{}
-		return true
+		for _, row := range rows {
+			if _, err := s.SetBoardDeliveryState(boardKey, row.EventSeq, row.TargetThreadID, []string{"pending", "enqueued"}, "dropped", nil, nowMs); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

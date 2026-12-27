@@ -2,7 +2,7 @@ package engine
 
 import (
 	"context"
-	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -120,107 +120,95 @@ func (e *Engine) remindReplyLocked(task protocol.DispatchTask, bot protocol.Bot)
 }
 
 func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
-	now := protocol.NewTimestamp(e.clock().UTC())
-	updated, ok, _ := e.finishTaskLocked(task.ID, func(tk *protocol.DispatchTask) {
-		tk.Status = protocol.TaskStatusCompleted
-		tk.CompletedAt = &now
-	})
-	if !ok {
-		return
+	if err := e.withTx(func(s *txSession) error {
+		_, _, txErr := e.completeTaskInTx(s, task.ID, 0)
+		return txErr
+	}); err != nil {
+		log.Printf("[engine] 完成任务 %s 失败：%v", task.ID, err)
 	}
-	e.dismissActiveBlockingSurfacesForEndedTaskLocked(updated)
-	e.routeCompletedTaskLocked(updated)
-	e.forwardReplyToIMIfNeededLocked(updated)
-	if updated.FromBotID == nil && updated.IMSource == nil && updated.Reply != nil && updated.Label == nil {
-		if bot, found := e.findBotLocked(updated.BotID); found {
-			summary := updated.Reply.Text
-			var convID *string
-			if updated.ThreadID != "" && updated.ThreadID != bot.ID {
-				cid := updated.ThreadID
-				convID = &cid
-			}
-			e.notifyLocked(bot, protocol.BotNotificationKind{
-				Kind:    protocol.NotifyKindReply,
-				Summary: &summary,
-			}, convID)
-		}
-	}
-	e.flushThreadQueueLocked(updated.ThreadID)
-	e.flushPendingBoardWakesLocked(updated.ThreadID)
 }
 
-func (e *Engine) forwardReplyIfNeededLocked(task protocol.DispatchTask) {
-	if task.FromBotID == nil || *task.FromBotID == "" || task.Reply == nil {
-		return
+// completeTaskInTx 在同一事务内完成任务、写看板回复事件并执行回传路由与唤醒任务创建。
+func (e *Engine) completeTaskInTx(s *txSession, taskID string, replyEventSeq int) (protocol.DispatchTask, bool, error) {
+	nowTS := protocol.NewTimestamp(e.clock().UTC())
+	memSteps := e.taskStepsLocked(taskID)
+	e.turnState.cancelSettle(taskID)
+	updated, ok, err := e.mutateTaskCondTx(s, taskID, func(tk *protocol.DispatchTask) bool {
+		if !protocol.IsPendingTaskStatus(tk.Status) {
+			return false
+		}
+		if len(memSteps) > 0 {
+			tk.Steps = append([]protocol.TaskStep(nil), memSteps...)
+		}
+		tk.Status = protocol.TaskStatusCompleted
+		if tk.CompletedAt == nil {
+			tk.CompletedAt = &nowTS
+		}
+		return true
+	})
+	if err != nil || !ok {
+		return updated, ok, err
 	}
-	requester, ok := e.findBotLocked(*task.FromBotID)
-	if !ok {
-		return
+	if _, err := e.dismissActiveBlockingSurfacesTx(s, func(sf protocol.BotSurface) bool {
+		hasOtherPending := false
+		for _, tk := range e.tasks {
+			if tk.BotID == updated.BotID && tk.ID != updated.ID && protocol.IsPendingTaskStatus(tk.Status) {
+				hasOtherPending = true
+				break
+			}
+		}
+		if sf.TaskID != nil && *sf.TaskID == updated.ID {
+			return true
+		}
+		return !hasOtherPending && sf.TaskID == nil && sf.BotID == updated.BotID
+	}); err != nil {
+		return protocol.DispatchTask{}, false, err
 	}
-	now := e.clock().UTC()
-	summary := task.Reply.Text
-	senderID := task.BotID
-	var rootTaskID *string
-	if task.RootTaskID != nil && *task.RootTaskID != "" {
-		r := *task.RootTaskID
-		rootTaskID = &r
+	boardEventSeq := replyEventSeq
+	if updated.Reply != nil {
+		if caller, ok := e.findBotLocked(updated.BotID); ok {
+			event, _, appendErr := e.appendBoardReplyTx(s, updated, caller, updated.Reply.Text, "reply:"+updated.ID)
+			if appendErr != nil {
+				return protocol.DispatchTask{}, false, appendErr
+			}
+			if boardEventSeq == 0 {
+				boardEventSeq = event.Seq
+			}
+		}
 	}
-	parentTaskID := task.ID
-	targetThreadID := requester.ID
-	if task.FromThreadID != nil && strings.TrimSpace(*task.FromThreadID) != "" {
-		targetThreadID = *task.FromThreadID
+	if err := e.routeCompletedTaskTx(s, updated, boardEventSeq); err != nil {
+		return protocol.DispatchTask{}, false, err
 	}
-	forwarded := protocol.DispatchTask{
-		ID:            makeTaskID(now),
-		BotID:         requester.ID,
-		BotName:       requester.Name,
-		Prompt:        summary,
-		DisplayPrompt: &summary,
-		SenderBotID:   &senderID,
-		RootTaskID:    rootTaskID,
-		ParentTaskID:  &parentTaskID,
-		ThreadID:      targetThreadID,
-		RelayDepth:    task.RelayDepth + 1,
-		CreatedAt:     protocol.NewTimestamp(now),
-		Status:        protocol.TaskStatusQueued,
-		FollowUps:     []protocol.TaskFollowUp{},
-		PostReplies:   []protocol.TaskReply{},
-		Steps:         []protocol.TaskStep{},
-	}
-	if err := e.upsertTaskLocked(forwarded); err != nil {
-		e.toastLocked(fmt.Sprintf("转交「%s」的回复失败：%v", task.BotName, err), targetThreadID)
-		return
-	}
-	e.enqueueOrDeliverTaskLocked(forwarded, requester)
+	s.AfterCommit(func() {
+		e.archiveTopicTaskLocked(updated)
+		e.clearWorkingBadgeIfIdleLocked(updated)
+		e.forwardReplyToIMIfNeededLocked(updated)
+		if updated.FromBotID == nil && updated.IMSource == nil && updated.Reply != nil && updated.Label == nil {
+			if bot, found := e.findBotLocked(updated.BotID); found {
+				summary := updated.Reply.Text
+				var convID *string
+				if updated.ThreadID != "" && updated.ThreadID != bot.ID {
+					cid := updated.ThreadID
+					convID = &cid
+				}
+				e.notifyLocked(bot, protocol.BotNotificationKind{
+					Kind:    protocol.NotifyKindReply,
+					Summary: &summary,
+				}, convID)
+			}
+		}
+		e.flushThreadQueueLocked(updated.ThreadID)
+	})
+	return updated, true, nil
 }
 
 func (e *Engine) failTaskLocked(taskID, reason string) {
-	now := protocol.NewTimestamp(e.clock().UTC())
-	r := reason
-	updated, ok, _ := e.finishTaskLocked(taskID, func(tk *protocol.DispatchTask) {
-		tk.Status = protocol.TaskStatusFailed
-		tk.CompletedAt = &now
-		tk.ErrorMessage = &r
-	})
-	if !ok {
-		return
+	if err := e.withTx(func(s *txSession) error {
+		_, _, txErr := e.failTaskInTx(s, taskID, reason, timeNowMs(e))
+		return txErr
+	}); err != nil {
+		log.Printf("[engine] 标记任务 %s 失败出错：%v", taskID, err)
 	}
-	e.dismissActiveBlockingSurfacesForEndedTaskLocked(updated)
-	e.routeFailedOrCancelledTaskLocked(updated, false, reason)
-	e.forwardFailureToIMIfNeededLocked(updated, reason)
-	if bot, found := e.findBotLocked(updated.BotID); found {
-		var convID *string
-		if updated.ThreadID != "" && updated.ThreadID != bot.ID {
-			cid := updated.ThreadID
-			convID = &cid
-		}
-		e.notifyLocked(bot, protocol.BotNotificationKind{
-			Kind:   protocol.NotifyKindTaskFailed,
-			Reason: &r,
-		}, convID)
-	}
-	e.flushThreadQueueLocked(updated.ThreadID)
-	e.flushPendingBoardWakesLocked(updated.ThreadID)
 }
 
 func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool, error) {

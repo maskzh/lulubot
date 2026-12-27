@@ -276,12 +276,12 @@ func TestPendingWakeRestoreKeepsOriginalSenderAndTarget(t *testing.T) {
 	// 旧负责人忙（仍有运行中任务）时 A 回传，登记挂起唤醒
 	replyTaskByMCP(t, h, c, memberA.ID, taskA.ThreadID, taskA.ID, "A 原始回传正文")
 	waitUntil(t, 2*time.Second, "登记挂起唤醒", func() bool {
-		st, err := h.store.LoadBoardState(project.ID)
-		if err != nil || !st.PendingWakeByThread[oldThread.ID] || st.PendingWakeTaskIDByThread[oldThread.ID] == "" {
-			return false
+		for _, tk := range h.store.LoadTasks() {
+			if tk.ThreadID == oldThread.ID && tk.Status == protocol.TaskStatusQueued && tk.SenderBotID != nil && *tk.SenderBotID == memberA.ID {
+				return true
+			}
 		}
-		_, recorded := st.PendingWakeRequesterByThread[oldThread.ID]
-		return recorded
+		return false
 	})
 
 	// 更换项目负责人，并确保原负责人仍是项目成员
@@ -367,17 +367,13 @@ func TestColdStartSnapshotDoesNotSwallowPendingClosedDispatchReply(t *testing.T)
 	}
 	var wakeSeq int
 	waitUntil(t, 2*time.Second, "登记已关闭派单回传挂起", func() bool {
-		st, err := h.store.LoadBoardState(project.ID)
-		if err != nil || !st.PendingWakeByThread[leadThread.ID] || st.PendingWakeTaskIDByThread[leadThread.ID] == "" {
-			return false
-		}
-		entries, err := h.store.LoadBoardEntries(project.ID)
+		rows, err := h.store.ListPendingBoardDeliveries(leadThread.ID)
 		if err != nil {
 			return false
 		}
-		for _, entry := range entries {
-			if entry.Kind == store.BoardEntryKindWake && entry.TaskID == st.PendingWakeTaskIDByThread[leadThread.ID] {
-				wakeSeq = entry.Seq
+		for _, row := range rows {
+			if row.BoardKey == project.ID && row.State == "enqueued" && row.WakeTaskID != nil {
+				wakeSeq = row.EventSeq
 				return true
 			}
 		}
@@ -398,7 +394,7 @@ func TestColdStartSnapshotDoesNotSwallowPendingClosedDispatchReply(t *testing.T)
 		t.Fatalf("Reload 失败: %+v", r)
 	}
 
-	// 让 Lead 旧终端离线，首轮任务完成后队列任务投递将触发终端重建与冷启动快照
+	// 让 Lead 旧终端离线，首轮任务完成后最早的 queued 唤醒任务（旧版挂起回传）将触发终端重建并独立投递
 	th := loadThread(t, h, leadThread.ID)
 	if th.Run == nil || th.Run.TerminalName == "" {
 		t.Fatalf("Lead 话题缺少终端: %+v", th)
@@ -408,39 +404,20 @@ func TestColdStartSnapshotDoesNotSwallowPendingClosedDispatchReply(t *testing.T)
 	h.runner.mu.Unlock()
 	beforeMsgs := len(threadMessages(h, h.runner, leadThread.ID))
 	replyTaskByMCP(t, h, c, lead.ID, leadThread.ID, userTask1.ID, "首轮完成")
-	waitUntil(t, 3*time.Second, "队列任务在重建终端上投递", func() bool {
-		return len(threadMessages(h, h.runner, leadThread.ID)) >= beforeMsgs+1
+	waitUntil(t, 3*time.Second, "冷启动重建后仍投递已关闭派单回传", func() bool {
+		msgs := threadMessages(h, h.runner, leadThread.ID)
+		for _, msg := range msgs[beforeMsgs:] {
+			if strings.Contains(msg, "已关闭派单回传正文") {
+				return true
+			}
+		}
+		return false
 	})
-	msgs := threadMessages(h, h.runner, leadThread.ID)
-	rebuiltMsg := msgs[len(msgs)-1]
-	if !strings.Contains(rebuiltMsg, "<board_snapshot ") {
-		t.Fatalf("终端重建后的队列任务应注入 <board_snapshot>:\n%s", rebuiltMsg)
-	}
-	if strings.Contains(rebuiltMsg, "已关闭派单回传正文") {
-		t.Fatalf("冷启动态势快照不应夹带未 flush 的派单回传正文:\n%s", rebuiltMsg)
-	}
-	// 冷启动快照推进水位越过挂起 wake 事件
-	waitUntil(t, 2*time.Second, "冷启动快照推进已读水位覆盖挂起事件", func() bool {
-		st, err := h.store.LoadBoardState(project.ID)
-		return err == nil && st.ReadSeqByThread[leadThread.ID] >= wakeSeq
+	// 台账事件已在投递回执时标记消费，不依赖冷启动快照推进的水位
+	waitUntil(t, 2*time.Second, "冷启动投递后看板台账已消费", func() bool {
+		rows, err := h.store.ListPendingBoardDeliveries(leadThread.ID)
+		return err == nil && len(rows) == 0
 	})
-
-	// 队列任务完成后，挂起 wake 仍应独立恢复投递
-	beforeWake := len(threadMessages(h, h.runner, leadThread.ID))
-	replyTaskByMCP(t, h, c, lead.ID, leadThread.ID, queuedTask.ID, "队列任务完成")
-	waitUntil(t, 3*time.Second, "水位推进后仍恢复投递挂起派单回传", func() bool {
-		return len(threadMessages(h, h.runner, leadThread.ID)) >= beforeWake+1
-	})
-	msgs = threadMessages(h, h.runner, leadThread.ID)
-	wakeMsg := msgs[len(msgs)-1]
-	if !strings.Contains(wakeMsg, "已关闭派单回传正文") {
-		t.Fatalf("冷启动水位推进不应吞掉挂起派单回传:\n%s", wakeMsg)
-	}
-	st, err := h.store.LoadBoardState(project.ID)
-	if err != nil {
-		t.Fatalf("读取看板状态失败: %v", err)
-	}
-	if st.PendingWakeByThread[leadThread.ID] {
-		t.Fatalf("恢复投递后应清理挂起唤醒标记: %+v", st)
-	}
+	_ = queuedTask
+	_ = wakeSeq
 }

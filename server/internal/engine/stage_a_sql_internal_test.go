@@ -967,13 +967,10 @@ func TestStageADeleteBotRetryWakeCleanupAndLateWrites(t *testing.T) {
 		}
 		eng.doSync(func() { eng.readCursors[worker.ID] = now.Time })
 
-		// 双看板同目标的 PendingWake 引用
-		for _, key := range []string{"board-one", "board-two"} {
-			if _, _, err := fault.SQLStore.UpsertBoardState(key, func(st *store.BoardState) bool {
-				st.PendingWakeByThread[worker.ID] = true
-				st.PendingWakeRequesterByThread[worker.ID] = worker.ID
-				st.PendingWakeTaskIDByThread[worker.ID] = task.ID
-				return true
+		// 双看板同目标的看板消费台账引用（依赖话题外键级联清理）
+		for i, key := range []string{"board-one", "board-two"} {
+			if err := fault.SQLStore.InsertBoardDelivery(store.BoardDelivery{
+				BoardKey: key, EventSeq: i + 1, TargetThreadID: worker.ID, State: "pending",
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -1078,14 +1075,8 @@ func TestStageADeleteBotRetryWakeCleanupAndLateWrites(t *testing.T) {
 				t.Fatalf("项目成员应移除已删 Bot: %+v", p)
 			}
 		}
-		for _, key := range []string{"board-one", "board-two"} {
-			state, err := fault.SQLStore.LoadBoardState(key)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if state.PendingWakeByThread[worker.ID] || state.PendingWakeRequesterByThread[worker.ID] != "" || state.PendingWakeTaskIDByThread[worker.ID] != "" {
-				t.Fatalf("看板 %s 的 PendingWake 引用应清理: %+v", key, state)
-			}
+		if rows, err := fault.SQLStore.ListPendingBoardDeliveries(worker.ID); err != nil || len(rows) != 0 {
+			t.Fatalf("已删 Bot 话题的 board_deliveries 引用应随级联清理: %+v err=%v", rows, err)
 		}
 		var memHasBot, memHasThread bool
 		eng.doSync(func() {

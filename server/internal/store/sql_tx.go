@@ -31,6 +31,15 @@ type TaskTx interface {
 	ListDeliveriesForTask(taskID string) ([]Delivery, error)
 	UpdateDeliveryPayload(id, payload string, nowMs int64) error
 	GetSchedule(id string) (protocol.BotSchedule, bool, error)
+	LoadBoardEntries(boardKey string) ([]BoardEntry, error)
+	LoadBoardState(boardKey string) (BoardState, bool, error)
+	AppendBoardEntry(boardKey string, entry BoardEntry) (BoardEntry, bool, error)
+	AppendSubagentBoardReport(boardKey string, entry BoardEntry, mutate func(*BoardState) bool) (BoardEntry, bool, bool, error)
+	UpdateBoardState(boardKey string, mutate func(*BoardState) bool) (BoardState, bool, error)
+	InsertBoardDelivery(d BoardDelivery) (bool, error)
+	ListBoardDeliveries(boardKey, threadID string, states []string) ([]BoardDelivery, error)
+	ListAllBoardDeliveries(states []string) ([]BoardDelivery, error)
+	SetBoardDeliveryState(boardKey string, eventSeq int, targetThreadID string, fromStates []string, toState string, wakeTaskID *string, nowMs int64) (bool, error)
 }
 
 type TaskRecord struct {

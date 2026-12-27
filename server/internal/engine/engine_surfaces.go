@@ -42,7 +42,7 @@ func (e *Engine) mutateSurface(surfaceID string, mutate func(sf *protocol.BotSur
 // mutateSurfaceValidated 在主循环事务内同时核对请求参数、当前卡片及所属话题代次，通过后才写盘。
 func (e *Engine) mutateSurfaceValidated(request protocol.BotSurface, mutate func(sf *protocol.BotSurface)) (updated protocol.BotSurface, thread protocol.Thread, bot protocol.Bot, ok bool, found bool) {
 	if !e.doSync(func() {
-		_ = e.commitLocked(func(s *txSession) error {
+		if txErr := e.commitLocked(func(s *txSession) error {
 			surfaces, loadErr := s.tx.LoadSurfaces()
 			if loadErr != nil {
 				return loadErr
@@ -78,7 +78,9 @@ func (e *Engine) mutateSurfaceValidated(request protocol.BotSurface, mutate func
 				return nil
 			}
 			return nil
-		})
+		}); txErr != nil {
+			return
+		}
 	}) {
 		return
 	}

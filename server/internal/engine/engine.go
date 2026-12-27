@@ -88,6 +88,8 @@ type Options struct {
 	MaxBoardRelayDepth int
 	// MaxBoardWakes 协作板单树允许的最大自动唤醒总次数（<=0 时采用默认值）。
 	MaxBoardWakes int
+	// SubagentAutoWakeLimit 子代理同一 launch_id 连续自动唤醒独立上限（<=0 时采用默认值）。
+	SubagentAutoWakeLimit int
 	// MaxActiveThreadsPerBot 每 Bot 允许同时活跃的话题数上限（<=0 表示不限制）。
 	MaxActiveThreadsPerBot int
 	// MaxActiveThreadsPerServer 每服务器允许同时活跃的话题终端数上限（<=0 表示不限制）。
@@ -103,44 +105,46 @@ type clientPresence struct {
 
 // Engine 单 goroutine 主状态循环（单写者）实现的业务引擎。
 type Engine struct {
-	store                     store.Store
-	build                     string
-	homeDirectory             string
-	runtime                   *rt.HerdrRuntime
-	disableEventFollower      bool
-	disableScheduleLoop       bool
-	memoryClient              *memory.Client
-	scheduler                 *schedule.Scheduler
-	renderCardTimeout         time.Duration
-	turnSettleDuration        time.Duration
-	postReplyGraceDuration    time.Duration
-	scheduleCheckInterval     time.Duration
-	idleReclaimDuration       time.Duration
-	idleReclaimCheckEvery     time.Duration
-	clock                     func() time.Time
-	rexInstalledDetector      func() bool
-	agentInstalledLookup      func(executable string) bool
-	hasCustomAgentLookup      bool
-	loginShell                *adapter.LoginShell
-	modelCommandRunner        adapter.ModelCommandRunner
-	modelStdioRunner          adapter.ModelStdioRunner
-	modelRetryDelay           time.Duration
-	mcpPortOpt                *int
-	mcpHandlerOpts            []mcp.HTTPHandlerOption
-	imManager                 *im.Manager
-	imSyncMu                  sync.Mutex
-	secrets                   *secrets.Secrets
-	transcriber               *asr.Transcriber
-	secretMu                  sync.Mutex
-	secretStatuses            map[string]protocol.SecretStatus
-	refreshSecretsOnStart     bool
-	tailnetMu                 sync.Mutex
-	tailnetCtrl               tailnet.Controller
-	forceEnableTailnet        bool
-	tailnetHostname           string
-	barkSender                *notify.BarkSender
-	maxBoardRelayDepth        int
-	maxBoardWakes             int
+	store                  store.Store
+	build                  string
+	homeDirectory          string
+	runtime                *rt.HerdrRuntime
+	disableEventFollower   bool
+	disableScheduleLoop    bool
+	memoryClient           *memory.Client
+	scheduler              *schedule.Scheduler
+	renderCardTimeout      time.Duration
+	turnSettleDuration     time.Duration
+	postReplyGraceDuration time.Duration
+	scheduleCheckInterval  time.Duration
+	idleReclaimDuration    time.Duration
+	idleReclaimCheckEvery  time.Duration
+	clock                  func() time.Time
+	rexInstalledDetector   func() bool
+	agentInstalledLookup   func(executable string) bool
+	hasCustomAgentLookup   bool
+	loginShell             *adapter.LoginShell
+	modelCommandRunner     adapter.ModelCommandRunner
+	modelStdioRunner       adapter.ModelStdioRunner
+	modelRetryDelay        time.Duration
+	mcpPortOpt             *int
+	mcpHandlerOpts         []mcp.HTTPHandlerOption
+	imManager              *im.Manager
+	imSyncMu               sync.Mutex
+	secrets                *secrets.Secrets
+	transcriber            *asr.Transcriber
+	secretMu               sync.Mutex
+	secretStatuses         map[string]protocol.SecretStatus
+	refreshSecretsOnStart  bool
+	tailnetMu              sync.Mutex
+	tailnetCtrl            tailnet.Controller
+	forceEnableTailnet     bool
+	tailnetHostname        string
+	barkSender             *notify.BarkSender
+	maxBoardRelayDepth     int
+	maxBoardWakes          int
+	// subagentMaxAutoWakes 子代理同一 launch_id 连续自动唤醒独立上限（测试可调小）。
+	subagentMaxAutoWakes      int
 	maxActiveThreadsPerBot    int
 	maxActiveThreadsPerServer int
 
@@ -372,6 +376,10 @@ func New(st store.Store, opts Options) *Engine {
 	if maxBoardWakes <= 0 {
 		maxBoardWakes = defaultMaxBoardWakes
 	}
+	subagentMaxAutoWakes := opts.SubagentAutoWakeLimit
+	if subagentMaxAutoWakes <= 0 {
+		subagentMaxAutoWakes = subagentAutoWakeLimit
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &Engine{
@@ -406,6 +414,7 @@ func New(st store.Store, opts Options) *Engine {
 		barkSender:                 barkSender,
 		maxBoardRelayDepth:         maxBoardRelayDepth,
 		maxBoardWakes:              maxBoardWakes,
+		subagentMaxAutoWakes:       subagentMaxAutoWakes,
 		macInvoker:                 opts.MacInvoker,
 		artifactBaseURL:            opts.ArtifactBaseURL,
 		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},
