@@ -72,7 +72,7 @@ type BoardEntry struct {
 	Card           *legacyCardRecord  `json:"card,omitempty"`
 	Depth          int                `json:"depth,omitempty"`
 	ReadSeq        int                `json:"readSeq,omitempty"`
-	DedupKey       string              `json:"dedupKey,omitempty"`
+	DedupKey       string             `json:"dedupKey,omitempty"`
 }
 
 // SubagentWatch 绑定到共享协作板的异步编码子代理追踪记录。

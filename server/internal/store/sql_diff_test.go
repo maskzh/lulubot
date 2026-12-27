@@ -276,7 +276,7 @@ func TestSQLStoreFixedClockDifferential(t *testing.T) {
 	now = now.Add(time.Second)
 	schedule := protocol.BotSchedule{
 		ID: "sched-1", BotID: "b1", ThreadID: "sched-th", Name: "每日任务", Prompt: "跑一下",
-		Kind: protocol.ScheduleKind{Type: protocol.ScheduleKindCron, Expression: strPtrSQL("0 9 * * *")},
+		Kind:        protocol.ScheduleKind{Type: protocol.ScheduleKindCron, Expression: strPtrSQL("0 9 * * *")},
 		SessionMode: protocol.ScheduleSessionIsolated, Enabled: true, CreatedAt: protocol.NewTimestamp(now),
 	}
 	if err := legacy.UpsertSchedule(schedule); err != nil {

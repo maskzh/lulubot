@@ -66,6 +66,17 @@ const (
 	metaKeyCleanupStage = "cleanup_stage"
 	// metaKeyDeletedScheduleIDs 已删除定时任务 ID 墓碑集合（JSON 数组，阻止迟到回写复活幽灵行）。
 	metaKeyDeletedScheduleIDs = "deleted_schedule_ids"
+	// metaKeyCleanupDeletedFiles 旧文件清理进度集合（JSON 数组，记录已删除路径以识别旧文件重现）。
+	metaKeyCleanupDeletedFiles = "cleanup_deleted_files"
+	// backupsDirName 备份根目录名。
+	backupsDirName = "backups"
+	// importBackupPrefix 一次性 SQLite 导入备份目录名前缀。
+	importBackupPrefix = "sqlite-import-"
+	// manifestFileName 备份清单文件名。
+	manifestFileName = "manifest.json"
+	// importReportFileName 导入异常与裁决报告文件名。
+	importReportFileName = "import-report.json"
+	// cleanupStageColumn? no
 	// cleanupStagePending 待清理旧文件阶段标记。
 	cleanupStagePending = "pending"
 	// cleanupStageDone 旧文件清理完成阶段标记。
@@ -506,12 +517,10 @@ func (s *SQLStore) Close() error {
 		s.readDB = nil
 	}
 	if s.writeDB != nil {
-		if res, err := s.WALCheckpointTruncate(); err != nil {
+		if _, err := s.WALCheckpointTruncate(); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
-		} else if res.Busy != 0 {
-			log.Printf("[store] 停机 WAL 截断存在阻塞：busy=%d log=%d checkpointed=%d", res.Busy, res.Log, res.Checkpointed)
 		}
 		if err := s.writeDB.Close(); err != nil && firstErr == nil {
 			firstErr = err
