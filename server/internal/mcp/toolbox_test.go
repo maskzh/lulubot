@@ -18,6 +18,7 @@ import (
 type stubBackend struct {
 	lastReplyTaskID    string
 	lastReplyText      string
+	lastReplyTitle     string
 	lastPostTaskID     string
 	lastPostLabel      string
 	lastRender         RenderCardParams
@@ -35,9 +36,10 @@ type stubBackend struct {
 	lastProjectArchive ProjectArchiveParams
 }
 
-func (b *stubBackend) Reply(_ context.Context, _ Caller, taskID, text string) (string, error) {
+func (b *stubBackend) Reply(_ context.Context, _ Caller, taskID, text, title string) (string, error) {
 	b.lastReplyTaskID = taskID
 	b.lastReplyText = text
+	b.lastReplyTitle = title
 	return "replied:" + taskID, nil
 }
 func (b *stubBackend) Post(_ context.Context, _ Caller, taskID, text, label string) (string, error) {
@@ -652,5 +654,22 @@ func TestParseBoardCardArgStripsForgedDerivedFields(t *testing.T) {
 	}
 	if card.Note != "" || card.UpdatedAt != "" {
 		t.Fatalf("应忽略大小写变体的 note/updatedAt: note=%q updatedAt=%q", card.Note, card.UpdatedAt)
+	}
+}
+
+func TestToolbox_ReplyAcceptsOptionalTitle(t *testing.T) {
+	backend := &stubBackend{}
+	tb := NewToolbox(ToolboxConfig{Caller: sampleBot(false), Backend: backend})
+	if _, err := tb.Call(context.Background(), "reply", `{"task_id":"t-1","text":"结论","title":"自动标题"}`); err != nil {
+		t.Fatalf("reply 带 title 应成功: %v", err)
+	}
+	if backend.lastReplyTaskID != "t-1" || backend.lastReplyText != "结论" || backend.lastReplyTitle != "自动标题" {
+		t.Fatalf("reply title 未透传: task=%q text=%q title=%q", backend.lastReplyTaskID, backend.lastReplyText, backend.lastReplyTitle)
+	}
+	if _, err := tb.Call(context.Background(), "reply", `{"task_id":"t-2","text":"结论"}`); err != nil {
+		t.Fatalf("reply 不带 title 应成功: %v", err)
+	}
+	if backend.lastReplyTitle != "" {
+		t.Fatalf("未传 title 应为空: %q", backend.lastReplyTitle)
 	}
 }

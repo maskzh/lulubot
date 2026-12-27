@@ -248,7 +248,7 @@ func taskBelongsToCaller(task protocol.DispatchTask, caller mcp.Caller) error {
 }
 
 // Reply 完成任务并回传结论；支持单聊带追发覆盖归档前回复与 Bot 协作补充转交。
-func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, text string) (string, error) {
+func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, text, title string) (string, error) {
 	if err := b.validateCaller(caller); err != nil {
 		return "", err
 	}
@@ -368,6 +368,15 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 	}
 	b.eng.appendBoardReply(*task, caller.Bot, body, "reply:"+task.ID)
 	b.notifyStoreChanged()
+	titleThreadID := task.ThreadID
+	if strings.TrimSpace(titleThreadID) == "" {
+		titleThreadID = caller.ThreadID
+	}
+	if strings.TrimSpace(title) != "" {
+		b.eng.upgradeAutoThreadTitle(titleThreadID, title, autoTitleReplyMaxRunes)
+	} else {
+		b.eng.tryUpgradeTitleFromClaudeSession(titleThreadID)
+	}
 
 	if requester != nil {
 		return fmt.Sprintf("已回传给「%s」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。", requester.Name), nil

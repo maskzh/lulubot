@@ -65,6 +65,10 @@ func (b *engineMCPBackend) BoardPost(_ context.Context, caller mcp.Caller, text 
 			actionErr = mcp.ToolError{Message: err.Error()}
 			return
 		}
+		// 卡片绑定话题且带标题时，复用卡片标题升级该话题的自动标题。
+		if res.Card != nil && strings.TrimSpace(res.Card.ThreadID) != "" && strings.TrimSpace(res.Card.Title) != "" {
+			b.eng.upgradeAutoThreadTitleLocked(res.Card.ThreadID, res.Card.Title, autoTitleCardMaxRunes)
+		}
 		result = "已写入项目看板。"
 		if card != nil && res.Card != nil {
 			result = fmt.Sprintf("已更新卡片 %s（rev %d，%s）", res.Card.ID, res.Card.Rev, res.Card.Status)

@@ -167,6 +167,14 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	if displayPrompt == "" && !hasAttachments && len(segments) == 0 {
 		displayPrompt = prompt
 	}
+	// 新话题首条用户消息到达时，立即用内容首句作为占位标题。
+	if canAutoTitleThread(targetThread) && strings.TrimSpace(targetThread.Title) == defaultUserThreadTitle {
+		titleSource := displayPrompt
+		if strings.TrimSpace(titleSource) == "" {
+			titleSource = prompt
+		}
+		e.applyFirstPromptAutoTitle(targetThread.ID, titleSource)
+	}
 	now := e.clock().UTC()
 	turnID := newTurnID(now)
 
