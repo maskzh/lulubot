@@ -708,7 +708,7 @@ struct ChatTopBarPane: View {
         return MenuModel(elements: elements)
     }
 
-    /// 更多菜单：窗口入口、终端 / Rex、新话题与生成内容
+    /// 更多菜单：窗口入口、终端 / Rex、清空上下文与生成内容
     private func moreMenuModel(for target: ChatTarget, ref: ConversationRef) -> MenuModel {
         let openModifiers: MenuKeyModifiers = [.command, .option]
         let connection = context.connection
@@ -754,14 +754,6 @@ struct ChatTopBarPane: View {
                 state.openAttachInTerminal(for: target.thread, owner: bot, connection: connection)
             })
         }
-        elements.append(.action(
-            title: L("开启新话题", "New Topic"),
-            icon: .systemImage("plus.bubble"),
-            keyEquivalent: "n",
-            keyEquivalentModifiers: openModifiers
-        ) {
-            state.startNewTopic(for: bot, from: target.thread.id, on: connection)
-        })
         if target.thread.isDefault {
             elements.append(.action(
                 title: L("清空上下文", "Clear Context"),

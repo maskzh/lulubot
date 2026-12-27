@@ -25,7 +25,6 @@ public struct ProjectMemberTopicsView: View {
             groups: mirror.members(of: projectId).map { member in
                 ThreadSwitcherGroup(
                     id: member.id, items: member.threads,
-                    onNewTopic: isReadOnly ? nil : { onNewTopic(member.bot) },
                     emptyText: L("暂无话题", "No topics yet")
                 ) { memberHeader(member) }
             },
@@ -35,15 +34,28 @@ public struct ProjectMemberTopicsView: View {
     }
     /// 成员头：点头部等同于选该成员的第一个话题；无话题时禁用
     private func memberHeader(_ member: ProjectMember) -> some View {
-        Button {
-            if let first = member.threads.first { onSelectThread(first.thread.id) }
-        } label: {
-            HStack(spacing: DS.Spacing.sm) {
-                BotAvatar(bot: member.bot, size: DS.Avatar.sm)
-                Text(member.bot.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                ProjectRoleBadge(role: member.role)
-                Spacer(minLength: 0)
-            }.contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(member.threads.isEmpty)
+        HStack(spacing: DS.Spacing.sm) {
+            Button {
+                if let first = member.threads.first { onSelectThread(first.thread.id) }
+            } label: {
+                HStack(spacing: DS.Spacing.sm) {
+                    BotAvatar(bot: member.bot, size: DS.Avatar.sm)
+                    Text(member.bot.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                    ProjectRoleBadge(role: member.role)
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(member.threads.isEmpty)
+            #if os(macOS)
+            if !isReadOnly {
+                Button {
+                    onNewTopic(member.bot)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.borderless)
+                .help(L("为「\(member.bot.name)」新建话题", "New topic for \(member.bot.name)"))
+            }
+            #endif
+        }
     }
 }
