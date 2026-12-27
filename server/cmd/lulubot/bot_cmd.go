@@ -27,6 +27,8 @@ const (
 	botHTTPTimeout = 5 * time.Minute
 	// botCmdUsage bot 子命令帮助说明。
 	botCmdUsage = `用法：
+  lulubot bot im show|set|remove|test <Bot> ...   IM 渠道管理（set 支持 --enabled=false / --show-in-desktop=false / --receive-images=false）
+  lulubot bot refresh-usage <Bot>                 刷新 Bot 配额用量
   lulubot bot export <Bot ID或名称> [-o <文件>] [--generated-contents=true] [--include-secrets=false] [--home <dir>] [--server <url>] [--token <token>]
   lulubot bot import <归档文件> [--mode restore|overwrite|clone] [--agent <id>] [--name <名>] [--enable-schedules=false] [--enable-im=false] [--home <dir>] [--server <url>] [--token <token>]
 ` + botAdminUsage

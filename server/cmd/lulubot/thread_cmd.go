@@ -17,12 +17,6 @@ const threadCmdUsage = `用法：
   lulubot thread close <话题>                                                       关闭话题
 `
 
-// 话题运行态与缺省展示常量。
-const (
-	// threadStateEmpty 话题当前无运行态时的展示占位。
-	threadStateEmpty = "-"
-)
-
 func runThread(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || isHelpArg(args[0]) {
 		_, _ = io.WriteString(stdout, threadCmdUsage)
@@ -43,7 +37,7 @@ func runThread(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// resolveThreadArg 按话题 ID、唯一 ID 前缀或唯一标题解析话题。
+// resolveThreadArg 按完整话题 ID 优先解析，其次 ID 前缀与标题并集去重，非唯一时报歧义。
 func resolveThreadArg(snap protocol.EngineSnapshot, target string) (protocol.Thread, error) {
 	t := strings.TrimSpace(target)
 	if t == "" {
@@ -54,66 +48,29 @@ func resolveThreadArg(snap protocol.EngineSnapshot, target string) (protocol.Thr
 			return th, nil
 		}
 	}
-	var prefixMatched []protocol.Thread
+	seen := make(map[string]struct{}, len(snap.Threads))
+	var matched []protocol.Thread
 	for _, th := range snap.Threads {
-		if strings.HasPrefix(th.ID, t) {
-			prefixMatched = append(prefixMatched, th)
+		if !strings.HasPrefix(th.ID, t) && !strings.EqualFold(th.Title, t) {
+			continue
 		}
-	}
-	if len(prefixMatched) == 1 {
-		return prefixMatched[0], nil
-	}
-	if len(prefixMatched) > 1 {
-		return protocol.Thread{}, fmt.Errorf("话题 ID 前缀「%s」匹配到多个话题，请改用完整 ID：%s", t, threadIDList(prefixMatched))
-	}
-	var titleMatched []protocol.Thread
-	for _, th := range snap.Threads {
-		if strings.EqualFold(th.Title, t) {
-			titleMatched = append(titleMatched, th)
+		if _, ok := seen[th.ID]; ok {
+			continue
 		}
-	}
-	if len(titleMatched) == 1 {
-		return titleMatched[0], nil
-	}
-	if len(titleMatched) > 1 {
-		return protocol.Thread{}, fmt.Errorf("话题标题「%s」匹配到多个话题，请改用完整 ID：%s", t, threadIDList(titleMatched))
-	}
-	return protocol.Thread{}, fmt.Errorf("找不到话题「%s」", target)
-}
-
-func threadIDList(threads []protocol.Thread) string {
-	ids := make([]string, 0, len(threads))
-	for _, th := range threads {
-		ids = append(ids, th.ID+"("+th.Title+")")
-	}
-	return strings.Join(ids, "、")
-}
-
-func resolveProjectArg(snap protocol.EngineSnapshot, target string) (protocol.Project, error) {
-	t := strings.TrimSpace(target)
-	if t == "" {
-		return protocol.Project{}, fmt.Errorf("请指定项目 ID 或名称")
-	}
-	for _, p := range snap.Projects {
-		if p.ID == t {
-			return p, nil
-		}
-	}
-	for _, p := range snap.Projects {
-		if strings.EqualFold(p.Name, t) {
-			return p, nil
-		}
-	}
-	var matched []protocol.Project
-	for _, p := range snap.Projects {
-		if strings.HasPrefix(p.ID, t) {
-			matched = append(matched, p)
-		}
+		seen[th.ID] = struct{}{}
+		matched = append(matched, th)
 	}
 	if len(matched) == 1 {
 		return matched[0], nil
 	}
-	return protocol.Project{}, fmt.Errorf("找不到项目「%s」", target)
+	if len(matched) > 1 {
+		ids := make([]string, 0, len(matched))
+		for _, th := range matched {
+			ids = append(ids, th.ID+"("+th.Title+")")
+		}
+		return protocol.Thread{}, fmt.Errorf("话题「%s」匹配到多个话题，请改用完整 ID：%s", t, strings.Join(ids, "、"))
+	}
+	return protocol.Thread{}, fmt.Errorf("找不到话题「%s」", target)
 }
 
 func threadProjectName(snap protocol.EngineSnapshot, th protocol.Thread) string {
@@ -129,10 +86,16 @@ func threadProjectName(snap protocol.EngineSnapshot, th protocol.Thread) string 
 }
 
 func threadRuntimeState(snap protocol.EngineSnapshot, threadID string) string {
-	if st, ok := snap.ThreadStatuses[threadID]; ok && st.State != "" {
-		return st.State
+	return defaultDash(snap.ThreadStatuses[threadID].State)
+}
+
+func resolveThreadForCLI(snap protocol.EngineSnapshot, target string, stderr io.Writer) (protocol.Thread, bool) {
+	th, err := resolveThreadArg(snap, target)
+	if err != nil {
+		failCLI(stderr, "%v", err)
+		return protocol.Thread{}, false
 	}
-	return threadStateEmpty
+	return th, true
 }
 
 func runThreadList(args []string, stdout, stderr io.Writer) int {
@@ -143,46 +106,35 @@ func runThreadList(args []string, stdout, stderr io.Writer) int {
 		return exitCodeErr
 	}
 	if fs.NArg() > 1 {
-		_, _ = io.WriteString(stderr, threadCmdUsage)
-		return exitCodeErr
+		return failCLI(stderr, "%s", threadCmdUsage)
 	}
 	snap, ok := fetchProjectSnapshot(stderr)
 	if !ok {
 		return exitCodeErr
 	}
-	var botID string
+	var botID, projectID string
 	if fs.NArg() == 1 {
 		bot, err := resolveBotArg(fs.Arg(0), snap.Bots)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
-			return exitCodeErr
+			return failCLI(stderr, "%v", err)
 		}
 		botID = bot.ID
 	}
-	var projectID string
-	if strings.TrimSpace(*projectFilter) != "" {
-		p, err := resolveProjectArg(snap, *projectFilter)
+	if v := strings.TrimSpace(*projectFilter); v != "" {
+		p, err := resolveProjectArg(snap, v)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
-			return exitCodeErr
+			return failCLI(stderr, "%v", err)
 		}
 		projectID = p.ID
 	}
 	count := 0
 	for _, th := range snap.Threads {
-		if !th.IsOpen() {
-			continue
-		}
-		if botID != "" && th.BotID != botID {
-			continue
-		}
-		if projectID != "" && (th.ProjectID == nil || *th.ProjectID != projectID) {
+		if !th.IsOpen() || (botID != "" && th.BotID != botID) || (projectID != "" && (th.ProjectID == nil || *th.ProjectID != projectID)) {
 			continue
 		}
 		count++
-		projectName := defaultDash(threadProjectName(snap, th))
 		_, _ = fmt.Fprintf(stdout, "%s  %s  Bot=%s  Project=%s  [%s]  %s\n",
-			th.ID, th.Kind, scheduleBotName(snap, th.BotID), projectName, threadRuntimeState(snap, th.ID), th.Title)
+			th.ID, th.Kind, scheduleBotName(snap, th.BotID), defaultDash(threadProjectName(snap, th)), threadRuntimeState(snap, th.ID), th.Title)
 	}
 	if count == 0 {
 		_, _ = fmt.Fprintln(stdout, "没有开放话题")
@@ -200,16 +152,10 @@ func runThreadCreate(args []string, stdout, stderr io.Writer) int {
 		return exitCodeErr
 	}
 	if fs.NArg() != 1 {
-		_, _ = io.WriteString(stderr, threadCmdUsage)
-		return exitCodeErr
+		return failCLI(stderr, "%s", threadCmdUsage)
 	}
-	snap, ok := fetchProjectSnapshot(stderr)
+	bot, snap, ok := resolveBotForCLI(fs.Arg(0), stderr)
 	if !ok {
-		return exitCodeErr
-	}
-	bot, err := resolveBotArg(fs.Arg(0), snap.Bots)
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
 		return exitCodeErr
 	}
 	params := map[string]any{"botId": bot.ID}
@@ -219,82 +165,72 @@ func runThreadCreate(args []string, stdout, stderr io.Writer) int {
 	if v := strings.TrimSpace(*project); v != "" {
 		p, err := resolveProjectArg(snap, v)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
-			return exitCodeErr
+			return failCLI(stderr, "%v", err)
 		}
 		params["projectId"] = p.ID
 	}
 	if v := strings.TrimSpace(*targetDir); v != "" {
 		params["targetDir"] = v
 	}
-	reply, err := callRPC(protocol.MethodCreateThread, params)
+	th, err := callThreadRPC(protocol.MethodCreateThread, params)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "创建话题失败：%v\n", err)
-		return exitCodeErr
+		return failCLI(stderr, "创建话题失败：%v", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "已创建话题「%s」（%s，Bot=%s）\n", th.Title, th.ID, bot.Name)
+	return exitCodeOK
+}
+
+func callThreadRPC(method string, params map[string]any) (*protocol.Thread, error) {
+	reply, err := callRPC(method, params)
+	if err != nil {
+		return nil, err
 	}
 	if reply.Kind != protocol.ReplyKindThread || reply.Thread == nil {
-		_, _ = fmt.Fprintln(stderr, "lulubot server 返回了非预期的应答类型")
-		return exitCodeErr
+		return nil, fmt.Errorf("lulubot server 返回了非预期的应答类型")
 	}
-	_, _ = fmt.Fprintf(stdout, "已创建话题「%s」（%s，Bot=%s）\n", reply.Thread.Title, reply.Thread.ID, bot.Name)
-	return exitCodeOK
+	return reply.Thread, nil
 }
 
 func runThreadRename(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 2 {
-		_, _ = io.WriteString(stderr, threadCmdUsage)
-		return exitCodeErr
+		return failCLI(stderr, "%s", threadCmdUsage)
 	}
 	newTitle := strings.TrimSpace(args[1])
 	if newTitle == "" {
-		_, _ = fmt.Fprintln(stderr, "新标题不能为空")
-		return exitCodeErr
+		return failCLI(stderr, "新标题不能为空")
 	}
 	snap, ok := fetchProjectSnapshot(stderr)
 	if !ok {
 		return exitCodeErr
 	}
-	th, err := resolveThreadArg(snap, args[0])
+	th, ok := resolveThreadForCLI(snap, args[0], stderr)
+	if !ok {
+		return exitCodeErr
+	}
+	updated, err := callThreadRPC(protocol.MethodRenameThread, map[string]any{"threadId": th.ID, "title": newTitle})
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
+		return failCLI(stderr, "重命名话题失败：%v", err)
 	}
-	reply, err := callRPC(protocol.MethodRenameThread, map[string]any{"threadId": th.ID, "title": newTitle})
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "重命名话题失败：%v\n", err)
-		return exitCodeErr
-	}
-	if reply.Kind != protocol.ReplyKindThread || reply.Thread == nil {
-		_, _ = fmt.Fprintln(stderr, "lulubot server 返回了非预期的应答类型")
-		return exitCodeErr
-	}
-	_, _ = fmt.Fprintf(stdout, "已重命名话题 %s：「%s」\n", reply.Thread.ID, reply.Thread.Title)
+	_, _ = fmt.Fprintf(stdout, "已重命名话题 %s：「%s」\n", updated.ID, updated.Title)
 	return exitCodeOK
 }
 
 func runThreadClose(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
-		_, _ = io.WriteString(stderr, threadCmdUsage)
-		return exitCodeErr
+		return failCLI(stderr, "%s", threadCmdUsage)
 	}
 	snap, ok := fetchProjectSnapshot(stderr)
 	if !ok {
 		return exitCodeErr
 	}
-	th, err := resolveThreadArg(snap, args[0])
+	th, ok := resolveThreadForCLI(snap, args[0], stderr)
+	if !ok {
+		return exitCodeErr
+	}
+	updated, err := callThreadRPC(protocol.MethodCloseThread, map[string]any{"threadId": th.ID})
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
+		return failCLI(stderr, "关闭话题失败：%v", err)
 	}
-	reply, err := callRPC(protocol.MethodCloseThread, map[string]any{"threadId": th.ID})
-	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "关闭话题失败：%v\n", err)
-		return exitCodeErr
-	}
-	if reply.Kind != protocol.ReplyKindThread || reply.Thread == nil {
-		_, _ = fmt.Fprintln(stderr, "lulubot server 返回了非预期的应答类型")
-		return exitCodeErr
-	}
-	_, _ = fmt.Fprintf(stdout, "已关闭话题「%s」（%s）\n", reply.Thread.Title, reply.Thread.ID)
+	_, _ = fmt.Fprintf(stdout, "已关闭话题「%s」（%s）\n", updated.Title, updated.ID)
 	return exitCodeOK
 }

@@ -14,8 +14,8 @@ const (
   lulubot tasks [Bot 名] [-n 条数]    查看最近任务与回复
 `
 	sendCmdUsage = `用法：
-  lulubot send <Bot 名> <消息>                      给指定 Bot 发送用户消息
-  lulubot send --thread <话题> <消息>               发送到指定开放话题（也可写成 send <Bot> --thread <话题> <消息>）
+  lulubot send <Bot 名> [--] <消息>        给指定 Bot 的默认话题发送用户消息
+  lulubot send --thread <话题> [--] <消息>  发送到指定开放话题
 `
 	mcpCmdUsage = `用法：
   lulubot mcp [serve] [--home <dir>]                               stdio MCP 代理入口
@@ -96,8 +96,7 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 - lulubot bot export <Bot> [-o <文件>] ...        离线导出归档（本地数据目录）
 - lulubot bot import <归档> [--mode restore|overwrite|clone] ...  离线导入归档
 - lulubot bot im set <Bot> [--id <渠道ID>] [--platform feishu] [--app-id <id>] [--app-secret <secret>] [--domain feishu|lark]
-                           [--enable | --disable] [--chat-scope <scope>] [--show-in-desktop | --hide-in-desktop]
-                           [--receive-images | --ignore-images]
+                           [--enabled=false] [--chat-scope <scope>] [--show-in-desktop=false] [--receive-images=false]
   整份 IMChannelConfig 提交：CLI 先读取快照中已有渠道，未传字段保留原值。
 - lulubot bot im remove <Bot> [--id <渠道ID>]
 - lulubot bot im test <Bot> [--id <渠道ID>]       测试 IM 渠道凭据连通性
@@ -107,13 +106,13 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 
 ### 会话 / 任务 / 卡片 / 子代理
 - lulubot send <Bot 名> <消息>
-- lulubot send --thread <话题> <消息> | send <Bot> --thread <话题> <消息>
+- lulubot send --thread <话题> [--] <消息>
 - lulubot task retry <任务ID> | task cancel <任务ID>
 - lulubot chat stop <会话ID>
 - lulubot chat read <Bot|会话ID> [--at <RFC3339时间>]
 - lulubot chat unread <Bot|会话ID>
 - lulubot chat pin <会话ID> | chat unpin <会话ID>
-- lulubot chat open-rex <Bot|话题>
+- lulubot chat open-rex <Bot>
 - lulubot surface submit <卡片ID> <动作名> [--data JSON] [--context JSON]
 - lulubot surface dismiss <卡片ID>
 - lulubot subagent stop <子代理名称>

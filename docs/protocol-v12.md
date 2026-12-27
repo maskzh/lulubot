@@ -292,8 +292,8 @@ Protocol 版本保持 `12`，以下为 P2-Step 1 在 v12 上补充的项目协�
   - `project_update`：`{project, name?, dir?, clear_dir?, lead?}`，全局 Lead 或该项目 Lead 可调用。
   - `project_invite_member`：`{project, bot}`，邀请长期 Bot 加入项目；全局 Lead 或该项目 Lead 可调用。
   - `project_remove_member`：`{project, bot}`，移除受邀成员；全局 Lead 或该项目 Lead 可调用。
-  - `project_archive`：`{project, confirm?}`，默认 `confirm=false` 仅返回预检结果与阻塞项并提示先征得用户确认，`confirm=true` 才执行归档；全局 Lead 或该项目 Lead 可调用。
-  - 权限边界：普通非 Lead Bot 不暴露且后端拒绝全部 6 个工具；项目 Lead（非全局 Lead）只能操作自己担任 Lead 的项目，不能创建新项目。
+  - `project_archive`：`{project, confirm?}`，`confirm` 严格为 JSON 布尔值（缺省 false，其他类型报参数错误）；默认只返回预检结果、项目 ID 与阻塞项并提示先征得用户确认，`confirm=true` 才执行归档；全局 Lead 或该项目 Lead 可调用。
+  - 解析与权限：`project` 完整 ID 优先，名称重名时报歧义并要求改用完整 ID；权限与状态在写入闭包内按最新项目复核。普通非 Lead Bot 不暴露且后端拒绝全部 6 个工具；仅活跃项目 Lead 具备项目 Lead 权限，只能操作自己担任 Lead 的项目，不能创建新项目。
 - `board_post`：`{text, card?}`，项目共享看板唯一写工具，带 `card` 即按 §9.2 校验创建/更新卡片，不带 `card` 写 `note`。
 - `board_snapshot`：`{}`，项目看板唯一读工具，按调用者裁剪（成员只得自己的卡与相关未读；lead 得所有未完成卡一行摘要与未读），并推进调用话题的已读水位。
 - 项目层指令：话题/Bot 工作区 `AGENTS.md` 只注入项目元数据（名称、lead、成员、目录、看板与 files 路径）及指向项目目录 `AGENTS.md` / `CONTEXT.md` 的引用，绝不复制其内容。

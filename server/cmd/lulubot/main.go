@@ -56,7 +56,7 @@ const cliUsage = `用法：
   lulubot server [--listen host:port] [--token <token>] [--mcp-port <port>] [--tailnet] [--tailnet-hostname <name>]  启动后台服务
   lulubot status                                                                                                       查看各 Bot 运行状态
   lulubot tasks [Bot 名] [-n 条数]                                                                                      查看最近任务与回复
-  lulubot send <Bot 名> <消息> | send --thread <话题> <消息>                                                              给 Bot 或指定开放话题发消息
+  lulubot send <Bot 名> [--] <消息> | send --thread <话题> [--] <消息>                                                   给 Bot 或指定开放话题发消息
   lulubot settings [show|set|secret|test-bark] ...                                                                     查看或修改服务端设置与密钥
   lulubot bot <list|show|create|update|delete|im|refresh-usage|...>                                                    Bot 管理（含 IM 渠道与 export/import 归档）
   lulubot agent <list|update|remove>                                                                                   外部 Agent 管理
@@ -418,120 +418,77 @@ func runTasks(args []string, stdout, stderr io.Writer) int {
 }
 
 func runSend(args []string, stdout, stderr io.Writer) int {
-	threadRef := ""
-	botPrefix := false
-	positionals := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		a := args[i]
+	threadRef, rest := "", args
+	if len(rest) > 0 {
 		switch {
-		case a == "--thread":
-			if threadRef == "" && len(positionals) > 0 {
-				botPrefix = true
+		case rest[0] == "--thread":
+			if len(rest) < 2 || strings.TrimSpace(rest[1]) == "" {
+				return failCLI(stderr, "%s", sendCmdUsage)
 			}
-			if i+1 >= len(args) {
-				_, _ = io.WriteString(stderr, sendCmdUsage)
-				return exitCodeErr
+			threadRef, rest = strings.TrimSpace(rest[1]), rest[2:]
+		case strings.HasPrefix(rest[0], "--thread="):
+			threadRef, rest = strings.TrimSpace(strings.TrimPrefix(rest[0], "--thread=")), rest[1:]
+			if threadRef == "" {
+				return failCLI(stderr, "%s", sendCmdUsage)
 			}
-			threadRef = strings.TrimSpace(args[i+1])
-			i++
-		case strings.HasPrefix(a, "--thread="):
-			if threadRef == "" && len(positionals) > 0 {
-				botPrefix = true
-			}
-			threadRef = strings.TrimSpace(strings.TrimPrefix(a, "--thread="))
-		default:
-			positionals = append(positionals, a)
 		}
 	}
-
 	botName := ""
-	message := ""
-	if threadRef != "" {
-		if botPrefix {
-			if len(positionals) < 2 {
-				_, _ = io.WriteString(stderr, sendCmdUsage)
-				return exitCodeErr
-			}
-			botName = positionals[0]
-			message = strings.Join(positionals[1:], " ")
-		} else {
-			if len(positionals) < 1 {
-				_, _ = io.WriteString(stderr, sendCmdUsage)
-				return exitCodeErr
-			}
-			message = strings.Join(positionals, " ")
+	if threadRef == "" {
+		if len(rest) < 2 {
+			return failCLI(stderr, "%s", cliUsage)
 		}
-	} else {
-		if len(positionals) < 2 {
-			_, _ = io.WriteString(stderr, cliUsage)
-			return exitCodeErr
-		}
-		botName = positionals[0]
-		message = strings.Join(positionals[1:], " ")
+		botName, rest = rest[0], rest[1:]
 	}
+	if len(rest) > 0 && rest[0] == "--" {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return failCLI(stderr, "%s", sendCmdUsage)
+	}
+	message := strings.Join(rest, " ")
 
 	snap, err := fetchSnapshot("")
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\n", err)
-		return exitCodeErr
+		return failCLI(stderr, "%v", err)
 	}
-	targetThreadID := ""
-	threadTitle := ""
-	var targetBot protocol.Bot
+	var bot protocol.Bot
+	targetThreadID, threadTitle := "", ""
 	if threadRef != "" {
 		th, err := resolveThreadArg(snap, threadRef)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
-			return exitCodeErr
+			return failCLI(stderr, "%v", err)
 		}
 		if !th.IsOpen() {
-			_, _ = fmt.Fprintf(stderr, "话题「%s」已关闭\n", th.Title)
-			return exitCodeErr
+			return failCLI(stderr, "话题「%s」已关闭", th.Title)
 		}
-		owner, err := resolveBotArg(th.BotID, snap.Bots)
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
-			return exitCodeErr
+		if bot, err = resolveBotArg(th.BotID, snap.Bots); err != nil {
+			return failCLI(stderr, "%v", err)
 		}
-		if botName != "" {
-			if resolved, err := resolveBotArg(botName, snap.Bots); err == nil && resolved.ID != th.BotID {
-				_, _ = fmt.Fprintf(stderr, "话题「%s」属于 Bot「%s」，与指定的 Bot「%s」不一致\n", th.Title, owner.Name, resolved.Name)
-				return exitCodeErr
-			}
-		}
-		targetBot = owner
-		targetThreadID = th.ID
-		threadTitle = th.Title
+		targetThreadID, threadTitle = th.ID, th.Title
 	} else {
-		targetBot, err = findBotByName(botName, snap.Bots)
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
-			return exitCodeErr
+		if bot, err = findBotByName(botName, snap.Bots); err != nil {
+			return failCLI(stderr, "%v", err)
 		}
-		targetThreadID = targetBot.ID
+		targetThreadID = bot.ID
 	}
 
 	reply, err := callUnixRPC("", cliConnectTimeout, protocol.MethodDispatchUserMessage, dispatchSendParams{
-		ThreadID:      targetThreadID,
-		Prompt:        message,
-		DisplayPrompt: message,
+		ThreadID: targetThreadID, Prompt: message, DisplayPrompt: message,
 	})
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "发送失败：%v\n", err)
-		return exitCodeErr
+		return failCLI(stderr, "发送失败：%v", err)
 	}
 	if reply.Error != nil {
-		_, _ = fmt.Fprintf(stderr, "发送失败：%s\n", reply.Error.Message)
-		return exitCodeErr
+		return failCLI(stderr, "发送失败：%s", reply.Error.Message)
 	}
 	if threadRef != "" {
-		_, _ = fmt.Fprintf(stdout, "已发送到话题「%s」（%s，Bot=%s）\n", threadTitle, targetThreadID, targetBot.Name)
+		_, _ = fmt.Fprintf(stdout, "已发送到话题「%s」（%s，Bot=%s）\n", threadTitle, targetThreadID, bot.Name)
 		return exitCodeOK
 	}
-	_, _ = fmt.Fprintf(stdout, "已发送给 %s\n", targetBot.Name)
+	_, _ = fmt.Fprintf(stdout, "已发送给 %s\n", bot.Name)
 	return exitCodeOK
 }
-
 func findBotByName(name string, bots []protocol.Bot) (protocol.Bot, error) {
 	names := make([]string, 0, len(bots))
 	for _, b := range bots {

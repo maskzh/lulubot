@@ -23,7 +23,7 @@ const (
   lulubot chat unread <Bot|会话ID>                                  标记会话未读
   lulubot chat pin <会话ID>                                         置顶会话
   lulubot chat unpin <会话ID>                                       取消置顶会话
-  lulubot chat open-rex <Bot|话题>                                  在 Mac Rex 中打开会话终端
+  lulubot chat open-rex <Bot>                                       在 Mac Rex 中打开 Bot 会话终端
   lulubot surface list [--bot <Bot>]                                列出交互卡片
   lulubot surface submit <卡片ID> <动作名> [--data JSON] [--context JSON] 提交卡片动作
   lulubot surface dismiss <卡片ID>                                  关闭卡片
@@ -325,23 +325,9 @@ func runChatOpenRex(args []string, stdout, stderr io.Writer) int {
 		_, _ = io.WriteString(stderr, sessionCmdUsage)
 		return exitCodeErr
 	}
-	snap, ok := fetchProjectSnapshot(stderr)
+	bot, _, ok := resolveBotForCLI(args[0], stderr)
 	if !ok {
 		return exitCodeErr
-	}
-	target := strings.TrimSpace(args[0])
-	bot, err := resolveBotArg(target, snap.Bots)
-	if err != nil {
-		th, thErr := resolveThreadArg(snap, target)
-		if thErr != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
-			return exitCodeErr
-		}
-		bot, err = resolveBotArg(th.BotID, snap.Bots)
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\n", err)
-			return exitCodeErr
-		}
 	}
 	if _, err := callRPC(protocol.MethodOpenInRex, map[string]any{"bot": bot}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "在 Rex 中打开失败：%v\n", err)

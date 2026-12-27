@@ -33,6 +33,35 @@ var allowedAvatarExts = map[string]struct{}{
 	".png": {}, ".jpg": {}, ".jpeg": {}, ".heic": {}, ".webp": {}, ".gif": {},
 }
 
+// validateCallerLocked 在主循环内复核调用方会话：无终端名的调用方仅来自本机 CLI 用户命令，要求默认话题仍开放且归属该 Bot。
+func (b *engineMCPBackend) validateCallerLocked(caller mcp.Caller) error {
+	invalid := mcp.ToolError{Message: "当前话题会话已失效或已被新代次替换，已丢弃本次调用"}
+	bot, ok := b.eng.findBotLocked(caller.Bot.ID)
+	if !ok {
+		return invalid
+	}
+	th, _, ok := b.eng.findThreadLocked(caller.ThreadID)
+	if !ok {
+		return invalid
+	}
+	if svcErr := b.eng.threadServiceErrLocked(th); svcErr != nil {
+		return mcp.ToolError{Message: svcErr.Error()}
+	}
+	if project, found := b.eng.projectOfThreadLocked(th); found && !isBotProjectMember(project, bot) {
+		return mcp.ToolError{Message: fmt.Sprintf("「%s」不是项目「%s」成员", bot.Name, project.Name)}
+	}
+	if caller.TerminalName == "" {
+		if th.IsOpen() && th.BotID == caller.Bot.ID && th.Kind == protocol.ThreadKindDefault {
+			return nil
+		}
+		return invalid
+	}
+	if !b.eng.callerThreadCurrentLocked(caller) {
+		return invalid
+	}
+	return nil
+}
+
 // UpdateProfile 更新调用方 Bot 自身的名称、简介、头像或角色设定。
 func (b *engineMCPBackend) UpdateProfile(_ context.Context, caller mcp.Caller, params mcp.ProfileUpdateParams) (string, error) {
 	if err := b.validateCaller(caller); err != nil {

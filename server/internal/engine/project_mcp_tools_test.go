@@ -258,3 +258,98 @@ func findProjectInner(t *testing.T, h *testHarness, id string) protocol.Project 
 	t.Fatalf("未找到项目 %s", id)
 	return protocol.Project{}
 }
+
+func TestProjectMCPToolsNameResolutionAndStrictConfirm(t *testing.T) {
+	h := newShortTestHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	projectLead := createNamedBot(t, h, c, lead, "项目LeadB")
+
+	// 同名（忽略大小写）项目按名称操作必须报歧义并列出 ID
+	mcpCallText(t, c, lead.ID, "project_create", map[string]any{"name": "same"})
+	mcpCallText(t, c, lead.ID, "project_create", map[string]any{"name": "SAME"})
+	same1 := findProjectByName(t, h, "same")
+	same2 := findProjectByName(t, h, "SAME")
+	ambMsg := mcpCallError(t, c, lead.ID, "project_update", map[string]any{"project": "same", "name": "不应改名"})
+	if !strings.Contains(ambMsg, "匹配到多个项目") || !strings.Contains(ambMsg, same1.ID) || !strings.Contains(ambMsg, same2.ID) {
+		t.Fatalf("同名项目应报歧义并列出 ID: %q", ambMsg)
+	}
+	if findProjectInner(t, h, same1.ID).Name != "same" || findProjectInner(t, h, same2.ID).Name != "SAME" {
+		t.Fatalf("歧义调用不应修改任何项目")
+	}
+
+	// 项目名称等于另一项目完整 ID 时，完整 ID 优先且无权时不回退到同名项目
+	mcpCallText(t, c, lead.ID, "project_create", map[string]any{"name": "目标项目B"})
+	projectB := findProjectByName(t, h, "目标项目B")
+	mcpCallText(t, c, lead.ID, "project_create", map[string]any{"name": projectB.ID, "lead": "项目LeadB"})
+	projectA := findProjectByName(t, h, projectB.ID)
+	if projectA.ID == projectB.ID {
+		t.Fatalf("测试项目 ID 不应相同")
+	}
+	mcpCallText(t, c, lead.ID, "project_update", map[string]any{"project": projectB.ID, "name": "B已改名"})
+	if got := findProjectInner(t, h, projectB.ID); got.Name != "B已改名" {
+		t.Fatalf("完整 ID 应优先命中 ID 对应项目: %+v", got)
+	}
+	if got := findProjectInner(t, h, projectA.ID); got.Name != projectB.ID {
+		t.Fatalf("名称等于 B 完整 ID 的项目不应被误改: %+v", got)
+	}
+	leakMsg := mcpCallError(t, c, projectLead.ID, "project_update", map[string]any{"project": projectB.ID, "name": "越权"})
+	if strings.Contains(leakMsg, projectB.ID) || strings.Contains(leakMsg, "B已改名") {
+		t.Fatalf("无权错误不得回显无权项目名称或 ID: %q", leakMsg)
+	}
+	if got := findProjectInner(t, h, projectA.ID); got.Name != projectB.ID {
+		t.Fatalf("无权调用不得回退修改同名项目: %+v", got)
+	}
+
+	// confirm 严格布尔：字符串 / null 直接报参数错误且项目保持 active
+	for _, raw := range []map[string]any{
+		{"project": projectB.ID, "confirm": " True "},
+		{"project": projectB.ID, "confirm": nil},
+	} {
+		msg := mcpCallError(t, c, lead.ID, "project_archive", raw)
+		if !strings.Contains(msg, "confirm 必须为布尔值") {
+			t.Fatalf("非布尔 confirm 应报参数错误: %q", msg)
+		}
+	}
+	if got := findProjectInner(t, h, projectB.ID); got.Status != protocol.ProjectStatusActive {
+		t.Fatalf("非法 confirm 不应归档项目: %+v", got)
+	}
+
+	// project_list 展示项目角色，project_remove_member 拒绝移除未受邀者
+	mcpCallText(t, c, lead.ID, "project_create", map[string]any{"name": "角色项目"})
+	roleProject := findProjectByName(t, h, "角色项目")
+	roleName := "项目角色X"
+	roleRes := mcpCallJSONFast(c, lead.ID, "bot_create", map[string]any{"name": roleName, "project": roleProject.ID, "template_bot": lead.Name})
+	if roleRes.Error != nil {
+		t.Fatalf("创建项目角色失败: %+v", roleRes.Error)
+	}
+	listText := mcpCallText(t, c, lead.ID, "project_list", map[string]any{})
+	lineA := ""
+	for _, line := range strings.Split(listText, "\n") {
+		if strings.Contains(line, roleProject.ID) {
+			lineA = line
+			break
+		}
+	}
+	if !strings.Contains(lineA, roleName) {
+		t.Fatalf("project_list 成员应包含项目角色:\n%s", listText)
+	}
+	if msg := mcpCallError(t, c, lead.ID, "project_remove_member", map[string]any{"project": roleProject.ID, "bot": roleName}); !strings.Contains(msg, "不是项目受邀成员") {
+		t.Fatalf("移除项目角色应如实报错: %q", msg)
+	}
+	uninvited := createNamedBot(t, h, c, lead, "未受邀长期")
+	if msg := mcpCallError(t, c, lead.ID, "project_remove_member", map[string]any{"project": roleProject.ID, "bot": uninvited.Name}); !strings.Contains(msg, "不是项目受邀成员") {
+		t.Fatalf("移除未受邀成员应如实报错: %q", msg)
+	}
+
+	// archiving 状态拒绝更新属性
+	archiving := findProjectInner(t, h, projectB.ID)
+	archiving.Status = protocol.ProjectStatusArchiving
+	if err := h.store.UpsertProject(archiving); err != nil {
+		t.Fatalf("写入 archiving 状态失败: %v", err)
+	}
+	c.call(protocol.MethodReload, nil)
+	if msg := mcpCallError(t, c, lead.ID, "project_update", map[string]any{"project": projectB.ID, "name": "归档中不应改"}); !strings.Contains(msg, "正在归档") {
+		t.Fatalf("archiving 项目应拒绝更新: %q", msg)
+	}
+}

@@ -209,29 +209,73 @@ func TestCLIThreadSendProjectAndMisc(t *testing.T) {
 	if code, _, errOut := runThreadCLI(t, "thread", "rename", "同名话题", "新名"); code == exitCodeOK || !strings.Contains(errOut, "完整 ID") {
 		t.Fatalf("同名话题应报歧义错误: code=%d err=%s", code, errOut)
 	}
+	// 前缀与标题交叉命中同一输入时也应报歧义
+	mustThreadCLI(t, "thread", "create", "小助手", "--title", "交叉基准")
+	crossThread := findThreadByTitle(t, "交叉基准")
+	mustThreadCLI(t, "thread", "create", "小助手", "--title", crossThread.ID[:8])
+	if code, _, errOut := runThreadCLI(t, "thread", "rename", crossThread.ID[:8], "不应生效"); code == exitCodeOK || !strings.Contains(errOut, "完整 ID") {
+		t.Fatalf("前缀与标题交叉命中应报歧义: code=%d err=%s", code, errOut)
+	}
+	if got := findThreadByTitle(t, "交叉基准"); got.ID != crossThread.ID {
+		t.Fatalf("歧义输入不应重命名任何话题: %+v", got)
+	}
 
-	// 2. send --thread 两种写法与兼容写法
+	// 2. send 两种清晰写法与正文不扫描 --thread
 	if out := mustThreadCLI(t, "send", "--thread", "发布复盘2", "查看", "进展"); !strings.Contains(out, releaseThread.ID) {
 		t.Fatalf("send --thread 输出不符: %q", out)
 	}
-	if out := mustThreadCLI(t, "send", "小助手", "--thread", projectThread.ID, "项目里同步一下"); !strings.Contains(out, projectThread.ID) {
-		t.Fatalf("send <Bot> --thread 输出不符: %q", out)
+	if out := mustThreadCLI(t, "send", "--thread", projectThread.ID, "项目里同步一下"); !strings.Contains(out, projectThread.ID) {
+		t.Fatalf("send --thread 项目话题输出不符: %q", out)
 	}
 	if out := mustThreadCLI(t, "send", "Lulu", "普通消息"); !strings.Contains(out, "已发送给 Lulu") {
 		t.Fatalf("send 兼容输出不符: %q", out)
+	}
+	if out := mustThreadCLI(t, "send", "Lulu", "解释", "--thread", releaseThread.ID); !strings.Contains(out, "已发送给 Lulu") {
+		t.Fatalf("send Bot 正文含 --thread 应发给 Bot 默认话题: %q", out)
+	}
+	if out := mustThreadCLI(t, "send", "Lulu", "--", "--thread", "B"); !strings.Contains(out, "已发送给 Lulu") {
+		t.Fatalf("send Bot -- 未按正文处理: %q", out)
+	}
+	if out := mustThreadCLI(t, "send", "--thread", projectThread.ID, "--", "--thread", "B"); !strings.Contains(out, projectThread.ID) {
+		t.Fatalf("send --thread -- 未按正文处理: %q", out)
+	}
+	if code, _, _ := runThreadCLI(t, "send", "--thread=", "文本"); code == exitCodeOK {
+		t.Fatal("send --thread= 空值应报错")
+	}
+	if code, _, _ := runThreadCLI(t, "send", "--thread"); code == exitCodeOK {
+		t.Fatal("send --thread 缺值应报错")
 	}
 	snap, err := fetchSnapshot("")
 	if err != nil {
 		t.Fatalf("fetchSnapshot 失败: %v", err)
 	}
-	foundThreadMsg := false
-	for _, tk := range snap.Tasks {
-		if tk.ThreadID == releaseThread.ID && strings.Contains(tk.Prompt, "查看 进展") {
-			foundThreadMsg = true
+	hasTask := func(threadID, prompt string) bool {
+		for _, tk := range snap.Tasks {
+			if tk.ThreadID != threadID {
+				continue
+			}
+			if strings.Contains(tk.Prompt, prompt) {
+				return true
+			}
+			for _, fu := range tk.FollowUps {
+				if strings.Contains(fu.Prompt, prompt) {
+					return true
+				}
+			}
 		}
+		return false
 	}
-	if !foundThreadMsg {
+	if !hasTask(releaseThread.ID, "查看 进展") {
 		t.Fatalf("send --thread 未投递到目标话题: %+v", snap.Tasks)
+	}
+	if !hasTask(projectThread.ID, "项目里同步一下") {
+		t.Fatalf("send --thread 未投递到项目话题: %+v", snap.Tasks)
+	}
+	if !hasTask("bot-1", "解释 --thread "+releaseThread.ID) {
+		t.Fatalf("Bot 正文含 --thread 不应改投话题: %+v", snap.Tasks)
+	}
+	if !hasTask("bot-1", "--thread B") || !hasTask(projectThread.ID, "--thread B") {
+		t.Fatalf("-- 后的 --thread 应按正文原样投递: %+v", snap.Tasks)
 	}
 
 	// 3. project show 输出成员角色与开放话题
@@ -253,18 +297,28 @@ func TestCLIThreadSendProjectAndMisc(t *testing.T) {
 		t.Fatalf("已关闭话题不应出现在开放列表: %q", out)
 	}
 
-	// 5. bot refresh-usage 与 chat open-rex（Bot / 话题）
+	// 5. bot refresh-usage 与 chat open-rex（仅接受 Bot）
 	if out := mustThreadCLI(t, "bot", "refresh-usage", "Lulu"); !strings.Contains(out, "已刷新 Bot「Lulu」") {
 		t.Fatalf("bot refresh-usage 输出不符: %q", out)
 	}
 	if out := mustThreadCLI(t, "chat", "open-rex", "Lulu"); !strings.Contains(out, "已在 Rex 中打开「Lulu」") {
 		t.Fatalf("chat open-rex Bot 输出不符: %q", out)
 	}
-	if out := mustThreadCLI(t, "chat", "open-rex", projectThread.ID); !strings.Contains(out, "已在 Rex 中打开「小助手」") {
-		t.Fatalf("chat open-rex 话题输出不符: %q", out)
+	if code, _, _ := runThreadCLI(t, "chat", "open-rex", projectThread.ID); code == exitCodeOK {
+		t.Fatal("chat open-rex 不应接受话题 ID")
 	}
-	if len(*macCalls) < 2 || (*macCalls)[0].botID != "bot-1" || (*macCalls)[1].botID != "bot-2" || (*macCalls)[0].action != rt.OpenInRexAction {
+	if len(*macCalls) != 1 || (*macCalls)[0].botID != "bot-1" || (*macCalls)[0].action != rt.OpenInRexAction {
 		t.Fatalf("chat open-rex 未调用 Mac 打开: %+v", *macCalls)
+	}
+
+	// 6. CLI 同名项目解析必须报歧义且列出 ID，不能静默命中首项
+	for i := 0; i < 2; i++ {
+		if _, err := callRPC(protocol.MethodCreateProject, map[string]any{"name": "重名项目", "leadBotId": "bot-1"}); err != nil {
+			t.Fatalf("创建重名项目失败: %v", err)
+		}
+	}
+	if code, _, errOut := runThreadCLI(t, "thread", "list", "--project", "重名项目"); code == exitCodeOK || !strings.Contains(errOut, "匹配到多个项目") {
+		t.Fatalf("同名项目应报歧义: code=%d err=%s", code, errOut)
 	}
 }
 
@@ -285,8 +339,17 @@ func TestCLIBotIM(t *testing.T) {
 		t.Fatalf("bot im show 不应输出密钥明文: %s", out)
 	}
 
+	// 多余参数报错不得回显密钥明文
+	code, out, errOut := runThreadCLI(t, "bot", "im", "set", "小助手", "--enabled", "false", "--app-secret", "sec_leak_marker")
+	if code == exitCodeOK {
+		t.Fatal("多余位置参数应报错")
+	}
+	if strings.Contains(out+errOut, "sec_leak_marker") || !strings.Contains(errOut, "存在多余参数") {
+		t.Fatalf("多余参数报错泄漏密钥或提示不符: out=%q err=%q", out, errOut)
+	}
+
 	// 局部更新保留未传字段（app-id / app-secret 不丢）
-	mustThreadCLI(t, "bot", "im", "set", "小助手", "--domain", "lark", "--disable", "--hide-in-desktop", "--ignore-images")
+	mustThreadCLI(t, "bot", "im", "set", "小助手", "--domain", "lark", "--enabled=false", "--show-in-desktop=false", "--receive-images=false")
 	snap, err := fetchSnapshot("")
 	if err != nil {
 		t.Fatalf("fetchSnapshot 失败: %v", err)
@@ -322,4 +385,16 @@ func TestCLIBotIM(t *testing.T) {
 	if code, _, _ := runThreadCLI(t, "bot", "im", "test", "小助手"); code == exitCodeOK {
 		t.Fatal("未配置渠道时 bot im test 应失败")
 	}
+
+	// 同平台多渠道歧义与 ID/平台冲突校验
+	mustThreadCLI(t, "bot", "im", "set", "小助手", "--id", "ch-a", "--platform", "feishu", "--app-id", "app-a", "--app-secret", "sec-a")
+	mustThreadCLI(t, "bot", "im", "set", "小助手", "--id", "ch-b", "--platform", "feishu", "--app-id", "app-b", "--app-secret", "sec-b")
+	if code, _, errOut := runThreadCLI(t, "bot", "im", "set", "小助手", "--platform", "feishu", "--enabled=false"); code == exitCodeOK || !strings.Contains(errOut, "多条类型为「feishu」") {
+		t.Fatalf("同平台多渠道未传 --id 应报歧义: code=%d err=%s", code, errOut)
+	}
+	if code, _, errOut := runThreadCLI(t, "bot", "im", "set", "小助手", "--id", "ch-a", "--platform", "lark", "--enabled=false"); code == exitCodeOK || !strings.Contains(errOut, "冲突") {
+		t.Fatalf("--id 与 --platform 冲突应报错: code=%d err=%s", code, errOut)
+	}
+	mustThreadCLI(t, "bot", "im", "remove", "小助手", "--id", "ch-a")
+	mustThreadCLI(t, "bot", "im", "remove", "小助手", "--id", "ch-b")
 }

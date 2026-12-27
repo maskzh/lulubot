@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -31,6 +32,20 @@ func callRPC(method string, params any) (protocol.EngineReply, error) {
 		return protocol.EngineReply{}, fmt.Errorf("服务端返回错误：%s", reply.Error.Message)
 	}
 	return reply, nil
+}
+
+// resolveBotForCLI 拉取快照并按 ID、名称或唯一 ID 前缀解析 Bot，失败时输出错误。
+func resolveBotForCLI(target string, stderr io.Writer) (protocol.Bot, protocol.EngineSnapshot, bool) {
+	snap, ok := fetchProjectSnapshot(stderr)
+	if !ok {
+		return protocol.Bot{}, snap, false
+	}
+	bot, err := resolveBotArg(target, snap.Bots)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "%v\n", err)
+		return protocol.Bot{}, snap, false
+	}
+	return bot, snap, true
 }
 
 // resolveBotArg 按 Bot ID、名称（忽略大小写）或唯一 ID 前缀解析 Bot。

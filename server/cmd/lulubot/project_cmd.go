@@ -94,19 +94,54 @@ func fetchProjectSnapshot(stderr io.Writer) (protocol.EngineSnapshot, bool) {
 	return snap, true
 }
 
+// resolveProjectArg 按完整项目 ID 优先解析，其次名称与 ID 前缀并集去重，非唯一时报歧义。
+func resolveProjectArg(snap protocol.EngineSnapshot, target string) (protocol.Project, error) {
+	t := strings.TrimSpace(target)
+	if t == "" {
+		return protocol.Project{}, fmt.Errorf("请指定项目 ID 或名称")
+	}
+	for _, p := range snap.Projects {
+		if p.ID == t {
+			return p, nil
+		}
+	}
+	seen := make(map[string]struct{}, len(snap.Projects))
+	var matched []protocol.Project
+	for _, p := range snap.Projects {
+		if !strings.EqualFold(p.Name, t) && !strings.HasPrefix(p.ID, t) {
+			continue
+		}
+		if _, ok := seen[p.ID]; ok {
+			continue
+		}
+		seen[p.ID] = struct{}{}
+		matched = append(matched, p)
+	}
+	switch len(matched) {
+	case 0:
+		return protocol.Project{}, fmt.Errorf("找不到项目「%s」", target)
+	case 1:
+		return matched[0], nil
+	default:
+		ids := make([]string, 0, len(matched))
+		for _, p := range matched {
+			ids = append(ids, p.ID+"("+p.Name+")")
+		}
+		return protocol.Project{}, fmt.Errorf("项目「%s」匹配到多个项目，请改用完整 ID：%s", t, strings.Join(ids, "、"))
+	}
+}
+
 func resolveProjectForCLI(target string, stderr io.Writer) (protocol.Project, protocol.EngineSnapshot, bool) {
 	snap, ok := fetchProjectSnapshot(stderr)
 	if !ok {
 		return protocol.Project{}, snap, false
 	}
-	t := strings.TrimSpace(target)
-	for _, p := range snap.Projects {
-		if t != "" && (p.ID == t || strings.EqualFold(p.Name, t) || strings.HasPrefix(p.ID, t)) {
-			return p, snap, true
-		}
+	p, err := resolveProjectArg(snap, target)
+	if err != nil {
+		failCLI(stderr, "%v", err)
+		return protocol.Project{}, snap, false
 	}
-	failCLI(stderr, "找不到项目「%s」", t)
-	return protocol.Project{}, snap, false
+	return p, snap, true
 }
 
 func runProjectView(target string, stdout, stderr io.Writer, showDetail bool) int {
