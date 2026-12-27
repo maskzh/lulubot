@@ -210,7 +210,7 @@ struct ChatTopBarPane: View {
     @State private var moreMenuAnchor = NativeMenuAnchorBox()
     @State private var threadMenuAnchor = NativeMenuAnchorBox()
     /// 顶栏右侧「话题」按钮的菜单锚点
-    @State private var moreTopicMenuAnchor = NativeMenuAnchorBox()
+    @State private var moreThreadMenuAnchor = NativeMenuAnchorBox()
     @State private var pendingMakeLeadBot: Bot?
     @State private var pendingDeleteBot: Bot?
     @State private var pendingRenameThread: BotThread?
@@ -222,7 +222,7 @@ struct ChatTopBarPane: View {
     /// 顶栏右侧玻璃胶囊里置顶 / 话题 / 更多按钮的统一宽度
     private static let pillButtonWidth: CGFloat = 34
     /// 顶栏右侧「话题」按钮图标（与 iOS 聊天页保持一致）
-    private static let topicSymbolName = "text.bubble"
+    private static let threadSymbolName = "text.bubble"
 
     /// 顶栏总高度：上边距 + 胶囊高度（与 unified 标题栏同高）
     static var height: CGFloat { WindowLayout.edgeVerticalInset + WindowLayout.controlHeight }
@@ -246,14 +246,14 @@ struct ChatTopBarPane: View {
                 pendingDeleteBot: $pendingDeleteBot
             ))
             .alert(
-                L("重命名话题", "Rename Topic"),
+                L("重命名会话", "Rename Session"),
                 isPresented: Binding(
                     get: { pendingRenameThread != nil },
                     set: { if !$0 { pendingRenameThread = nil } }
                 ),
                 presenting: pendingRenameThread
             ) { thread in
-                TextField(L("话题名称", "Topic Name"), text: $renameThreadTitle)
+                TextField(L("会话名称", "Session Name"), text: $renameThreadTitle)
                 Button(L("取消", "Cancel"), role: .cancel) { pendingRenameThread = nil }
                 Button(L("确定", "OK")) {
                     if let connection = context.connection {
@@ -415,7 +415,7 @@ struct ChatTopBarPane: View {
         return Button { isBotInfoPresented.toggle() } label: {
             if let connection {
                 let mirror = connection.session.mirror
-                let topicItems = TopicSwitcherPresentation(mirror: mirror, bot: target.bot, threadId: target.thread.id).items
+                let threadItems = ThreadSwitcherPresentation(mirror: mirror, bot: target.bot, threadId: target.thread.id).items
                 BotSessionHeader(
                     bot: target.bot,
                     status: mirror.status(of: target.thread, bot: target.bot),
@@ -425,8 +425,8 @@ struct ChatTopBarPane: View {
                     enabledScheduleCount: state.enabledScheduleCount(for: target.bot, on: connection),
                     scheduleAlertLevel: state.scheduleAlertLevel(for: target.bot, on: connection),
                     scheduleAlertSummary: state.scheduleAlertSummary(for: target.bot, on: connection),
-                    openTopicCount: topicItems.count,
-                    hasOtherTopicActivity: topicItems.contains {
+                    openThreadCount: threadItems.count,
+                    hasOtherThreadActivity: threadItems.contains {
                         $0.thread.id != target.thread.id && ($0.isBusy || $0.unreadCount > 0)
                     }
                 )
@@ -489,15 +489,15 @@ struct ChatTopBarPane: View {
     /// 在话题切换按钮处弹出当前 Bot 的开放话题菜单（仅私聊话题提供）
     private func presentThreadMenu(for target: ChatTarget, connection: MacConnection, anchor: NativeMenuAnchorBox? = nil) {
         let mirror = connection.session.mirror
-        guard mirror.allowsTopicSwitching(threadId: target.thread.id) else { return }
+        guard mirror.allowsThreadSwitching(threadId: target.thread.id) else { return }
         let model = ThreadSwitcherMenu.model(
             items: mirror.switchItems(for: target.bot),
             currentThreadId: target.thread.id,
             onSelect: { thread in
                 state.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
             },
-            onNewTopic: {
-                state.startNewTopic(for: target.bot, from: target.thread.id, on: connection)
+            onNewThread: {
+                state.startNewThread(for: target.bot, from: target.thread.id, on: connection)
             },
             onRenameCurrent: {
                 renameThreadTitle = target.thread.title
@@ -512,20 +512,20 @@ struct ChatTopBarPane: View {
     }
 
     /// 顶栏右侧「话题」按钮：位于「更多」左侧，与其共享同一玻璃胶囊
-    private func topicButton(for target: ChatTarget, connection: MacConnection) -> some View {
+    private func threadButton(for target: ChatTarget, connection: MacConnection) -> some View {
         Button {
-            presentThreadMenu(for: target, connection: connection, anchor: moreTopicMenuAnchor)
+            presentThreadMenu(for: target, connection: connection, anchor: moreThreadMenuAnchor)
         } label: {
-            Image(systemName: Self.topicSymbolName)
+            Image(systemName: Self.threadSymbolName)
                 .font(.body.weight(.medium))
                 .foregroundStyle(.primary)
                 .frame(width: Self.pillButtonWidth, height: WindowLayout.controlHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .nativeMenuAnchor(moreTopicMenuAnchor)
-        .accessibilityLabel(L("话题", "Topics"))
-        .help(L("话题", "Topics"))
+        .nativeMenuAnchor(moreThreadMenuAnchor)
+        .accessibilityLabel(L("会话", "Sessions"))
+        .help(L("会话", "Sessions"))
     }
 
     @ViewBuilder
@@ -545,8 +545,8 @@ struct ChatTopBarPane: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(L("新建话题", "New Topic"))
-                    .help(L("新建话题", "New Topic"))
+                    .accessibilityLabel(L("新建会话", "New Session"))
+                    .help(L("新建会话", "New Session"))
                 }
                 Button {
                     isProjectInfoPresented.toggle()
@@ -582,8 +582,8 @@ struct ChatTopBarPane: View {
                     .help(isPinned ? L("取消置顶 (⌥⌘P)", "Unpin Window (⌥⌘P)") : L("置于最前 (⌥⌘P)", "Pin on Top (⌥⌘P)"))
 
                     if let target = context.target, let connection = context.connection,
-                       TopicSwitcherPresentation(mirror: connection.session.mirror, bot: target.bot, threadId: target.thread.id).allowsTopicSwitching {
-                        topicButton(for: target, connection: connection)
+                       ThreadSwitcherPresentation(mirror: connection.session.mirror, bot: target.bot, threadId: target.thread.id).allowsThreadSwitching {
+                        threadButton(for: target, connection: connection)
                     }
                     sessionMoreButton()
                 }
@@ -594,8 +594,8 @@ struct ChatTopBarPane: View {
         } else {
             HStack(spacing: DS.Spacing.xxs) {
                 if let target = context.target, let connection = context.connection,
-                   TopicSwitcherPresentation(mirror: connection.session.mirror, bot: target.bot, threadId: target.thread.id).allowsTopicSwitching {
-                    topicButton(for: target, connection: connection)
+                   ThreadSwitcherPresentation(mirror: connection.session.mirror, bot: target.bot, threadId: target.thread.id).allowsThreadSwitching {
+                    threadButton(for: target, connection: connection)
                 }
                 sessionMoreButton()
             }

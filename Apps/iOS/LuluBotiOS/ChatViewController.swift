@@ -30,10 +30,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         #endif
     }
 
-    /// 调试构建：环境变量 LULUBOT_DEBUG_SHOW_TOPICS 为 1 时打开普通单聊后自动拉起话题切换 Sheet（截图验收用）
-    private static var debugShowsTopics: Bool {
+    /// 调试构建：环境变量 LULUBOT_DEBUG_SHOW_THREADS 为 1 时打开普通单聊后自动拉起话题切换 Sheet（截图验收用）
+    private static var debugShowsThreads: Bool {
         #if DEBUG
-        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_SHOW_TOPICS"] == "1"
+        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_SHOW_THREADS"] == "1"
         #else
         false
         #endif
@@ -60,7 +60,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     /// 顶栏标题长按手势：项目/系统后台话题禁用，仅私聊可打开话题列表
     private var titleLongPress: UILongPressGestureRecognizer?
     /// 上一次同步的标题长按可用性（仅在翻转时重建标题视图，避免无谓刷新）
-    private var lastAllowsTopicSwitching: Bool?
+    private var lastAllowsThreadSwitching: Bool?
     /// 顶栏标题可用最大宽度（导航栏宽度扣除左右按钮安全区）
     private var titleMaxWidth: CGFloat = 0
     private var jumpButtonHost: UIHostingController<AnyView>!
@@ -76,7 +76,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var isObservingReadState = false
     private var hasTriggeredDebugDetail = false
     /// 调试构建：是否已触发过自动打开话题切换 Sheet
-    private var hasTriggeredDebugTopics = false
+    private var hasTriggeredDebugThreads = false
     private var lastTargetExisted = true
     /// 上一次构建右上角菜单时的 Rex 入口显示状态、连接状态与默认话题标记（避免重复重建，同时响应变化）
     private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool)?
@@ -153,7 +153,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             isAppActive = UIApplication.shared.applicationState == .active
             syncReadState()
             mentionOverlayController.setVisibleOnScreen(true)
-            triggerDebugTopicsIfNeeded()
+            triggerDebugThreadsIfNeeded()
         }
         if Self.debugShowsDetail, !hasTriggeredDebugDetail {
             hasTriggeredDebugDetail = true
@@ -162,12 +162,12 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     /// 调试构建：按环境变量自动打开普通单聊的话题切换 Sheet（截图验收用）
-    private func triggerDebugTopicsIfNeeded() {
-        guard !hasTriggeredDebugTopics, Self.debugShowsTopics,
+    private func triggerDebugThreadsIfNeeded() {
+        guard !hasTriggeredDebugThreads, Self.debugShowsThreads,
               mirror.target(for: conversationId) != nil,
               let thread = mirror.thread(id: conversationId),
               mirror.project(for: thread) == nil else { return }
-        hasTriggeredDebugTopics = true
+        hasTriggeredDebugThreads = true
         DispatchQueue.main.async { [weak self] in
             self?.presentThreadSwitcher()
         }
@@ -258,10 +258,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     /// 同步标题长按可用性：项目话题与系统后台话题不提供话题切换入口；可用性翻转时重建标题视图以同步辅助功能动作
     private func syncTitleLongPressAvailability() {
-        let allowed = mirror.allowsTopicSwitching(threadId: conversationId)
+        let allowed = mirror.allowsThreadSwitching(threadId: conversationId)
         titleLongPress?.isEnabled = allowed
-        defer { lastAllowsTopicSwitching = allowed }
-        guard let lastAllowed = lastAllowsTopicSwitching, lastAllowed != allowed,
+        defer { lastAllowsThreadSwitching = allowed }
+        guard let lastAllowed = lastAllowsThreadSwitching, lastAllowed != allowed,
               isViewLoaded, titleHost != nil else { return }
         titleHost.rootView = makeTitleRootView()
     }
@@ -273,7 +273,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     /// 顶栏标题长按：仅私聊话题弹出话题列表，并给出轻触感反馈
     @objc private func handleTitleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began, mirror.allowsTopicSwitching(threadId: conversationId) else { return }
+        guard recognizer.state == .began, mirror.allowsThreadSwitching(threadId: conversationId) else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         presentThreadSwitcher()
     }
@@ -412,7 +412,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         let pageWidth = view.bounds.width > 0 ? view.bounds.width : (navigationController?.view.bounds.width ?? 0)
         let fallbackWidth = max(0, pageWidth - DS.Control.sessionHeaderNavSideClearance * 2)
         let maxWidth = titleMaxWidth > 0 ? titleMaxWidth : fallbackWidth
-        let onOpenTopics: (() -> Void)? = mirror.allowsTopicSwitching(threadId: conversationId) ? { [weak self] in
+        let onOpenThreads: (() -> Void)? = mirror.allowsThreadSwitching(threadId: conversationId) ? { [weak self] in
             DispatchQueue.main.async { self?.presentThreadSwitcher() }
         } : nil
         return AnyView(
@@ -421,7 +421,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 conversationId: conversationId,
                 maxWidth: maxWidth,
                 onOpenDetail: { [weak self] in self?.onOpenDetail() },
-                onOpenTopics: onOpenTopics
+                onOpenThreads: onOpenThreads
             )
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, session.remoteFiles)
@@ -590,7 +590,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         } else {
             syncReadOnlyNotice(nil)
             var config = UIContentUnavailableConfiguration.empty()
-            config.text = L("会话已删除", "Conversation Deleted")
+            config.text = L("会话不存在", "Session Not Found")
             config.image = UIImage(systemName: "person.crop.circle.badge.xmark")
             contentUnavailableConfiguration = config
         }
@@ -646,7 +646,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     /// 弹出共享话题切换列表：选择、新建、重命名与关闭话题（仅私聊话题提供）
     private func presentThreadSwitcher() {
-        guard mirror.allowsTopicSwitching(threadId: conversationId) else { return }
+        guard mirror.allowsThreadSwitching(threadId: conversationId) else { return }
         guard let bot = mirror.target(for: conversationId)?.bot else { return }
         let root = ThreadSwitcherSheet(
             mirror: mirror,
@@ -655,7 +655,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             onSelect: { [weak self] thread in
                 self?.selectThreadFromSheet(thread.id)
             },
-            onNewTopic: { [weak self] in
+            onNewThread: { [weak self] in
                 self?.createThreadFromSheet()
             },
             onRename: { [weak self] thread, title in
@@ -694,7 +694,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private func createThreadFromSheet() {
         guard let bot = mirror.target(for: conversationId)?.bot else { return }
         Task { [weak self] in
-            guard let self, let threadId = await self.session.startNewTopic(botId: bot.id, fromThreadId: self.conversationId) else { return }
+            guard let self, let threadId = await self.session.startNewThread(botId: bot.id, fromThreadId: self.conversationId) else { return }
             if threadId == self.conversationId {
                 self.dismissSheet()
             } else {

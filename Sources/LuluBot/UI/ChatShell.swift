@@ -350,7 +350,7 @@ private final class TranscriptDeckController: NSViewController {
     private lazy var placeholder: NSHostingView<AnyView> = {
         let host = NSHostingView(rootView: AnyView(
             ContentUnavailableView(
-                context.isStandalone ? L("对话已不存在", "Conversation No Longer Exists") : L("没有 Bot", "No Bots"),
+                context.isStandalone ? L("对话已删除", "Chat Deleted") : L("没有 Bot", "No Bots"),
                 systemImage: context.isStandalone ? "person.slash" : "person.2"
             )
         ))

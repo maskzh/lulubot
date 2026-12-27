@@ -200,10 +200,10 @@ struct BotRail: View {
                 }
             },
             .action(
-                title: L("开启新话题", "New Topic"),
+                title: L("新建会话", "New Session"),
                 icon: .systemImage("plus.bubble")
             ) {
-                state.startNewTopic(for: bot, from: currentThreadId ?? bot.id, on: item.connection)
+                state.startNewThread(for: bot, from: currentThreadId ?? bot.id, on: item.connection)
             }
         ]
         if !bot.isLead {

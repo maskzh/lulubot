@@ -34,7 +34,7 @@ struct ConversationDetailView: View {
             if let target = mirror.target(for: conversationId) {
                 botForm(target.bot)
             } else {
-                ContentUnavailableView(L("会话已删除", "Conversation Deleted"), systemImage: "person.crop.circle.badge.xmark")
+                ContentUnavailableView(L("对话已删除", "Chat Deleted"), systemImage: "person.crop.circle.badge.xmark")
             }
         }
         .navigationTitle(L("详细信息", "Details"))
@@ -201,7 +201,7 @@ struct ConversationDetailView: View {
                     LabeledContent(L("内置能力", "Built-in Tools"), value: "\(enabledCount)/\(toolGroups.count)")
                 }
             } footer: {
-                Text(L("调整后在下次新话题生效。", "Changes take effect in the next new topic."))
+                Text(L("调整后在新会话或清空上下文后生效。", "Changes take effect in a new session or after clearing the context."))
             }
             if !schedules.isEmpty {
                 scheduleSection(for: bot, schedules: schedules)
@@ -258,12 +258,12 @@ struct ConversationDetailView: View {
             L("切换 Agent？", "Switch Agent?"),
             isPresented: Binding(get: { pendingAgent != nil }, set: { if !$0 { pendingAgent = nil } })
         ) {
-            Button(L("切换并开启新话题", "Switch & Start New Topic")) {
+            Button(L("切换并清空上下文", "Switch & Clear Context")) {
                 if let pendingAgent { session.perform(.switchBotAgent(bot, agent: pendingAgent)) }
             }
             Button(L("取消", "Cancel"), role: .cancel) {}
         } message: {
-            Text(L("切换 Agent 会结束当前会话并开启新话题。", "Switching the Agent ends the current session and starts a new topic."))
+            Text(L("切换后会清空当前会话的上下文，聊天记录和记忆都会保留。", "Switching the Agent clears the current session's context. Chat history and memory are kept."))
         }
         .alert(L("将「\(bot.name)」设为总管？", "Set \"\(bot.name)\" as Lead?"), isPresented: $isConfirmingMakeLead) {
             Button(L("设为总管", "Set as Lead")) {

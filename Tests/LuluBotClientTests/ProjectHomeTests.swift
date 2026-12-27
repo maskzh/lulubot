@@ -329,7 +329,7 @@ struct ProjectHomeTests {
     // MARK: - 懒创建状态机
 
     @Test("懒创建草稿不产生服务端话题；未发送直接丢弃后不留空话题")
-    func lazyDraftDiscardLeavesNoEmptyTopic() async {
+    func lazyDraftDiscardLeavesNoEmptyThread() async {
         let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-draft-\(UUID().uuidString).sock"), kind: .mobile))
         let lead = makeBot("lead", name: "Lumi", isLead: true)
         session.mirror.apply(.bots([lead]))
@@ -504,7 +504,7 @@ struct ProjectHomeTests {
         #expect(!sent)
         #expect(requests.isEmpty)
         #expect(session.drafts.draft(for: "t-closed").segments.plainText == "归档后不可写")
-        #expect(session.toast == L("话题已只读或已关闭，无法发送", "This topic is read-only or closed"))
+        #expect(session.toast == L("会话已只读或已关闭，无法发送", "This session is read-only or closed"))
     }
 
     @Test("reopenThread 成功移出已关闭缓存并写入开放话题，失败提示且保持原状")
@@ -517,7 +517,7 @@ struct ProjectHomeTests {
         session.requestInterceptor = { request in
             switch request {
             case .reopenThread(let threadId):
-                if threadId != "t-closed" { throw EngineClient.ClientError.failure("话题不存在") }
+                if threadId != "t-closed" { throw EngineClient.ClientError.failure("会话不存在") }
                 return .thread(opened)
             default:
                 return .ok
@@ -531,7 +531,7 @@ struct ProjectHomeTests {
 
         let missing = await session.reopenThread(threadId: "missing")
         #expect(missing == nil)
-        #expect(session.toast?.contains("话题不存在") == true)
+        #expect(session.toast?.contains("会话不存在") == true)
     }
 
     // MARK: - 话题行实时动态文案

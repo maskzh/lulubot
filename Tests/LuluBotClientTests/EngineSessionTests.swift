@@ -83,7 +83,7 @@ struct EngineSessionTests {
         #expect(!sent)
         #expect(session.drafts.draft(for: thread.id).segments.plainText == "保留的草稿")
         #expect(session.sendingConversationIds.isEmpty)
-        #expect(session.toast == L("话题已只读或已关闭，无法发送", "This topic is read-only or closed"))
+        #expect(session.toast == L("会话已只读或已关闭，无法发送", "This session is read-only or closed"))
     }
 
     @Test("旧缓存缺少 isRexInstalled 等能力字段时，仍用缓存秒开界面，但不设 resume 游标以触发连接后全量快照补齐")
@@ -167,8 +167,8 @@ struct EngineSessionTests {
         #expect(mirror.sessionTerminalEntry(platform: .iOS) == nil)
     }
 
-    @Test("startNewTopic 在当前已是空非默认话题时直接停留，不发起新建请求")
-    func startNewTopicStaysOnEmptyNonDefaultThread() async {
+    @Test("startNewThread 在当前已是空非主会话时直接停留，不发起新建请求")
+    func startNewThreadStaysOnEmptyNonDefaultThread() async {
         let client = EngineClient(endpoint: .webSocket(host: "127.0.0.1", port: 1), kind: .mobile)
         let session = EngineSession(client: client)
         defer { client.stop() }
@@ -182,7 +182,7 @@ struct EngineSessionTests {
             removedIds: []
         )))
 
-        let targetThreadId = await session.startNewTopic(botId: bot.id, fromThreadId: "a-empty")
+        let targetThreadId = await session.startNewThread(botId: bot.id, fromThreadId: "a-empty")
         #expect(targetThreadId == "a-empty")
         #expect(session.toast == nil)
     }

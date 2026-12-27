@@ -311,7 +311,7 @@ struct BotListView: View {
         if isEmpty {
             if activeServerFilterId != nil {
                 ContentUnavailableView(
-                    L("暂无会话", "No Conversations"),
+                    L("暂无对话", "No Chats"),
                     systemImage: "line.3.horizontal.decrease.circle",
                     description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
                 )

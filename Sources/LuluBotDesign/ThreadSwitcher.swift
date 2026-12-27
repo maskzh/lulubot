@@ -10,13 +10,13 @@ public enum ThreadSwitcherMenu {
         items: [ThreadSwitchItem],
         currentThreadId: String?,
         onSelect: @escaping (BotThread) -> Void,
-        onNewTopic: @escaping () -> Void,
+        onNewThread: @escaping () -> Void,
         onRenameCurrent: (() -> Void)? = nil,
         onCloseCurrent: (() -> Void)? = nil
     ) -> MenuModel {
         var elements: [MenuElement] = items.map { item in
             let subtitle: String? = if item.thread.isDefault {
-                L("默认话题", "Default Topic")
+                L("主会话", "Main Session")
             } else if item.unreadCount > 0 {
                 L("\(item.unreadCount) 条未读", "\(item.unreadCount) unread")
             } else {
@@ -33,28 +33,28 @@ public enum ThreadSwitcherMenu {
         }
         elements.append(.separator)
         elements.append(.action(
-            title: L("新话题", "New Topic"),
+            title: L("新会话", "New Session"),
             icon: .systemImage("plus.bubble")
         ) {
-            onNewTopic()
+            onNewThread()
         })
         let current = items.first { $0.thread.id == currentThreadId }?.thread
         if let onRenameCurrent, current != nil {
-            elements.append(.action(title: L("重命名话题…", "Rename Topic…"), icon: .systemImage("pencil")) {
+            elements.append(.action(title: L("重命名会话…", "Rename Session…"), icon: .systemImage("pencil")) {
                 onRenameCurrent()
             })
         }
         if let onCloseCurrent, let current, !current.isDefault {
             elements.append(.separator)
             elements.append(.action(
-                title: L("关闭话题", "Close Topic"),
+                title: L("关闭会话", "Close Session"),
                 icon: .systemImage("xmark.circle"),
                 role: .destructive
             ) {
                 onCloseCurrent()
             })
         }
-        return MenuModel(title: L("话题", "Topics"), elements: elements)
+        return MenuModel(title: L("会话", "Sessions"), elements: elements)
     }
 }
 
@@ -169,11 +169,11 @@ public struct ThreadSwitcherList: View {
         #else
         .listStyle(.inset)
         #endif
-        .alert(L("重命名话题", "Rename Topic"), isPresented: Binding(
+        .alert(L("重命名会话", "Rename Session"), isPresented: Binding(
             get: { renameTarget != nil },
             set: { if !$0 { renameTarget = nil } }
         )) {
-            TextField(L("话题名称", "Topic Name"), text: $renameText)
+            TextField(L("会话名称", "Session Name"), text: $renameText)
             Button(L("取消", "Cancel"), role: .cancel) { renameTarget = nil }
             Button(L("确定", "OK")) {
                 if let target = renameTarget {
@@ -192,7 +192,7 @@ public struct ThreadSwitcherList: View {
                 renameText = item.thread.title
                 renameTarget = item.thread
             },
-            .action(title: L("关闭话题", "Close Topic"), icon: .systemImage("xmark.circle"), role: .destructive) {
+            .action(title: L("关闭会话", "Close Session"), icon: .systemImage("xmark.circle"), role: .destructive) {
                 onClose(item.thread)
             }
         ])
@@ -210,7 +210,7 @@ public struct ThreadSwitcherList: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if item.thread.isDefault {
-                    Text(L("默认话题", "Default Topic"))
+                    Text(L("主会话", "Main Session"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -237,7 +237,7 @@ public struct ThreadSwitcherSheet: View {
     let bot: Bot
     let currentThreadId: String?
     let onSelect: (BotThread) -> Void
-    let onNewTopic: () -> Void
+    let onNewThread: () -> Void
     let onRename: (BotThread, String) -> Void
     let onClose: (BotThread) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -247,7 +247,7 @@ public struct ThreadSwitcherSheet: View {
         bot: Bot,
         currentThreadId: String?,
         onSelect: @escaping (BotThread) -> Void,
-        onNewTopic: @escaping () -> Void,
+        onNewThread: @escaping () -> Void,
         onRename: @escaping (BotThread, String) -> Void,
         onClose: @escaping (BotThread) -> Void
     ) {
@@ -255,7 +255,7 @@ public struct ThreadSwitcherSheet: View {
         self.bot = bot
         self.currentThreadId = currentThreadId
         self.onSelect = onSelect
-        self.onNewTopic = onNewTopic
+        self.onNewThread = onNewThread
         self.onRename = onRename
         self.onClose = onClose
     }
@@ -269,15 +269,15 @@ public struct ThreadSwitcherSheet: View {
                 onRename: onRename,
                 onClose: onClose
             )
-            .navigationTitle(L("话题", "Topics"))
+            .navigationTitle(L("会话", "Sessions"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onNewTopic) {
+                    Button(action: onNewThread) {
                         Image(systemName: "plus")
                     }
-                    .accessibilityLabel(L("新话题", "New Topic"))
+                    .accessibilityLabel(L("新会话", "New Session"))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .close) { dismiss() }

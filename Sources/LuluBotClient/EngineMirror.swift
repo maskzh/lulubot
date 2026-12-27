@@ -660,7 +660,7 @@ extension EngineMirror {
             id: BotThread.draftIdPrefix + UUID().uuidString.lowercased(),
             botId: botId,
             projectId: projectId,
-            title: L("新话题", "New Topic"),
+            title: L("新会话", "New Session"),
             kind: .user,
             status: .open
         )
@@ -725,7 +725,7 @@ extension EngineMirror {
     }
 
     /// 话题切换入口只服务私聊：项目话题与系统后台话题一律不提供（项目话题统一在项目主页管理）
-    public func allowsTopicSwitching(threadId: String) -> Bool {
+    public func allowsThreadSwitching(threadId: String) -> Bool {
         guard let thread = thread(id: threadId) else { return false }
         return thread.projectId == nil && !thread.isSystemBackground
     }
@@ -955,7 +955,7 @@ extension EngineMirror {
     }
 
     /// 新话题操作是否应新建：当前话题须开放且可写（所属项目为 active）；已是空非默认话题时停留不重复新建
-    public func shouldStartNewTopic(from threadId: String?) -> Bool {
+    public func shouldStartNewThread(from threadId: String?) -> Bool {
         guard let threadId else { return true }
         guard let thread = thread(id: threadId), isThreadWritable(thread) else { return false }
         return thread.isDefault || !tasks(for: threadId).isEmpty

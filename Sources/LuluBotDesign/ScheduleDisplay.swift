@@ -45,7 +45,7 @@ extension BotSchedule {
     public var statusDetail: String {
         let modeLine = sessionMode == .isolated
             ? L("会话模式：独立后台会话", "Session: Isolated Background")
-            : L("会话模式：主会话", "Session: Main Conversation")
+            : L("会话模式：主会话", "Session: Main Session")
         var lines: [String] = [name, statusSubtitle, modeLine]
         if let maxRuns {
             lines.append(L("已执行 \(fireCount)/\(maxRuns) 次", "\(fireCount)/\(maxRuns) runs"))

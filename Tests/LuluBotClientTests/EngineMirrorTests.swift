@@ -249,14 +249,14 @@ struct EngineMirrorTests {
     }
 
     @Test("新话题防抖只针对空非默认话题：忙闲与子代理不阻止新建并行话题")
-    func newTopicDebounceOnlyEmptyNonDefaultThread() {
+    func newThreadDebounceOnlyEmptyNonDefaultThread() {
         let mirror = EngineMirror()
         let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
         let def = makeThread("a", bot: "a", kind: .default)
-        let emptyTopic = makeThread("a-empty", bot: "a")
-        let busyTopic = makeThread("a-busy", bot: "a")
+        let emptyThread = makeThread("a-empty", bot: "a")
+        let busyThread = makeThread("a-busy", bot: "a")
         mirror.apply(.bots([bot]))
-        mirror.apply(.threads(ThreadDelta(upserted: [def, emptyTopic, busyTopic], removedIds: [])))
+        mirror.apply(.threads(ThreadDelta(upserted: [def, emptyThread, busyThread], removedIds: [])))
         mirror.apply(.threadStatuses([
             "a": BotRuntimeStatus(state: .working),
             "a-busy": BotRuntimeStatus(state: .blocked)
@@ -274,16 +274,16 @@ struct EngineMirrorTests {
         #expect(mirror.isThreadBusy("a-busy"))
         #expect(mirror.hasSubagents(forThread: "a-busy"))
         // 默认话题允许继续新建；只有没有消息的非默认话题才停留不重复新建
-        #expect(mirror.shouldStartNewTopic(from: "a"))
-        #expect(!mirror.shouldStartNewTopic(from: "a-busy"))
+        #expect(mirror.shouldStartNewThread(from: "a"))
+        #expect(!mirror.shouldStartNewThread(from: "a-busy"))
         #expect(mirror.isThreadBusy("a-empty") == false)
-        #expect(!mirror.shouldStartNewTopic(from: "a-empty"))
+        #expect(!mirror.shouldStartNewThread(from: "a-empty"))
         mirror.apply(.tasks([
             task("t0", bot: "a", thread: "a-busy", status: .running, at: 0),
             task("t1", bot: "a", thread: "a-empty", status: .running, at: 1)
         ]))
-        #expect(mirror.shouldStartNewTopic(from: "a-busy"))
-        #expect(mirror.shouldStartNewTopic(from: "a-empty"))
+        #expect(mirror.shouldStartNewThread(from: "a-busy"))
+        #expect(mirror.shouldStartNewThread(from: "a-empty"))
         #expect(mirror.isThreadBusy("a-empty"))
     }
 
@@ -590,7 +590,7 @@ struct EngineMirrorScheduleBadgeTests {
 
 @MainActor
 @Suite("话题切换入口仅服务私聊")
-struct TopicSwitcherAvailabilityTests {
+struct ThreadSwitcherAvailabilityTests {
     private func makeMirror() -> (EngineMirror, Bot) {
         let mirror = EngineMirror()
         let bot = Bot(id: "a", name: "A", agentId: "codex", workspacePath: "/tmp/a")
@@ -605,49 +605,49 @@ struct TopicSwitcherAvailabilityTests {
     }
 
     @Test("T5.1 话题切换入口只对私聊开放：项目话题、系统后台话题与未知 ID 均不允许")
-    func allowsTopicSwitchingOnlyForPrivateThreads() {
+    func allowsThreadSwitchingOnlyForPrivateThreads() {
         let (mirror, _) = makeMirror()
 
-        #expect(mirror.allowsTopicSwitching(threadId: "a"))
-        #expect(mirror.allowsTopicSwitching(threadId: "a-user"))
-        #expect(!mirror.allowsTopicSwitching(threadId: "a-project"))
-        #expect(!mirror.allowsTopicSwitching(threadId: "a-schedule"))
-        #expect(!mirror.allowsTopicSwitching(threadId: "a-dispatch"))
-        #expect(!mirror.allowsTopicSwitching(threadId: "missing"))
+        #expect(mirror.allowsThreadSwitching(threadId: "a"))
+        #expect(mirror.allowsThreadSwitching(threadId: "a-user"))
+        #expect(!mirror.allowsThreadSwitching(threadId: "a-project"))
+        #expect(!mirror.allowsThreadSwitching(threadId: "a-schedule"))
+        #expect(!mirror.allowsThreadSwitching(threadId: "a-dispatch"))
+        #expect(!mirror.allowsThreadSwitching(threadId: "missing"))
     }
 
     @Test("T5.2 iOS 顶栏长按与话题列表可用性：项目话题关闭、私聊开启")
     func iosTitleLongPressAvailabilityMatchesProjectScope() {
         let (mirror, bot) = makeMirror()
 
-        let privatePresentation = TopicSwitcherPresentation(mirror: mirror, bot: bot, threadId: "a-user")
-        let projectPresentation = TopicSwitcherPresentation(mirror: mirror, bot: bot, threadId: "a-project")
-        #expect(privatePresentation.allowsTopicSwitching)
+        let privatePresentation = ThreadSwitcherPresentation(mirror: mirror, bot: bot, threadId: "a-user")
+        let projectPresentation = ThreadSwitcherPresentation(mirror: mirror, bot: bot, threadId: "a-project")
+        #expect(privatePresentation.allowsThreadSwitching)
         #expect(!privatePresentation.items.isEmpty)
-        #expect(!projectPresentation.allowsTopicSwitching)
+        #expect(!projectPresentation.allowsThreadSwitching)
         #expect(projectPresentation.items.isEmpty)
     }
 
     @Test("T5.3 Mac 顶栏话题按钮视图模型：项目话题不渲染，私聊渲染")
-    func macTopicButtonPresentationMatchesProjectScope() {
+    func macThreadButtonPresentationMatchesProjectScope() {
         let (mirror, bot) = makeMirror()
 
-        #expect(TopicSwitcherPresentation(mirror: mirror, bot: bot, threadId: "a-user").allowsTopicSwitching)
-        #expect(!TopicSwitcherPresentation(mirror: mirror, bot: bot, threadId: "a-project").allowsTopicSwitching)
+        #expect(ThreadSwitcherPresentation(mirror: mirror, bot: bot, threadId: "a-user").allowsThreadSwitching)
+        #expect(!ThreadSwitcherPresentation(mirror: mirror, bot: bot, threadId: "a-project").allowsThreadSwitching)
     }
 
     @Test("⌥⌘N 新建话题入口复用话题切换判定：项目话题与系统后台话题拒绝，私聊与项目主页放行")
-    func newTopicShortcutDecisionReusesTopicSwitching() {
+    func newThreadShortcutDecisionReusesThreadSwitching() {
         let (mirror, _) = makeMirror()
 
-        #expect(mirror.newTopicShortcutDecision(threadId: "a-project", isOnProjectHome: true) == .startProjectDraft)
-        #expect(mirror.newTopicShortcutDecision(threadId: nil, isOnProjectHome: true) == .startProjectDraft)
-        #expect(mirror.newTopicShortcutDecision(threadId: "a", isOnProjectHome: false) == .startPrivateTopic)
-        #expect(mirror.newTopicShortcutDecision(threadId: "a-user", isOnProjectHome: false) == .startPrivateTopic)
-        #expect(mirror.newTopicShortcutDecision(threadId: "a-project", isOnProjectHome: false) == .denied)
-        #expect(mirror.newTopicShortcutDecision(threadId: "a-schedule", isOnProjectHome: false) == .denied)
-        #expect(mirror.newTopicShortcutDecision(threadId: "a-dispatch", isOnProjectHome: false) == .denied)
-        #expect(mirror.newTopicShortcutDecision(threadId: "missing", isOnProjectHome: false) == .denied)
-        #expect(mirror.newTopicShortcutDecision(threadId: nil, isOnProjectHome: false) == .denied)
+        #expect(mirror.newThreadShortcutDecision(threadId: "a-project", isOnProjectHome: true) == .startProjectDraft)
+        #expect(mirror.newThreadShortcutDecision(threadId: nil, isOnProjectHome: true) == .startProjectDraft)
+        #expect(mirror.newThreadShortcutDecision(threadId: "a", isOnProjectHome: false) == .startPrivateThread)
+        #expect(mirror.newThreadShortcutDecision(threadId: "a-user", isOnProjectHome: false) == .startPrivateThread)
+        #expect(mirror.newThreadShortcutDecision(threadId: "a-project", isOnProjectHome: false) == .denied)
+        #expect(mirror.newThreadShortcutDecision(threadId: "a-schedule", isOnProjectHome: false) == .denied)
+        #expect(mirror.newThreadShortcutDecision(threadId: "a-dispatch", isOnProjectHome: false) == .denied)
+        #expect(mirror.newThreadShortcutDecision(threadId: "missing", isOnProjectHome: false) == .denied)
+        #expect(mirror.newThreadShortcutDecision(threadId: nil, isOnProjectHome: false) == .denied)
     }
 }

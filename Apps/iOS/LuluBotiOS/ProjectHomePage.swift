@@ -18,7 +18,7 @@ struct ProjectHomePage: View {
     let session: EngineSession
     let projectId: String
     let onOpenThread: (BotThread) -> Void
-    let onNewTopic: (Bot) -> Void
+    let onNewThread: (Bot) -> Void
     @Bindable var headerModel: ProjectHomeHeaderModel
 
     private var mirror: EngineMirror { session.mirror }
@@ -36,7 +36,7 @@ struct ProjectHomePage: View {
                             Image(systemName: "plus")
                         }
                         .tint(.primary)
-                        .accessibilityLabel(L("新建话题", "New Topic"))
+                        .accessibilityLabel(L("新建会话", "New Session"))
                     }
                 }
             }
@@ -60,7 +60,7 @@ struct ProjectHomePage: View {
         guard let project = mirror.project(id: projectId) else { return }
         let lead = mirror.bots.first { $0.id == project.leadBotId } ?? mirror.bots.first
         guard let bot = lead else { return }
-        onNewTopic(bot)
+        onNewThread(bot)
     }
 }
 

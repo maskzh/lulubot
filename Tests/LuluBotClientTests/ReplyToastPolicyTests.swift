@@ -22,9 +22,9 @@ struct ReplyToastPolicyTests {
     }
 
     @Test("标题：默认话题为 Bot 名，其他话题为「话题名 · Bot 名」")
-    func titleIncludesTopic() {
-        #expect(ReplyToastPolicy.title(botName: "Lulu", topicTitle: nil) == "Lulu")
-        #expect(ReplyToastPolicy.title(botName: "Lulu", topicTitle: "发布话题") == "发布话题 · Lulu")
+    func titleIncludesThreadTitle() {
+        #expect(ReplyToastPolicy.title(botName: "Lulu", threadTitle: nil) == "Lulu")
+        #expect(ReplyToastPolicy.title(botName: "Lulu", threadTitle: "发布话题") == "发布话题 · Lulu")
     }
 
     @Test("新回复通知比普通通知停留更久")
@@ -38,7 +38,7 @@ struct ReplyToastPolicyTests {
             kind: .reply(summary: "**完成** [报告](https://example.com)"),
             botId: "bot-1",
             botName: "Lulu",
-            topicTitle: nil,
+            threadTitle: nil,
             serverId: "srv-1",
             conversationId: "bot-1"
         )

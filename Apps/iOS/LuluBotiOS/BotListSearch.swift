@@ -19,7 +19,7 @@ struct MessageSearchHitRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 if isClosed {
-                    Text(L("话题已关闭", "Topic Closed"))
+                    Text(L("会话已关闭", "Session Closed"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

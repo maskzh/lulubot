@@ -36,7 +36,7 @@ struct HomeSearchView: View {
     @State private var messageSearch = ConversationSearchModel<ConversationModels>()
 
     /// 搜索框占位文案
-    static let placeholder = L("搜索会话、项目与制品", "Search Conversations, Projects & Artifacts")
+    static let placeholder = L("搜索对话、项目与制品", "Search Chats, Projects & Artifacts")
 
     private var connections: [ServerConnection<ConversationModels>] { state.connections }
 
@@ -106,7 +106,7 @@ struct HomeSearchView: View {
                 ContentUnavailableView(
                     L("搜索", "Search"),
                     systemImage: "magnifyingglass",
-                    description: Text(L("搜索会话消息、项目与制品", "Search conversations, messages, projects and artifacts"))
+                    description: Text(L("搜索对话消息、项目与制品", "Search chats, messages, projects and artifacts"))
                 )
             } else if projects.isEmpty && artifacts.isEmpty && resultGroups.isEmpty {
                 if isAwaitingResults {

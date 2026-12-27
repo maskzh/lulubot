@@ -463,7 +463,7 @@ final class ConversationStackContainerController: UIViewController {
             onOpenThread: { [weak self] thread in
                 self?.pushConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
             },
-            onNewTopic: { [weak self] bot in
+            onNewThread: { [weak self] bot in
                 self?.openProjectDraft(projectId: projectId, bot: bot, connection: connection)
             },
             headerModel: headerModel

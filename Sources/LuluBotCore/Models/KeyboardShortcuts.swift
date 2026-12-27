@@ -35,7 +35,7 @@ public enum AppShortcutAction: Equatable, Sendable {
     case togglePopoutWindow
     /// 打开会话终端（有 Rex 用 Rex，否则回退系统终端）
     case openSessionTerminal
-    case newTopic
+    case newThread
     /// 独立 Bot 窗口置于最前 / 取消置顶
     case toggleWindowPin
     case focusComposer
@@ -225,7 +225,7 @@ public enum KeyboardShortcutMatcher {
                     return .openSessionTerminal
                 }
                 if lower == "n" || keyCode == KeyCode.ansiN {
-                    return .newTopic
+                    return .newThread
                 }
             }
         }
@@ -312,7 +312,7 @@ public enum KeyboardShortcutMatcher {
                 shortcuts: ["⌥⌘T"]
             ))
         }
-        botActionItems.append(ShortcutReferenceItem(id: "new-topic", title: L("开启新话题", "New Topic"), shortcuts: ["⌥⌘N"]))
+        botActionItems.append(ShortcutReferenceItem(id: "new-thread", title: L("新建会话", "New Session"), shortcuts: ["⌥⌘N"]))
         botActionItems.append(ShortcutReferenceItem(id: "pin", title: L("置于最前 / 取消置顶（独立窗口）", "Pin on Top / Unpin (Standalone Window)"), shortcuts: ["⌥⌘P"]))
         return [
             ShortcutReferenceSection(

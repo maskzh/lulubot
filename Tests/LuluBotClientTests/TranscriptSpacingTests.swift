@@ -56,15 +56,15 @@ struct TranscriptSpacingTests {
         #expect(followUpRow.quoteGroupId == "f-fu1")
 
         // 其他话题的用户消息同样收录为可引用用户消息
-        let topicPost = DispatchTask(
+        let threadPost = DispatchTask(
             id: "gp1", botId: "a", botName: "A", prompt: "大家看下方案",
             displayPrompt: "大家看下方案", threadId: "a-2",
             createdAt: Date(timeIntervalSince1970: 10), status: .completed
         )
-        let topicModel = BotConversationModel(botId: "a-2", fileExists: { _ in true }, showsReplyActions: false)
-        topicModel.update(tasks: [topicPost])
-        #expect(topicModel.quoteSources["u-gp1"]?.text == "大家看下方案")
-        #expect(topicModel.quoteSources["u-gp1"]?.source == .user)
+        let threadModel = BotConversationModel(botId: "a-2", fileExists: { _ in true }, showsReplyActions: false)
+        threadModel.update(tasks: [threadPost])
+        #expect(threadModel.quoteSources["u-gp1"]?.text == "大家看下方案")
+        #expect(threadModel.quoteSources["u-gp1"]?.source == .user)
     }
 
     @Test("卡片回调（系统事件）不在对话流里显示成系统消息，交互反馈由卡片自身给出")

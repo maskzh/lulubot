@@ -235,7 +235,7 @@ struct ProjectClientTests {
     }
 
     @Test("项目内成员话题分组与成员反查")
-    func groupsMemberTopics() {
+    func groupsMemberThreads() {
         let mirror = EngineMirror()
         let lead = makeBot("lead", isLead: true)
         let role = makeBot("role", projectId: "prj-1")
@@ -351,8 +351,8 @@ struct ProjectClientTests {
         var archived = project
         archived.status = .archived
         mirror.apply(.projects([archived]))
-        #expect(!mirror.shouldStartNewTopic(from: "t-lead"))
-        #expect(mirror.shouldStartNewTopic(from: "lead"))
+        #expect(!mirror.shouldStartNewThread(from: "t-lead"))
+        #expect(mirror.shouldStartNewThread(from: "lead"))
     }
 
     @Test("长期 Bot 的项目话题子代理不影响私聊头像徽标、忙闲判定与列表摘要")
@@ -534,7 +534,7 @@ struct ProjectClientTests {
         // 仅等你确认：有额外普通话题 / 全部话题都在等你确认
         #expect(
             ProjectSubtitle.secondaryForOverview(overview(open: 3, waiting: 1))
-                == L("3 个话题 · 1 个等你确认", "3 topics · 1 needs input")
+                == L("3 个会话 · 1 个等你确认", "3 sessions · 1 needs input")
         )
         #expect(
             ProjectSubtitle.secondaryForOverview(overview(open: 2, waiting: 2))
@@ -543,17 +543,17 @@ struct ProjectClientTests {
         // 仅工作中：有额外普通话题 / 全部话题都在工作中
         #expect(
             ProjectSubtitle.secondaryForOverview(overview(open: 4, working: 1))
-                == L("4 个话题 · 1 个工作中", "4 topics · 1 working")
+                == L("4 个会话 · 1 个工作中", "4 sessions · 1 working")
         )
         #expect(
             ProjectSubtitle.secondaryForOverview(overview(open: 1, working: 1))
                 == L("1 个工作中", "1 working")
         )
         // 仅开放话题：单复数
-        #expect(ProjectSubtitle.secondaryForOverview(overview(open: 1)) == L("1 个话题", "1 topic"))
-        #expect(ProjectSubtitle.secondaryForOverview(overview(open: 3)) == L("3 个话题", "3 topics"))
+        #expect(ProjectSubtitle.secondaryForOverview(overview(open: 1)) == L("1 个会话", "1 session"))
+        #expect(ProjectSubtitle.secondaryForOverview(overview(open: 3)) == L("3 个会话", "3 sessions"))
         // 空项目
-        #expect(ProjectSubtitle.secondaryForOverview(overview(open: 0)) == L("暂无话题", "No topics yet"))
+        #expect(ProjectSubtitle.secondaryForOverview(overview(open: 0)) == L("暂无会话", "No sessions yet"))
         // 已归档第二行固定显示成员数，不展示任何单会话动态
         #expect(
             ProjectSubtitle.secondaryForArchived(overview(status: .archived, open: 3, waiting: 1, working: 1, members: 4))
@@ -567,7 +567,7 @@ struct ProjectClientTests {
         #expect(defaults.openThreadCount == 0)
         #expect(defaults.waitingConfirmationCount == 0)
         #expect(defaults.workingThreadCount == 0)
-        #expect(ProjectSubtitle.secondaryForOverview(defaults) == L("暂无话题", "No topics yet"))
+        #expect(ProjectSubtitle.secondaryForOverview(defaults) == L("暂无会话", "No sessions yet"))
     }
 }
 

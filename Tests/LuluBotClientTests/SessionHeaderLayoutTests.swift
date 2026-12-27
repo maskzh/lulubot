@@ -10,8 +10,8 @@ import Testing
 struct SessionHeaderLayoutTests {
     /// 超长 Bot 名
     private static let longName = String(repeating: "很长的名字、", count: 20)
-    /// 超长话题标题
-    private static let longTopic = String(repeating: "很长的项目话题标题、", count: 10)
+    /// 超长会话标题
+    private static let longThreadTitle = String(repeating: "很长的项目话题标题、", count: 10)
     /// 模拟导航栏左右按钮之间的可用宽度
     private static let constrainedWidth: CGFloat = 220
     /// 宽松上限：短内容应保持紧凑而不是撑满上限
@@ -95,14 +95,14 @@ struct SessionHeaderLayoutTests {
         return store.frames
     }
 
-    private func topicHeader(botName: String, topic: String, model: BotModelSummary? = nil) -> some View {
+    private func threadHeader(botName: String, title: String, model: BotModelSummary? = nil) -> some View {
         let bot = Bot(id: "b", name: botName, agentId: "codex", workspacePath: "/tmp/group-layout", avatar: "🐱")
         let agent = ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)
         return BotSessionHeader(
             bot: bot,
             status: BotRuntimeStatus(state: .idle),
             agent: agent,
-            threadTitle: topic,
+            threadTitle: title,
             modelSummary: model
         )
     }
@@ -116,18 +116,18 @@ struct SessionHeaderLayoutTests {
             agent: agent,
             modelSummary: model,
             enabledScheduleCount: 2,
-            openTopicCount: 3
+            openThreadCount: 3
         )
     }
 
-    @Test("顶栏定时任务与话题数徽标等高")
-    func scheduleAndTopicBadgesHaveEqualHeight() {
+    @Test("顶栏定时任务与会话数徽标等高")
+    func scheduleAndThreadBadgesHaveEqualHeight() {
         let scheduleHeight = fittingSize(BotScheduleBadge(enabledCount: 2)).height
-        let topicHeight = fittingSize(BotTopicBadge(openCount: 3, hasOtherActivity: true)).height
-        #expect(abs(scheduleHeight - topicHeight) < 0.001, "定时任务徽标高 \(scheduleHeight)，话题数徽标高 \(topicHeight)")
+        let threadBadgeHeight = fittingSize(BotThreadBadge(openCount: 3, hasOtherActivity: true)).height
+        #expect(abs(scheduleHeight - threadBadgeHeight) < 0.001, "定时任务徽标高 \(scheduleHeight)，会话数徽标高 \(threadBadgeHeight)")
     }
 
-    @Test("默认话题：超长名字在受限宽度内截断且保持两行高度")
+    @Test("主会话：超长名字在受限宽度内截断且保持两行高度")
     func defaultHeaderTruncatesLongName() {
         let long = fittingSize(defaultHeader(botName: Self.longName).frame(maxWidth: Self.constrainedWidth))
         let short = fittingSize(defaultHeader(botName: "Lumi").frame(maxWidth: Self.constrainedWidth))
@@ -135,7 +135,7 @@ struct SessionHeaderLayoutTests {
         #expect(abs(long.height - short.height) < 0.001, "超长名字不应折行：长 \(long.height)，短 \(short.height)")
     }
 
-    @Test("默认话题：短名字保持紧凑，不占满可用宽度")
+    @Test("主会话：短名字保持紧凑，不占满可用宽度")
     func defaultHeaderStaysCompact() {
         let model = BotModelSummary(displayName: "Flash", rawModelId: "deepseek/deepseek-v4-flash", effort: .high)
         let size = fittingSize(defaultHeader(botName: "Lumi", model: model).frame(maxWidth: Self.generousWidth))
@@ -143,28 +143,28 @@ struct SessionHeaderLayoutTests {
         #expect(size.width >= DS.Avatar.md)
     }
 
-    @Test("非默认话题：长标题自然截断、短标题紧凑，行高不变")
-    func topicHeaderTruncatesLongTitle() {
-        let long = fittingSize(topicHeader(botName: "Lumi", topic: Self.longTopic).frame(maxWidth: Self.constrainedWidth))
-        let short = fittingSize(topicHeader(botName: "Lumi", topic: "短话题").frame(maxWidth: Self.generousWidth))
+    @Test("非主会话：长标题自然截断、短标题紧凑，行高不变")
+    func threadHeaderTruncatesLongTitle() {
+        let long = fittingSize(threadHeader(botName: "Lumi", title: Self.longThreadTitle).frame(maxWidth: Self.constrainedWidth))
+        let short = fittingSize(threadHeader(botName: "Lumi", title: "短话题").frame(maxWidth: Self.generousWidth))
         #expect(long.width <= Self.constrainedWidth + 0.001)
         #expect(short.width < Self.generousWidth)
         #expect(abs(long.height - short.height) < 0.001, "超长标题不应折行：长 \(long.height)，短 \(short.height)")
     }
 
-    @Test("非默认话题：模型名超长时仍为单行双行高，不撑破受限宽度")
-    func topicHeaderKeepsSingleLineSubtitleWithLongModel() {
+    @Test("非主会话：模型名超长时仍为单行双行高，不撑破受限宽度")
+    func threadHeaderKeepsSingleLineSubtitleWithLongModel() {
         let longModel = BotModelSummary(
             displayName: String(repeating: "超长模型名称", count: 8),
             rawModelId: "deepseek/deepseek-v4-flash",
             effort: .high
         )
         let withModel = fittingSize(
-            topicHeader(botName: "Lumi", topic: "短话题", model: longModel)
+            threadHeader(botName: "Lumi", title: "短话题", model: longModel)
                 .frame(maxWidth: Self.constrainedWidth)
         )
         let withoutModel = fittingSize(
-            topicHeader(botName: "Lumi", topic: "短话题")
+            threadHeader(botName: "Lumi", title: "短话题")
                 .frame(maxWidth: Self.constrainedWidth)
         )
         #expect(withModel.width <= Self.constrainedWidth + 0.001)
@@ -173,14 +173,14 @@ struct SessionHeaderLayoutTests {
 
     @Test("Mac 顶栏三栏：长标题吃满左右按钮之间空间、短标题居中且均不重叠")
     func macBarGivesTitlePriorityAndKeepsShortTitleCentered() throws {
-        // 最小窗口宽 520pt 扣除左右边距 2×16pt；右侧按权限警告 + 话题 / 更多两个按钮估算
+        // 最小窗口宽 520pt 扣除左右边距 2×16pt；右侧按权限警告 + 会话 / 更多两个按钮估算
         let barWidth: CGFloat = 488
         let leadingWidth: CGFloat = 36
         let trailingWidth: CGFloat = 104
         let expectedLongWidth = barWidth - leadingWidth - trailingWidth - DS.Spacing.xl * 2
 
         let longFrames = layoutBar(
-            header: topicHeader(botName: "Lumi", topic: Self.longTopic),
+            header: threadHeader(botName: "Lumi", title: Self.longThreadTitle),
             width: barWidth,
             leadingWidth: leadingWidth,
             trailingWidth: trailingWidth
@@ -196,7 +196,7 @@ struct SessionHeaderLayoutTests {
         #expect(abs((longHeader.minX - longLeading.maxX) - (longTrailing.minX - longHeader.maxX)) < 1, "长标题两侧间距应相等")
 
         let shortFrames = layoutBar(
-            header: topicHeader(botName: "Lumi", topic: "短话题"),
+            header: threadHeader(botName: "Lumi", title: "短话题"),
             width: barWidth,
             leadingWidth: leadingWidth,
             trailingWidth: trailingWidth
@@ -215,9 +215,9 @@ struct SessionHeaderLayoutTests {
         let maxWidth: CGFloat = 210
         let leading = DS.Control.sessionHeaderLeadingPadding
         let trailing = DS.Control.sessionHeaderTrailingPadding
-        let header = topicHeader(
+        let header = threadHeader(
             botName: "Lumi",
-            topic: "这里还是要重新设计一下，放话题的标题…",
+            title: "这里还是要重新设计一下，放话题的标题…",
             model: BotModelSummary(displayName: "Neon", rawModelId: "gemini-neon", effort: .high)
         )
         // 外层用固定容器约束可用宽度并居中，内层胶囊直接包住内容与同心边距（不可在胶囊内叠 maxWidth + fixedSize）

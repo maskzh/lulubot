@@ -148,7 +148,7 @@ public struct ProjectInfoView: View {
                 .tint(.orange)
                 .disabled(isPrechecking)
             } footer: {
-                Text(L("归档前会先预检运行中的话题，确认后才执行。", "Archiving first checks running topics, then asks you to confirm."))
+                Text(L("归档前会先预检运行中的会话，确认后才执行。", "Archiving first checks running sessions, then asks you to confirm."))
             }
         case .archiving:
             Section {

@@ -40,14 +40,14 @@ public struct ProjectHomeView: View {
             session.discardDraftThreads(projectId: projectId)
         }
         .alert(
-            L("重命名话题", "Rename Topic"),
+            L("重命名会话", "Rename Session"),
             isPresented: Binding(
                 get: { pendingRenameThread != nil },
                 set: { if !$0 { pendingRenameThread = nil } }
             ),
             presenting: pendingRenameThread
         ) { thread in
-            TextField(L("话题名称", "Topic Name"), text: $renameTitle)
+            TextField(L("会话名称", "Session Name"), text: $renameTitle)
             Button(L("取消", "Cancel"), role: .cancel) { pendingRenameThread = nil }
             Button(L("确定", "OK")) {
                 let trimmed = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -67,7 +67,7 @@ public struct ProjectHomeView: View {
                     if isActive {
                         emptyState
                     } else {
-                        noOpenTopicsState
+                        noOpenThreadsState
                     }
                 } else {
                     ForEach(rows) { row in
@@ -93,7 +93,7 @@ public struct ProjectHomeView: View {
     /// 空项目占位（原生 ContentUnavailableView）
     private var emptyState: some View {
         ContentUnavailableView(
-            L("还没有话题", "No Topics Yet"),
+            L("还没有会话", "No Sessions Yet"),
             systemImage: "bubble.left.and.bubble.right",
             description: Text(L("点右上角 + 开始", "Tap + at the top to start"))
         )
@@ -104,9 +104,9 @@ public struct ProjectHomeView: View {
     }
 
     /// 非活跃项目（归档中 / 已归档）无开放话题占位（原生 ContentUnavailableView）
-    private var noOpenTopicsState: some View {
+    private var noOpenThreadsState: some View {
         ContentUnavailableView(
-            L("暂无开放话题", "No Open Topics"),
+            L("暂无开放会话", "No Open Sessions"),
             systemImage: "bubble.left.and.bubble.right"
         )
         .frame(maxWidth: .infinity)

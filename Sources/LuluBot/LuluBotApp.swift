@@ -602,11 +602,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   let connection = appState.connection(for: targetRef) else { return false }
             appState.sessionTerminalAction(forThreadId: targetRef.conversationId, owner: targetBot, connection: connection).action()
             return true
-        case .newTopic:
+        case .newThread:
             let targetRef = standaloneRef ?? appState.selectedConversationRef
             let connection = appState.connection(for: targetRef)
             let isOnProjectHome = standaloneRef == nil && appState.mainDestination.projectHome != nil
-            let decision = connection?.session.mirror.newTopicShortcutDecision(
+            let decision = connection?.session.mirror.newThreadShortcutDecision(
                 threadId: targetRef?.conversationId,
                 isOnProjectHome: isOnProjectHome
             ) ?? .denied
@@ -616,9 +616,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                       let homeConnection = appState.pool.connection(for: home.serverId) else { return false }
                 appState.startProjectDraft(projectId: home.projectId, botId: nil, on: homeConnection)
                 return true
-            case .startPrivateTopic:
+            case .startPrivateThread:
                 guard let targetRef, let targetBot = appState.bot(for: targetRef) else { return false }
-                appState.startNewTopic(for: targetBot, from: targetRef.conversationId, on: connection)
+                appState.startNewThread(for: targetBot, from: targetRef.conversationId, on: connection)
                 return true
             case .denied:
                 return false

@@ -72,8 +72,8 @@ public enum ReplyToastPolicy {
     }
 
     /// 通知标题：默认话题为 Bot 名，其他话题为「话题名 · Bot 名」
-    public static func title(botName: String, topicTitle: String?) -> String {
-        topicTitle.map { "\($0) · \(botName)" } ?? botName
+    public static func title(botName: String, threadTitle: String?) -> String {
+        threadTitle.map { "\($0) · \(botName)" } ?? botName
     }
 
     /// 按通知类型生成应用内横幅展示的副标题与正文摘要
@@ -130,12 +130,12 @@ public enum ReplyToastPolicy {
         kind: BotNotificationKind,
         botId: String,
         botName: String,
-        topicTitle: String?,
+        threadTitle: String?,
         serverId: String?,
         conversationId: String
     ) -> InAppNotice {
         InAppNotice(
-            title: title(botName: botName, topicTitle: topicTitle),
+            title: title(botName: botName, threadTitle: threadTitle),
             message: messageText(for: kind),
             botId: botId,
             serverId: serverId,

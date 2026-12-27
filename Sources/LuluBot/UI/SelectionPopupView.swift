@@ -94,6 +94,6 @@ struct SelectionPopupView: View {
         .onHover { hovering in
             onHoverMore(index, hovering)
         }
-        .accessibilityLabel(L("更多会话", "More Conversations"))
+        .accessibilityLabel(L("更多对话", "More Chats"))
     }
 }

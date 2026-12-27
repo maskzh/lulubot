@@ -144,7 +144,7 @@ public enum ProjectArchivePrompt {
     public static func title(for project: Project) -> String { L("归档「\(project.name)」？", "Archive \"\(project.name)\"?") }
     /// 预检与确认弹窗正文：列出阻塞项并说明归档边界
     public static func message(for result: ProjectResult) -> String {
-        let note = L("归档会停止项目内的话题并冻结看板，对话与历史记录会保留。", "Archiving stops the project's topics and freezes its board. Conversations and history are kept.")
+        let note = L("归档会停止项目内的会话并冻结看板，对话与历史记录会保留。", "Archiving stops the project's sessions and freezes its board. Chats and history are kept.")
         guard !result.blockers.isEmpty else { return note }
         return "\(L("以下事项仍在进行：", "Still in progress:"))\n" + result.blockers.joined(separator: "\n") + "\n" + note
     }
@@ -181,18 +181,18 @@ public enum ProjectSubtitle {
         }
         if waiting > 0 {
             return open > waiting
-                ? L("\(open) 个话题 · \(waiting) 个等你确认", "\(open) topics · \(waiting) needs input")
+                ? L("\(open) 个会话 · \(waiting) 个等你确认", "\(open) sessions · \(waiting) needs input")
                 : L("\(waiting) 个等你确认", "\(waiting) needs input")
         }
         if working > 0 {
             return open > working
-                ? L("\(open) 个话题 · \(working) 个工作中", "\(open) topics · \(working) working")
+                ? L("\(open) 个会话 · \(working) 个工作中", "\(open) sessions · \(working) working")
                 : L("\(working) 个工作中", "\(working) working")
         }
         if open > 0 {
-            return L("\(open) 个话题", open == 1 ? "1 topic" : "\(open) topics")
+            return L("\(open) 个会话", open == 1 ? "1 session" : "\(open) sessions")
         }
-        return L("暂无话题", "No topics yet")
+        return L("暂无会话", "No sessions yet")
     }
     /// 已归档项目第二行：纯项目级成员数
     public static func secondaryForArchived(_ overview: ProjectOverview) -> String {

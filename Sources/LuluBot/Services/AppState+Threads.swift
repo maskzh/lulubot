@@ -16,12 +16,12 @@ extension AppState {
         connection(for: ref)?.session.mirror.target(for: ref.conversationId)
     }
 
-    /// 在该 Bot 下新建话题并切换过去：仅私聊话题可新建（项目话题统一在项目主页管理），单聊沿用立即创建（`EngineSession.startNewTopic`）
-    func startNewTopic(for bot: Bot, from threadId: String? = nil, on connection: MacConnection? = nil) {
+    /// 在该 Bot 下新建话题并切换过去：仅私聊话题可新建（项目话题统一在项目主页管理），单聊沿用立即创建（`EngineSession.startNewThread`）
+    func startNewThread(for bot: Bot, from threadId: String? = nil, on connection: MacConnection? = nil) {
         let target = connection ?? localConnection
-        if let threadId, !target.session.mirror.allowsTopicSwitching(threadId: threadId) { return }
+        if let threadId, !target.session.mirror.allowsThreadSwitching(threadId: threadId) { return }
         Task { @MainActor in
-            guard let targetThreadId = await target.session.startNewTopic(botId: bot.id, fromThreadId: threadId) else { return }
+            guard let targetThreadId = await target.session.startNewThread(botId: bot.id, fromThreadId: threadId) else { return }
             selectConversation(ConversationRef(serverId: target.id, conversationId: targetThreadId))
         }
     }

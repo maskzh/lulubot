@@ -38,12 +38,12 @@ struct ChatHeaderTitleView: View {
     let maxWidth: CGFloat
     let onOpenDetail: () -> Void
     /// 话题列表入口仅私聊提供，项目/系统后台话题传 nil
-    let onOpenTopics: (() -> Void)?
+    let onOpenThreads: (() -> Void)?
 
     var body: some View {
         if let target = mirror.target(for: conversationId) {
             // 玻璃直接包住内容与同心边距，外层固定宽度居中：无论短标题还是标点处截断的长标题，胶囊都严格贴合内容
-            applyTopicAction(
+            applyThreadAction(
                 content(for: target)
                     .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
                     .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
@@ -59,16 +59,16 @@ struct ChatHeaderTitleView: View {
     }
 
     @ViewBuilder
-    private func applyTopicAction<Content: View>(_ content: Content) -> some View {
-        if let onOpenTopics {
-            content.accessibilityAction(named: Text(L("话题列表", "Topics"))) { onOpenTopics() }
+    private func applyThreadAction<Content: View>(_ content: Content) -> some View {
+        if let onOpenThreads {
+            content.accessibilityAction(named: Text(L("会话列表", "Sessions"))) { onOpenThreads() }
         } else {
             content
         }
     }
 
     private func content(for target: ChatTarget) -> some View {
-        let topicItems = TopicSwitcherPresentation(mirror: mirror, bot: target.bot, threadId: conversationId).items
+        let threadItems = ThreadSwitcherPresentation(mirror: mirror, bot: target.bot, threadId: conversationId).items
         return BotSessionHeader(
             bot: target.bot,
             status: mirror.status(of: target.thread, bot: target.bot),
@@ -78,8 +78,8 @@ struct ChatHeaderTitleView: View {
             enabledScheduleCount: mirror.enabledScheduleCount(for: target.bot),
             scheduleAlertLevel: mirror.scheduleAlertLevel(for: target.bot),
             scheduleAlertSummary: mirror.scheduleAlertSummary(for: target.bot),
-            openTopicCount: topicItems.count,
-            hasOtherTopicActivity: topicItems.contains {
+            openThreadCount: threadItems.count,
+            hasOtherThreadActivity: threadItems.contains {
                 $0.thread.id != target.thread.id && ($0.isBusy || $0.unreadCount > 0)
             }
         )

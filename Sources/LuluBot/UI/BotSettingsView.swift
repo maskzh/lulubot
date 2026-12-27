@@ -63,14 +63,14 @@ struct BotInfoPopover: View {
             ),
             presenting: pendingSwitchAgent
         ) { targetAgent in
-            Button(L("切换并开启新话题", "Switch & Start New Topic")) {
+            Button(L("切换并清空上下文", "Switch & Clear Context")) {
                 if let bot {
                     state.switchBotAgent(bot, to: targetAgent, on: connection)
                 }
                 pendingSwitchAgent = nil
             }
         } message: { _ in
-            Text(L("开启新话题后，聊天记录和记忆都会保留。", "Starting a new topic keeps your chat history and memory."))
+            Text(L("切换后会清空当前会话的上下文，聊天记录和记忆都会保留。", "Switching the Agent clears the current session's context. Chat history and memory are kept."))
         }
     }
 

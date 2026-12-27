@@ -42,7 +42,7 @@ struct ConversationPreviewTests {
     }
 
     @Test("多话题摘要隔离：非默认话题展示自己的最近回复，空话题回退话题标题")
-    func topicSubtitleIsolation() {
+    func threadSubtitleIsolation() {
         let mirror = EngineMirror()
         let a = bot("a", name: "A", summary: "简介")
         let def = makeThread("a", bot: "a", kind: .default, title: "A")
@@ -58,9 +58,9 @@ struct ConversationPreviewTests {
         let otherTarget = ChatTarget(bot: a, thread: other)
         #expect(ConversationPreview.subtitle(for: defaultTarget, mirror: mirror) == "简介")
         #expect(ConversationPreview.subtitle(for: otherTarget, mirror: mirror) == "话题回复")
-        let emptyTopic = makeThread("a-3", bot: "a", title: "空话题")
-        mirror.apply(.threads(ThreadDelta(upserted: [emptyTopic], removedIds: [])))
-        #expect(ConversationPreview.subtitle(for: ChatTarget(bot: a, thread: emptyTopic), mirror: mirror) == "空话题")
+        let emptyThread = makeThread("a-3", bot: "a", title: "空话题")
+        mirror.apply(.threads(ThreadDelta(upserted: [emptyThread], removedIds: [])))
+        #expect(ConversationPreview.subtitle(for: ChatTarget(bot: a, thread: emptyThread), mirror: mirror) == "空话题")
     }
 
     @Test("单聊话题下运行中 / 阻塞子代理参与列表摘要、忙态与头像徽标")

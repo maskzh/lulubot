@@ -410,12 +410,12 @@ final class MobileState {
             isForeground: isSceneActive
         ), let bot = connection.session.mirror.bots.first(where: { $0.id == botId }) else { return }
         let mirror = connection.session.mirror
-        let topicTitle = targetId == botId ? nil : mirror.thread(id: targetId)?.title
+        let threadTitle = targetId == botId ? nil : mirror.thread(id: targetId)?.title
         connection.session.showNotice(ReplyToastPolicy.buildNotice(
             kind: kind,
             botId: botId,
             botName: bot.name,
-            topicTitle: topicTitle,
+            threadTitle: threadTitle,
             serverId: serverId,
             conversationId: targetId
         ))

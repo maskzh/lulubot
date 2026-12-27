@@ -67,7 +67,7 @@ extension EngineSession {
     public func beginProjectDraft(projectId: String, botId: String? = nil) -> BotThread? {
         guard let project = mirror.project(id: projectId) else { return nil }
         guard project.status == .active else {
-            toast = L("项目已归档，无法新建话题", "Project is archived and read-only")
+            toast = L("项目已归档，无法新建会话", "Project is archived and cannot create sessions")
             return nil
         }
         let resolvedBotId = botId ?? project.leadBotId
@@ -97,7 +97,7 @@ extension EngineSession {
                 return thread
             }
         } catch {
-            toast = L("重新打开话题失败：\(error.localizedDescription)", "Failed to reopen topic: \(error.localizedDescription)")
+            toast = L("重新打开会话失败：\(error.localizedDescription)", "Failed to reopen session: \(error.localizedDescription)")
         }
         return nil
     }
@@ -120,7 +120,7 @@ extension EngineSession {
                 )
             }
         } catch {
-            toast = L("加载已关闭话题失败：\(error.localizedDescription)", "Failed to load closed topics: \(error.localizedDescription)")
+            toast = L("加载已关闭会话失败：\(error.localizedDescription)", "Failed to load closed sessions: \(error.localizedDescription)")
         }
     }
 
