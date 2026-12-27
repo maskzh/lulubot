@@ -61,12 +61,14 @@ struct ProjectMemberTopicsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let members = mirror.members(of: projectId)
+        let isActive = mirror.project(id: projectId)?.status == .active
         NavigationStack {
             ProjectMemberTopicsView(
                 mirror: mirror,
                 projectId: projectId,
                 currentThreadId: currentThreadId,
-                isReadOnly: mirror.project(id: projectId)?.status != .active,
+                isReadOnly: !isActive,
                 onSelectThread: onSelectThread,
                 onNewTopic: onNewTopic,
                 onRename: onRename,
@@ -75,11 +77,43 @@ struct ProjectMemberTopicsSheet: View {
             .navigationTitle(L("成员与话题", "Members & Topics"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if isActive, !members.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        if let member = members.first, members.count == 1 {
+                            Button {
+                                onNewTopic(member.bot)
+                            } label: {
+                                Image(systemName: "plus")
+                            }
+                            .accessibilityLabel(L("新话题", "New Topic"))
+                        } else {
+                            NativeMenuButton(
+                                icon: .systemImage("plus"),
+                                iconSize: DS.FontSize.lg,
+                                accessibilityLabel: L("新话题", "New Topic"),
+                                menu: { newTopicMenu(members: members) }
+                            )
+                            .tint(.primary)
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .close) { dismiss() }
                 }
             }
         }
+    }
+
+    /// 多成员时按成员列出新话题入口
+    private func newTopicMenu(members: [ProjectMember]) -> MenuModel {
+        MenuModel(title: L("开启新话题", "New Topic"), elements: members.map { member in
+            .action(
+                title: member.bot.name,
+                subtitle: ProjectRoleBadge.title(for: member.role)
+            ) {
+                onNewTopic(member.bot)
+            }
+        })
     }
 }
 

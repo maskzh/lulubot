@@ -86,8 +86,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     /// 调试构建：是否已触发过自动打开话题切换 Sheet
     private var hasTriggeredDebugTopics = false
     private var lastTargetExisted = true
-    /// 上一次构建右上角菜单时的 Rex 入口显示状态、连接状态、默认话题标记与话题数（避免重复重建，同时响应变化）
-    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool, topicCount: Int)?
+    /// 上一次构建右上角菜单时的 Rex 入口显示状态、连接状态与默认话题标记（避免重复重建，同时响应变化）
+    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool)?
     /// 最后一次构建项目顶栏按钮时的项目、受阻与进行中卡片数、归档状态及连接状态
     private var lastProjectBarState: (projectId: String, blockedCount: Int, doingCount: Int, isArchived: Bool, status: ServerConnectionStatus)?
     /// 上一次标题栏所属项目与只读态（变化时重建 titleView）
@@ -794,30 +794,15 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
         let status = ServerConnectionStatus(session: session)
         let isDefaultThread = mirror.thread(id: conversationId)?.isDefault ?? false
-        let topicCount = mirror.switchItems(for: target.bot).count
         if navigationItem.rightBarButtonItem != nil,
            let last = lastMenuState,
            last.showsRex == showsRex,
            last.status == status,
-           last.isDefaultThread == isDefaultThread,
-           last.topicCount == topicCount {
+           last.isDefaultThread == isDefaultThread {
             return
         }
-        lastMenuState = (showsRex, status, isDefaultThread, topicCount)
+        lastMenuState = (showsRex, status, isDefaultThread)
         var elements: [MenuElement] = [
-            .action(
-                title: L("话题列表", "Topics"),
-                subtitle: topicCount > 1 ? L("\(topicCount) 个话题", "\(topicCount) topics") : nil,
-                icon: .systemImage(Self.topicSymbolName)
-            ) { [weak self] in
-                DispatchQueue.main.async { self?.presentThreadSwitcher() }
-            },
-            .action(
-                title: L("开启新话题", "New Topic"),
-                icon: .systemImage("plus.bubble")
-            ) { [weak self] in
-                self?.startNewTopic()
-            },
             .action(
                 title: L("查看生成内容", "View Generated Content"),
                 icon: .systemImage("square.grid.2x2")

@@ -58,39 +58,35 @@ public enum ThreadSwitcherMenu {
     }
 }
 
-/// 话题切换列表分组（可带自定义成员头、空态与可选新建按钮）
+/// 话题切换列表分组（可带自定义成员头与空态）
 @MainActor
 public struct ThreadSwitcherGroup: Identifiable {
     public let id: String
     let header: AnyView?
     let items: [ThreadSwitchItem]
-    let onNewTopic: (() -> Void)?
     let emptyText: String?
 
-    public init(id: String = "default", items: [ThreadSwitchItem], onNewTopic: (() -> Void)? = nil, emptyText: String? = nil) {
+    public init(id: String = "default", items: [ThreadSwitchItem], emptyText: String? = nil) {
         self.id = id
         self.header = nil
         self.items = items
-        self.onNewTopic = onNewTopic
         self.emptyText = emptyText
     }
 
     public init<Header: View>(
         id: String,
         items: [ThreadSwitchItem],
-        onNewTopic: (() -> Void)? = nil,
         emptyText: String? = nil,
         @ViewBuilder header: () -> Header
     ) {
         self.id = id
         self.header = AnyView(header())
         self.items = items
-        self.onNewTopic = onNewTopic
         self.emptyText = emptyText
     }
 }
 
-/// 话题切换列表（Mac 浮层与 iOS 弹层共用）：按分组切换、新建、长按 / 右键重命名与关闭
+/// 话题切换列表（Mac 浮层与 iOS 弹层共用）：按分组切换、长按 / 右键重命名与关闭
 public struct ThreadSwitcherList: View {
     let groups: [ThreadSwitcherGroup]
     let currentThreadId: String?
@@ -106,12 +102,11 @@ public struct ThreadSwitcherList: View {
         items: [ThreadSwitchItem],
         currentThreadId: String?,
         onSelect: @escaping (BotThread) -> Void,
-        onNewTopic: @escaping () -> Void,
         onRename: @escaping (BotThread, String) -> Void,
         onClose: @escaping (BotThread) -> Void
     ) {
         self.init(
-            groups: [ThreadSwitcherGroup(items: items, onNewTopic: onNewTopic)],
+            groups: [ThreadSwitcherGroup(items: items)],
             currentThreadId: currentThreadId,
             onSelect: onSelect,
             onRename: onRename,
@@ -161,12 +156,6 @@ public struct ThreadSwitcherList: View {
                             }
                         }
                         #endif
-                    }
-                    if let onNewTopic = group.onNewTopic {
-                        Button(action: onNewTopic) {
-                            Label(L("新话题", "New Topic"), systemImage: "plus.bubble")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
                     }
                 } header: {
                     if let header = group.header {
@@ -277,7 +266,6 @@ public struct ThreadSwitcherSheet: View {
                 items: mirror.switchItems(for: bot),
                 currentThreadId: currentThreadId,
                 onSelect: onSelect,
-                onNewTopic: onNewTopic,
                 onRename: onRename,
                 onClose: onClose
             )
@@ -285,6 +273,12 @@ public struct ThreadSwitcherSheet: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onNewTopic) {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel(L("新话题", "New Topic"))
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .close) { dismiss() }
                 }
