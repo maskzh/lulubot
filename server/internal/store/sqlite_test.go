@@ -2,14 +2,17 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
 func openFreshSQLStoreForTest(t *testing.T, root string) *SQLStore {
 	t.Helper()
-	st, err := openSQLStoreForRoot(root, nil)
+	st, err := Open(root)
 	if err != nil {
 		t.Fatalf("打开 SQLStore 失败: %v", err)
 	}
@@ -58,16 +61,22 @@ func TestSQLStoreOpenSchemaAndPragmas(t *testing.T) {
 		}
 	}
 
-	// 写连接与读连接都必须具备固定 PRAGMA
-	checkPragmas := func(db *sql.DB, mode string) {
+	// 写连接与读连接具备各自固定 PRAGMA
+	checkPragmas := func(db *sql.DB, mode string, write bool) {
 		t.Helper()
 		var journal string
 		if err := db.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil || journal != "wal" {
 			t.Fatalf("%s journal_mode 应为 wal，实际 %q err=%v", mode, journal, err)
 		}
-		var syncMode int
-		if err := db.QueryRow("PRAGMA synchronous").Scan(&syncMode); err != nil || syncMode != 2 {
-			t.Fatalf("%s synchronous 应为 FULL(2)，实际 %d err=%v", mode, syncMode, err)
+		if write {
+			var syncMode int
+			if err := db.QueryRow("PRAGMA synchronous").Scan(&syncMode); err != nil || syncMode != 2 {
+				t.Fatalf("%s synchronous 应为 FULL(2)，实际 %d err=%v", mode, syncMode, err)
+			}
+			var limit int
+			if err := db.QueryRow("PRAGMA journal_size_limit").Scan(&limit); err != nil || limit != sqliteJournalSizeLimitBytes {
+				t.Fatalf("%s journal_size_limit 应为 %d，实际 %d err=%v", mode, sqliteJournalSizeLimitBytes, limit, err)
+			}
 		}
 		var fk int
 		if err := db.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil || fk != 1 {
@@ -81,13 +90,9 @@ func TestSQLStoreOpenSchemaAndPragmas(t *testing.T) {
 		if err := db.QueryRow("PRAGMA temp_store").Scan(&temp); err != nil || temp != 2 {
 			t.Fatalf("%s temp_store 应为 MEMORY(2)，实际 %d err=%v", mode, temp, err)
 		}
-		var limit int
-		if err := db.QueryRow("PRAGMA journal_size_limit").Scan(&limit); err != nil || limit != sqliteJournalSizeLimitBytes {
-			t.Fatalf("%s journal_size_limit 应为 %d，实际 %d err=%v", mode, sqliteJournalSizeLimitBytes, limit, err)
-		}
 	}
-	checkPragmas(st.writeDB, "写连接")
-	checkPragmas(st.readDB, "读连接")
+	checkPragmas(st.writeDB, "写连接", true)
+	checkPragmas(st.readDB, "读连接", false)
 
 	if got := st.writeDB.Stats().MaxOpenConnections; got != sqliteWritePoolMaxConns {
 		t.Fatalf("写连接池上限应为 %d，实际 %d", sqliteWritePoolMaxConns, got)
@@ -113,10 +118,11 @@ func TestSQLStoreRejectsFutureUserVersion(t *testing.T) {
 
 func TestSQLStoreCloseCheckpointsWALTruncate(t *testing.T) {
 	root := t.TempDir()
-	st, err := openSQLStoreForRoot(root, nil)
+	st, err := Open(root)
 	if err != nil {
 		t.Fatalf("打开 SQLStore 失败: %v", err)
 	}
+	st.EnableShutdownCheckpoint()
 	if err := st.withWriteTx(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO meta(key, value) VALUES('k1', 'v1')`)
 		return err
@@ -129,5 +135,95 @@ func TestSQLStoreCloseCheckpointsWALTruncate(t *testing.T) {
 	dbPath := filepath.Join(root, "state", SQLiteDBFileName)
 	if _, err := os.Stat(dbPath + "-wal"); !os.IsNotExist(err) {
 		t.Fatalf("优雅停机后 WAL 文件应被截断移除，stat err=%v", err)
+	}
+}
+
+func TestOpenLegacyJSONNeedsMigrationWithoutCreatingDB(t *testing.T) {
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "state")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "bots.json"), []byte("[]"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(root)
+	if err == nil || !errors.Is(err, ErrLegacyDataNeedsMigration) {
+		t.Fatalf("旧 JSON 数据应返回 ErrLegacyDataNeedsMigration: %v", err)
+	}
+	if !strings.Contains(err.Error(), "python3 scripts/oneoff/migrate_json_to_sqlite.py") {
+		t.Fatalf("错误文案应提示 Python 迁移脚本: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(stateDir, SQLiteDBFileName)); !os.IsNotExist(statErr) {
+		t.Fatalf("拒绝迁移时不得创建数据库: %v", statErr)
+	}
+}
+
+func TestOpenInitializesEmptyZeroVersionDBAndRejectsUnknownTables(t *testing.T) {
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "state")
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(stateDir, SQLiteDBFileName)
+	db, err := sql.Open(sqliteDriverName, "file:"+dbPath+"?mode=rwc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Ping(); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	st, err := Open(root)
+	if err != nil {
+		t.Fatalf("空库 user_version=0 应初始化成功: %v", err)
+	}
+	var version int
+	if err := st.writeDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != currentSQLiteSchemaVersion {
+		t.Fatalf("初始化后 user_version 异常: %d err=%v", version, err)
+	}
+	_ = st.Close()
+
+	badRoot := t.TempDir()
+	badState := filepath.Join(badRoot, "state")
+	if err := os.MkdirAll(badState, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	badDB, err := sql.Open(sqliteDriverName, "file:"+filepath.Join(badState, SQLiteDBFileName)+"?mode=rwc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := badDB.Exec(`CREATE TABLE unknown_table (id TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = badDB.Close()
+	if _, err := Open(badRoot); err == nil || !strings.Contains(err.Error(), "user_version=0") {
+		t.Fatalf("user_version=0 且已存在表应拒绝启动: %v", err)
+	}
+}
+
+func TestOpenConcurrentFreshInitializationSingleSchema(t *testing.T) {
+	root := t.TempDir()
+	const workers = 8
+	stores := make([]*SQLStore, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			stores[i], errs[i] = Open(root)
+		}(i)
+	}
+	wg.Wait()
+	for i := 0; i < workers; i++ {
+		if errs[i] != nil {
+			t.Fatalf("并发 Open[%d] 失败: %v", i, errs[i])
+		}
+		defer stores[i].Close()
+	}
+	var tables int
+	if err := stores[0].readDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='tasks'`).Scan(&tables); err != nil || tables != 1 {
+		t.Fatalf("并发初始化后 tasks 表异常: count=%d err=%v", tables, err)
 	}
 }

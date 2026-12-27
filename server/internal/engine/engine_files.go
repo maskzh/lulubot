@@ -149,7 +149,7 @@ func (e *Engine) setConversationPinnedLocked(threadID string, pinned bool) bool 
 		updated := append([]protocol.Bot{}, e.bots...)
 		updated[i].IsPinned = pinned
 		e.bots = updated
-		_ = e.store.SaveBots(e.bots)
+		_ = e.store.UpsertBot(e.bots[i])
 		e.broadcastLocked(protocol.EventBots, protocol.BotsEventData{Bots: e.bots})
 		return true
 	}

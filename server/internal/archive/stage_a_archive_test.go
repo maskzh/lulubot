@@ -83,7 +83,7 @@ func buildLegacyBotArchive(t *testing.T, bot protocol.Bot, tasks []protocol.Disp
 
 func TestStageAArchiveExportIncludesArchivedHistory(t *testing.T) {
 	srcRoot := t.TempDir()
-	src, err := store.Open(srcRoot, store.OpenOptions{Mode: store.OpenModeCLI})
+	src, err := store.Open(srcRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestStageAArchiveExportIncludesArchivedHistory(t *testing.T) {
 	}
 
 	dstRoot := t.TempDir()
-	dst, err := store.Open(dstRoot, store.OpenOptions{Mode: store.OpenModeCLI})
+	dst, err := store.Open(dstRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestStageAArchiveExportIncludesArchivedHistory(t *testing.T) {
 
 func TestStageAOldPackageOverwritePreservesTopicsAndReverseExport(t *testing.T) {
 	root := t.TempDir()
-	st, err := store.Open(root, store.OpenOptions{Mode: store.OpenModeCLI})
+	st, err := store.Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}

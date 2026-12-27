@@ -1,4 +1,4 @@
-package legacyjson
+package store
 
 import (
 	"errors"

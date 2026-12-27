@@ -72,7 +72,7 @@ func TestCLI(t *testing.T) {
 		SessionName:   "cli-test-session",
 	})
 
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
@@ -89,6 +89,7 @@ func TestCLI(t *testing.T) {
 	if err := st.UpsertBot(bot); err != nil {
 		t.Fatalf("UpsertBot 失败: %v", err)
 	}
+	seedDefaultThreadForBot(t, st, bot)
 	if err := st.UpsertTask(protocol.DispatchTask{
 		ID:        "tk-1",
 		BotID:     "bot-1",

@@ -69,7 +69,6 @@ const cliUsage = `用法：
   lulubot content <list|delete> ...                                                                                    生成内容管理
   lulubot project <list|show|create|update|invite|remove-member|archive> ...                                            项目与共享看板管理
   lulubot thread <list|create|rename|close> ...                                                                        话题管理
-  lulubot store export --to <dir> [--home <dir>]                                                                       单只读事务导出旧 JSON 布局（回退用）
   lulubot reload | refresh | stop [--shutdown]                                                                         重载状态、刷新运行状态或停止服务
   lulubot transcribe <音频文件>                                                                                        语音转文字
   lulubot mcp [serve] [--home <dir>] | mcp call <Bot> <工具名> [--args <JSON>]                                          stdio MCP 代理入口或调用内置 MCP 工具
@@ -145,8 +144,6 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runProject(rest, stdout, stderr)
 	case "thread":
 		return runThread(rest, stdout, stderr)
-	case "store":
-		return runStore(rest, stdout, stderr)
 	case "reload":
 		return runReload(stdout, stderr)
 	case "refresh":
@@ -167,6 +164,19 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	default:
 		_, _ = fmt.Fprintf(stderr, "未知子命令：%s\n%s", cmd, cliUsage)
 		return exitCodeErr
+	}
+}
+
+func makeServerOnStop(eng *engine.Engine, st *store.SQLStore, logErr func(format string, a ...any)) func(reason transport.StopReason) {
+	return func(reason transport.StopReason) {
+		if reason == transport.StopReasonShutdown {
+			eng.Shutdown()
+		} else {
+			eng.Stop()
+		}
+		if err := st.Close(); err != nil && logErr != nil {
+			logErr("关闭存储失败：%v", err)
+		}
 	}
 }
 
@@ -205,10 +215,17 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：%v\n", err)
 		return exitCodeErr
 	}
-	st, err := store.Open("", store.OpenOptions{Mode: store.OpenModeServer})
+	st, err := store.Open("")
 	if err != nil {
 		_ = instanceLock.Close()
 		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：%v\n", err)
+		return exitCodeErr
+	}
+	st.EnableShutdownCheckpoint()
+	if err := st.SyncAllBoards(); err != nil {
+		_ = st.Close()
+		_ = instanceLock.Close()
+		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：看板派生副本同步失败：%v\n", err)
 		return exitCodeErr
 	}
 	var secFacade *secrets.Secrets
@@ -255,14 +272,8 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		ArchiveHandler:        eng,
 		Handler:               eng,
 		Logf:                  logOut,
-		OnStop: func(reason transport.StopReason) {
-			if reason == transport.StopReasonShutdown {
-				eng.Shutdown()
-			} else {
-				eng.Stop()
-			}
-		},
-		InstanceLock: instanceLock,
+		OnStop:                makeServerOnStop(eng, st, logErr),
+		InstanceLock:          instanceLock,
 	})
 	if err := srv.Start(); err != nil {
 		_ = instanceLock.Close()

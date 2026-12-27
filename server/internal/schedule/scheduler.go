@@ -307,7 +307,7 @@ func (s *Scheduler) UpdateWithoutNotify(scheduleID string, mutate func(protocol.
 		if err != nil {
 			return protocol.BotSchedule{}, protocol.BotSchedule{}, err
 		}
-		if err := s.store.UpsertSchedule(updated); err != nil {
+		if err := s.store.UpdateSchedule(updated); err != nil {
 			return protocol.BotSchedule{}, protocol.BotSchedule{}, err
 		}
 		return item, updated, nil
@@ -582,7 +582,7 @@ func (s *Scheduler) updateSchedule(scheduleID string, mutate func(*protocol.BotS
 			continue
 		}
 		mutate(&item)
-		if err := s.store.UpsertSchedule(item); err != nil {
+		if err := s.store.UpdateSchedule(item); err != nil {
 			return protocol.BotSchedule{}, false
 		}
 		return item, true

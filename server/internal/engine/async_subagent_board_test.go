@@ -295,7 +295,7 @@ func newSubagentHarnessWithMaxWakes(t *testing.T, maxWakes int) (*testHarness, *
 			InitialDeliveryAttempt: 1,
 		},
 	})
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	eng := engine.New(st, engine.Options{
 		Build:                 "sub-test",
 		HomeDirectory:         root,

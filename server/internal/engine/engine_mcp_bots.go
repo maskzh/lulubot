@@ -212,9 +212,6 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 	var resultTaskID, resultThreadID string
 	var actionErr error
 	b.eng.doSync(func() {
-		if b.eng.taskStore == nil {
-			b.eng.reloadTasksLocked(false)
-		}
 		callerBot, ok := b.eng.findBotLocked(caller.Bot.ID)
 		if !ok {
 			actionErr = mcp.ToolError{Message: fmt.Sprintf("找不到 Bot：%s", caller.Bot.Name)}
@@ -491,9 +488,6 @@ func (b *engineMCPBackend) CancelBotMessage(_ context.Context, caller mcp.Caller
 		actionErr error
 	)
 	if !b.eng.doSync(func() {
-		if b.eng.taskStore == nil {
-			b.eng.reloadTasksLocked(false)
-		}
 		var task *protocol.DispatchTask
 		for _, tk := range b.eng.tasks {
 			if tk.ID == taskID {

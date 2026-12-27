@@ -491,6 +491,12 @@ func TestScheduleRotationPreservesClearedDeliveryThread(t *testing.T) {
 		t.Fatalf("清空落盘失败: %v", err)
 	}
 	newThreadID := "thread-rotated"
+	rotatedThread := userThread
+	rotatedThread.ID = newThreadID
+	rotatedThread.Title = newThreadID
+	if err := eng.store.UpsertThread(rotatedThread); err != nil {
+		t.Fatalf("创建轮换话题失败: %v", err)
+	}
 	var staleDelivery, mirrorDelivery string
 	var rotateErr error
 	if !eng.doSync(func() {

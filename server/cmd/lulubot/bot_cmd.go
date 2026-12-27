@@ -19,6 +19,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/store"
+	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
 // bot 子命令相关常量。
@@ -193,6 +194,13 @@ func runBotImport(args []string, stdout, stderr io.Writer) int {
 		return runRemoteBotImport(strings.TrimSpace(*serverURL), *token, srcPath, opts, stdout, stderr)
 	}
 
+	instanceLock, lockErr := transport.AcquireInstanceLock(socketPathForHome(*homeDir))
+	if lockErr != nil {
+		_, _ = fmt.Fprintf(stderr, "无法执行本地 Bot 导入：%v（本机 server 正在运行，请改用 --server 远程导入，或先停止本机 server）\n", lockErr)
+		return exitCodeErr
+	}
+	defer instanceLock.Close()
+
 	st, err := openCLIStore(*homeDir)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "打开本地数据目录失败：%v\n", err)
@@ -356,7 +364,7 @@ func runRemoteBotImport(baseURL, token, srcPath string, opts archive.ImportOptio
 
 // openCLIStore 以 CLI 模式打开 SQLite 单库（绝不触发 board.jsonl 重建）。
 func openCLIStore(homeOverride string) (*store.SQLStore, error) {
-	return store.Open(strings.TrimSpace(homeOverride), store.OpenOptions{Mode: store.OpenModeCLI})
+	return store.Open(strings.TrimSpace(homeOverride))
 }
 
 func localArchiveDeps(st store.Store, isExport bool) archive.Dependencies {

@@ -449,12 +449,7 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		if len(removeThreadIDs) == 0 {
 			removeThreadIDs = threadIDs
 		}
-		if e.taskStore == nil {
-			e.reloadLocked(true)
-			e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool { return sf.BotID == existing.ID })
-		} else {
-			e.applyDeletedBotEntitiesLocked(existing.ID, deleted, removeThreadIDs)
-		}
+		e.applyDeletedBotEntitiesLocked(existing.ID, deleted, removeThreadIDs)
 		for _, thID := range removeThreadIDs {
 			delete(e.threadStatuses, thID)
 			delete(e.threadActivities, thID)
@@ -467,15 +462,13 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		}
 		delete(e.botModels, existing.ID)
 		delete(e.botUsages, existing.ID)
-		if e.taskStore != nil {
-			e.broadcastLocked(protocol.EventBots, protocol.BotsEventData{Bots: e.bots})
-			e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: removeThreadIDs})
-			e.broadcastLocked(protocol.EventSurfaces, protocol.SurfacesEventData{Surfaces: e.surfaces})
-			e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
-			e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
-			e.broadcastLocked(protocol.EventBotUsages, protocol.BotUsagesEventData{BotUsages: copyMap(e.botUsages)})
-			e.broadcastReadCursorsLocked()
-		}
+		e.broadcastLocked(protocol.EventBots, protocol.BotsEventData{Bots: e.bots})
+		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: removeThreadIDs})
+		e.broadcastLocked(protocol.EventSurfaces, protocol.SurfacesEventData{Surfaces: e.surfaces})
+		e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
+		e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
+		e.broadcastLocked(protocol.EventBotUsages, protocol.BotUsagesEventData{BotUsages: copyMap(e.botUsages)})
+		e.broadcastReadCursorsLocked()
 		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 		e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
 		e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByThread: copySubagentsMap(e.subagentsByThread)})
@@ -599,11 +592,7 @@ func (e *Engine) applyDeletedBotEntitiesLocked(botID string, deleted store.Delet
 
 // cleanupDeletedBotBoardRefsLocked 清理全部看板中指向被删 Bot/话题/任务的 PendingWake 引用。
 func (e *Engine) cleanupDeletedBotBoardRefsLocked(botID string, threadIDs, taskIDs []string) {
-	lister, ok := e.store.(interface{ ListBoardKeys() ([]string, error) })
-	if !ok {
-		return
-	}
-	keys, err := lister.ListBoardKeys()
+	keys, err := e.store.ListBoardKeys()
 	if err != nil {
 		log.Printf("[engine] 读取看板列表失败：%v", err)
 		return

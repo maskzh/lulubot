@@ -589,11 +589,6 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 	waitUntil(t, 2*time.Second, "第 1 次唤醒计数", func() bool {
 		return boardState(t, h, project.ID).WakeCountByTurn[firstTurn] == 1
 	})
-	// 删除 board-state.json 后仅靠 board.jsonl 重放：预算不重置、已读水位不丢失、幂等不重复唤醒
-	statePath := filepath.Join(h.store.ProjectDir(project.ID), "board-state.json")
-	if err := os.Remove(statePath); err != nil {
-		t.Fatalf("删除 board-state.json 失败: %v", err)
-	}
 	entriesBefore, _ := h.store.LoadBoardEntries(project.ID)
 	var wakeEntry store.BoardEntry
 	for _, entry := range entriesBefore {
@@ -604,13 +599,6 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 	}
 	if wakeEntry.DedupKey == "" {
 		t.Fatalf("应有 wake 日志条目")
-	}
-	rebuilt := boardState(t, h, project.ID)
-	if rebuilt.WakeCountByTurn[firstTurn] != 1 {
-		t.Fatalf("重放后唤醒预算应保留为 1: %+v", rebuilt.WakeCountByTurn)
-	}
-	if rebuilt.LastSeq != entriesBefore[len(entriesBefore)-1].Seq {
-		t.Fatalf("重放后 lastSeq 应一致: %d vs %d", rebuilt.LastSeq, entriesBefore[len(entriesBefore)-1].Seq)
 	}
 	dup, inserted, err := h.store.AppendBoardEntry(project.ID, wakeEntry)
 	if err != nil || inserted || dup.Seq != wakeEntry.Seq {
@@ -651,13 +639,6 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 	}
 	if !foundSystem || sysCount != 1 {
 		t.Fatalf("熔断应写入唯一 system 条目: count=%d", sysCount)
-	}
-	// 删除 state 后熔断状态仍保留且不再唤醒
-	if err := os.Remove(statePath); err != nil {
-		t.Fatalf("再次删除 board-state.json 失败: %v", err)
-	}
-	if !boardState(t, h, project.ID).CircuitBroken[firstTurn] {
-		t.Fatalf("重放后应保持熔断状态")
 	}
 
 	// 用户再次发言生成新 turnId，自动重置唤醒预算
@@ -727,13 +708,9 @@ func TestP2BoardPostCardRejectedAndSnapshotReplay(t *testing.T) {
 	if memberSnap.Error != nil || memberSnap.Text == nil || !strings.Contains(*memberSnap.Text, "A 项目话题") || strings.Contains(*memberSnap.Text, "lead 项目话题") {
 		t.Fatalf("成员快照只应包含自己的开放话题: %+v", memberSnap)
 	}
-	stateBeforeDelete := boardState(t, h, project.ID)
-	if err := os.Remove(filepath.Join(h.store.ProjectDir(project.ID), "board-state.json")); err != nil {
-		t.Fatal(err)
-	}
-	stateAfter := boardState(t, h, project.ID)
-	if !reflect.DeepEqual(stateBeforeDelete.ReadSeqByThread, stateAfter.ReadSeqByThread) || len(stateAfter.ReadSeqByThread) == 0 {
-		t.Fatalf("重放后已读水位应一致: before=%v after=%v", stateBeforeDelete.ReadSeqByThread, stateAfter.ReadSeqByThread)
+	state := boardState(t, h, project.ID)
+	if len(state.ReadSeqByThread) == 0 {
+		t.Fatalf("看板已读水位应保留: %+v", state.ReadSeqByThread)
 	}
 }
 

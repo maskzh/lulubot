@@ -38,7 +38,7 @@ func startCoreCLITestServer(t *testing.T) string {
 	if err := os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatalf("写入 fake-hc 失败: %v", err)
 	}
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
@@ -55,6 +55,7 @@ func startCoreCLITestServer(t *testing.T) string {
 		if err := st.UpsertBot(b); err != nil {
 			t.Fatalf("UpsertBot 失败: %v", err)
 		}
+		seedDefaultThreadForBot(t, st, b)
 	}
 	if err := st.UpsertTask(protocol.DispatchTask{
 		ID: "tk-1", BotID: "bot-1", BotName: "Lulu", Prompt: "hello core cli",

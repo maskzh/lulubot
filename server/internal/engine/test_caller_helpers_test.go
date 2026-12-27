@@ -101,6 +101,12 @@ func TestP1CloseThreadConcurrentSnapshotNoRace(t *testing.T) {
 
 func TestP1StaleBlockingSurfaceStaysActive(t *testing.T) {
 	e, st := newAuditEngine(t)
+	if err := st.UpsertBot(protocol.Bot{ID: "a", Name: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertThread(protocol.Thread{ID: "a", BotID: "a", Title: "a", Kind: protocol.ThreadKindUser, Status: protocol.ThreadStatusOpen}); err != nil {
+		t.Fatal(err)
+	}
 	e.doSync(func() {
 		e.threads = []protocol.Thread{{
 			ID: "a", BotID: "a", Status: protocol.ThreadStatusOpen, Generation: 2,

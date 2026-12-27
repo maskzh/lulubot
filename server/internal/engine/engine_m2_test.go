@@ -213,7 +213,7 @@ type testHarness struct {
 	t      *testing.T
 	root   string
 	sock   string
-	store  *store.FileStore
+	store  *store.SQLStore
 	runner *mockHerdrRunner
 	eng    *engine.Engine
 	srv    *transport.Server
@@ -241,7 +241,7 @@ func newTestHarness(t *testing.T, withMCPHTTP bool) *testHarness {
 			InitialDeliveryAttempt: 1,
 		},
 	})
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	var mcpPort *int
 	if withMCPHTTP {
 		p := 0

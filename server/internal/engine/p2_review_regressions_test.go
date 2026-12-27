@@ -34,9 +34,7 @@ func TestP2ArchiveIdempotentPreservesHistoryAndRejectsManagedDir(t *testing.T) {
 	if err := os.MkdirAll(extra.RunDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rec := protocol.TaskHistoryRecord{Task: protocol.DispatchTask{ID: "older", ThreadID: extra.ID, BotID: role.ID, Prompt: "history", CreatedAt: protocol.NowTimestamp(), Status: protocol.TaskStatusCompleted}}
-	raw, _ := json.Marshal(rec)
-	if err := os.WriteFile(filepath.Join(extra.RunDir, "history.jsonl"), append(raw, '\n'), 0o600); err != nil {
+	if err := h.store.UpsertTask(protocol.DispatchTask{ID: "older", ThreadID: extra.ID, BotID: role.ID, Prompt: "history", CreatedAt: protocol.NowTimestamp(), Status: protocol.TaskStatusCompleted}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(extra.RunDir, "marker.txt"), []byte("user-file"), 0o600); err != nil {
@@ -89,10 +87,7 @@ func TestP2ArchiveIdempotentPreservesHistoryAndRejectsManagedDir(t *testing.T) {
 		t.Fatalf("重复归档不得改写 ArchivedAt: first=%v second=%v", firstAt, got.ArchivedAt)
 	}
 	if history := h.store.LoadTaskHistory(extra.ID, nil, 30).Tasks; len(history) != 1 {
-		t.Fatalf("归档必须保留对话历史 history.jsonl: len=%d", len(history))
-	}
-	if _, err := os.Stat(filepath.Join(extra.RunDir, "history.jsonl")); err != nil {
-		t.Fatalf("history.jsonl 应保留: %v", err)
+		t.Fatalf("归档必须保留对话历史: len=%d", len(history))
 	}
 	if _, err := os.Stat(filepath.Join(extra.RunDir, "marker.txt")); err != nil {
 		t.Fatalf("用户文件应保留: %v", err)
@@ -147,14 +142,12 @@ func TestP2ProjectRPCErrorsAndArchiveAbort(t *testing.T) {
 	if err := os.WriteFile(managed, []byte("managed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(h.root, "state", "projects.json"), []byte("[{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	execStoreSQLForTest(t, h.root, `CREATE TRIGGER fail_projects_update BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'injected'); END`)
 	if r := c.call(protocol.MethodUpdateProject, map[string]any{"projectId": project.ID, "name": "updated"}); r.Error == nil {
-		t.Fatalf("损坏 projects.json 时更新项目应返回错误: %+v", r)
+		t.Fatalf("项目保存失败时更新项目应返回错误: %+v", r)
 	}
 	if r := c.call(protocol.MethodArchiveProject, map[string]any{"projectId": second.ID, "confirm": true}); r.Error == nil {
-		t.Fatalf("损坏 projects.json 时归档首段应返回错误: %+v", r)
+		t.Fatalf("项目保存失败时归档首段应返回错误: %+v", r)
 	}
 	if _, err := os.Stat(managed); err != nil {
 		t.Fatalf("归档首段失败不得继续执行清理: %v", err)

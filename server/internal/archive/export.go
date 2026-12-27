@@ -261,11 +261,6 @@ func sanitizeBotForExport(bot protocol.Bot, includeSecrets bool) protocol.Bot {
 	return out
 }
 
-// botArchivedHistoryLoader 可选接口：按默认话题读取归档历史任务与关联卡片（SQLStore 与 legacyjson 均实现）。
-type botArchivedHistoryLoader interface {
-	LoadArchivedTasksForThread(threadID string) ([]protocol.DispatchTask, []protocol.BotSurface, error)
-}
-
 // collectBotArchiveTasksAndSurfaces 汇总单聊活跃任务/卡片及默认话题归档历史，统一写入旧版 tasks.json 与 surfaces.json。
 func collectBotArchiveTasksAndSurfaces(st store.Store, botID string) ([]protocol.DispatchTask, []protocol.BotSurface, error) {
 	activeTasks := filterBotSingleChatTasks(st.LoadTasks(), botID)
@@ -279,31 +274,29 @@ func collectBotArchiveTasksAndSurfaces(st store.Store, botID string) ([]protocol
 	for _, sf := range surfaces {
 		seenSurfaces[sf.ID] = struct{}{}
 	}
-	if loader, ok := st.(botArchivedHistoryLoader); ok {
-		archivedTasks, archivedSurfaces, err := loader.LoadArchivedTasksForThread(botID)
-		if err != nil {
-			return nil, nil, err
+	archivedTasks, archivedSurfaces, err := st.LoadArchivedTasksForThread(botID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, tk := range archivedTasks {
+		if tk.BotID != botID || (tk.ThreadID != "" && tk.ThreadID != botID) {
+			continue
 		}
-		for _, tk := range archivedTasks {
-			if tk.BotID != botID || (tk.ThreadID != "" && tk.ThreadID != botID) {
-				continue
-			}
-			if _, exists := seenTasks[tk.ID]; exists {
-				continue
-			}
-			seenTasks[tk.ID] = struct{}{}
-			tasks = append(tasks, tk)
+		if _, exists := seenTasks[tk.ID]; exists {
+			continue
 		}
-		for _, sf := range archivedSurfaces {
-			if sf.BotID != botID {
-				continue
-			}
-			if _, exists := seenSurfaces[sf.ID]; exists {
-				continue
-			}
-			seenSurfaces[sf.ID] = struct{}{}
-			surfaces = append(surfaces, sf)
+		seenTasks[tk.ID] = struct{}{}
+		tasks = append(tasks, tk)
+	}
+	for _, sf := range archivedSurfaces {
+		if sf.BotID != botID {
+			continue
 		}
+		if _, exists := seenSurfaces[sf.ID]; exists {
+			continue
+		}
+		seenSurfaces[sf.ID] = struct{}{}
+		surfaces = append(surfaces, sf)
 	}
 	// 合并后保持最新在前，旧版导入按顺序写入时仍能由归档上限自然沉淀历史
 	sort.SliceStable(tasks, func(i, j int) bool {

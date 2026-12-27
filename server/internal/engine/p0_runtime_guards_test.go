@@ -12,7 +12,6 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/secrets"
-	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
@@ -38,7 +37,7 @@ func newReclaimHarness(t *testing.T) *testHarness {
 			InitialDeliveryAttempt: 1,
 		},
 	})
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	eng := engine.New(st, engine.Options{
 		Build:                 "reclaim-test",
 		HomeDirectory:         root,

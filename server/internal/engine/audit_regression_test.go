@@ -30,10 +30,10 @@ func (auditRunner) StartStream(context.Context, rt.CommandSpec) (rt.StreamProces
 	return nil, context.Canceled
 }
 
-func newAuditEngine(t *testing.T) (*Engine, *store.FileStore) {
+func newAuditEngine(t *testing.T) (*Engine, *store.SQLStore) {
 	t.Helper()
 	root := t.TempDir()
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestAuditRegression_DefaultHCSessionNameMatchesSwift(t *testing.T) {
 	t.Setenv(store.HomeEnvName, "")
 	fakeHome := t.TempDir()
 	defaultRoot := filepath.Join(fakeHome, store.DefaultRootFolderName)
-	stDefault := store.NewFileStore(defaultRoot)
+	stDefault := mustOpenTestStore(t, defaultRoot)
 	engDefault := New(stDefault, Options{
 		HomeDirectory:        fakeHome,
 		DisableEventFollower: true,
@@ -84,7 +84,7 @@ func TestAuditRegression_DefaultHCSessionNameMatchesSwift(t *testing.T) {
 	}
 
 	customRoot := filepath.Join(fakeHome, "custom-home")
-	stCustom := store.NewFileStore(customRoot)
+	stCustom := mustOpenTestStore(t, customRoot)
 	engCustom := New(stCustom, Options{
 		HomeDirectory:        fakeHome,
 		DisableEventFollower: true,
@@ -159,7 +159,7 @@ func TestAuditRegression_BlockedAlertTrackerAuthGraceAndPerTerminalDedup(t *test
 
 func TestAuditRegression_LoginShellFallbackDetectsAliasAgents(t *testing.T) {
 	root := t.TempDir()
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}

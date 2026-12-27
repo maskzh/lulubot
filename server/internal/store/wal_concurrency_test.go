@@ -14,7 +14,7 @@ import (
 
 func TestWALConcurrencyLongReadersSecondWriterAndCheckpointReclaim(t *testing.T) {
 	root := t.TempDir()
-	st, err := Open(root, OpenOptions{Mode: OpenModeServer})
+	st, err := Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,9 +110,9 @@ func TestWALConcurrencyLongReadersSecondWriterAndCheckpointReclaim(t *testing.T)
 	}
 }
 
-func TestRunTxRealCommitFailureRollsBackAtomically(t *testing.T) {
+func TestWriteTxRealCommitFailureRollsBackAtomically(t *testing.T) {
 	st := openFreshSQLStoreForTest(t, t.TempDir())
-	err := st.RunTx(func(tx StoreTx) error {
+	err := st.withWriteTx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`PRAGMA defer_foreign_keys = ON`); err != nil {
 			return err
 		}

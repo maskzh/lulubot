@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,7 +16,7 @@ import (
 
 func seedStageACLIStore(t *testing.T, root string) protocol.Bot {
 	t.Helper()
-	st, err := store.Open(root, store.OpenOptions{Mode: store.OpenModeCLI})
+	st, err := store.Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,102 +46,9 @@ func seedStageACLIStore(t *testing.T, root string) protocol.Bot {
 	return bot
 }
 
-func hashDirFiles(t *testing.T, root string) map[string][32]byte {
-	t.Helper()
-	out := make(map[string][32]byte)
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		out[filepath.ToSlash(rel)] = sha256.Sum256(data)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
-func TestStageAStoreExportReadOnlyLegacyLayout(t *testing.T) {
-	root := t.TempDir()
-	bot := seedStageACLIStore(t, root)
-	stateDir := filepath.Join(root, "state")
-	before := hashDirFiles(t, stateDir)
-
-	outDir := filepath.Join(t.TempDir(), "export")
-	var stdout, stderr bytes.Buffer
-	code := runStore([]string{"export", "--to", outDir, "--home", root}, &stdout, &stderr)
-	if code != exitCodeOK {
-		t.Fatalf("store export 失败 code=%d stderr=%s", code, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), outDir) {
-		t.Fatalf("导出提示缺少目标目录: %s", stdout.String())
-	}
-	// 只读导出不得改动 state 目录下任何数据库文件
-	after := hashDirFiles(t, stateDir)
-	if len(before) != len(after) {
-		t.Fatalf("只读导出改变了 state 文件集合: before=%v after=%v", before, after)
-	}
-	for name, sum := range before {
-		if after[name] != sum {
-			t.Fatalf("只读导出改写了 %s", name)
-		}
-	}
-	for _, rel := range []string{"state/bots.json", "state/threads.json", "state/tasks.json", "state/surfaces.json", "state/schedules.json", "state/schema.json"} {
-		if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(rel))); err != nil {
-			t.Fatalf("导出缺少旧布局文件 %s: %v", rel, err)
-		}
-	}
-	var bots []protocol.Bot
-	raw, err := os.ReadFile(filepath.Join(outDir, "state", "bots.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &bots); err != nil || len(bots) != 1 || bots[0].ID != bot.ID {
-		t.Fatalf("导出 bots.json 不符: %+v err=%v", bots, err)
-	}
-	var tasks []protocol.DispatchTask
-	raw, err = os.ReadFile(filepath.Join(outDir, "state", "tasks.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &tasks); err != nil || len(tasks) != 1 || tasks[0].ID != "task-cli" {
-		t.Fatalf("导出 tasks.json 不符: %+v err=%v", tasks, err)
-	}
-}
-
-func TestStageAStoreExportMissingDBDoesNotCreateState(t *testing.T) {
-	root := t.TempDir()
-	outDir := filepath.Join(t.TempDir(), "export")
-	var stdout, stderr bytes.Buffer
-	if code := runStore([]string{"export", "--to", outDir, "--home", root}, &stdout, &stderr); code != exitCodeErr {
-		t.Fatalf("缺少数据库时 store export 应失败，code=%d", code)
-	}
-	if _, err := os.Stat(filepath.Join(root, "state", store.SQLiteDBFileName)); !os.IsNotExist(err) {
-		t.Fatalf("只读导出失败不得创建数据库: %v", err)
-	}
-	if _, err := os.Stat(outDir); !os.IsNotExist(err) {
-		t.Fatalf("失败时不应创建导出目录: %v", err)
-	}
-	if code := runStore([]string{"export", "--home", root}, &stdout, &stderr); code != exitCodeErr {
-		t.Fatalf("缺少 --to 应失败，code=%d", code)
-	}
-}
-
 func TestStageAOpenCLIStoreNeverRebuildsBoardJSONL(t *testing.T) {
 	root := t.TempDir()
-	st, err := store.Open(root, store.OpenOptions{Mode: store.OpenModeServer})
+	st, err := store.Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}

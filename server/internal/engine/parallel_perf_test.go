@@ -22,13 +22,30 @@ import (
 )
 
 type countingTasksStore struct {
-	*store.FileStore
+	*store.SQLStore
 	updateTaskCalls atomic.Int64
 }
 
 func (c *countingTasksStore) UpdateTask(id string, mutate func(*protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error) {
 	c.updateTaskCalls.Add(1)
-	return c.FileStore.UpdateTask(id, mutate)
+	var out protocol.DispatchTask
+	var ok bool
+	_, err := c.CommitTasks(func(tx store.TaskTx) error {
+		rec, found, err := tx.GetTask(id)
+		if err != nil || !found {
+			return err
+		}
+		cand := rec.Task
+		if !mutate(&cand) {
+			return nil
+		}
+		if _, err := tx.PutTask(cand); err != nil {
+			return err
+		}
+		out, ok = cand, true
+		return nil
+	})
+	return out, ok, err
 }
 
 func newShortSocketPath(t *testing.T, prefix string) string {
@@ -62,7 +79,7 @@ func TestHookStepsStayInMemoryUntilReplyOrStop(t *testing.T) {
 			InitialDeliveryAttempt: 1,
 		},
 	})
-	st := &countingTasksStore{FileStore: store.NewFileStore(root)}
+	st := &countingTasksStore{SQLStore: mustOpenTestStore(t, root)}
 	eng := engine.New(st, engine.Options{
 		Build:                "perf-test",
 		HomeDirectory:        root,
@@ -93,7 +110,7 @@ func TestHookStepsStayInMemoryUntilReplyOrStop(t *testing.T) {
 		eng.Stop()
 	}()
 
-	h := &testHarness{t: t, root: root, sock: sock, store: st.FileStore, runner: runner, eng: eng, srv: srv}
+	h := &testHarness{t: t, root: root, sock: sock, store: st.SQLStore, runner: runner, eng: eng, srv: srv}
 	c := h.dialUnix(protocol.ClientKindTool)
 	bot := *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot
 
@@ -140,19 +157,7 @@ func TestHookStepsStayInMemoryUntilReplyOrStop(t *testing.T) {
 		t.Fatalf("10 次 Hook 应触发 0 次磁盘 UpdateTask，实际=%d", got)
 	}
 
-	// 模拟 tasks.json 瞬态不可读时的 reload：必须保留内存任务与已记录步骤，不得清表
-	tasksPath := filepath.Join(root, "state", "tasks.json")
-	if err := os.Chmod(tasksPath, 0o000); err != nil {
-		t.Fatalf("chmod 0000 tasks.json 失败: %v", err)
-	}
-	if r := c.call(protocol.MethodReload, nil); r.Kind != protocol.ReplyKindOK {
-		t.Fatalf("tasks.json 不可读时 reload 失败: %+v", r)
-	}
-	if err := os.Chmod(tasksPath, 0o644); err != nil {
-		t.Fatalf("chmod 0644 tasks.json 失败: %v", err)
-	}
-
-	// 恢复权限后正常 reload，进行中任务的内存步骤仍不能被磁盘旧内容覆盖
+	// reload 后进行中任务的内存步骤仍不能被磁盘旧内容覆盖
 	if r := c.call(protocol.MethodReload, nil); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("reload 失败: %+v", r)
 	}
@@ -179,7 +184,7 @@ func TestHookStepsStayInMemoryUntilReplyOrStop(t *testing.T) {
 		t.Fatalf("reply 失败: %+v", r)
 	}
 	var diskTask *protocol.DispatchTask
-	for _, tk := range store.NewFileStore(root).LoadTasks() {
+	for _, tk := range mustOpenTestStore(t, root).LoadTasks() {
 		if tk.ID == taskID {
 			cp := tk
 			diskTask = &cp
@@ -220,7 +225,7 @@ func TestHookStepsStayInMemoryUntilReplyOrStop(t *testing.T) {
 	eng.Stop()
 
 	var diskTask2 *protocol.DispatchTask
-	for _, tk := range store.NewFileStore(root).LoadTasks() {
+	for _, tk := range mustOpenTestStore(t, root).LoadTasks() {
 		if tk.ID == taskID2 {
 			cp := tk
 			diskTask2 = &cp
@@ -291,16 +296,16 @@ func TestEventFollowerRefreshesTerminalsConcurrentlyAndCoalescesBursts(t *testin
 	root := t.TempDir()
 	fakeHC := filepath.Join(root, "hc")
 	_ = os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755)
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	_ = st.Bootstrap()
 	claude := protocol.BuiltinAgents()[0]
 	_ = st.SaveAgents([]protocol.ExternalAgent{claude})
 	bot := protocol.Bot{ID: "bot-ev", Name: "EvBot", AgentID: claude.ID, WorkspacePath: filepath.Join(root, "bots", "bot-ev"), CreatedAt: protocol.NowTimestamp()}
-	_ = st.SaveBots([]protocol.Bot{bot})
+	_ = st.UpsertBot(bot)
 	now := protocol.NowTimestamp()
 	termA := protocol.ThreadTerminalName("th-ev-a", 1)
 	termB := protocol.ThreadTerminalName("th-ev-b", 1)
-	_ = st.SaveThreads([]protocol.Thread{
+	upsertThreadsForTest(t, st, []protocol.Thread{
 		{ID: "th-ev-a", BotID: bot.ID, Title: "A", Kind: protocol.ThreadKindUser, Status: protocol.ThreadStatusOpen, RunDir: filepath.Join(root, "threads", "th-ev-a"), AgentID: claude.ID, Generation: 1, Run: &protocol.ThreadRun{Generation: 1, TerminalName: termA, State: protocol.ThreadRunRunning, StartedAt: now}, CreatedAt: now, UpdatedAt: now, LastActiveAt: now},
 		{ID: "th-ev-b", BotID: bot.ID, Title: "B", Kind: protocol.ThreadKindUser, Status: protocol.ThreadStatusOpen, RunDir: filepath.Join(root, "threads", "th-ev-b"), AgentID: claude.ID, Generation: 1, Run: &protocol.ThreadRun{Generation: 1, TerminalName: termB, State: protocol.ThreadRunRunning, StartedAt: now}, CreatedAt: now, UpdatedAt: now, LastActiveAt: now},
 	})
@@ -419,15 +424,15 @@ func TestStaleOutOfOrderRefreshDoesNotFailRunningTaskOrOverwriteTitle(t *testing
 	root := t.TempDir()
 	fakeHC := filepath.Join(root, "hc")
 	_ = os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755)
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	_ = st.Bootstrap()
 	claude := protocol.BuiltinAgents()[0]
 	_ = st.SaveAgents([]protocol.ExternalAgent{claude})
 	bot := protocol.Bot{ID: "bot-ooo", Name: "OOOBot", AgentID: claude.ID, WorkspacePath: filepath.Join(root, "bots", "bot-ooo"), CreatedAt: protocol.NowTimestamp()}
-	_ = st.SaveBots([]protocol.Bot{bot})
+	_ = st.UpsertBot(bot)
 	now := protocol.NowTimestamp()
 	term := protocol.ThreadTerminalName("th-ooo", 1)
-	_ = st.SaveThreads([]protocol.Thread{
+	upsertThreadsForTest(t, st, []protocol.Thread{
 		{ID: "th-ooo", BotID: bot.ID, Title: "OOO", Kind: protocol.ThreadKindUser, Status: protocol.ThreadStatusOpen, RunDir: filepath.Join(root, "threads", "th-ooo"), AgentID: claude.ID, Generation: 1, Run: &protocol.ThreadRun{Generation: 1, TerminalName: term, State: protocol.ThreadRunRunning, StartedAt: now}, CreatedAt: now, UpdatedAt: now, LastActiveAt: now},
 	})
 	baseline := 0
@@ -608,12 +613,12 @@ func TestSubagentRefreshSingleLsParentFallbackAndErrorPreservation(t *testing.T)
 	root := t.TempDir()
 	fakeHC := filepath.Join(root, "hc")
 	_ = os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755)
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	_ = st.Bootstrap()
 	claude := protocol.BuiltinAgents()[0]
 	_ = st.SaveAgents([]protocol.ExternalAgent{claude})
 	bot := protocol.Bot{ID: "bot-sub", Name: "SubBot", AgentID: claude.ID, WorkspacePath: filepath.Join(root, "bots", "bot-sub"), CreatedAt: protocol.NowTimestamp()}
-	_ = st.SaveBots([]protocol.Bot{bot})
+	_ = st.UpsertBot(bot)
 	now := protocol.NowTimestamp()
 	var threads []protocol.Thread
 	var terms []string
@@ -628,7 +633,7 @@ func TestSubagentRefreshSingleLsParentFallbackAndErrorPreservation(t *testing.T)
 			CreatedAt: now, UpdatedAt: now, LastActiveAt: now,
 		})
 	}
-	_ = st.SaveThreads(threads)
+	upsertThreadsForTest(t, st, threads)
 
 	runner := &subagentListRunner{
 		terminals: terms,

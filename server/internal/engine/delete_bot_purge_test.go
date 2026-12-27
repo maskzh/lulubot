@@ -107,7 +107,7 @@ func newDeleteBotTestHarness(t *testing.T, memBackend *inMemoryMemoryBackend) *t
 		BundledHCPath: fakeHC,
 		SessionName:   "test-delete-bot",
 	})
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	eng := engine.New(st, engine.Options{
 		Build:                "delete-test",
 		HomeDirectory:        root,

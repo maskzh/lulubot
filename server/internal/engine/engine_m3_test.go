@@ -19,7 +19,6 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/secrets"
-	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/tailnet"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
@@ -249,7 +248,7 @@ func newM3Harness(t *testing.T, forceTailnet bool, tailnetHost string) *m3Harnes
 			InitialDeliveryAttempt: 1,
 		},
 	})
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	imFactory := newMockIMFactory()
 	imMgr := im.NewManager(imFactory)
 	sec := secrets.New(secrets.NewMemoryStore(nil), nil)

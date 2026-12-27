@@ -100,7 +100,7 @@ func TestCommitTasksSeqCommitSeqAndArchiveBoundary(t *testing.T) {
 			maxID = rec.Task.ID
 		}
 	}
-	if err := st.DeleteTask(maxID); err != nil {
+	if _, err := st.CommitTasks(func(tx TaskTx) error { return tx.DeleteTask(maxID) }); err != nil {
 		t.Fatal(err)
 	}
 	next := protocol.DispatchTask{ID: "task-after-delete", BotID: "b1", BotName: "B", ThreadID: "th1", Prompt: "p-next",
@@ -195,14 +195,14 @@ func TestTaskCallbackReentryGuard(t *testing.T) {
 	seedBotAndThread(t, st, "b1", "th1")
 	base := protocol.NewTimestamp(time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC))
 
-	err := st.RunTx(func(tx StoreTx) error {
+	err := st.withWriteTx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES('reentry-check','1')`); err != nil {
 			return err
 		}
 		err := st.UpsertTask(protocol.DispatchTask{ID: "t-reentry", BotID: "b1", BotName: "B", ThreadID: "th1", Prompt: "p",
 			Status: protocol.TaskStatusQueued, CreatedAt: base})
 		if !errors.Is(err, ErrTxReentrant) {
-			t.Fatalf("RunTx 回调重入 Store 应返回 ErrTxReentrant，实际 %v", err)
+			t.Fatalf("写事务回调重入 Store 应返回 ErrTxReentrant，实际 %v", err)
 		}
 		return err
 	})
@@ -212,14 +212,15 @@ func TestTaskCallbackReentryGuard(t *testing.T) {
 	if _, ok := st.FindTaskByID("th1", "t-reentry"); ok {
 		t.Fatalf("重入失败应回滚整个事务")
 	}
+	var reentryMeta int
+	if err := st.readDB.QueryRow(`SELECT COUNT(*) FROM meta WHERE key='reentry-check'`).Scan(&reentryMeta); err != nil || reentryMeta != 0 {
+		t.Fatalf("重入失败应回滚 meta 写入: count=%d err=%v", reentryMeta, err)
+	}
 
 	_, err = st.CommitTasks(func(tx TaskTx) error {
 		if _, err := tx.PutTask(protocol.DispatchTask{ID: "t-reentry-2", BotID: "b1", BotName: "B", ThreadID: "th1", Prompt: "p",
 			Status: protocol.TaskStatusQueued, CreatedAt: base}); err != nil {
 			return err
-		}
-		if _, _, err := st.LoadTasksWithSeq(); !errors.Is(err, ErrTxReentrant) {
-			t.Fatalf("回调内读取也应被重入守卫阻断: %v", err)
 		}
 		_, _, err := st.AppendBoardEntry("board-x", BoardEntry{Kind: BoardEntryKindNote, Text: "x"})
 		if !errors.Is(err, ErrTxReentrant) {
@@ -241,35 +242,14 @@ func TestReplaceAPIsDiffDeleteAndArchivedIsolation(t *testing.T) {
 	// 两个 Bot 与话题
 	seedBotAndThread(t, st, "b1", "t1")
 	seedBotAndThread(t, st, "b2", "t2")
-	bots := st.LoadBots()
-	if err := st.SaveBots(bots[:1]); err != nil {
-		t.Fatalf("SaveBots 差集失败: %v", err)
+	if _, err := st.DeleteBotWithResult("b2"); err != nil {
+		t.Fatalf("DeleteBotWithResult 失败: %v", err)
 	}
 	threads := st.LoadThreads()
 	if len(threads) != 1 || threads[0].ID != "t1" {
-		t.Fatalf("SaveBots 删除 b2 只应级联 b2 话题且保留 b1: %+v", threads)
+		t.Fatalf("删除 b2 只应级联 b2 话题且保留 b1: %+v", threads)
 	}
-	// SaveThreads 差集删除不误伤其他话题与任务
-	seedBotAndThread(t, st, "b2", "t2")
-	taskT1 := protocol.DispatchTask{ID: "task-t1", BotID: "b1", BotName: "B1", ThreadID: "t1", Prompt: "p", Status: protocol.TaskStatusCompleted, CreatedAt: now}
-	if err := st.UpsertTask(taskT1); err != nil {
-		t.Fatal(err)
-	}
-	threads = st.LoadThreads()
-	var onlyT1 []protocol.Thread
-	for _, th := range threads {
-		if th.ID == "t1" {
-			onlyT1 = append(onlyT1, th)
-		}
-	}
-	if err := st.SaveThreads(onlyT1); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := st.FindTaskByID("t1", "task-t1"); !ok {
-		t.Fatalf("SaveThreads 不应影响其他话题任务")
-	}
-
-	// 归档卡片隔离：SaveSurfaces 仅替换活跃集合
+	// 归档卡片隔离：UpsertSurface 只操作活跃集合
 	archived := protocol.BotSurface{ID: "sf-arch", BotID: "b1", ThreadID: "t1", Mode: protocol.SurfaceModeInteractive,
 		Status: protocol.SurfaceStatusResolved, CreatedAt: now, UpdatedAt: now}
 	if err := st.UpsertSurface(archived); err != nil {
@@ -283,42 +263,16 @@ func TestReplaceAPIsDiffDeleteAndArchivedIsolation(t *testing.T) {
 	}
 	active := protocol.BotSurface{ID: "sf-active", BotID: "b1", ThreadID: "t1", Mode: protocol.SurfaceModeInteractive,
 		Status: protocol.SurfaceStatusActive, CreatedAt: now, UpdatedAt: now}
-	if err := st.SaveSurfaces([]protocol.BotSurface{active}); err != nil {
+	if err := st.UpsertSurface(active); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveSurfaces([]protocol.BotSurface{}); err != nil {
+	active.Status = protocol.SurfaceStatusResolved
+	if err := st.UpsertSurface(active); err != nil {
 		t.Fatal(err)
 	}
 	var archivedCount int
 	if err := st.readDB.QueryRow(`SELECT COUNT(*) FROM surfaces WHERE id='sf-arch' AND archived=1`).Scan(&archivedCount); err != nil || archivedCount != 1 {
-		t.Fatalf("SaveSurfaces 不得误伤已归档卡片: count=%d err=%v", archivedCount, err)
-	}
-
-	// PruneOrphanedState 仅清理 archived=0 的孤儿卡片
-	orphanActive := protocol.BotSurface{ID: "sf-orphan", BotID: "b1", ThreadID: "t1", Mode: protocol.SurfaceModeInteractive,
-		Status: protocol.SurfaceStatusActive, CreatedAt: now, UpdatedAt: now}
-	if err := st.UpsertSurface(orphanActive); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.withWriteTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE surfaces SET bot_id='gone-bot' WHERE id='sf-orphan'`); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO surfaces(id, bot_id, thread_id, task_id, archived_task_id, status, mode, updated_ms, archived, ord, body)
-			VALUES('sf-orphan-arch', 'gone-bot', 't1', NULL, 'old-task', 'resolved', 'interactive', 1, 1, 99, '{}')`)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.PruneOrphanedState(); err != nil {
-		t.Fatal(err)
-	}
-	var orphanActiveCount, orphanArchivedCount int
-	if err := st.readDB.QueryRow(`SELECT COUNT(*) FROM surfaces WHERE id='sf-orphan'`).Scan(&orphanActiveCount); err != nil || orphanActiveCount != 0 {
-		t.Fatalf("PruneOrphanedState 应删除活跃孤儿卡片: count=%d err=%v", orphanActiveCount, err)
-	}
-	if err := st.readDB.QueryRow(`SELECT COUNT(*) FROM surfaces WHERE id='sf-orphan-arch' AND archived=1`).Scan(&orphanArchivedCount); err != nil || orphanArchivedCount != 1 {
-		t.Fatalf("PruneOrphanedState 不得删除已归档卡片: count=%d err=%v", orphanArchivedCount, err)
+		t.Fatalf("UpsertSurface 不得误伤已归档卡片: count=%d err=%v", archivedCount, err)
 	}
 }
 
@@ -349,7 +303,7 @@ func TestWeakFKOwnershipLateWritesAndDeleteBot(t *testing.T) {
 
 	// 删除定时任务后迟到回写返回 ErrNotFound
 	sched := protocol.BotSchedule{ID: "sc-1", BotID: "b1", ThreadID: "th1", Name: "s", Prompt: "p", Kind: testScheduleKind(now), CreatedAt: now, Enabled: true, SessionMode: protocol.ScheduleSessionMain}
-	if err := st.UpsertSchedule(sched); err != nil {
+	if err := st.CreateSchedule(sched); err != nil {
 		t.Fatal(err)
 	}
 	deleted, err := st.DeleteSchedule("sc-1")
@@ -360,8 +314,8 @@ func TestWeakFKOwnershipLateWritesAndDeleteBot(t *testing.T) {
 		t.Fatalf("二次删除应返回 false: deleted=%v err=%v", deleted2, err)
 	}
 	sched.FireCount = 5
-	if err := st.UpsertSchedule(sched); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("已删定时任务迟到回写应 ErrNotFound，实际 %v", err)
+	if err := st.UpdateSchedule(sched); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("已删定时任务迟到更新应 ErrNotFound，实际 %v", err)
 	}
 	if items := st.LoadSchedules(); len(items) != 0 {
 		t.Fatalf("已删定时任务不得复活: %+v", items)
@@ -391,7 +345,7 @@ func TestWeakFKOwnershipLateWritesAndDeleteBot(t *testing.T) {
 	}
 	bots := st.LoadBots()
 	bots[0].Avatar = &avatarPath
-	if err := st.SaveBots(bots); err != nil {
+	if err := st.UpsertBot(bots[0]); err != nil {
 		t.Fatal(err)
 	}
 	delRes, err := st.DeleteBotWithResult("b1")
@@ -421,7 +375,7 @@ func TestWeakFKOwnershipLateWritesAndDeleteBot(t *testing.T) {
 	if err := st.UpsertTask(protocol.DispatchTask{ID: "t-late", BotID: "b1", ThreadID: "th1", Prompt: "p", CreatedAt: now}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("已删 Bot 迟到任务写入应 ErrNotFound，实际 %v", err)
 	}
-	if err := st.UpsertSchedule(protocol.BotSchedule{ID: "sc-3", BotID: "b1", Kind: testScheduleKind(now), CreatedAt: now}); !errors.Is(err, ErrNotFound) {
+	if err := st.CreateSchedule(protocol.BotSchedule{ID: "sc-3", BotID: "b1", Kind: testScheduleKind(now), CreatedAt: now}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("已删 Bot 迟到定时任务写入应 ErrNotFound，实际 %v", err)
 	}
 
@@ -435,7 +389,7 @@ func TestWeakFKOwnershipLateWritesAndDeleteBot(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_ = st.UpsertSchedule(protocol.BotSchedule{ID: "sc-race", BotID: "b3", ThreadID: "th3", Prompt: fmt.Sprintf("late-%d", i), Kind: testScheduleKind(now), CreatedAt: now, Enabled: true})
+			_ = st.UpdateSchedule(protocol.BotSchedule{ID: "sc-race", BotID: "b3", ThreadID: "th3", Prompt: fmt.Sprintf("late-%d", i), Kind: testScheduleKind(now), CreatedAt: now, Enabled: true})
 		}(i)
 	}
 	wg.Add(1)
@@ -471,27 +425,27 @@ func TestBoardSingleTransactionAndSeqColumns(t *testing.T) {
 	if err != nil || inserted || dup.Seq != 1 || dup.Text != "first" {
 		t.Fatalf("去重结果异常: dup=%+v inserted=%v err=%v", dup, inserted, err)
 	}
-	// MarkBoardRead 推进逻辑 LastSeq 但不改 event_tail_seq
+	// MarkBoardRead 推进逻辑 LastSeq
 	if err := st.MarkBoardRead(rootID, "th-1", 5); err != nil {
 		t.Fatal(err)
 	}
-	var lastSeq, tailSeq int
-	if err := st.readDB.QueryRow(`SELECT last_seq, event_tail_seq FROM board_state WHERE board_key=?`, rootID).Scan(&lastSeq, &tailSeq); err != nil {
+	var lastSeq int
+	if err := st.readDB.QueryRow(`SELECT last_seq FROM board_state WHERE board_key=?`, rootID).Scan(&lastSeq); err != nil {
 		t.Fatal(err)
 	}
-	if lastSeq != 5 || tailSeq != 1 {
-		t.Fatalf("逻辑 last_seq 与事件 event_tail_seq 应独立维护: last=%d tail=%d", lastSeq, tailSeq)
+	if lastSeq != 5 {
+		t.Fatalf("逻辑 last_seq 应为 5，实际 %d", lastSeq)
 	}
 	// 下一条事件 seq 必须避开已推进的逻辑水位
 	next, inserted, err := st.AppendBoardEntry(rootID, BoardEntry{Kind: BoardEntryKindNote, Text: "second", DedupKey: "n2"})
 	if err != nil || !inserted || next.Seq != 6 {
 		t.Fatalf("逻辑水位推进后新事件 seq 应为 6: %+v err=%v", next, err)
 	}
-	if err := st.readDB.QueryRow(`SELECT last_seq, event_tail_seq FROM board_state WHERE board_key=?`, rootID).Scan(&lastSeq, &tailSeq); err != nil {
+	if err := st.readDB.QueryRow(`SELECT last_seq FROM board_state WHERE board_key=?`, rootID).Scan(&lastSeq); err != nil {
 		t.Fatal(err)
 	}
-	if lastSeq != 6 || tailSeq != 6 {
-		t.Fatalf("追加后 last_seq 与 event_tail_seq 均应为 6: last=%d tail=%d", lastSeq, tailSeq)
+	if lastSeq != 6 {
+		t.Fatalf("追加后 last_seq 应为 6: last=%d", lastSeq)
 	}
 	// 不存在看板 UpdateBoardState 返回零值且不创建
 	zero, updated, err := st.UpdateBoardState("missing-board", func(s *BoardState) bool { s.CoordinatorBotID = "x"; return true })
@@ -505,108 +459,73 @@ func TestBoardSingleTransactionAndSeqColumns(t *testing.T) {
 	}
 }
 
-func TestCommitSequencerOutOfOrderCallbacks(t *testing.T) {
+func TestPurgeBotStateForOverwritePreservesOtherTopicArchivedHistory(t *testing.T) {
 	st := openFreshSQLStoreForTest(t, t.TempDir())
-	seedBotAndThread(t, st, "b1", "th1")
-	seedBotAndThread(t, st, "b2", "th2")
-	now := protocol.NewTimestamp(time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC))
-
-	// 两个不同任务：第 11 次改 B 先于第 10 次改 A 到达
-	taskA := protocol.DispatchTask{ID: "task-A", BotID: "b1", BotName: "B1", ThreadID: "th1", Prompt: "a", Status: protocol.TaskStatusRunning, CreatedAt: now}
-	taskB := protocol.DispatchTask{ID: "task-B", BotID: "b2", BotName: "B2", ThreadID: "th2", Prompt: "b", Status: protocol.TaskStatusRunning, CreatedAt: now}
-	if err := st.UpsertTask(taskA); err != nil {
+	seedBotAndThread(t, st, "b1", "b1")
+	now := protocol.Timestamp{Time: time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)}
+	if err := st.UpsertThread(protocol.Thread{
+		ID: "t-extra", BotID: "b1", Title: "extra", Kind: protocol.ThreadKindUser, Status: protocol.ThreadStatusOpen,
+		CreatedAt: now, UpdatedAt: now, LastActiveAt: now,
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.UpsertTask(taskB); err != nil {
-		t.Fatal(err)
+	insertArchived := func(task protocol.DispatchTask, seq int64) {
+		t.Helper()
+		row, err := taskRowOf(task, seq, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.withWriteTx(func(tx *sql.Tx) error {
+			_, err := tx.Exec(`INSERT INTO tasks(id, seq, thread_id, bot_id, status, parent_task_id, root_task_id, created_ms, archived, body)
+				VALUES(?,?,?,?,?,?,?,?,?,?)`, row.id, row.seq, row.threadID, row.botID, row.status, row.parentTaskID, row.rootTaskID, row.createdMS, row.archived, row.body)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// 记录初始 commit seq
-	_, startSeq, err := st.LoadTasksWithSeq()
-	if err != nil {
-		t.Fatal(err)
+	insertArchived(protocol.DispatchTask{ID: "default-old", BotID: "b1", ThreadID: "b1", Prompt: "d", Status: protocol.TaskStatusCompleted, CreatedAt: now}, 1)
+	insertArchived(protocol.DispatchTask{ID: "extra-old", BotID: "b1", ThreadID: "t-extra", Prompt: "e", Status: protocol.TaskStatusCompleted, CreatedAt: now}, 2)
+	for _, sf := range []protocol.BotSurface{
+		{ID: "sf-default-active", BotID: "b1", ThreadID: "b1", Mode: protocol.SurfaceModeInteractive, Status: protocol.SurfaceStatusActive, UpdatedAt: now},
+		{ID: "sf-default-arch", BotID: "b1", ThreadID: "b1", Mode: protocol.SurfaceModeInteractive, Status: protocol.SurfaceStatusResolved, UpdatedAt: now},
+		{ID: "sf-extra-arch", BotID: "b1", ThreadID: "t-extra", Mode: protocol.SurfaceModeInteractive, Status: protocol.SurfaceStatusResolved, UpdatedAt: now},
+	} {
+		if err := st.UpsertSurface(sf); err != nil {
+			t.Fatal(err)
+		}
 	}
-	resA, err := st.CommitTasks(func(tx TaskTx) error {
-		rec, ok, err := tx.GetTask("task-A")
-		if err != nil || !ok {
+	if err := st.withWriteTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE surfaces SET archived=1, archived_task_id='default-old' WHERE id='sf-default-arch'`); err != nil {
 			return err
 		}
-		rec.Task.Status = protocol.TaskStatusCompleted
-		_, err = tx.PutTask(rec.Task)
+		_, err := tx.Exec(`UPDATE surfaces SET archived=1, archived_task_id='extra-old' WHERE id='sf-extra-arch'`)
 		return err
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PurgeBotStateForOverwrite("b1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.FindTaskByID("b1", "default-old"); ok {
+		t.Fatalf("默认话题归档任务应被清理")
+	}
+	if _, ok := st.FindTaskByID("t-extra", "extra-old"); !ok {
+		t.Fatalf("其他话题归档任务必须保留")
+	}
+	var remaining []string
+	rows, err := st.readDB.Query(`SELECT id FROM surfaces ORDER BY id ASC`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resB, err := st.CommitTasks(func(tx TaskTx) error {
-		rec, ok, err := tx.GetTask("task-B")
-		if err != nil || !ok {
-			return err
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
 		}
-		rec.Task.Status = protocol.TaskStatusFailed
-		_, err = tx.PutTask(rec.Task)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
+		remaining = append(remaining, id)
 	}
-	if resB.CommitSeq != resA.CommitSeq+1 {
-		t.Fatalf("CommitSeq 应严格递增: A=%d B=%d", resA.CommitSeq, resB.CommitSeq)
-	}
-
-	var applied []uint64
-	seq := NewCommitSequencer(startSeq+1, func(res TaskCommitResult) { applied = append(applied, res.CommitSeq) })
-	// 倒序到达：B(seq+1) 先到，必须暂存等待 A(seq)
-	if got := seq.Push(resB); len(got) != 0 || seq.PendingCount() != 1 {
-		t.Fatalf("缺口提交不应直接应用: got=%v pending=%d", got, seq.PendingCount())
-	}
-	// A 到达后按 A→B 连续应用，A 不丢
-	got := seq.Push(resA)
-	if len(got) != 2 || got[0].CommitSeq != resA.CommitSeq || got[1].CommitSeq != resB.CommitSeq {
-		t.Fatalf("缺口补齐后应按序应用 A→B: %+v", got)
-	}
-	if seq.PendingCount() != 0 || seq.NextSeq() != resB.CommitSeq+1 {
-		t.Fatalf("应用后水位异常: pending=%d next=%d", seq.PendingCount(), seq.NextSeq())
-	}
-
-	// 同一任务：先删后到的旧更新不得复活删除行
-	resUpdate, err := st.CommitTasks(func(tx TaskTx) error {
-		rec, ok, err := tx.GetTask("task-A")
-		if err != nil || !ok {
-			return err
-		}
-		rec.Task.Prompt = "A-older-update"
-		_, err = tx.PutTask(rec.Task)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	resDelete, err := st.CommitTasks(func(tx TaskTx) error {
-		return tx.DeleteTask("task-A")
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mirrorApplied []TaskCommitResult
-	seq2 := NewCommitSequencer(resUpdate.CommitSeq, nil)
-	mirror := map[string]protocol.DispatchTask{}
-	seq2.apply = func(r TaskCommitResult) {
-		mirrorApplied = append(mirrorApplied, r)
-		for _, rec := range r.Upserted {
-			mirror[rec.Task.ID] = rec.Task
-		}
-		for _, id := range r.Deleted {
-			delete(mirror, id)
-		}
-	}
-	if got := seq2.Push(resDelete); len(got) != 0 {
-		t.Fatalf("删除提交先到且缺口未补时不应应用: %+v", got)
-	}
-	got = seq2.Push(resUpdate)
-	if len(got) != 2 || len(mirrorApplied) != 2 {
-		t.Fatalf("同任务倒序提交补齐后应按序应用两条: got=%d", len(got))
-	}
-	if _, exists := mirror["task-A"]; exists {
-		t.Fatalf("同任务按序应用后删除行不得因旧更新复活")
+	rows.Close()
+	if len(remaining) != 1 || remaining[0] != "sf-extra-arch" {
+		t.Fatalf("仅应保留其他话题归档卡片，实际 %v", remaining)
 	}
 }

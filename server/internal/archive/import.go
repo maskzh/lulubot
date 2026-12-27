@@ -576,54 +576,8 @@ func restoreWorkspace(stageDir, dstWorkspace string, cleanExisting bool) (int, e
 	return count, err
 }
 
-// overwriteStatePurger 可选接口：覆盖导入专用单事务清理（SQLStore 实现，保留 Bot 与话题行）。
-type overwriteStatePurger interface {
-	PurgeBotStateForOverwrite(botID string) error
-}
-
 func purgeBotStateForOverwrite(st store.Store, botID string) error {
-	if purger, ok := st.(overwriteStatePurger); ok {
-		return purger.PurgeBotStateForOverwrite(botID)
-	}
-	// 旧 JSON 布局回退：逐文件清理原有覆盖范围，保留 Bot 与话题行
-	for _, tk := range st.LoadTasks() {
-		if tk.BotID == botID {
-			if err := st.DeleteTask(tk.ID); err != nil {
-				return err
-			}
-		}
-	}
-	for _, sc := range st.LoadSchedules() {
-		if sc.BotID == botID {
-			if _, err := st.DeleteSchedule(sc.ID); err != nil {
-				return err
-			}
-		}
-	}
-	surfaces := st.LoadSurfaces()
-	kept := make([]protocol.BotSurface, 0, len(surfaces))
-	changed := false
-	for _, sf := range surfaces {
-		if sf.BotID == botID {
-			changed = true
-			continue
-		}
-		kept = append(kept, sf)
-	}
-	if changed {
-		if err := st.SaveSurfaces(kept); err != nil {
-			return err
-		}
-	}
-	if cursors, exists := st.LoadReadCursors(); exists {
-		if _, ok := cursors[botID]; ok {
-			delete(cursors, botID)
-			if err := st.SaveReadCursors(cursors); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return st.PurgeBotStateForOverwrite(botID)
 }
 
 func restoreTasks(stageDir string, st store.Store, bot protocol.Bot, isClone bool) (int, map[string]string, error) {

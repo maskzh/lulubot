@@ -8,11 +8,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
-	"github.com/maskzh/lulubot/server/internal/store"
 )
 
 func TestRecentHistoryQATextBudget(t *testing.T) {
-	st := store.NewFileStore(t.TempDir())
+	st := mustOpenTestStore(t, t.TempDir())
+	for _, id := range []string{"b1", "b2"} {
+		if err := st.UpsertBot(protocol.Bot{ID: id, Name: id}); err != nil {
+			t.Fatalf("写入 Bot %s 失败: %v", id, err)
+		}
+	}
 	e := &Engine{store: st}
 	add := func(botID string, i int, prompt, reply string) {
 		t.Helper()

@@ -332,7 +332,7 @@ func TestMacInvokeAndMCP(t *testing.T) {
 
 func TestServerHTTPHandlerReuse(t *testing.T) {
 	root := t.TempDir()
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}

@@ -18,7 +18,7 @@ import (
 func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	// 1. 构造源本地数据目录（含 Bot + 工作区 + Artifact）
 	srcHome := filepath.Join(t.TempDir(), "src-home")
-	srcStore := store.NewFileStore(srcHome)
+	srcStore := mustOpenTestStore(t, srcHome)
 	if err := srcStore.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 
 	// 3. CLI 本地导入到目标数据目录
 	dstHome := filepath.Join(t.TempDir(), "dst-home")
-	dstStore := store.NewFileStore(dstHome)
+	dstStore := mustOpenTestStore(t, dstHome)
 	if err := dstStore.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 
 	// 4. 启动带 Engine 的远程 HTTP 测试服务，验证 CLI --server 跨服导出与克隆导入
 	// CLI 本地导入已把 dstHome 迁为 SQLite 单库，测试服务直接打开同一个 SQLStore。
-	dstSQL, err := store.Open(dstHome, store.OpenOptions{Mode: store.OpenModeCLI})
+	dstSQL, err := store.Open(dstHome)
 	if err != nil {
 		t.Fatalf("打开目标 SQLStore 失败：%v", err)
 	}

@@ -155,12 +155,10 @@ type Engine struct {
 	taskStoreMu    sync.Mutex
 	surfaceStoreMu sync.Mutex
 
-	// SQLStore 任务事务扩展与提交序镜像（legacyjson 下 taskStore 为 nil，回退全量重载）
-	taskStore       engineTaskStore
-	commitSeq       *store.CommitSequencer
-	commitBroadcast map[uint64]bool
-	taskSeqs        map[string]int64
-	loopGID         atomic.Int64
+	// 任务提交序镜像（按下发 CommitSeq 连续应用）
+	lastCommitSeq uint64
+	taskSeqs      map[string]int64
+	loopGID       atomic.Int64
 
 	// herdr 终端状态刷新的按终端去重与合并调度器（不同终端并发刷新，同终端突发事件合并）
 	refreshMu       sync.Mutex
@@ -356,10 +354,8 @@ func New(st store.Store, opts Options) *Engine {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	taskStoreExt, _ := st.(engineTaskStore)
 	e := &Engine{
 		store:                      st,
-		taskStore:                  taskStoreExt,
 		build:                      build,
 		homeDirectory:              home,
 		runtime:                    herdr,
@@ -516,25 +512,37 @@ func (e *Engine) Stop() {
 	<-e.doneCh
 	e.bgWG.Wait()
 	// 主循环与后台协程均已退出后再一次性落盘未结单步骤，确保不漏队列尾部 Hook 且并发 Stop 均等落盘完成。
-	e.stopPersistOnce.Do(func() {
-		for _, tk := range e.tasks {
-			if !protocol.IsPendingTaskStatus(tk.Status) || len(tk.Steps) == 0 {
-				continue
-			}
-			steps := append([]protocol.TaskStep(nil), tk.Steps...)
-			if _, _, err := e.mutateTaskCond(tk.ID, func(cur *protocol.DispatchTask) bool {
-				if !protocol.IsPendingTaskStatus(cur.Status) {
-					return false
-				}
-				cur.Steps = steps
-				return true
-			}); err != nil {
-				log.Printf("[engine] 停机保存进行中任务 %s 步骤失败：%v", tk.ID, err)
-			}
-		}
-	})
+	e.stopPersistOnce.Do(e.persistPendingTaskStepsOnStop)
 	if e.scheduler != nil {
 		e.scheduler.Wait()
+	}
+}
+
+// persistPendingTaskStepsOnStop 主循环退出后直接串行提交未结单任务的内存步骤，不依赖 runOnLoop。
+func (e *Engine) persistPendingTaskStepsOnStop() {
+	e.taskStoreMu.Lock()
+	defer e.taskStoreMu.Unlock()
+	for _, tk := range e.tasks {
+		if !protocol.IsPendingTaskStatus(tk.Status) || len(tk.Steps) == 0 {
+			continue
+		}
+		steps := append([]protocol.TaskStep(nil), tk.Steps...)
+		_, err := e.store.CommitTasks(func(tx store.TaskTx) error {
+			rec, ok, err := tx.GetTask(tk.ID)
+			if err != nil || !ok {
+				return err
+			}
+			if !protocol.IsPendingTaskStatus(rec.Task.Status) {
+				return nil
+			}
+			cand := rec.Task
+			cand.Steps = steps
+			_, err = tx.PutTask(cand)
+			return err
+		})
+		if err != nil {
+			log.Printf("[engine] 停机保存进行中任务 %s 步骤失败：%v", tk.ID, err)
+		}
 	}
 }
 
@@ -711,13 +719,7 @@ func (e *Engine) bootstrapLocked() error {
 		return err
 	}
 	_ = e.store.ResetUploads()
-	if err := e.store.Migrate(); err != nil {
-		return err
-	}
 	_, _ = e.store.EnsureLead()
-	if err := e.store.PruneOrphanedState(); err != nil {
-		return err
-	}
 
 	e.reloadLocked(false)
 	e.normalizeStaleBlockingSurfacesLocked()

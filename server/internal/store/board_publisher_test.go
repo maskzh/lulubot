@@ -3,12 +3,15 @@ package store
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 )
+
+func pad3(i int) string { return fmt.Sprintf("%03d", i) }
 
 func seedBoardPublisherEvents(t *testing.T, st *SQLStore, boardKey string, count int) []string {
 	t.Helper()
@@ -63,19 +66,19 @@ func listBoardTmpFiles(t *testing.T, dir string) []string {
 
 func TestBoardPublisherPublishReconcileShortWriteAndMiddleCorruption(t *testing.T) {
 	root := t.TempDir()
-	st, err := Open(root, OpenOptions{Mode: OpenModeServer})
+	st, err := Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	pub := NewBoardPublisher(st)
+
 	boardKey := "prj-publish"
 	lines := seedBoardPublisherEvents(t, st, boardKey, 4)
 	expected := expectedBoardContent(lines)
 	path := st.BoardFilePath(boardKey)
 
 	// 1. 首次 Publish：文件缺失，从 board_events 原子重建
-	if err := pub.Publish(boardKey); err != nil {
+	if err := st.PublishBoard(boardKey); err != nil {
 		t.Fatalf("Publish 失败: %v", err)
 	}
 	got, err := os.ReadFile(path)
@@ -90,7 +93,7 @@ func TestBoardPublisherPublishReconcileShortWriteAndMiddleCorruption(t *testing.
 	if err := os.WriteFile(path, []byte(expected[:len(expected)-8]), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := pub.Reconcile(boardKey); err != nil {
+	if err := st.PublishBoard(boardKey); err != nil {
 		t.Fatalf("短写后 Reconcile 失败: %v", err)
 	}
 	got, _ = os.ReadFile(path)
@@ -104,7 +107,7 @@ func TestBoardPublisherPublishReconcileShortWriteAndMiddleCorruption(t *testing.
 	if err := os.WriteFile(path, []byte(prefix), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := pub.Publish(boardKey); err != nil {
+	if err := st.PublishBoard(boardKey); err != nil {
 		t.Fatalf("前缀缺失 Publish 失败: %v", err)
 	}
 	got, _ = os.ReadFile(path)
@@ -126,7 +129,7 @@ func TestBoardPublisherPublishReconcileShortWriteAndMiddleCorruption(t *testing.
 	if err := st.readDB.QueryRow(`SELECT MAX(seq) FROM board_events WHERE board_key=?`, boardKey).Scan(&tailSeq); err != nil || tailSeq != lineCount {
 		t.Fatalf("测试前置尾号异常: %d err=%v", tailSeq, err)
 	}
-	if err := pub.Publish(boardKey); err != nil {
+	if err := st.PublishBoard(boardKey); err != nil {
 		t.Fatalf("同尾号中段损坏后 Publish 失败: %v", err)
 	}
 	got, _ = os.ReadFile(path)
@@ -141,7 +144,7 @@ func TestBoardPublisherPublishReconcileShortWriteAndMiddleCorruption(t *testing.
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := pub.Reconcile(boardKey); err != nil {
+	if err := st.PublishBoard(boardKey); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = os.ReadFile(path)
@@ -152,16 +155,16 @@ func TestBoardPublisherPublishReconcileShortWriteAndMiddleCorruption(t *testing.
 
 func TestBoardPublisherConcurrentRebuildReadersAlwaysComplete(t *testing.T) {
 	root := t.TempDir()
-	st, err := Open(root, OpenOptions{Mode: OpenModeServer})
+	st, err := Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	pub := NewBoardPublisher(st)
+
 	boardKey := "prj-concurrent"
 	lines := seedBoardPublisherEvents(t, st, boardKey, 6)
 	expected := []byte(expectedBoardContent(lines))
-	if err := pub.Reconcile(boardKey); err != nil {
+	if err := st.PublishBoard(boardKey); err != nil {
 		t.Fatal(err)
 	}
 	path := st.BoardFilePath(boardKey)
@@ -208,7 +211,7 @@ func TestBoardPublisherConcurrentRebuildReadersAlwaysComplete(t *testing.T) {
 		go func() {
 			defer writers.Done()
 			for i := 0; i < 60; i++ {
-				if err := pub.Rebuild(boardKey); err != nil {
+				if err := st.PublishBoard(boardKey); err != nil {
 					errCh <- err
 					return
 				}
@@ -235,17 +238,17 @@ func (e *contentMismatchError) Error() string {
 	return "board.jsonl 内容不一致: got=" + e.got + " want=" + e.want
 }
 
-func TestOpenCLINeverRebuildsBoardFile(t *testing.T) {
+func TestOpenDoesNotSyncBoardsAndSyncAllBoardsRebuilds(t *testing.T) {
 	root := t.TempDir()
-	st, err := Open(root, OpenOptions{Mode: OpenModeServer})
+	st, err := Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	boardKey := "prj-cli-no-rebuild"
 	lines := seedBoardPublisherEvents(t, st, boardKey, 3)
 	expected := expectedBoardContent(lines)
-	pub := NewBoardPublisher(st)
-	if err := pub.Reconcile(boardKey); err != nil {
+
+	if err := st.PublishBoard(boardKey); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {
@@ -256,22 +259,25 @@ func TestOpenCLINeverRebuildsBoardFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(corrupt), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cliStore, err := Open(root, OpenOptions{Mode: OpenModeCLI})
+	reopened, err := Open(root)
 	if err != nil {
-		t.Fatalf("CLI 打开失败: %v", err)
+		t.Fatalf("普通打开失败: %v", err)
 	}
-	_ = cliStore.Close()
+	_ = reopened.Close()
 	got, _ := os.ReadFile(path)
 	if string(got) != corrupt {
-		t.Fatalf("CLI 模式绝不得重建 board.jsonl: got=%s", got)
+		t.Fatalf("Open 本身不得重建 board.jsonl: got=%s", got)
 	}
-	serverStore, err := Open(root, OpenOptions{Mode: OpenModeServer})
+	serverStore, err := Open(root)
 	if err != nil {
 		t.Fatalf("server 打开失败: %v", err)
 	}
 	defer serverStore.Close()
+	if err := serverStore.SyncAllBoards(); err != nil {
+		t.Fatalf("SyncAllBoards 失败: %v", err)
+	}
 	got, _ = os.ReadFile(path)
 	if string(got) != expected {
-		t.Fatalf("server 模式应对账并重建 board.jsonl: got=%s", got)
+		t.Fatalf("SyncAllBoards 应重建 board.jsonl: got=%s", got)
 	}
 }

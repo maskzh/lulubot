@@ -41,7 +41,7 @@ func newBoardTestHarness(t *testing.T, maxDepth, maxWakes int) *testHarness {
 			InitialDeliveryAttempt: 1,
 		},
 	})
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	eng := engine.New(st, engine.Options{
 		Build:                 "board-test",
 		HomeDirectory:         root,
@@ -831,7 +831,7 @@ func newPostReplyGraceTestEnv(t *testing.T, grace time.Duration) (*testHarness, 
 			InitialDeliveryAttempt: 1,
 		},
 	})
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	eng := engine.New(st, engine.Options{
 		Build:                  "wk-test",
 		HomeDirectory:          root,

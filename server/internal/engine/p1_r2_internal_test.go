@@ -67,10 +67,10 @@ func (r *p1R2Runner) StartStream(context.Context, rt.CommandSpec) (rt.StreamProc
 	return nil, context.Canceled
 }
 
-func newP1R2Engine(t *testing.T, runner rt.Runner) (*Engine, *store.FileStore) {
+func newP1R2Engine(t *testing.T, runner rt.Runner) (*Engine, *store.SQLStore) {
 	t.Helper()
 	root := t.TempDir()
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}

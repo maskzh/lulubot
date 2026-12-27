@@ -2,8 +2,6 @@ package engine_test
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -143,11 +141,7 @@ func TestQuoteArchivedReset(t *testing.T) {
 			Status:     protocol.TaskStatusCompleted,
 		},
 	}
-	line, _ := protocol.MarshalDisk(archivedRec, false)
-	histPath := filepath.Join(lead.WorkspacePath, store.HistoryFileName)
-	if err := os.WriteFile(histPath, append(line, '\n'), 0o644); err != nil {
-		t.Fatalf("写入 history.jsonl 失败: %v", err)
-	}
+	insertArchivedTaskForTest(t, h.root, archivedRec.Task)
 
 	// 通过内联胶囊 SourceTaskID 引用归档任务
 	srcID := quotedID

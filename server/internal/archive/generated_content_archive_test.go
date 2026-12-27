@@ -17,7 +17,7 @@ import (
 
 func TestExportImportCoversAllGeneratedContentKinds(t *testing.T) {
 	srcRoot := filepath.Join(t.TempDir(), "src")
-	srcStore := store.NewFileStore(srcRoot)
+	srcStore := mustOpenTestStore(t, srcRoot)
 	if err := srcStore.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestExportImportCoversAllGeneratedContentKinds(t *testing.T) {
 		MemoryNamespace: "bot-content",
 		CreatedAt:       protocol.NewTimestamp(time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)),
 	}
-	if err := srcStore.SaveBots([]protocol.Bot{bot}); err != nil {
+	if err := srcStore.UpsertBot(bot); err != nil {
 		t.Fatal(err)
 	}
 	cs := srcStore.GeneratedContentStore()
@@ -65,7 +65,7 @@ func TestExportImportCoversAllGeneratedContentKinds(t *testing.T) {
 	}
 
 	dstRoot := filepath.Join(t.TempDir(), "dst")
-	dstStore := store.NewFileStore(dstRoot)
+	dstStore := mustOpenTestStore(t, dstRoot)
 	if err := dstStore.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestImportIgnoresLegacyArtifactsDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dstStore := store.NewFileStore(filepath.Join(t.TempDir(), "dst"))
+	dstStore := mustOpenTestStore(t, filepath.Join(t.TempDir(), "dst"))
 	if err := dstStore.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}

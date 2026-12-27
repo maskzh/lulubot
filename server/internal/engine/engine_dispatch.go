@@ -85,15 +85,8 @@ func (e *Engine) mutateTaskCond(taskID string, mutate func(tk *protocol.Dispatch
 	if runErr := e.runOnLoop(func() {
 		e.taskStoreMu.Lock()
 		defer e.taskStoreMu.Unlock()
-		if e.taskStore == nil {
-			updated, ok, err = e.store.UpdateTask(taskID, mutate)
-			if err == nil && ok {
-				e.reloadTasksLocked(true)
-			}
-			return
-		}
 		var res store.TaskCommitResult
-		res, err = e.taskStore.CommitTasks(func(tx store.TaskTx) error {
+		res, err = e.store.CommitTasks(func(tx store.TaskTx) error {
 			rec, found, getErr := tx.GetTask(taskID)
 			if getErr != nil || !found {
 				return getErr
@@ -176,9 +169,6 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 		}
 		if imSource == nil {
 			e.markConversationReadToLatestLocked(targetThread.ID)
-		}
-		if e.taskStore == nil {
-			e.reloadTasksLocked(true)
 		}
 		e.completeRepliedTasksLocked()
 		for i := range e.tasks {
@@ -450,9 +440,6 @@ func (e *Engine) retryTask(task protocol.DispatchTask) {
 		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
 			return
 		}
-		if e.taskStore == nil {
-			e.reloadTasksLocked(true)
-		}
 		var latest *protocol.DispatchTask
 		for _, tk := range e.tasks {
 			if tk.ID == task.ID {
@@ -635,10 +622,6 @@ func (e *Engine) sendInBackground(taskID, threadID string, sendFn func(ctx conte
 		if err := sendFn(ctx); err != nil {
 			e.doSync(func() {
 				e.failTaskLocked(taskID, err.Error())
-			})
-		} else if e.taskStore == nil {
-			e.doSync(func() {
-				e.reloadTasksLocked(true)
 			})
 		}
 		e.refreshThreadStateByID(ctx, threadID)

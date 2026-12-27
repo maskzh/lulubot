@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -18,23 +17,10 @@ func TestP1CloseThreadWriteFailReturnsErrorAndKeepsOpen(t *testing.T) {
 	c := h.dialUnix(protocol.ClientKindTool)
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
 	thread := c.call(protocol.MethodCreateThread, map[string]any{"botId": lead.ID, "title": "不可写话题"}).Thread
-	path := filepath.Join(h.root, "state", "threads.json")
-	backup := path + ".bak"
-	if err := os.Rename(path, backup); err != nil {
-		t.Fatalf("移走 threads.json 失败: %v", err)
-	}
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatalf("制造不可写 threads.json 失败: %v", err)
-	}
+	execStoreSQLForTest(t, h.root, `CREATE TRIGGER fail_threads_update BEFORE UPDATE ON threads BEGIN SELECT RAISE(ABORT, 'injected'); END`)
 	reply := c.call(protocol.MethodCloseThread, map[string]any{"threadId": thread.ID})
 	if reply.Error == nil {
 		t.Fatalf("写盘失败时 closeThread 必须报错: %+v", reply)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatalf("清理临时目录失败: %v", err)
-	}
-	if err := os.Rename(backup, path); err != nil {
-		t.Fatalf("恢复 threads.json 失败: %v", err)
 	}
 	if got := loadThread(t, h, thread.ID); !got.IsOpen() {
 		t.Fatalf("写盘失败不应关闭内存或磁盘话题: %+v", got)

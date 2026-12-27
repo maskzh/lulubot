@@ -17,7 +17,7 @@ func startCLISettingsTestServer(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv(store.HomeEnvName, root)
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}

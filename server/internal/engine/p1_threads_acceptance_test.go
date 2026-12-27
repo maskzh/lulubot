@@ -14,7 +14,6 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 	"github.com/maskzh/lulubot/server/internal/secrets"
-	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
@@ -39,7 +38,7 @@ func startHarnessOnRoot(t *testing.T, root string, runner *mockHerdrRunner, disa
 			InitialDeliveryAttempt: 1,
 		},
 	})
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	eng := engine.New(st, engine.Options{
 		Build:                 "p1-test",
 		HomeDirectory:         root,
@@ -663,82 +662,5 @@ func TestP1ThreadsStoppingReconcileOnRestart(t *testing.T) {
 	}
 	if got := loadThread(t, h2, thread.ID).Generation; got != th.Generation {
 		t.Fatalf("清空 Run 应保留代次 %d，实际 %d", th.Generation, got)
-	}
-}
-
-func TestP1MigrationPreservesDataAndFiresSchedules(t *testing.T) {
-	// 验收 6：迁移后历史/未读/置顶完整进入默认话题，定时任务照常触发。
-	root := newShortRoot(t, "lulu-p1-mig-")
-	botID := "33333333-3333-4333-8333-333333333333"
-	writeFile := func(rel, content string) {
-		path := filepath.Join(root, rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	agentsRaw, _ := json.Marshal(protocol.BuiltinAgents())
-	writeFile("config/agents.json", string(agentsRaw))
-	workspace := filepath.Join(root, "legacy-ws")
-	writeFile("state/bots.json", `[{"id":"`+botID+`","name":"旧机器人","agentId":"codex","workspacePath":"`+workspace+`","memoryNamespace":"m","enabledMCPs":[],"enabledSkills":[],"createdAt":"2026-01-01T00:00:00Z","isPinned":true,"imChannels":[],"disabledToolGroups":[]}]`)
-	writeFile("state/tasks.json", `[{"id":"legacy-task-1","botId":"`+botID+`","botName":"旧机器人","prompt":"历史问题","createdAt":"2026-01-01T00:00:01Z","status":"completed","reply":{"text":"历史回答","createdAt":"2026-01-01T00:00:02Z"},"followUps":[],"postReplies":[],"steps":[]}]`)
-	writeFile("state/schedules.json", `[
-		{"id":"sched-main","botId":"`+botID+`","name":"主任务","kind":{"type":"once","fireAt":"2026-12-26T00:00:00Z"},"prompt":"主任务定时提醒","sessionMode":"main","enabled":true,"createdAt":"2026-01-01T00:00:00Z","nextFireAt":"2026-12-26T00:00:00Z"},
-		{"id":"sched-iso","botId":"`+botID+`","name":"独立任务","kind":{"type":"cron","expression":"0 * * * *"},"prompt":"独立定时提醒","sessionMode":"isolated","enabled":true,"createdAt":"2026-01-01T00:00:00Z","nextFireAt":"2026-12-26T00:00:00Z"}
-	]`)
-	writeFile("state/read-cursors.json", `{"`+botID+`":1766707200.5}`)
-
-	h, _ := startHarnessOnRoot(t, root, newMockHerdrRunner(), false, 0)
-	c := h.dialUnix(protocol.ClientKindTool)
-
-	// 默认话题与 schedule 话题均已迁移
-	defaultThread := loadThread(t, h, botID)
-	if defaultThread.Kind != protocol.ThreadKindDefault || defaultThread.RunDir != workspace {
-		t.Fatalf("默认话题迁移异常: %+v", defaultThread)
-	}
-	schedThread := loadThread(t, h, "thread-sched-iso")
-	if schedThread.Kind != protocol.ThreadKindSchedule || schedThread.ScheduleID == nil || *schedThread.ScheduleID != "sched-iso" {
-		t.Fatalf("独立定时话题迁移异常: %+v", schedThread)
-	}
-
-	// 历史对话、已读位置、置顶保留
-	tasks := h.store.LoadTasks()
-	if len(tasks) != 1 || tasks[0].ThreadID != botID || tasks[0].ID != "legacy-task-1" {
-		t.Fatalf("历史任务未进入默认话题: %+v", tasks)
-	}
-	history := h.store.LoadTaskHistory(botID, nil, 10)
-	if len(history.Tasks) != 1 || history.Tasks[0].Reply == nil || history.Tasks[0].Reply.Text != "历史回答" {
-		t.Fatalf("默认话题历史对话异常: %+v", history)
-	}
-	snap := c.call(protocol.MethodSnapshot, nil)
-	if snap.Snapshot == nil {
-		t.Fatalf("snapshot 失败")
-	}
-	if got := snap.Snapshot.Snapshot.ReadCursors[botID]; got.Time.Unix() != 1766707200 {
-		t.Fatalf("默认话题已读位置异常: %v", got)
-	}
-	pinned := false
-	for _, b := range snap.Snapshot.Snapshot.Bots {
-		if b.ID == botID {
-			pinned = b.IsPinned
-		}
-	}
-	if !pinned {
-		t.Fatalf("置顶状态应保留")
-	}
-
-	// 主会话与独立定时任务均照常触发并投递到各自话题
-	waitUntil(t, 3*time.Second, "主会话定时任务触发", func() bool {
-		msgs := threadMessages(h, h.runner, botID)
-		return len(msgs) > 0 && strings.Contains(msgs[len(msgs)-1], "主任务定时提醒")
-	})
-	waitUntil(t, 3*time.Second, "独立定时任务触发", func() bool {
-		msgs := threadMessages(h, h.runner, schedThread.ID)
-		return len(msgs) > 0 && strings.Contains(msgs[len(msgs)-1], "独立定时提醒")
-	})
-	if loadThread(t, h, botID).Run == nil || loadThread(t, h, schedThread.ID).Run == nil {
-		t.Fatalf("默认话题与独立定时话题应各自启动终端")
 	}
 }

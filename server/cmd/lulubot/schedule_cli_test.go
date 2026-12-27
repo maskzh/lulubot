@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
-	"github.com/maskzh/lulubot/server/internal/store"
 )
 
 func TestCLIScheduleDeliveryThreadAndThreadListVisibility(t *testing.T) {
@@ -54,7 +53,7 @@ func TestCLIScheduleDeliveryThreadAndThreadListVisibility(t *testing.T) {
 
 	// 3. thread list 默认隐藏 schedule / 非项目 dispatch，--all 可见
 	dispatchID := "thread-dispatch-cli"
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	dispatch := protocol.Thread{
 		ID: dispatchID, BotID: "bot-1", Title: "系统派单", Kind: protocol.ThreadKindDispatch,
 		Status: protocol.ThreadStatusOpen, LaunchMode: protocol.ThreadLaunchModeHosted,

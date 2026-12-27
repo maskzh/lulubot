@@ -12,14 +12,6 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-// engineTaskStore 引擎依赖的 SQL 任务事务扩展接口（legacyjson 不实现时回退旧全量重载路径）。
-type engineTaskStore interface {
-	CommitTasks(fn func(store.TaskTx) error) (store.TaskCommitResult, error)
-	LoadTasksWithSeq() ([]store.TaskRecord, uint64, error)
-	DeleteBotWithResult(id string) (store.DeletedBot, error)
-	PublishBoard(boardKey string) error
-}
-
 // currentGoroutineID 解析当前协程号，用于识别主循环与跨协程提交路由。
 func currentGoroutineID() int64 {
 	var buf [64]byte
@@ -46,32 +38,17 @@ func (e *Engine) runOnLoop(fn func()) error {
 	return nil
 }
 
-// resetTaskSequencerLocked 重置按 CommitSeq 连续应用的任务提交顺序器（仅主循环/启动阶段调用）。
-func (e *Engine) resetTaskSequencerLocked(nextSeq uint64) {
-	e.commitBroadcast = make(map[uint64]bool)
-	e.commitSeq = store.NewCommitSequencer(nextSeq, func(res store.TaskCommitResult) {
-		broadcast := true
-		if v, ok := e.commitBroadcast[res.CommitSeq]; ok {
-			broadcast = v
-			delete(e.commitBroadcast, res.CommitSeq)
-		}
-		e.applyTaskCommitNowLocked(res, broadcast)
-	})
-}
-
-// applyTaskCommitLocked 按 CommitSeq 严格连续顺序应用一次任务提交结果并广播增量（缺口暂存等待补齐）。
+// applyTaskCommitLocked 按 CommitSeq 连续应用提交结果；遇到序号缺口直接全量重载恢复镜像。
 func (e *Engine) applyTaskCommitLocked(res store.TaskCommitResult, broadcast bool) {
-	if e.taskStore == nil || e.commitSeq == nil || res.CommitSeq == 0 {
+	if res.CommitSeq == 0 {
 		return
 	}
-	if res.CommitSeq < e.commitSeq.NextSeq() {
+	if res.CommitSeq != e.lastCommitSeq+1 {
+		e.reloadTasksLocked(broadcast)
 		return
 	}
-	if e.commitBroadcast == nil {
-		e.commitBroadcast = make(map[uint64]bool)
-	}
-	e.commitBroadcast[res.CommitSeq] = broadcast
-	e.commitSeq.Push(res)
+	e.lastCommitSeq = res.CommitSeq
+	e.applyTaskCommitNowLocked(res, broadcast)
 }
 
 // applyTaskCommitNowLocked 局部替换/移除内存任务镜像，保留进行中任务内存 Steps，并按 (created_ms DESC, seq DESC) 重排。
@@ -164,21 +141,14 @@ func (e *Engine) broadcastTaskWindowLocked(oldWindow, newWindow []protocol.Dispa
 	e.broadcastLocked(protocol.EventTasks, protocol.TasksEventData{Tasks: newWindow})
 }
 
-// upsertTaskCommitLocked 通过单事务提交新增/更新任务并应用镜像；legacyjson 回退旧写盘+全量重载。
+// upsertTaskCommitLocked 通过单事务提交新增/更新任务并应用镜像。
 func (e *Engine) upsertTaskCommitLocked(task protocol.DispatchTask, broadcast bool) (store.TaskCommitResult, error) {
-	if e.taskStore == nil {
-		if err := e.store.UpsertTask(task); err != nil {
-			return store.TaskCommitResult{}, err
-		}
-		e.reloadTasksLocked(broadcast)
-		return store.TaskCommitResult{}, nil
-	}
 	var res store.TaskCommitResult
 	var err error
 	if runErr := e.runOnLoop(func() {
 		e.taskStoreMu.Lock()
 		defer e.taskStoreMu.Unlock()
-		res, err = e.taskStore.CommitTasks(func(tx store.TaskTx) error {
+		res, err = e.store.CommitTasks(func(tx store.TaskTx) error {
 			_, putErr := tx.PutTask(task)
 			return putErr
 		})
@@ -212,11 +182,7 @@ func (e *Engine) taskLessForDequeueLocked(a, b protocol.DispatchTask) bool {
 
 // publishBoardLocked 看板事件提交后串行同步派生副本；失败只记日志，不回滚数据库。
 func (e *Engine) publishBoardLocked(boardKey string) {
-	storeWithPublisher, ok := e.store.(interface{ PublishBoard(string) error })
-	if !ok {
-		return
-	}
-	if err := storeWithPublisher.PublishBoard(boardKey); err != nil {
+	if err := e.store.PublishBoard(boardKey); err != nil {
 		log.Printf("[engine] 发布看板派生副本 %s 失败：%v", boardKey, err)
 	}
 }
@@ -230,15 +196,9 @@ func (e *Engine) appendBoardEntryRawLocked(boardKey string, entry store.BoardEnt
 	return res, inserted, err
 }
 
-// deleteBotWithResultLocked 调用 SQL 单事务删除并推进任务提交序号；legacyjson 回退旧实现。
-func (e *Engine) deleteBotWithResultLocked(id string, fallbackThreadIDs []string) (store.DeletedBot, error) {
-	if e.taskStore == nil {
-		if err := e.store.DeleteBot(id); err != nil {
-			return store.DeletedBot{}, err
-		}
-		return store.DeletedBot{ThreadIDs: append([]string(nil), fallbackThreadIDs...)}, nil
-	}
-	deleted, err := e.taskStore.DeleteBotWithResult(id)
+// deleteBotWithResultLocked 调用 SQL 单事务删除并推进任务提交序号。
+func (e *Engine) deleteBotWithResultLocked(id string, _ []string) (store.DeletedBot, error) {
+	deleted, err := e.store.DeleteBotWithResult(id)
 	if err != nil {
 		return store.DeletedBot{}, err
 	}

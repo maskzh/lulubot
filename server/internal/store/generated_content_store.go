@@ -1,4 +1,4 @@
-package legacyjson
+package store
 
 import (
 	"crypto/rand"
@@ -6,83 +6,54 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/maskzh/lulubot/server/internal/protocol"
+	"github.com/maskzh/lulubot/server/internal/util"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/maskzh/lulubot/server/internal/protocol"
-	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// 生成内容库相关文件名与限额常量。
 const (
-	// GeneratedContentEntryFileName 网页内容默认入口 HTML 文件名。
-	GeneratedContentEntryFileName = "index.html"
-	// GeneratedContentMetaFileName 内容元数据文件名。
-	GeneratedContentMetaFileName = "meta.json"
-	// GeneratedContentMaxIDLength 内容 ID 允许的最大长度。
-	GeneratedContentMaxIDLength = 64
-	// GeneratedContentMaxPublishBytes 单次发布网页内容允许的最大总字节数（20 MiB）。
-	GeneratedContentMaxPublishBytes = 20 * 1024 * 1024
-	// GeneratedContentMaxMediaBytes 单次创建媒体（或扩展类型）内容允许的最大总字节数（200 MiB）。
-	GeneratedContentMaxMediaBytes = 200 << 20
-	// GeneratedContentMaxFileCount 单次发布允许的最大文件数量。
-	GeneratedContentMaxFileCount = 200
-	// GeneratedContentMaxReadTextBytes 读取内容文本时的默认字节上限（64 KiB）。
-	GeneratedContentMaxReadTextBytes = 64 * 1024
-	// GeneratedContentDirName 统一生成内容库子目录名。
-	GeneratedContentDirName = "generated-content"
-	// generatedContentRandomSuffixBytes 自动生成 ID 时附带的随机字节数（3 字节 = 6 位十六进制）。
-	generatedContentRandomSuffixBytes = 3
-	// mediaIDTimeFormat 媒体内容 ID 使用的时间段格式。
-	mediaIDTimeFormat = "20060102-150405"
-	// mediaIDPrefixMaxLength 扩展类型 ID 前缀的最大长度。
-	mediaIDPrefixMaxLength = 12
+	GeneratedContentEntryFileName     = "index.html"        // GeneratedContentEntryFileName 网页内容默认入口 HTML 文件名。
+	GeneratedContentMetaFileName      = "meta.json"         // GeneratedContentMetaFileName 内容元数据文件名。
+	GeneratedContentMaxIDLength       = 64                  // GeneratedContentMaxIDLength 内容 ID 允许的最大长度。
+	GeneratedContentMaxPublishBytes   = 20 * 1024 * 1024    // GeneratedContentMaxPublishBytes 单次发布网页内容允许的最大总字节数（20 MiB）。
+	GeneratedContentMaxMediaBytes     = 200 << 20           // GeneratedContentMaxMediaBytes 单次创建媒体（或扩展类型）内容允许的最大总字节数（200 MiB）。
+	GeneratedContentMaxFileCount      = 200                 // GeneratedContentMaxFileCount 单次发布允许的最大文件数量。
+	GeneratedContentMaxReadTextBytes  = 64 * 1024           // GeneratedContentMaxReadTextBytes 读取内容文本时的默认字节上限（64 KiB）。
+	GeneratedContentDirName           = "generated-content" // GeneratedContentDirName 统一生成内容库子目录名。
+	generatedContentRandomSuffixBytes = 3                   // generatedContentRandomSuffixBytes 自动生成 ID 时附带的随机字节数（3 字节 = 6 位十六进制）。
+	mediaIDTimeFormat                 = "20060102-150405"   // mediaIDTimeFormat 媒体内容 ID 使用的时间段格式。
+	mediaIDPrefixMaxLength            = 12                  // mediaIDPrefixMaxLength 扩展类型 ID 前缀的最大长度。
 )
 
-// 生成内容存储错误哨兵定义。
 var (
-	// ErrInvalidGeneratedContentID 内容 ID 不符合小写字母、数字和连字符规则。
-	ErrInvalidGeneratedContentID = errors.New("生成内容 ID 不合法")
-	// ErrInvalidGeneratedContentPath 内容相对路径存在越界或非法字符。
-	ErrInvalidGeneratedContentPath = errors.New("生成内容资源路径不合法")
-	// ErrInvalidGeneratedContentKind 内容类型标识不符合安全规则。
-	ErrInvalidGeneratedContentKind = errors.New("生成内容类型不合法")
-	// ErrMissingGeneratedContentEntryFile 发布网页内容缺少入口页面 index.html。
-	ErrMissingGeneratedContentEntryFile = errors.New("发布网页必须包含入口页面 index.html")
-	// ErrMissingGeneratedContentFile 创建内容缺少载荷文件。
-	ErrMissingGeneratedContentFile = errors.New("生成内容缺少文件")
-	// ErrGeneratedContentNotFound 目标内容或资源文件不存在。
-	ErrGeneratedContentNotFound = errors.New("找不到生成内容")
-	// ErrGeneratedContentVersionNotFound 目标内容的指定版本不存在。
-	ErrGeneratedContentVersionNotFound = errors.New("生成内容版本不存在")
-	// ErrGeneratedContentLimitExceeded 发布文件数量或总体积超过限额。
-	ErrGeneratedContentLimitExceeded = errors.New("生成内容超过大小或文件数上限")
-	// ErrGeneratedContentExists 指定 ID 的内容已存在且未要求追加新版本。
-	ErrGeneratedContentExists = errors.New("生成内容已存在")
+	ErrInvalidGeneratedContentID        = errors.New("生成内容 ID 不合法")             // ErrInvalidGeneratedContentID 内容 ID 不符合小写字母、数字和连字符规则。
+	ErrInvalidGeneratedContentPath      = errors.New("生成内容资源路径不合法")             // ErrInvalidGeneratedContentPath 内容相对路径存在越界或非法字符。
+	ErrInvalidGeneratedContentKind      = errors.New("生成内容类型不合法")               // ErrInvalidGeneratedContentKind 内容类型标识不符合安全规则。
+	ErrMissingGeneratedContentEntryFile = errors.New("发布网页必须包含入口页面 index.html") // ErrMissingGeneratedContentEntryFile 发布网页内容缺少入口页面 index.html。
+	ErrMissingGeneratedContentFile      = errors.New("生成内容缺少文件")                // ErrMissingGeneratedContentFile 创建内容缺少载荷文件。
+	ErrGeneratedContentNotFound         = errors.New("找不到生成内容")                 // ErrGeneratedContentNotFound 目标内容或资源文件不存在。
+	ErrGeneratedContentVersionNotFound  = errors.New("生成内容版本不存在")               // ErrGeneratedContentVersionNotFound 目标内容的指定版本不存在。
+	ErrGeneratedContentLimitExceeded    = errors.New("生成内容超过大小或文件数上限")          // ErrGeneratedContentLimitExceeded 发布文件数量或总体积超过限额。
+	ErrGeneratedContentExists           = errors.New("生成内容已存在")                 // ErrGeneratedContentExists 指定 ID 的内容已存在且未要求追加新版本。
 )
 
-// GeneratedContentStore 管理 <root>/generated-content/<id>/meta.json 与 v<N>/ 生成内容目录（网页 / 图片 / 视频及扩展类型）。
 type GeneratedContentStore struct {
 	generatedContentDir string
 }
 
-// NewGeneratedContentStore 创建指向 <rootDir>/generated-content 的统一生成内容存储。
 func NewGeneratedContentStore(rootDir string) *GeneratedContentStore {
 	return &GeneratedContentStore{
 		generatedContentDir: filepath.Join(rootDir, GeneratedContentDirName),
 	}
 }
-
-// Dir 返回生成内容库根目录路径（<root>/generated-content）。
 func (c *GeneratedContentStore) Dir() string {
 	return c.generatedContentDir
 }
-
-// IsValidGeneratedContentID 校验内容 ID：长度 1..64，仅含 ASCII 小写字母、数字与连字符，以字母或数字开头。
 func IsValidGeneratedContentID(id string) bool {
 	if len(id) == 0 || len(id) > GeneratedContentMaxIDLength {
 		return false
@@ -99,8 +70,6 @@ func IsValidGeneratedContentID(id string) bool {
 	}
 	return true
 }
-
-// IsSafeRelativePath 校验相对资源路径：禁止空串、绝对路径、反斜杠、空字节以及空段/./..穿越。
 func IsSafeRelativePath(rel string) bool {
 	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\\") || strings.ContainsRune(rel, '\x00') {
 		return false
@@ -117,87 +86,35 @@ func IsSafeRelativePath(rel string) bool {
 	return true
 }
 
-// GeneratedContentMIMEType 按文件扩展名返回 Content-Type（与 Swift 客户端映射保持一致）。
-func GeneratedContentMIMEType(path string) string {
-	switch strings.ToLower(strings.TrimPrefix(filepath.Ext(path), ".")) {
-	case "html", "htm":
-		return "text/html; charset=utf-8"
-	case "css":
-		return "text/css; charset=utf-8"
-	case "js", "mjs":
-		return "application/javascript; charset=utf-8"
-	case "json":
-		return "application/json; charset=utf-8"
-	case "svg":
-		return "image/svg+xml"
-	case "png":
-		return "image/png"
-	case "jpg", "jpeg":
-		return "image/jpeg"
-	case "webp":
-		return "image/webp"
-	case "gif":
-		return "image/gif"
-	case "ico":
-		return "image/x-icon"
-	case "avif":
-		return "image/avif"
-	case "bmp":
-		return "image/bmp"
-	case "heic", "heif":
-		return "image/heic"
-	case "woff2":
-		return "font/woff2"
-	case "woff":
-		return "font/woff"
-	case "ttf":
-		return "font/ttf"
-	case "otf":
-		return "font/otf"
-	case "txt":
-		return "text/plain; charset=utf-8"
-	case "md":
-		return "text/markdown; charset=utf-8"
-	case "wasm":
-		return "application/wasm"
-	case "mp4", "m4v":
-		return "video/mp4"
-	case "webm":
-		return "video/webm"
-	case "mov":
-		return "video/quicktime"
-	case "mp3":
-		return "audio/mpeg"
-	case "m4a":
-		return "audio/mp4"
-	case "wav":
-		return "audio/wav"
-	case "ogg", "oga":
-		return "audio/ogg"
-	case "aac":
-		return "audio/aac"
-	case "flac":
-		return "audio/flac"
-	case "pdf":
-		return "application/pdf"
-	default:
-		return "application/octet-stream"
-	}
+var generatedContentMIMETypes = map[string]string{
+	"html": "text/html; charset=utf-8", "htm": "text/html; charset=utf-8", "css": "text/css; charset=utf-8",
+	"js": "application/javascript; charset=utf-8", "mjs": "application/javascript; charset=utf-8", "json": "application/json; charset=utf-8",
+	"svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+	"webp": "image/webp", "gif": "image/gif", "ico": "image/x-icon", "avif": "image/avif",
+	"bmp": "image/bmp", "heic": "image/heic", "heif": "image/heic", "woff2": "font/woff2",
+	"woff": "font/woff", "ttf": "font/ttf", "otf": "font/otf", "txt": "text/plain; charset=utf-8",
+	"md": "text/markdown; charset=utf-8", "wasm": "application/wasm", "mp4": "video/mp4", "m4v": "video/mp4",
+	"webm": "video/webm", "mov": "video/quicktime", "mp3": "audio/mpeg", "m4a": "audio/mp4",
+	"wav": "audio/wav", "ogg": "audio/ogg", "oga": "audio/ogg", "aac": "audio/aac",
+	"flac": "audio/flac", "pdf": "application/pdf",
 }
 
+func GeneratedContentMIMEType(path string) string {
+	if mt, ok := generatedContentMIMETypes[strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))]; ok {
+		return mt
+	}
+	return "application/octet-stream"
+}
 func (c *GeneratedContentStore) contentPath(id string) string {
 	return filepath.Join(c.generatedContentDir, id)
 }
-
 func (c *GeneratedContentStore) metaPath(id string) string {
 	return filepath.Join(c.contentPath(id), GeneratedContentMetaFileName)
 }
-
 func (c *GeneratedContentStore) versionDir(id string, version int) string {
 	return filepath.Join(c.contentPath(id), fmt.Sprintf("v%d", version))
 }
 
-// GeneratedContentPublishParams 发布网页内容所需参数。
 type GeneratedContentPublishParams struct {
 	ID          string
 	Title       string
@@ -208,7 +125,6 @@ type GeneratedContentPublishParams struct {
 	Files       map[string][]byte
 }
 
-// GeneratedContentCreateParams 泛化的生成内容创建参数：按 kind 创建任意类型内容，网页可追加新版本。
 type GeneratedContentCreateParams struct {
 	Kind          string
 	ID            string
@@ -226,7 +142,6 @@ type GeneratedContentCreateParams struct {
 	AppendVersion bool
 }
 
-// GeneratedContentMediaParams 单文件媒体内容创建参数（v1 单个文件）。
 type GeneratedContentMediaParams struct {
 	Data        []byte
 	Extension   string
@@ -241,7 +156,6 @@ type GeneratedContentMediaParams struct {
 	DurationMs  *int
 }
 
-// Publish 发布新网页内容或为已有网页内容递增写入下一版本目录 v<N>/。
 func (c *GeneratedContentStore) PublishGeneratedContent(params GeneratedContentPublishParams) (protocol.GeneratedContentMeta, error) {
 	payload := make(map[string][]byte, len(params.Files)+1)
 	for rel, data := range params.Files {
@@ -251,19 +165,11 @@ func (c *GeneratedContentStore) PublishGeneratedContent(params GeneratedContentP
 		payload[GeneratedContentEntryFileName] = []byte(*params.HTML)
 	}
 	return c.CreateGeneratedContent(GeneratedContentCreateParams{
-		Kind:          protocol.GeneratedContentKindWeb,
-		ID:            params.ID,
-		Title:         params.Title,
-		Description:   params.Description,
-		BotID:         params.BotID,
-		BotName:       params.BotName,
-		Files:         payload,
-		EntryFile:     GeneratedContentEntryFileName,
-		AppendVersion: true,
+		Kind: protocol.GeneratedContentKindWeb, ID: params.ID, Title: params.Title,
+		Description: params.Description, BotID: params.BotID, BotName: params.BotName,
+		Files: payload, EntryFile: GeneratedContentEntryFileName, AppendVersion: true,
 	})
 }
-
-// CreateSingleFile 按任意 kind 创建单文件内容（固定 v1，每次生成都是新内容）。
 func (c *GeneratedContentStore) CreateSingleFile(kind string, params GeneratedContentMediaParams) (protocol.GeneratedContentMeta, error) {
 	normalizedKind := strings.ToLower(strings.TrimSpace(kind))
 	if !protocol.IsValidGeneratedContentKind(normalizedKind) {
@@ -284,22 +190,12 @@ func (c *GeneratedContentStore) CreateSingleFile(kind string, params GeneratedCo
 		mimePtr = &mime
 	}
 	return c.CreateGeneratedContent(GeneratedContentCreateParams{
-		Kind:        normalizedKind,
-		Title:       params.Title,
-		Description: params.Description,
-		BotID:       params.BotID,
-		BotName:     params.BotName,
-		Source:      params.Source,
-		Files:       map[string][]byte{fileName: params.Data},
-		EntryFile:   fileName,
-		MimeType:    mimePtr,
-		Width:       params.Width,
-		Height:      params.Height,
-		DurationMs:  params.DurationMs,
+		Kind: normalizedKind, Title: params.Title, Description: params.Description,
+		BotID: params.BotID, BotName: params.BotName, Source: params.Source,
+		Files: map[string][]byte{fileName: params.Data}, EntryFile: fileName, MimeType: mimePtr,
+		Width: params.Width, Height: params.Height, DurationMs: params.DurationMs,
 	})
 }
-
-// CreateGeneratedContent 按 kind 创建生成内容或为已有网页内容追加版本；图片/视频等非网页类型固定 v1 且每次生成新建内容。
 func (c *GeneratedContentStore) CreateGeneratedContent(params GeneratedContentCreateParams) (protocol.GeneratedContentMeta, error) {
 	kind := strings.ToLower(strings.TrimSpace(params.Kind))
 	if kind == "" {
@@ -308,7 +204,6 @@ func (c *GeneratedContentStore) CreateGeneratedContent(params GeneratedContentCr
 	if !protocol.IsValidGeneratedContentKind(kind) {
 		return protocol.GeneratedContentMeta{}, fmt.Errorf("%w：%s", ErrInvalidGeneratedContentKind, params.Kind)
 	}
-
 	title := strings.TrimSpace(params.Title)
 	if title == "" {
 		if kind == protocol.GeneratedContentKindWeb {
@@ -317,7 +212,6 @@ func (c *GeneratedContentStore) CreateGeneratedContent(params GeneratedContentCr
 			title = "未命名生成内容"
 		}
 	}
-
 	id := strings.ToLower(strings.TrimSpace(params.ID))
 	if id != "" {
 		if !IsValidGeneratedContentID(id) {
@@ -326,7 +220,6 @@ func (c *GeneratedContentStore) CreateGeneratedContent(params GeneratedContentCr
 	} else {
 		id = generateGeneratedContentID(kind, title)
 	}
-
 	payload := make(map[string][]byte, len(params.Files))
 	for rel, data := range params.Files {
 		if !IsSafeRelativePath(rel) {
@@ -340,7 +233,6 @@ func (c *GeneratedContentStore) CreateGeneratedContent(params GeneratedContentCr
 		}
 		return protocol.GeneratedContentMeta{}, ErrMissingGeneratedContentFile
 	}
-
 	entryFile := strings.TrimSpace(params.EntryFile)
 	if entryFile == "" {
 		if kind == protocol.GeneratedContentKindWeb {
@@ -375,12 +267,8 @@ func (c *GeneratedContentStore) CreateGeneratedContent(params GeneratedContentCr
 		maxBytes = GeneratedContentMaxPublishBytes
 	}
 	if totalBytes > maxBytes {
-		if kind == protocol.GeneratedContentKindWeb {
-			return protocol.GeneratedContentMeta{}, fmt.Errorf("%w：总体积超过上限", ErrGeneratedContentLimitExceeded)
-		}
 		return protocol.GeneratedContentMeta{}, fmt.Errorf("%w：总体积超过上限", ErrGeneratedContentLimitExceeded)
 	}
-
 	var existing *protocol.GeneratedContentMeta
 	if loaded, err := c.LoadMeta(id); err == nil {
 		existing = &loaded
@@ -398,16 +286,15 @@ func (c *GeneratedContentStore) CreateGeneratedContent(params GeneratedContentCr
 		nextVersion = existing.CurrentVersion + 1
 	}
 	targetDir := c.versionDir(id, nextVersion)
-	if err := os.MkdirAll(targetDir, dirPerm); err != nil {
+	if err := os.MkdirAll(targetDir, storeDirPerm); err != nil {
 		return protocol.GeneratedContentMeta{}, err
 	}
 	for rel, data := range payload {
 		filePath := filepath.Join(targetDir, filepath.FromSlash(rel))
-		if err := util.WriteFileAtomic(filePath, data, filePerm); err != nil {
+		if err := util.WriteFileAtomic(filePath, data, storeFilePerm); err != nil {
 			return protocol.GeneratedContentMeta{}, err
 		}
 	}
-
 	now := protocol.NowTimestamp()
 	mimePtr := params.MimeType
 	if mimePtr == nil || strings.TrimSpace(*mimePtr) == "" {
@@ -415,28 +302,15 @@ func (c *GeneratedContentStore) CreateGeneratedContent(params GeneratedContentCr
 		mimePtr = &detected
 	}
 	versionInfo := protocol.GeneratedContentVersion{
-		Version:    nextVersion,
-		CreatedAt:  now,
-		EntryFile:  entryFile,
-		FileCount:  len(payload),
-		TotalBytes: totalBytes,
-		MimeType:   mimePtr,
-		Width:      params.Width,
-		Height:     params.Height,
-		DurationMs: params.DurationMs,
+		Version: nextVersion, CreatedAt: now, EntryFile: entryFile,
+		FileCount: len(payload), TotalBytes: totalBytes, MimeType: mimePtr,
+		Width: params.Width, Height: params.Height, DurationMs: params.DurationMs,
 	}
 	meta := protocol.GeneratedContentMeta{
-		ID:             id,
-		Kind:           kind,
-		Title:          title,
-		Description:    params.Description,
-		BotID:          params.BotID,
-		BotName:        params.BotName,
-		Source:         params.Source,
-		CurrentVersion: nextVersion,
-		Versions:       []protocol.GeneratedContentVersion{versionInfo},
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		ID: id, Kind: kind, Title: title,
+		Description: params.Description, BotID: params.BotID, BotName: params.BotName,
+		Source: params.Source, CurrentVersion: nextVersion, Versions: []protocol.GeneratedContentVersion{versionInfo},
+		CreatedAt: now, UpdatedAt: now,
 	}
 	if existing != nil {
 		if meta.Description == nil {
@@ -459,8 +333,6 @@ func (c *GeneratedContentStore) CreateGeneratedContent(params GeneratedContentCr
 	}
 	return meta, nil
 }
-
-// LoadMeta 读取指定内容的 meta.json，缺少有效 kind 时按无效内容处理。
 func (c *GeneratedContentStore) LoadMeta(id string) (protocol.GeneratedContentMeta, error) {
 	if !IsValidGeneratedContentID(id) {
 		return protocol.GeneratedContentMeta{}, fmt.Errorf("%w：%s", ErrInvalidGeneratedContentID, id)
@@ -481,8 +353,6 @@ func (c *GeneratedContentStore) LoadMeta(id string) (protocol.GeneratedContentMe
 	}
 	return meta, nil
 }
-
-// List 列出全部或指定 Bot 的生成内容元数据（按更新时间倒序，覆盖所有 kind）。
 func (c *GeneratedContentStore) List(botID string) []protocol.GeneratedContentMeta {
 	entries, err := os.ReadDir(c.generatedContentDir)
 	if err != nil {
@@ -511,8 +381,6 @@ func (c *GeneratedContentStore) List(botID string) []protocol.GeneratedContentMe
 	})
 	return items
 }
-
-// ListFiles 列出指定内容版本目录下的全部安全相对文件路径。
 func (c *GeneratedContentStore) ListFiles(id string, version *int) ([]string, error) {
 	meta, err := c.LoadMeta(id)
 	if err != nil {
@@ -565,8 +433,6 @@ func (c *GeneratedContentStore) ListFiles(id string, version *int) ([]string, er
 	sort.Strings(paths)
 	return paths, nil
 }
-
-// ResolveFile 解析待响应的文件绝对路径与 MIME 类型，严格防止路径穿越和软链逃逸。
 func (c *GeneratedContentStore) ResolveFile(id string, version *int, relativePath string) (string, string, error) {
 	meta, err := c.LoadMeta(id)
 	if err != nil {
@@ -591,7 +457,6 @@ func (c *GeneratedContentStore) ResolveFile(id string, version *int, relativePat
 	if !IsSafeRelativePath(targetRel) {
 		return "", "", fmt.Errorf("%w：%s", ErrInvalidGeneratedContentPath, targetRel)
 	}
-
 	realRoot, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", "", fmt.Errorf("%w：%s v%d", ErrGeneratedContentVersionNotFound, id, resolvedVersion)
@@ -621,8 +486,6 @@ func (c *GeneratedContentStore) ResolveFile(id string, version *int, relativePat
 	}
 	return realTarget, mimeType, nil
 }
-
-// generatedContentEntryInfo 返回指定内容版本的入口文件与 MIME 类型。
 func generatedContentEntryInfo(meta protocol.GeneratedContentMeta, version int) (string, string) {
 	for _, v := range meta.Versions {
 		if v.Version == version {
@@ -635,8 +498,6 @@ func generatedContentEntryInfo(meta protocol.GeneratedContentMeta, version int) 
 	}
 	return "", ""
 }
-
-// ReadFileText 读取指定内容文件的文本内容，超过 maxBytes 时截断并标注 truncated。
 func (c *GeneratedContentStore) ReadFileText(id string, version *int, relativePath string, maxBytes int) (string, bool, error) {
 	if maxBytes <= 0 {
 		maxBytes = GeneratedContentMaxReadTextBytes
@@ -654,8 +515,6 @@ func (c *GeneratedContentStore) ReadFileText(id string, version *int, relativePa
 	}
 	return string(data), false, nil
 }
-
-// Delete 删除指定内容目录（含全部版本）。
 func (c *GeneratedContentStore) Delete(id string) error {
 	if !IsValidGeneratedContentID(id) {
 		return fmt.Errorf("%w：%s", ErrInvalidGeneratedContentID, id)
@@ -666,8 +525,6 @@ func (c *GeneratedContentStore) Delete(id string) error {
 	}
 	return os.RemoveAll(dir)
 }
-
-// DeleteByBot 删除指定 Bot 名下的全部生成内容（覆盖所有 kind，按 meta.botId 过滤），返回删除数量。
 func (c *GeneratedContentStore) DeleteByBot(botID string) int {
 	if strings.TrimSpace(botID) == "" {
 		return 0
@@ -683,7 +540,6 @@ func (c *GeneratedContentStore) DeleteByBot(botID string) int {
 	}
 	return deleted
 }
-
 func normalizeExtension(ext string) string {
 	ext = strings.ToLower(strings.TrimSpace(ext))
 	ext = strings.TrimPrefix(ext, ".")
@@ -699,27 +555,14 @@ func normalizeExtension(ext string) string {
 	return "." + ext
 }
 
-func extensionForMIME(mimeType string) string {
-	switch strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0])) {
-	case "image/png":
-		return ".png"
-	case "image/jpeg":
-		return ".jpg"
-	case "image/gif":
-		return ".gif"
-	case "image/webp":
-		return ".webp"
-	case "video/mp4":
-		return ".mp4"
-	case "video/webm":
-		return ".webm"
-	case "video/quicktime":
-		return ".mov"
-	default:
-		return ""
-	}
+var generatedContentMIMEExtensions = map[string]string{
+	"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+	"video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
 }
 
+func extensionForMIME(mimeType string) string {
+	return generatedContentMIMEExtensions[strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))]
+}
 func generateGeneratedContentID(kind, title string) string {
 	switch kind {
 	case protocol.GeneratedContentKindWeb:
@@ -736,13 +579,11 @@ func generateGeneratedContentID(kind, title string) string {
 		return generateMediaID(prefix)
 	}
 }
-
 func generateMediaID(prefix string) string {
 	var suffixBytes [generatedContentRandomSuffixBytes]byte
 	_, _ = rand.Read(suffixBytes[:])
 	return fmt.Sprintf("%s-%s-%s", prefix, time.Now().Format(mediaIDTimeFormat), hex.EncodeToString(suffixBytes[:]))
 }
-
 func generateWebGeneratedContentID(title string) string {
 	var b strings.Builder
 	prevDash := false
@@ -766,4 +607,11 @@ func generateWebGeneratedContentID(title string) string {
 		combined = strings.TrimRight(combined[:GeneratedContentMaxIDLength], "-")
 	}
 	return combined
+}
+func writeJSONAtomic(path string, v any, pretty bool) error {
+	data, err := protocol.MarshalDisk(v, pretty)
+	if err != nil {
+		return err
+	}
+	return util.WriteFileAtomic(path, data, storeFilePerm)
 }

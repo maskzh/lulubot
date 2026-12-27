@@ -12,7 +12,6 @@ import (
 	"github.com/maskzh/lulubot/server/internal/notify"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/secrets"
-	"github.com/maskzh/lulubot/server/internal/store"
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
@@ -30,7 +29,7 @@ func TestBarkPresenceSuppressionAndDisconnect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	st := store.NewFileStore(t.TempDir())
+	st := mustOpenTestStore(t, t.TempDir())
 	eng := New(st, Options{
 		Build:                "bark-test",
 		DisableEventFollower: true,
@@ -145,7 +144,7 @@ func TestProactivePostNotifiesOnceAndTestBarkPushRPC(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	st := store.NewFileStore(t.TempDir())
+	st := mustOpenTestStore(t, t.TempDir())
 	eng := New(st, Options{
 		Build:                "bark-post-test",
 		DisableEventFollower: true,
@@ -269,7 +268,7 @@ func TestBarkDispatchReadsSecretsOffEngineLoop(t *testing.T) {
 	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
 	defer releaseNow()
 
-	st := store.NewFileStore(t.TempDir())
+	st := mustOpenTestStore(t, t.TempDir())
 	eng := New(st, Options{
 		Build:                "bark-secret-lock-test",
 		DisableEventFollower: true,

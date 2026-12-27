@@ -98,7 +98,7 @@ func (c *wsTestClient) readUntilReply(id int) (protocol.EngineReply, []protocol.
 
 func TestE2E(t *testing.T) {
 	root := t.TempDir()
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
@@ -127,8 +127,10 @@ func TestE2E(t *testing.T) {
 		MemoryNamespace: "bot-coder",
 		CreatedAt:       protocol.NewTimestamp(baseTime.Add(time.Second)),
 	}
-	if err := st.SaveBots([]protocol.Bot{b1, b2}); err != nil {
-		t.Fatalf("SaveBots 失败: %v", err)
+	for _, b := range []protocol.Bot{b1, b2} {
+		if err := st.UpsertBot(b); err != nil {
+			t.Fatalf("UpsertBot 失败: %v", err)
+		}
 	}
 
 	// 在 history.jsonl 与 tasks.json 中各放一条任务
@@ -141,9 +143,8 @@ func TestE2E(t *testing.T) {
 		Status:    protocol.TaskStatusCompleted,
 		Reply:     &protocol.TaskReply{Text: "old answer", CreatedAt: protocol.NewTimestamp(baseTime.Add(5 * time.Second))},
 	}
-	histLine, _ := protocol.MarshalDisk(protocol.TaskHistoryRecord{Task: histTask}, false)
-	if err := os.WriteFile(filepath.Join(ws1, store.HistoryFileName), append(histLine, '\n'), 0o644); err != nil {
-		t.Fatalf("写入 history.jsonl 失败: %v", err)
+	if err := st.UpsertTask(histTask); err != nil {
+		t.Fatalf("写入旧任务失败: %v", err)
 	}
 	latestReplyTime := baseTime.Add(2 * time.Minute)
 	newTask := protocol.DispatchTask{

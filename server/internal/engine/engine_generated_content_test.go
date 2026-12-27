@@ -43,7 +43,7 @@ func newGeneratedContentsTestHarness(t *testing.T) *testHarness {
 			InitialDeliveryAttempt: 1,
 		},
 	})
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	eng := engine.New(st, engine.Options{
 		Build:                "generated-content-test",
 		HomeDirectory:        root,

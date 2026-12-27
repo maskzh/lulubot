@@ -399,9 +399,7 @@ func TestADRStep1ListClosedThreadsPaginationAndSort(t *testing.T) {
 		adrClosedThread("th-open-excluded", lead.ID, project.ID, protocol.ThreadKindUser, protocol.ThreadStatusOpen, base.Add(1500*time.Minute)),
 		adrClosedThread("th-other-project", lead.ID, archivedProject.ID, protocol.ThreadKindUser, protocol.ThreadStatusClosed, base.Add(1400*time.Minute)),
 	)
-	if err := h.store.SaveThreads(threads); err != nil {
-		t.Fatalf("写入话题失败: %v", err)
-	}
+	upsertThreadsForTest(t, h.store, threads)
 	if r := c.call(protocol.MethodReload, nil); r.Error != nil {
 		t.Fatalf("Reload 失败: %+v", r)
 	}
@@ -499,9 +497,7 @@ func TestADRStep1BoardSnapshotDerivedFromThreads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(h.store.BoardFilePath(projectID), append(cardRaw, '\n'), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	insertLegacyBoardEventForTest(t, h.root, projectID, string(cardRaw))
 
 	leadID := lead.ID
 	threads := h.store.LoadThreads()
@@ -525,9 +521,7 @@ func TestADRStep1BoardSnapshotDerivedFromThreads(t *testing.T) {
 		id := fmt.Sprintf("th-extra-%02d", i)
 		threads = append(threads, makeThread(id, memberB.ID, id, protocol.ThreadKindUser, now.Add(-2*time.Hour-time.Duration(i)*time.Minute)))
 	}
-	if err := h.store.SaveThreads(threads); err != nil {
-		t.Fatal(err)
-	}
+	upsertThreadsForTest(t, h.store, threads)
 
 	longReply := strings.Repeat("甲", 80)
 	leadTask := protocol.DispatchTask{
@@ -680,9 +674,7 @@ func TestADRStep1ArchiveBlockersIgnoreHistoricalCards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(h.store.BoardFilePath(projectID), append(cardRaw, '\n'), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	insertLegacyBoardEventForTest(t, h.root, projectID, string(cardRaw))
 	if r := c.call(protocol.MethodReload, nil); r.Error != nil {
 		t.Fatalf("Reload 失败: %+v", r)
 	}

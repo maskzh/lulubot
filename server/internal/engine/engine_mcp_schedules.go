@@ -60,7 +60,7 @@ func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, 
 		} else {
 			item.ThreadID = bot.ID
 		}
-		if err := b.eng.store.UpsertSchedule(item); err != nil {
+		if err := b.eng.store.CreateSchedule(item); err != nil {
 			createErr = err
 			return
 		}
@@ -162,7 +162,7 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, 
 			if updateErr != nil {
 				return
 			}
-			updateErr = b.eng.store.UpsertSchedule(updated)
+			updateErr = b.eng.store.UpdateSchedule(updated)
 			if updateErr == nil {
 				b.eng.reloadSchedulesLocked(true, false)
 			}

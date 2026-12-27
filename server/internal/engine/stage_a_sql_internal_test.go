@@ -239,7 +239,7 @@ func (r *stageAEngineRunner) lastSent() string {
 
 func openStageAStore(t *testing.T, root string) *store.SQLStore {
 	t.Helper()
-	st, err := store.Open(root, store.OpenOptions{Mode: store.OpenModeCLI})
+	st, err := store.Open(root)
 	if err != nil {
 		t.Fatalf("打开 SQLStore 失败: %v", err)
 	}
@@ -591,6 +591,26 @@ func TestStageAEngineStoreErrorsPropagateAtomically(t *testing.T) {
 	})
 }
 
+func TestStageAP0ExternalWriteDoesNotFreezeMirror(t *testing.T) {
+	e, fault, _, _ := newStageAEnv(t)
+	lead := stageACreateLead(t, e)
+	now := time.Now().UTC()
+	// 模拟引擎外直接写库（占去一个 CommitSeq），引擎镜像尚未应用该提交
+	ext := stageANewRunningTask("task-external", lead, lead.ID, now.Add(-time.Second))
+	if err := fault.SQLStore.UpsertTask(ext); err != nil {
+		t.Fatalf("引擎外写库失败: %v", err)
+	}
+	internal := stageANewRunningTask("task-internal", lead, lead.ID, now)
+	stageAUpsertTask(t, e, internal)
+	if got, ok := stageAMemoryTask(e, internal.ID); !ok || got.Prompt != internal.Prompt {
+		t.Fatalf("外部提交造成序号缺口后镜像被冻结，缺少新任务: %+v", got)
+	}
+	if _, ok := stageAMemoryTask(e, ext.ID); !ok {
+		t.Fatal("缺口触发的全量重载应恢复外部提交的任务")
+	}
+	assertStageAMirrorMatchesStore(t, e, fault.SQLStore)
+}
+
 func TestStageAEngineCommitBeforeBroadcastCrashRestartConsistent(t *testing.T) {
 	root := t.TempDir()
 	raw := openStageAStore(t, root)
@@ -805,9 +825,9 @@ func TestStageAEngineMirrorArchiveBoundaryAndOutOfOrder(t *testing.T) {
 		}
 	})
 
-	// 倒序回调（同一任务）：第 11 次改 B/同任务先到，第 10 次后到，最终必须按序收敛
+	// 倒序回调（同一任务）：第 11 次改 B/同任务先到会因缺口触发全量重载，第 10 次后到仍保持库中最新状态
 	expectedNext := uint64(0)
-	eng.doSync(func() { expectedNext = eng.commitSeq.NextSeq() })
+	eng.doSync(func() { expectedNext = eng.lastCommitSeq + 1 })
 	directCommit := func(fn func(tx store.TaskTx) error) store.TaskCommitResult {
 		t.Helper()
 		res, commitErr := fault.SQLStore.CommitTasks(fn)
@@ -841,23 +861,14 @@ func TestStageAEngineMirrorArchiveBoundaryAndOutOfOrder(t *testing.T) {
 		return err
 	})
 	eng.doSync(func() { eng.applyTaskCommitLocked(res11, true) })
-	eng.doSync(func() {
-		if eng.commitSeq.PendingCount() != 1 || eng.commitSeq.NextSeq() != res10.CommitSeq {
-			t.Fatalf("缺口未补齐前不得推进水位: pending=%d next=%d", eng.commitSeq.PendingCount(), eng.commitSeq.NextSeq())
-		}
-	})
-	if mem, _ := stageAMemoryTask(eng, "task-steps"); mem.Prompt == "第11次改B" {
-		t.Fatalf("缺口未补齐前第 11 次更新不得提前应用: %+v", mem)
+	if mem, _ := stageAMemoryTask(eng, "task-steps"); mem.Prompt != "第11次改B" || len(mem.Steps) != 1 {
+		t.Fatalf("缺口回调应触发全量重载并保留内存 Steps: %+v", mem)
 	}
 	eng.doSync(func() { eng.applyTaskCommitLocked(res10, true) })
-	eng.doSync(func() {
-		if eng.commitSeq.PendingCount() != 0 {
-			t.Fatalf("补齐后不应残留暂存提交: %d", eng.commitSeq.PendingCount())
-		}
-	})
 	if mem, _ := stageAMemoryTask(eng, "task-steps"); mem.Prompt != "第11次改B" || len(mem.Steps) != 1 {
-		t.Fatalf("同任务倒序回调应按序收敛并保留内存 Steps: %+v", mem)
+		t.Fatalf("旧提交后到应再次重载到库中最新状态并保留内存 Steps: %+v", mem)
 	}
+	assertStageAMirrorMatchesStore(t, eng, fault.SQLStore)
 
 	// 倒序回调（不同任务）：先改 B 后到达、删除 A 后到达，不丢 B 更新且不复活已删行
 	var cursor protocol.EventCursor

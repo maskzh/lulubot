@@ -36,10 +36,10 @@ func bitmaskValues(mask uint64, minVal, maxVal int) []int {
 	return out
 }
 
-func newScheduleFixture(t *testing.T) (*store.FileStore, protocol.Bot) {
+func newScheduleFixture(t *testing.T) (*store.SQLStore, protocol.Bot) {
 	t.Helper()
 	root := t.TempDir()
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
@@ -472,15 +472,15 @@ func TestSchedulerCheckDueOverlapRotationFiringAndGenerationCancel(t *testing.T)
 		t.Fatalf("写入 rotSched 失败: %v", err)
 	}
 	rotSched.ThreadID = "thread-rot-0002"
-	if err := st.UpsertSchedule(rotSched); err != nil {
-		t.Fatalf("写入 rotSched 失败: %v", err)
-	}
 	if err := st.UpsertThread(protocol.Thread{
 		ID: rotSched.ThreadID, BotID: bot.ID, Title: rotSched.Name, Kind: protocol.ThreadKindSchedule,
 		Status: protocol.ThreadStatusOpen, RunDir: filepath.Join(st.ThreadsDir(), rotSched.ThreadID),
 		LaunchMode: protocol.ThreadLaunchModeHosted,
 	}); err != nil {
 		t.Fatalf("写入旧话题失败: %v", err)
+	}
+	if err := st.UpsertSchedule(rotSched); err != nil {
+		t.Fatalf("写入 rotSched 失败: %v", err)
 	}
 
 	var deliveredReqs []DeliveryRequest
@@ -767,11 +767,14 @@ func TestBuildAndUpdateScheduleValidationAndMissingBotAutoDisable(t *testing.T) 
 	}
 
 	// 4. 目标 Bot 不存在时，Scheduler.CheckDue 自动暂停并记录失败状态
-	st := store.NewFileStore(t.TempDir())
+	st := mustOpenTestStore(t, t.TempDir())
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
 	dueTS := protocol.NewTimestamp(now)
+	if err := st.UpsertBot(protocol.Bot{ID: "bot-missing", Name: "Missing"}); err != nil {
+		t.Fatalf("写入缺失 Bot 失败: %v", err)
+	}
 	orphan := protocol.BotSchedule{
 		ID:          "sched-orphan-0001",
 		BotID:       "bot-missing",
@@ -783,9 +786,10 @@ func TestBuildAndUpdateScheduleValidationAndMissingBotAutoDisable(t *testing.T) 
 		CreatedAt:   protocol.NewTimestamp(now.Add(-time.Minute)),
 		NextFireAt:  &dueTS,
 	}
-	if err := st.UpsertSchedule(orphan); err != nil {
+	if err := st.CreateSchedule(orphan); err != nil {
 		t.Fatalf("写入孤儿任务失败: %v", err)
 	}
+	execScheduleTestSQL(t, st.RootDir(), `DELETE FROM bots WHERE id='bot-missing'`)
 	scheduler := NewScheduler(st, Hooks{}, withLocation(shanghai), WithClock(func() time.Time { return now }), WithCheckInterval(10*time.Millisecond))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -955,7 +959,7 @@ func TestDeactivateClearsSessionStatusWhenBotMissingAndUpdateDeactivatesSync(t *
 	}
 
 	// 2. 删除 Bot 后 Deactivate 应调用 ClearSessionStatus 避免状态泄漏
-	_ = st.DeleteBot(bot.ID)
+	_, _ = st.DeleteBotWithResult(bot.ID)
 	scheduler.deactivate(sched, true)
 	if clearedID != sched.ID {
 		t.Fatalf("Bot 已删除时 Deactivate 应回调 ClearSessionStatus，实际=%q", clearedID)

@@ -315,29 +315,18 @@ func (e *Engine) reloadStateLocked(broadcast bool, reloadThreads bool) {
 }
 
 func (e *Engine) reloadTasksLocked(broadcast bool) {
-	var nextTasks []protocol.DispatchTask
-	var err error
-	if e.taskStore != nil {
-		records, commitSeq, loadErr := e.taskStore.LoadTasksWithSeq()
-		if loadErr != nil {
-			log.Printf("[engine] 读取任务列表失败，保留内存现状：%v", loadErr)
-			return
-		}
-		nextTasks = make([]protocol.DispatchTask, len(records))
-		e.taskSeqs = make(map[string]int64, len(records))
-		for i, rec := range records {
-			nextTasks[i] = rec.Task
-			e.taskSeqs[rec.Task.ID] = rec.Seq
-		}
-		e.resetTaskSequencerLocked(commitSeq + 1)
-	} else {
-		nextTasks, err = e.store.LoadTasksChecked()
-		if err != nil {
-			log.Printf("[engine] 读取任务列表失败，保留内存现状：%v", err)
-			return
-		}
-		e.taskSeqs = nil
+	records, commitSeq, err := e.store.LoadTasksWithSeq()
+	if err != nil {
+		log.Printf("[engine] 读取任务列表失败，保留内存现状：%v", err)
+		return
 	}
+	nextTasks := make([]protocol.DispatchTask, len(records))
+	e.taskSeqs = make(map[string]int64, len(records))
+	for i, rec := range records {
+		nextTasks[i] = rec.Task
+		e.taskSeqs[rec.Task.ID] = rec.Seq
+	}
+	e.lastCommitSeq = commitSeq
 	// 保留进行中任务仅存于内存的实时过程步骤，防止磁盘重载覆盖未结单步骤。
 	if len(e.tasks) > 0 {
 		memSteps := make(map[string][]protocol.TaskStep)

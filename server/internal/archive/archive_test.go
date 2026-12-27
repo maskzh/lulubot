@@ -77,10 +77,10 @@ func (f *fakeMemoryBackend) Delete(_ context.Context, _ string) error {
 
 func strPtr(s string) *string { return &s }
 
-func setupSourceServer(t *testing.T) (*store.FileStore, *fakeMemoryBackend, protocol.Bot) {
+func setupSourceServer(t *testing.T) (*store.SQLStore, *fakeMemoryBackend, protocol.Bot) {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "src-home")
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败：%v", err)
 	}
@@ -256,7 +256,7 @@ func TestExportImportRoundtrip_CrossServerWithGeneratedContentsAndFallback(t *te
 
 	// 准备目标服务器（仅配置 pi，验证跨服 Agent 降级与路径重写）
 	dstRoot := filepath.Join(t.TempDir(), "dst-home")
-	dstStore := store.NewFileStore(dstRoot)
+	dstStore := mustOpenTestStore(t, dstRoot)
 	if err := dstStore.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestImportRejectsZipSlip(t *testing.T) {
 	_ = tw.Close()
 	_ = gzw.Close()
 
-	st := store.NewFileStore(filepath.Join(t.TempDir(), "home"))
+	st := mustOpenTestStore(t, filepath.Join(t.TempDir(), "home"))
 	_ = st.Bootstrap()
 	_, err := Import(context.Background(), Dependencies{Store: st, GeneratedContentStore: st.GeneratedContentStore()}, bytes.NewReader(buf.Bytes()), ImportOptions{})
 	if !errors.Is(err, ErrInvalidArchive) {

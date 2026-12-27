@@ -11,9 +11,15 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-func seedCompletedQA(t *testing.T, st *store.FileStore, botID, id string, at time.Time, prompt, reply string) {
+func seedCompletedQA(t *testing.T, st *store.SQLStore, botID, id string, at time.Time, prompt, reply string) {
 	t.Helper()
 	ts := protocol.NewTimestamp(at)
+	if err := st.UpsertBot(protocol.Bot{ID: botID, Name: botID}); err != nil {
+		t.Fatalf("写入 Bot %s 失败: %v", botID, err)
+	}
+	if err := st.UpsertThread(protocol.Thread{ID: botID, BotID: botID, Title: botID, Kind: protocol.ThreadKindDefault, Status: protocol.ThreadStatusOpen}); err != nil {
+		t.Fatalf("写入默认话题 %s 失败: %v", botID, err)
+	}
 	if err := st.UpsertTask(protocol.DispatchTask{
 		ID:            id,
 		BotID:         botID,
@@ -29,7 +35,7 @@ func seedCompletedQA(t *testing.T, st *store.FileStore, botID, id string, at tim
 }
 
 func TestRecentHistoryRespectsContextResetBoundary(t *testing.T) {
-	st := store.NewFileStore(t.TempDir())
+	st := mustOpenTestStore(t, t.TempDir())
 	e := &Engine{store: st}
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	seedCompletedQA(t, st, "b-reset", "old-1", base.Add(1*time.Minute), "旧问题一", "旧回答一")
@@ -61,7 +67,7 @@ func TestRecentHistoryRespectsContextResetBoundary(t *testing.T) {
 }
 
 func TestRecentHistorySeparatorBudgetStrictlyWithinLimit(t *testing.T) {
-	st := store.NewFileStore(t.TempDir())
+	st := mustOpenTestStore(t, t.TempDir())
 	e := &Engine{store: st}
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	// 每轮格式化后恰好 666 rune：6 轮正文合计 3996（≤4000），但加上 5 个 "\n\n" 分隔符会达到 4006
@@ -80,13 +86,18 @@ func TestRecentHistorySeparatorBudgetStrictlyWithinLimit(t *testing.T) {
 }
 
 func TestColdStartSpeakerLabelAndDerivedSessionBoundary(t *testing.T) {
-	st := store.NewFileStore(t.TempDir())
+	st := mustOpenTestStore(t, t.TempDir())
 	now := protocol.NewTimestamp(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err := st.UpsertBot(protocol.Bot{ID: "bot-from", Name: "Bob"}); err != nil {
 		t.Fatalf("写入 Bot 失败: %v", err)
 	}
 	if err := st.UpsertBot(protocol.Bot{ID: "bot-to", Name: "Alice"}); err != nil {
 		t.Fatalf("写入 Bot 失败: %v", err)
+	}
+	for _, id := range []string{"bot-from", "bot-to"} {
+		if err := st.UpsertThread(protocol.Thread{ID: id, BotID: id, Title: id, Kind: protocol.ThreadKindDefault, Status: protocol.ThreadStatusOpen}); err != nil {
+			t.Fatalf("写入话题 %s 失败: %v", id, err)
+		}
 	}
 	from := "bot-from"
 	e := &Engine{store: st}
@@ -113,7 +124,7 @@ func TestColdStartSpeakerLabelAndDerivedSessionBoundary(t *testing.T) {
 }
 
 func TestColdStartPendingFollowUpKeepsOriginalPromptOnly(t *testing.T) {
-	st := store.NewFileStore(t.TempDir())
+	st := mustOpenTestStore(t, t.TempDir())
 	e := &Engine{store: st}
 	orig := "原始任务问题"
 	task := protocol.DispatchTask{

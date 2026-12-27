@@ -3,8 +3,6 @@ package engine_test
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -111,10 +109,7 @@ func TestSubagentBoardWriteFail(t *testing.T) {
 			break
 		}
 	}
-	stateDir := filepath.Join(h.root, "bots", store.BotsSharedDirName, rootID, store.BoardStateFileName)
-	if err := os.MkdirAll(stateDir, 0o755); err != nil {
-		t.Fatalf("创建阻塞目录失败: %v", err)
-	}
+	execStoreSQLForTest(t, h.root, `CREATE TRIGGER fail_board_insert BEFORE INSERT ON board_state BEGIN SELECT RAISE(ABORT, 'injected'); END`)
 	args, _ := json.Marshal(map[string]any{"cwd": t.TempDir(), "task": "落盘失败不启动", "name": "no-write", "task_id": rootID, "async": true})
 	r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_start", "arguments": string(args)})
 	if r.Error == nil || (!strings.Contains(r.Error.Message, "登记异步子代理失败") && !strings.Contains(r.Error.Message, "初始化协作板失败")) {

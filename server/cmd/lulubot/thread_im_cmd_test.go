@@ -70,7 +70,7 @@ func startThreadCLITestServer(t *testing.T) (string, *[]cliMacCall) {
 	if err := os.WriteFile(fakeHC, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatalf("写入 fake-hc 失败: %v", err)
 	}
-	st := store.NewFileStore(root)
+	st := mustOpenTestStore(t, root)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatalf("Bootstrap 失败: %v", err)
 	}
@@ -87,6 +87,7 @@ func startThreadCLITestServer(t *testing.T) (string, *[]cliMacCall) {
 		if err := st.UpsertBot(b); err != nil {
 			t.Fatalf("UpsertBot 失败: %v", err)
 		}
+		seedDefaultThreadForBot(t, st, b)
 	}
 	projectID := "prj-demo"
 	role := protocol.Bot{
@@ -96,6 +97,7 @@ func startThreadCLITestServer(t *testing.T) (string, *[]cliMacCall) {
 	if err := st.UpsertBot(role); err != nil {
 		t.Fatalf("UpsertBot 项目角色失败: %v", err)
 	}
+	seedDefaultThreadForBot(t, st, role)
 	if err := st.UpsertProject(protocol.Project{
 		ID: projectID, Name: "演示项目", LeadBotID: lead.ID, MemberBotIDs: []string{helper.ID},
 		Status: protocol.ProjectStatusActive, CreatedAt: protocol.NewTimestamp(now),
