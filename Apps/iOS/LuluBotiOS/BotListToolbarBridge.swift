@@ -32,6 +32,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
     /// 项目分区是否显示最右侧「更多」按钮（对话分区不显示）
     let showsMore: Bool
     let moreMenu: @MainActor () -> MenuModel
+    /// 是否显示顶栏服务器连接状态按钮（项目分区隐藏，仅保留「+」与筛选 / 更多）
+    let showsServerStatus: Bool
 
     func makeUIViewController(context: Context) -> Controller {
         Controller()
@@ -51,7 +53,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             createMenu: createMenu,
             filterMenu: filterMenu,
             showsMore: showsMore,
-            moreMenu: moreMenu
+            moreMenu: moreMenu,
+            showsServerStatus: showsServerStatus
         )
     }
 
@@ -73,6 +76,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var filterMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var showsMore = false
         private var moreMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
+        private var showsServerStatus = true
         private var statusItem: UIBarButtonItem?
         private var lastShownStatus: ServerConnectionStatus?
         private var lastShownIcon: ServerIcon?
@@ -123,7 +127,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             createMenu: @escaping @MainActor () -> MenuModel,
             filterMenu: @escaping @MainActor () -> MenuModel,
             showsMore: Bool,
-            moreMenu: @escaping @MainActor () -> MenuModel
+            moreMenu: @escaping @MainActor () -> MenuModel,
+            showsServerStatus: Bool
         ) {
             self.serverIcon = serverIcon
             self.status = status
@@ -138,6 +143,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             self.filterMenu = filterMenu
             self.showsMore = showsMore
             self.moreMenu = moreMenu
+            self.showsServerStatus = showsServerStatus
             applyToolbarIfAttached()
         }
 
@@ -146,7 +152,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             guard let parent else { return }
             let navItem = parent.navigationItem
             // rightBarButtonItems 第一个最靠右：视觉顺序为「+」、服务器、筛选（、更多，项目分区），服务器 / 筛选 / 更多相邻同组
-            let rightItems = [makeMoreItem(), makeFilterItem(), makeStatusItem(), makeCreateItem()].compactMap { $0 }
+            let rightItems = [makeMoreItem(), makeFilterItem(), showsServerStatus ? makeStatusItem() : nil, makeCreateItem()].compactMap { $0 }
             let currentRight = navItem.rightBarButtonItems ?? []
             if currentRight.count != rightItems.count || zip(currentRight, rightItems).contains(where: { $0 !== $1 }) {
                 navItem.rightBarButtonItems = rightItems.isEmpty ? nil : rightItems

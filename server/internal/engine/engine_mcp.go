@@ -390,15 +390,14 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 	}
 	now := b.eng.clock().UTC()
 	if strings.TrimSpace(taskID) == "" {
-		threadID := caller.ThreadID
-		if threadID == "" {
-			threadID = caller.Bot.ID
-		}
-		proactive := newProactiveTask(caller.Bot, threadID, body, label, now)
-		if err := b.eng.store.UpsertTask(proactive); err != nil {
-			return "", err
-		}
-		b.eng.doSync(func() {
+		var postErr error
+		if !b.eng.doSync(func() {
+			threadID := b.eng.proactiveDeliveryThreadIDLocked(caller)
+			proactive := newProactiveTask(caller.Bot, threadID, body, label, now)
+			if err := b.eng.store.UpsertTask(proactive); err != nil {
+				postErr = err
+				return
+			}
 			b.eng.reloadLocked(true)
 			b.eng.completeRepliedTasksLocked()
 			var labelPtr *string
@@ -416,7 +415,12 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 				Label:   labelPtr,
 				Summary: &summary,
 			}, convID)
-		})
+		}) {
+			return "", mcp.ToolError{Message: "引擎正在停止"}
+		}
+		if postErr != nil {
+			return "", postErr
+		}
 		return "已发给用户。", nil
 	}
 
@@ -456,6 +460,38 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 	}
 	b.notifyStoreChanged()
 	return "已显示给用户。最终 reply 中不要重复已说过的内容。", nil
+}
+
+// proactiveDeliveryThreadIDLocked 解析主动 post 的唯一投递目标：定时任务与系统后台话题回退到 Bot 默认话题（定时任务优先用有效的 deliveryThreadId）。
+func (e *Engine) proactiveDeliveryThreadIDLocked(caller mcp.Caller) string {
+	if caller.ThreadID == "" {
+		return caller.Bot.ID
+	}
+	th, _, ok := e.findThreadLocked(caller.ThreadID)
+	if !ok {
+		return caller.ThreadID
+	}
+	if th.Kind == protocol.ThreadKindSchedule {
+		if sid := ptrValue(th.ScheduleID); sid != "" {
+			for _, sc := range e.schedules {
+				if sc.ID != sid {
+					continue
+				}
+				if target := strings.TrimSpace(sc.DeliveryThreadID); target != "" {
+					if targetTh, _, found := e.findThreadLocked(target); found && targetTh.BotID == caller.Bot.ID &&
+						targetTh.IsOpen() && !targetTh.IsSystemBackground() && e.projectThreadActiveLocked(targetTh) {
+						return target
+					}
+				}
+				break
+			}
+		}
+		return caller.Bot.ID
+	}
+	if th.IsSystemBackground() {
+		return caller.Bot.ID
+	}
+	return caller.ThreadID
 }
 
 // InvokeMac 将 Apple / macOS 系统工具调用转发给在线 Mac App。

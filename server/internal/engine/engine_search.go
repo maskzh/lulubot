@@ -29,6 +29,10 @@ func (e *Engine) handleSearchMessages(params protocol.SearchMessagesParams) prot
 			if ptrValue(th.ProjectID) != "" {
 				excluded[th.ID] = struct{}{}
 			}
+			// 系统后台话题（定时任务、非项目 dispatch）不进入单聊搜索，避免调度噪声
+			if th.IsSystemBackground() {
+				excluded[th.ID] = struct{}{}
+			}
 			if th.Kind == protocol.ThreadKindDefault {
 				if bot, ok := bots[th.BotID]; ok {
 					names[th.ID] = bot.Name

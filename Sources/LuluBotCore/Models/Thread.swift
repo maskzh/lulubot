@@ -42,6 +42,10 @@ public struct BotThread: Codable, Equatable, Sendable, Identifiable {
 
     public var isOpen: Bool { status == .open }
     public var isDefault: Bool { kind == .default || id == botId }
+    /// 是否为系统后台话题（独立定时任务或非项目单聊的 Bot 间派单）：不进用户话题列表、不计入顶栏徽标与未读
+    public var isSystemBackground: Bool {
+        kind == .schedule || (kind == .dispatch && (projectId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
     /// 当前存活终端名（无运行终端时为 nil）
     public var terminalName: String? {
         guard let run, !run.terminalName.isEmpty else { return nil }

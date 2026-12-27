@@ -11,7 +11,7 @@ import (
 
 // thread 子命令帮助说明。
 const threadCmdUsage = `用法：
-  lulubot thread list [Bot] [--project <项目>]                                      列出开放话题
+  lulubot thread list [Bot] [--project <项目>] [--all]                               列出开放话题（默认隐藏系统后台话题，--all 展示全部）
   lulubot thread create <Bot> [--title <标题>] [--project <项目>] [--target-dir <目录>]  新建话题
   lulubot thread rename <话题> <新标题>                                             重命名话题
   lulubot thread close <话题>                                                       关闭话题
@@ -102,6 +102,7 @@ func runThreadList(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("thread list", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	projectFilter := fs.String("project", "", "只列出指定项目的话题")
+	showAll := fs.Bool("all", false, "包含定时任务与派单等系统后台话题")
 	if err := parseInterspersedFlags(fs, args); err != nil {
 		return exitCodeErr
 	}
@@ -129,7 +130,7 @@ func runThreadList(args []string, stdout, stderr io.Writer) int {
 	}
 	count := 0
 	for _, th := range snap.Threads {
-		if !th.IsOpen() || (botID != "" && th.BotID != botID) || (projectID != "" && (th.ProjectID == nil || *th.ProjectID != projectID)) {
+		if !th.IsOpen() || (!*showAll && th.IsSystemBackground()) || (botID != "" && th.BotID != botID) || (projectID != "" && (th.ProjectID == nil || *th.ProjectID != projectID)) {
 			continue
 		}
 		count++

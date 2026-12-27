@@ -19,8 +19,38 @@ const (
 
 // --- 定时任务 MCP 工具（schedule_create / schedule_list / schedule_update / schedule_delete） ---
 
+// validateScheduleDeliveryThread 校验投递目标话题：非空时必须为当前 Bot 下的开放非后台话题且项目活跃。
+func (b *engineMCPBackend) validateScheduleDeliveryThread(botID, threadID string) error {
+	target := strings.TrimSpace(threadID)
+	if target == "" {
+		return nil
+	}
+	var verr error
+	if !b.eng.doSync(func() {
+		th, _, ok := b.eng.findThreadLocked(target)
+		switch {
+		case !ok:
+			verr = mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」不存在", target)}
+		case th.BotID != botID:
+			verr = mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」不属于当前 Bot", target)}
+		case !th.IsOpen():
+			verr = mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」已关闭", target)}
+		case th.IsSystemBackground():
+			verr = mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」是系统后台话题，不能作为投递目标", target)}
+		case !b.eng.projectThreadActiveLocked(th):
+			verr = mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」所属项目已归档", target)}
+		}
+	}) {
+		return mcp.ToolError{Message: "引擎正在停止"}
+	}
+	return verr
+}
+
 func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, params mcp.ScheduleCreateParams) (string, error) {
 	if err := b.validateCaller(caller); err != nil {
+		return "", err
+	}
+	if err := b.validateScheduleDeliveryThread(caller.Bot.ID, params.DeliveryThreadID); err != nil {
 		return "", err
 	}
 	item, err := schedule.BuildNewSchedule(schedule.CreateParams{
@@ -33,6 +63,7 @@ func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, 
 		SessionMode:       params.SessionMode,
 		MaxRuns:           params.MaxRuns,
 		SessionRotateRuns: params.SessionRotateRuns,
+		DeliveryThreadID:  params.DeliveryThreadID,
 	}, b.eng.clock(), time.Local)
 	if err != nil {
 		return "", mcp.ToolError{Message: err.Error()}
@@ -110,6 +141,11 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, 
 	if targetID == "" {
 		return "", mcp.ToolError{Message: "id 不能为空"}
 	}
+	if params.DeliveryThreadID != nil {
+		if err := b.validateScheduleDeliveryThread(caller.Bot.ID, *params.DeliveryThreadID); err != nil {
+			return "", err
+		}
+	}
 	apply := func(existing protocol.BotSchedule) (protocol.BotSchedule, error) {
 		if existing.BotID != caller.Bot.ID {
 			return protocol.BotSchedule{}, mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权修改", targetID)}
@@ -122,6 +158,7 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, 
 			Enabled:           params.Enabled,
 			MaxRuns:           params.MaxRuns,
 			SessionRotateRuns: params.SessionRotateRuns,
+			DeliveryThreadID:  params.DeliveryThreadID,
 		}, b.eng.clock(), time.Local)
 		if err != nil {
 			return protocol.BotSchedule{}, mcp.ToolError{Message: err.Error()}
@@ -250,6 +287,9 @@ func formatScheduleDetail(sc protocol.BotSchedule, includePrompt bool) string {
 		"- next_fire_at: " + nextText,
 		"- runs: " + runsText,
 	}
+	if sc.DeliveryThreadID != "" {
+		lines = append(lines, "- delivery_thread: "+sc.DeliveryThreadID)
+	}
 	if sc.LastFiredAt != nil {
 		lastStatus := "未知"
 		if sc.LastStatus != nil {
@@ -289,6 +329,9 @@ func formatScheduleSummary(sc protocol.BotSchedule, includePrompt bool) string {
 		runsText = fmt.Sprintf("%d/%d", sc.FireCount, *sc.MaxRuns)
 	}
 	extras := []string{stateTag, modeTag, formatScheduleRule(sc.Kind), nextText, fmt.Sprintf("已执行 %s 次", runsText)}
+	if sc.DeliveryThreadID != "" {
+		extras = append(extras, "投递到 "+sc.DeliveryThreadID)
+	}
 	if sc.LastFiredAt != nil {
 		tStr := sc.LastFiredAt.Local().Format(scheduleDisplayTimeLayout)
 		if sc.LastStatus != nil && sc.LastStatus.Type == protocol.ScheduleRunFailed {

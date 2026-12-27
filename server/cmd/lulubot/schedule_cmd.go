@@ -15,9 +15,10 @@ const (
 	scheduleCmdUsage = `用法：
   lulubot schedule list [Bot]                                       列出定时任务（指定 Bot 时只列该 Bot）
   lulubot schedule create <Bot> --name <名> --prompt <内容> (--cron <expr> | --in <秒> | --at <时间>)
-                                [--session-mode isolated|main] [--max-runs N] [--rotate-runs N]  创建定时任务
+                                [--session-mode isolated|main] [--max-runs N] [--rotate-runs N] [--delivery-thread <话题>]  创建定时任务
   lulubot schedule update <任务ID或名称> [--name <名>] [--prompt <内容>] [--cron <expr>] [--at <时间>]
-                                [--enable | --disable] [--max-runs N] [--rotate-runs N]          修改定时任务
+                                [--enable | --disable] [--max-runs N] [--rotate-runs N]
+                                [--delivery-thread <话题> | --clear-delivery-thread]                                 修改定时任务
   lulubot schedule run <任务ID或名称>                              立即触发一次
   lulubot schedule enable <任务ID或名称>                           启用
   lulubot schedule disable <任务ID或名称>                          暂停
@@ -139,6 +140,7 @@ func runScheduleCreate(args []string, stdout, stderr io.Writer) int {
 	sessionMode := fs.String("session-mode", "", "执行会话模式：isolated 或 main")
 	maxRuns := fs.Int("max-runs", 0, "最大触发次数")
 	rotateRuns := fs.Int("rotate-runs", 0, "独立会话跑满多少轮后换新会话")
+	deliveryThread := fs.String("delivery-thread", "", "主动 post 的投递目标话题（默认 Bot 默认话题）")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitCodeErr
 	}
@@ -192,6 +194,14 @@ func runScheduleCreate(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "%v\n", err)
 		return exitCodeErr
 	}
+	if visited["delivery-thread"] && strings.TrimSpace(*deliveryThread) != "" {
+		th, err := resolveThreadArg(snap, *deliveryThread)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "%v\n", err)
+			return exitCodeErr
+		}
+		arguments["delivery_thread"] = th.ID
+	}
 	text, err := callMCPTool(bot.ID, scheduleMCPCreateTool, arguments)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "创建定时任务失败：%v\n", err)
@@ -216,6 +226,8 @@ func runScheduleUpdate(args []string, stdout, stderr io.Writer) int {
 	disable := fs.Bool("disable", false, "暂停任务")
 	maxRuns := fs.Int("max-runs", 0, "新的最大触发次数")
 	rotateRuns := fs.Int("rotate-runs", 0, "新的换会话轮数")
+	deliveryThread := fs.String("delivery-thread", "", "新的投递目标话题（传空字符串恢复默认）")
+	clearDeliveryThread := fs.Bool("clear-delivery-thread", false, "清除投递目标话题并恢复默认")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitCodeErr
 	}
@@ -235,6 +247,10 @@ func runScheduleUpdate(args []string, stdout, stderr io.Writer) int {
 	}
 	if visited["cron"] && visited["at"] {
 		_, _ = fmt.Fprintln(stderr, "--cron 和 --at 不能同时指定")
+		return exitCodeErr
+	}
+	if *clearDeliveryThread && visited["delivery-thread"] {
+		_, _ = fmt.Fprintln(stderr, "--clear-delivery-thread 和 --delivery-thread 不能同时指定")
 		return exitCodeErr
 	}
 	snap, err := fetchSnapshot("")
@@ -271,6 +287,20 @@ func runScheduleUpdate(args []string, stdout, stderr io.Writer) int {
 	}
 	if visited["rotate-runs"] {
 		arguments["session_rotate_runs"] = *rotateRuns
+	}
+	if *clearDeliveryThread {
+		arguments["delivery_thread"] = ""
+	} else if visited["delivery-thread"] {
+		if strings.TrimSpace(*deliveryThread) == "" {
+			arguments["delivery_thread"] = ""
+		} else {
+			th, err := resolveThreadArg(snap, *deliveryThread)
+			if err != nil {
+				_, _ = fmt.Fprintf(stderr, "%v\n", err)
+				return exitCodeErr
+			}
+			arguments["delivery_thread"] = th.ID
+		}
 	}
 	text, err := callMCPTool(sc.BotID, scheduleMCPUpdateTool, arguments)
 	if err != nil {

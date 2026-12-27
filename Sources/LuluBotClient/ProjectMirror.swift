@@ -95,9 +95,9 @@ extension EngineMirror {
         return longTermBots.filter { $0.id != project.leadBotId && !project.memberBotIds.contains($0.id) }
     }
 
-    /// 项目内开放话题（可限定成员），默认话题置顶，其余按最近活跃倒序
+    /// 项目内开放话题（可限定成员，排除定时任务后台话题），默认话题置顶，其余按最近活跃倒序
     public func projectThreads(projectId: String, botId: String? = nil) -> [BotThread] {
-        threads.filter { $0.isOpen && $0.projectId == projectId && (botId == nil || $0.botId == botId) }
+        threads.filter { $0.isOpen && $0.projectId == projectId && $0.kind != .schedule && (botId == nil || $0.botId == botId) }
             .sorted { lhs, rhs in
                 if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
                 return lhs.lastActiveAt != rhs.lastActiveAt ? lhs.lastActiveAt > rhs.lastActiveAt : lhs.id < rhs.id
