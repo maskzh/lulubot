@@ -1,4 +1,4 @@
-package store
+package legacyjson
 
 import (
 	"encoding/json"
