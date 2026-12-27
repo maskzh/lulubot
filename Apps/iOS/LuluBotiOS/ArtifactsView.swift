@@ -51,22 +51,6 @@ struct ArtifactsView: View {
         return selectedServerId
     }
 
-    /// 首页连接状态按钮展示的服务器图标：单服沿用该服务器图标，多服或未连接时使用云端图标
-    private var homeServerIcon: ServerIcon {
-        if connections.count == 1, let connection = connections.first {
-            return state.icon(for: connection.address)
-        }
-        return .cloud
-    }
-
-    /// 顶部栏连接状态：单服沿用单连接状态，多服按汇总状态展示
-    private var toolbarStatus: ServerConnectionStatus {
-        if connections.count == 1, let connection = connections.first {
-            return ServerConnectionStatus(session: connection.session)
-        }
-        return ServerConnectionStatus(sessions: connections.map(\.session))
-    }
-
     var body: some View {
         // 订阅类型筛选变化，保证工具栏筛选按钮激活态随观察刷新
         let _ = model.selectedKind
@@ -88,8 +72,8 @@ struct ArtifactsView: View {
         }
         .background(
             BotListToolbarBridge(
-                serverIcon: homeServerIcon,
-                status: toolbarStatus,
+                serverIcon: .cloud,
+                status: .connected,
                 showsCreate: false,
                 canCreate: false,
                 showsFilter: !connections.isEmpty,
@@ -101,7 +85,7 @@ struct ArtifactsView: View {
                 filterMenu: toolbarFilterMenu,
                 showsMore: false,
                 moreMenu: { MenuModel(elements: []) },
-                showsServerStatus: true
+                showsServerStatus: false
             )
             .allowsHitTesting(false)
         )

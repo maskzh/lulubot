@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 /// 制品页原生控制器：作为首页「制品」Tab 根页，复用 `ArtifactsView` 渲染跨服务器制品网格；
-/// 根页规范（28pt 左对齐标题、右上角服务器 + 筛选菜单、字号刷新）由 `ConversationNavigationHost` 统一配置
+/// 根页规范（28pt 左对齐标题、右上角仅保留筛选按钮、字号刷新）由 `ConversationNavigationHost` 统一配置
 @MainActor
 final class ArtifactsViewController: UIHostingController<AnyView> {
     private let state: MobileState
