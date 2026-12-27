@@ -21,9 +21,6 @@ struct ProjectHomePage: View {
     let onNewTopic: (Bot) -> Void
     @Bindable var headerModel: ProjectHomeHeaderModel
 
-    /// 项目信息 sheet 里点「已完成」话题后暂存，等 sheet 收起再进入对应话题聊天页
-    @State private var pendingOpenThread: BotThread?
-
     private var mirror: EngineMirror { session.mirror }
 
     var body: some View {
@@ -43,22 +40,10 @@ struct ProjectHomePage: View {
                     }
                 }
             }
-            .sheet(isPresented: $headerModel.isInfoPresented, onDismiss: {
-                if let thread = pendingOpenThread {
-                    pendingOpenThread = nil
-                    onOpenThread(thread)
-                }
-            }) {
+            .sheet(isPresented: $headerModel.isInfoPresented) {
                 NavigationStack {
-                    ProjectInfoView(
-                        session: session,
-                        projectId: projectId,
-                        onOpenThread: { thread in
-                            pendingOpenThread = thread
-                            headerModel.isInfoPresented = false
-                        }
-                    )
-                    .navigationTitle(L("项目信息", "Project Info"))
+                    ProjectInfoView(session: session, projectId: projectId)
+                        .navigationTitle(L("项目信息", "Project Info"))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {

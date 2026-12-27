@@ -382,18 +382,11 @@ struct ChatTopBarPane: View {
         .help(project.name)
     }
 
-    /// 项目信息浮层（「已完成」话题关闭浮层后进入对应话题聊天页）
+    /// 项目信息浮层
     private func projectInfoPopover(project: Project, connection: MacConnection) -> some View {
-        ProjectInfoView(
-            session: connection.session,
-            projectId: project.id,
-            onOpenThread: { thread in
-                isProjectInfoPresented = false
-                state.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
-            }
-        )
-        .frame(width: DS.Layout.popoverWidth)
-        .frame(maxHeight: DS.Layout.popoverMaxHeight)
+        ProjectInfoView(session: connection.session, projectId: project.id)
+            .frame(width: DS.Layout.popoverWidth)
+            .frame(maxHeight: DS.Layout.popoverMaxHeight)
     }
 
     /// 聊天页顶栏中部无底色会话标题：点击弹出 Bot 详情，悬停铺共享浅底，右键保留窗口与终端入口
