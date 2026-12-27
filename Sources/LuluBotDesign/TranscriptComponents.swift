@@ -262,6 +262,7 @@ public struct TaskStatusFooter: View {
         }
         .font(.subheadline)
         .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 
