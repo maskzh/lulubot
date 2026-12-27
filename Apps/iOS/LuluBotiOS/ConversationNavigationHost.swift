@@ -140,7 +140,7 @@ final class ConversationStackContainerController: UIViewController {
         homeTabs.tabs = [chatsTab, projectsTab, searchTab]
         // 固定为底部 Tab Bar 模式，避免 iPad 上自动切换成侧栏
         homeTabs.mode = .tabBar
-        homeTabs.tabBarMinimizeBehavior = .onScrollDown
+        homeTabs.tabBarMinimizeBehavior = .never
         homeTabs.delegate = self
         #if DEBUG
         switch ProcessInfo.processInfo.environment["LULUBOT_DEBUG_HOME_SECTION"] {
