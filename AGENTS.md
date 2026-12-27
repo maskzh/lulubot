@@ -276,3 +276,12 @@ xcodebuild -project Apps/iOS/LuluBotiOS.xcodeproj -scheme LuluBotiOS -destinatio
 
 
 > **提示**：在 CommandLineTools 环境下如遇 SDK 路径差异，可前置 `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk`。修改 UI 后建议结合 `LULUBOT_DEBUG_UI=1` 触发各界面路由并截图验收。
+
+---
+
+## 6. 代码 Review 与整改准则
+
+- **简化优先，拒绝补丁式修复**：代码越少、Bug 越少。遇到权限、状态或并发缺陷时，优先从源头收口、合并单一真相或删除冗余抽象，不在既有实现上层层叠 `if` 特判、状态标志或补丁分支。
+- **警醒整改引入新 Review 项**：每轮 Review 整改后，先自查新增代码是否引入了新的边界条件、状态耦合或交互面；一旦出现「修一处补丁引发下一轮新问题」，立即停下来重审源头设计，而不是继续堆补丁。
+- **独立评估评审意见，主动舍弃过度设计**：评审结论（尤其是偏防御型审查）不能全单照收；负责人须按真实使用场景评估收益与维护成本，对脱离实际、复杂度高于收益的过度设计项主动舍弃并写明取舍理由，只落地真缺陷与能做减法的架构改进。
+
