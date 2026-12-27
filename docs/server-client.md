@@ -26,7 +26,7 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
 
 - 移动端 App 本身、推送（APNs）、多用户 / 多租户。
 - 更换 herdr-core 或改变 Bot 运行时语义（任务、回复、turn 兜底等契约保持不变）。
-- 数据存储格式迁移（仍为 `~/.lulubot` 下的 JSON 文件）。
+- 数据存储格式迁移（早期非目标；阶段 A 已迁移为单库 SQLite WAL，见 8.5）。
 
 ---
 
@@ -49,7 +49,7 @@ LuluBot.app 实际上是一个「伪装成 GUI 的 server」：
 
 | 模块 / 产物 | 语言与平台 | 职责 |
 | --- | --- | --- |
-| `lulubot`（`server/`） | Go 1.27（macOS / Linux 静态单二进制） | 唯一后端与命令行二进制：常驻服务 `lulubot server`（业务引擎、herdr 运行时、任务生命周期、定时任务、飞书 IM、卡片、本机 Streamable HTTP MCP、生成内容 HTTP 托管、语音转文字提供商（DeepSeek / Magpie）、内嵌 `tsnet` Tailscale 节点）、CLI（`status` / `tasks` / `send` / `settings` / `bot` / `agent` / `chat` / `surface` / `subagent` / `group` / `schedule` / `tailnet` / `content` / `transcribe` / `reload` / `refresh` / `stop`）、外部 Agent 集成子命令（`mcp serve` / `hook` / `statusline`） |
+| `lulubot`（`server/`） | Go 1.27（macOS / Linux 静态单二进制） | 唯一后端与命令行二进制：常驻服务 `lulubot server`（业务引擎、herdr 运行时、任务生命周期、定时任务、飞书 IM、卡片、本机 Streamable HTTP MCP、生成内容 HTTP 托管、语音转文字提供商（DeepSeek / Magpie）、内嵌 `tsnet` Tailscale 节点）、CLI（`status` / `tasks` / `send` / `settings` / `bot` / `agent` / `chat` / `surface` / `subagent` / `group` / `schedule` / `tailnet` / `content` / `transcribe` / `store export` / `reload` / `refresh` / `stop`）、外部 Agent 集成子命令（`mcp serve` / `hook` / `statusline`） |
 | `LuluBotCore` | Swift（macOS / iOS） | 客户端共享模型（含纯客户端 IM 模型 `IMChannelKey` / `IMConnectionState` / `IMTestResult` / `IMChannelConfig`）、只读 `BotStore`、音频 / 排版等纯逻辑 |
 | `LuluBotKit` | Swift（macOS / iOS） | 跨语言 Protocol v11 JSON-RPC 编解码、SwiftNIO 传输（Unix Socket NDJSON + WebSocket `/v1`）与 `EngineClient`（拉起 / 替换 `Contents/Helpers/lulubot server`、断线重连与游标补发） |
 | `LuluBotClient` | Swift（macOS / iOS） | 两端共用的状态镜像 `EngineMirror`、连接会话 `EngineSession`、草稿与远程文件缓存 |
@@ -184,8 +184,8 @@ JSON-RPC 2.0 风格：
 
 ## 7. 数据与并发
 
-- server 是 `~/.lulubot` 的唯一写者，内存状态为准、写盘为持久化；`BotStore` 的跨进程文件锁在迁移完成后只作为过渡保护。
-- 第 1 阶段 `lulubot-mcp` 仍直接写 store，server 靠 `storeChanged` 广播感知；第 2 阶段起 MCP 工具在 server 内执行，写入后经 `BotStore.onChange` 刷新，广播已移除。
+- server 是 `~/.lulubot` 的唯一写者，内存镜像与单库 SQLite `state/lulubot.db` 为准、写盘为持久化；所有任务写经 `BEGIN IMMEDIATE` 单写连接（单任务更新与 200 条归档在同一事务），读经 `mode=ro` 只读连接池，不再有 MCP 进程或客户端直写 `BotStore` 的跨进程文件锁。
+- MCP 工具在 server 内执行，写入后经事件刷新并推给客户端；`lulubot` CLI 的离线命令使用 `OpenModeCLI`（绝不重建派生 `board.jsonl`），`lulubot store export` 使用只读模式单事务快照。
 - 钩子活动（`progress-hook.sh` → `lulubot-mcp hook`）上报给 server（`hook` 请求）；入口脚本仍只依赖 `/bin/sh` 与 `cat`，server 不可达时静默放行（钩子失败绝不影响 Agent 执行）。
 - 持久化模型新增字段继续一律可缺省解码。
 
@@ -230,12 +230,21 @@ JSON-RPC 2.0 风格：
 
 ### 8.4 配置与状态分层及 Protocol v11（已完成）
 
-- **目录分层**：`~/.lulubot/config/` 放低频配置（`server.json`、`agents.json`、`mcps.json`，非 macOS 或 `--secrets-store=file` 时还有权限 `0600` 的 `secrets.json`）；`state/` 只保留业务实体与持久状态（`bots.json`、`groups.json`、`schedules.json`、`tasks.json`、`surfaces.json`、`read-cursors.json`、`agent-sessions.json`）；`run/` 仅放 socket、进程锁与 MCP 令牌（Bot 实时活动仅存引擎内存，不再建 `activity/` 目录也不落盘）；`shared/` 只保留 `shared/skills/`。`state/features.json` 已彻底移除。
+- **目录分层**：`~/.lulubot/config/` 放低频配置（`server.json`、`agents.json`、`mcps.json`，非 macOS 或 `--secrets-store=file` 时还有权限 `0600` 的 `secrets.json`）；`state/` 只保留业务实体与持久状态（`bots.json`、`groups.json`、`schedules.json`、`tasks.json`、`surfaces.json`、`read-cursors.json`、`agent-sessions.json`；阶段 A 起由 8.5 的 `state/lulubot.db` 单库取代）；`run/` 仅放 socket、进程锁与 MCP 令牌（Bot 实时活动仅存引擎内存，不再建 `activity/` 目录也不落盘）；`shared/` 只保留 `shared/skills/`。`state/features.json` 已彻底移除。
 - **Protocol v10**：服务端线协议中的 `FeatureSettings` 精简为 `ServerSettings`（`enableRemoteAccess`、`barkPushEnabled`、语音转文字提供商 `speechToTextProvider` 与 DeepSeek/Magpie 扩展配置 `deepseekEnabled` / `deepseekBaseURL` / `magpieEnabled` / `magpieBaseURL`），RPC 方法 `updateServerSettings`、事件 `serverSettings`、快照字段 `serverSettings`；不向后兼容 v9。
 - **客户端本地偏好**：语言、字号、主窗口快捷键、通知跳转目标、划词/截图/附件开关与 Mac 能力提供者开关迁入 `ClientPreferences`，由 `ClientPreferencesStore` 以单 key JSON 写入各端 `UserDefaults`（key `LuluBotClientPreferences`），经 `mentionCatalog(preferences:)` 参与 @ 能力目录；界面语言在客户端本地生效，不再从 server 同步。`BarkPushSettingsSection` 的开关走 `ServerSettings`，推送地址与加密密钥走 `secretStatus` / `setSecret` 且不回显明文。
 - **密钥收口**：白名单新增 `BARK_PUSH_URL`、`BARK_ENCRYPTION_KEY`，与 `DEEPSEEK_API_KEY` 一致采用环境变量优先、其次钥匙串 / `0600` 文件存储；Bark 推送与 `testBarkPush` 未传 override 时从已保存密钥回退。
 - **多服状态对齐**：`ServerIdentifier.local` 作为本机默认标识；Mac 的选中会话、置顶会话与独立窗口 frame 键改为 `ConversationRef.compositeKey`；新增 `ServerProfile` 与 `ServerProfileStore` 下沉到 `LuluBotClient`，Mac 远程服务器配置持久化在 `UserDefaults` 的 `LuluBotServerProfiles`，iOS 共享存储改存 `[ServerProfile]`；移除菜单栏 Helper 磁盘直读（语言与快捷键随 `MenuBarIPC.StatePayload` 同步）；`SnapshotCache.remove(for:)` 与 `RemoteFiles.clearCache(for:)` 在移除服务器时级联清理缓存。
 - **彻底废弃 `rail-order` 与多服连接池**：服务端删除 `state/rail-order.json` 读写与 `arrangeRail`，Protocol v10 改为 `setConversationPinned { conversationId, pinned }`（仅更新对应 Bot / Group 的 `isPinned` 并广播 `bots` / `groups`），快照与事件移除 `railOrder`；Mac `AppState` 底层改用 `ServerConnectionPool<ConversationModels>` 连接本机与全部远程服务器，会话列表排序统一走共享的「置顶优先 + 最近更新时间倒序」，Mac 侧栏与 iOS 列表共用 `ServerConnectionPool.sortedConversations()`；`RemoteFiles` 去除全局单例，按连接经环境注入。
+
+### 8.5 SQLite 单库存储（阶段 A，已完成）
+
+- **目录与迁移**：`~/.lulubot/state/lulubot.db` 为唯一业务库（SQLite WAL，`-wal` / `-shm` 同目录）；首次以 server 模式打开时按需执行旧 JSON 一次性导入：先把旧文件原样备份到 `backups/sqlite-import-<UTC时间戳>/`（含 `manifest.json` SHA-256 清单），在临时库 `lulubot.db.importing` 单事务导入并校验后原子 rename，再按清单逐文件核对 sha256 清理旧文件，最后写 `state/schema.json` v3 标记 `{"version":3,"storage":"sqlite"}` 与 `meta.cleanup_stage=done`。已有库重开幂等，不重导、不误删；坏库、`user_version=0` 或高于当前版本直接拒绝启动。
+- **连接与事务**：写池 `MaxOpenConns(1)` + `BEGIN IMMEDIATE` + `synchronous=FULL`（禁止降级 NORMAL），读池 `MaxOpenConns(4)` + `mode=ro`（附带 `mmap_size` 降低大字段加载逐页 pread 开销），PRAGMA 固定 `foreign_keys=ON`、`busy_timeout=5000`、`temp_store=MEMORY`、`journal_size_limit=67108864`。单任务更新 / 200 条活跃上限归档 / 卡片联动归档 / `DeleteBot` 在 `CommitTasks` 单事务完成，并返回 `CommitSeq` 供引擎镜像按序应用；关闭时先关闭读池，再执行 `PRAGMA wal_checkpoint(TRUNCATE)` 并检查 `busy/log/checkpointed` 三列，非 0 打告警后关闭写连接。
+- **读模型与派生副本**：历史分页读 `tasks WHERE archived=1`，搜索覆盖活跃任务、归档任务（`archived=1`）与 `topics/*.jsonl`；`board.jsonl` 仅作派生副本，由 server 单一 `BoardPublisher` 在事件提交后串行同步，启动时仅在 server 模式对账重建，CLI 模式绝不重建。
+- **导出与回退**：`lulubot store export --to <dir> [--home <dir>]` 以 `OpenModeCLI` + `ReadOnly: true` 打开库（单只读事务快照，不写库、不重建 `board.jsonl`）导出旧 JSON 布局（`state/*.json`、各话题 `history.jsonl`、`board.jsonl`、`board-state.json`、`schema.json` v2），用于隔离回退到旧版二进制；`lulubot server` 启动顺序固定为：先拿单实例进程锁 `run/lulubot.sock.lock`，再打开 / 迁移存储，停机先退出引擎与传输层，再关闭存储完成 WAL 截断。
+- **性能实测（macOS arm64，Apple M2 Pro，合成 950 条活跃任务约 4.3 MB `tasks.json`）**：`synchronous=FULL` 单任务更新提交 p50 ≈ 1.07 ms、p99 ≈ 1.36 ms（旧版 `legacyjson` 整份写 p50 ≈ 33.1 ms，约 31 倍加速；NORMAL 仅作对照 p50 ≈ 1.05 ms，生产 DSN 保持 FULL）；触发 200 条归档提交 p50 ≈ 0.79 ms、p99 ≈ 1.76 ms（阈值 ≤ 20 ms）；启动加载 `LoadTasksWithSeq` p50 ≈ 6.14 ms、p99 ≈ 6.97 ms，旧版 `LoadTasksChecked` p50 ≈ 13.82 ms、p99 ≈ 14.71 ms。数据集分布按本机任务正文长度 20 分位缩放构造，见 `server/internal/store/stage_a_benchmark_test.go`。
+- **macOS Helper 体积**：`Contents/Helpers/lulubot`（`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w"`）由 `main@2ddd317` 的 28,320,002 字节（27.01 MiB）增至 32,501,938 字节（31.00 MiB），+4,181,936 字节（+3.99 MiB，+14.77%），来源为纯 Go SQLite 驱动与迁移 / 导出实现。
 
 ---
 

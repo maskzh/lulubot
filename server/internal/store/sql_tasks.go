@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -222,7 +223,7 @@ func warnIllegalTransition(taskID, prevStatus, nextStatus string) {
 
 // finalize 执行单会话 200 条活跃上限归档（任务与关联卡片同事务），并整理 Upserted/Archived 结果。
 func (t *taskTxImpl) finalize() error {
-	rows, err := t.tx.Query(`SELECT id, seq, status, thread_id, body FROM tasks WHERE archived=0 ORDER BY created_ms DESC, seq DESC`)
+	rows, err := t.tx.Query(`SELECT id, seq, status, thread_id FROM tasks WHERE archived=0 ORDER BY created_ms DESC, seq DESC`)
 	if err != nil {
 		return err
 	}
@@ -231,12 +232,11 @@ func (t *taskTxImpl) finalize() error {
 		seq      int64
 		status   string
 		threadID string
-		body     string
 	}
 	var active []activeTask
 	for rows.Next() {
 		var item activeTask
-		if err := rows.Scan(&item.id, &item.seq, &item.status, &item.threadID, &item.body); err != nil {
+		if err := rows.Scan(&item.id, &item.seq, &item.status, &item.threadID); err != nil {
 			rows.Close()
 			return err
 		}
@@ -299,8 +299,12 @@ func (t *taskTxImpl) finalize() error {
 
 	archivedIDSet := make(map[string]struct{}, len(evicted))
 	for _, item := range evicted {
+		var body string
+		if err := t.tx.QueryRow(`SELECT body FROM tasks WHERE id=?`, item.id).Scan(&body); err != nil {
+			return err
+		}
 		var task protocol.DispatchTask
-		if err := decodeJSONBody(item.body, &task); err != nil {
+		if err := decodeJSONBody(body, &task); err != nil {
 			return err
 		}
 		linkedIDs := referencedSurfaceIDsSQL(task)
@@ -422,19 +426,25 @@ func (s *SQLStore) LoadTasksWithSeq() ([]TaskRecord, uint64, error) {
 		return nil, 0, err
 	}
 	defer rows.Close()
-	records := make([]TaskRecord, 0)
+	seqs := make([]int64, 0)
+	bodies := make([]string, 0)
 	for rows.Next() {
-		var rec TaskRecord
+		var seq int64
 		var body string
-		if err := rows.Scan(&rec.Seq, &body); err != nil {
+		if err := rows.Scan(&seq, &body); err != nil {
 			return nil, 0, err
 		}
-		if err := decodeJSONBody(body, &rec.Task); err != nil {
-			return nil, 0, err
-		}
-		records = append(records, rec)
+		seqs = append(seqs, seq)
+		bodies = append(bodies, body)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	records := make([]TaskRecord, len(seqs))
+	for i := range records {
+		records[i].Seq = seqs[i]
+	}
+	if err := decodeTaskRecordsParallel(bodies, records); err != nil {
 		return nil, 0, err
 	}
 	commitSeq, err := readMetaInt64(tx, metaKeyCommitSeq)
@@ -442,6 +452,47 @@ func (s *SQLStore) LoadTasksWithSeq() ([]TaskRecord, uint64, error) {
 		return nil, 0, err
 	}
 	return records, uint64(commitSeq), nil
+}
+
+// decodeTaskRecordsParallel 并发解码启动加载的任务 body 并写回对应下标；小批量为避免调度开销串行解码。
+func decodeTaskRecordsParallel(bodies []string, records []TaskRecord) error {
+	if len(bodies) <= 1 || len(bodies) < sqliteTaskLoadDecodeWorkers*4 {
+		for i := range bodies {
+			if err := decodeJSONBody(bodies[i], &records[i].Task); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	workers := sqliteTaskLoadDecodeWorkers
+	if workers > len(bodies) {
+		workers = len(bodies)
+	}
+	errs := make([]error, len(bodies))
+	next := make(chan int, len(bodies))
+	for i := range bodies {
+		next <- i
+	}
+	close(next)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				if err := decodeJSONBody(bodies[i], &records[i].Task); err != nil {
+					errs[i] = err
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *SQLStore) loadActiveTasks() ([]protocol.DispatchTask, error) {

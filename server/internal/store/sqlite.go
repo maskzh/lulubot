@@ -40,6 +40,10 @@ const (
 	sqliteBusyTimeoutMs = 5000
 	// sqliteJournalSizeLimitBytes WAL 日志大小软上限（64 MB）。
 	sqliteJournalSizeLimitBytes = 67108864
+	// sqliteMmapSizeBytes 只读连接内存映射上限（256 MB），减少大字段整表读取的逐页 pread 开销。
+	sqliteMmapSizeBytes = 268435456
+	// sqliteTaskLoadDecodeWorkers 启动加载任务时并发 JSON 解码的 worker 数。
+	sqliteTaskLoadDecodeWorkers = 4
 	// currentSQLiteSchemaVersion 当前数据库 schema 版本（阶段 A 为 1，阶段 B 升为 2）。
 	currentSQLiteSchemaVersion = 1
 	// sqliteSchemaV3Version schema.json 标记 SQLite 布局的版本号。
@@ -217,6 +221,7 @@ func sqliteWriteDSN(dbPath string) string {
 func sqliteReadDSN(dbPath string) string {
 	q := url.Values{}
 	q.Set("mode", "ro")
+	q.Add("_pragma", fmt.Sprintf("mmap_size(%d)", sqliteMmapSizeBytes))
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", sqliteBusyTimeoutMs))
 	q.Add("_pragma", "synchronous(FULL)")
 	q.Add("_pragma", "foreign_keys(ON)")
