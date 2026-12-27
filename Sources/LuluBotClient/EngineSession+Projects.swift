@@ -2,7 +2,7 @@ import Foundation
 import LuluBotCore
 import LuluBotKit
 
-/// 项目操作入口（Mac 与 iOS 共用）：项目 CRUD、成员邀请 / 移除、项目内新建话题与两段式归档
+/// 项目操作入口（Mac 与 iOS 共用）：项目 CRUD、成员邀请 / 移除、项目主页懒创建话题、已关闭分页与重开、两段式归档
 extension EngineSession {
     /// 新建项目，成功时返回项目，失败时提示
     public func createProject(name: String, dir: String? = nil, leadBotId: String? = nil) async -> Project? {
@@ -10,16 +10,6 @@ extension EngineSession {
             .createProject(name: name, dir: normalizedDir(dir), leadBotId: leadBotId),
             failurePrefix: L("创建项目失败", "Failed to create project")
         )?.project
-    }
-
-    /// 新建项目并打开默认落点，返回项目与落点话题 ID
-    public func createProjectAndOpenThread(
-        name: String,
-        dir: String? = nil,
-        leadBotId: String? = nil
-    ) async -> (project: Project, threadId: String?)? {
-        guard let project = await createProject(name: name, dir: dir, leadBotId: leadBotId) else { return nil }
-        return (project, await openProjectThread(for: project.id))
     }
 
     /// 更新项目元数据，成功时返回更新后的项目，失败时提示
@@ -68,35 +58,70 @@ extension EngineSession {
         )
     }
 
-    /// 在项目内为指定成员新建话题
+    /// 在项目内为指定成员新建话题（显式创建，保留给 CLI / 测试使用）
     public func createProjectThread(botId: String, projectId: String, title: String? = nil, targetDir: String? = nil) async -> BotThread? {
         await createThread(botId: botId, title: title, targetDir: targetDir, projectId: projectId)
     }
 
-    /// 打开项目默认落点：活跃项目优先 Lead 已有话题、缺失时自动新建；只读项目回退任一可读话题
-    public func openProjectThread(for projectId: String) async -> String? {
+    /// 开启项目懒创建草稿话题（不调用 createThread；发出首条消息时才真正创建）
+    public func beginProjectDraft(projectId: String, botId: String? = nil) -> BotThread? {
         guard let project = mirror.project(id: projectId) else { return nil }
-        if let landing = mirror.projectLandingThread(projectId: projectId) { return landing.id }
-        if project.status == .active {
-            return await createProjectThread(botId: project.leadBotId, projectId: projectId)?.id
+        guard project.status == .active else {
+            toast = L("项目已归档，无法新建话题", "Project is archived and read-only")
+            return nil
         }
-        if let readable = mirror.projectThreads(projectId: projectId).first { return readable.id }
-        toast = L("没有可查看的话题", "No topic to open")
+        let resolvedBotId = botId ?? project.leadBotId
+        guard mirror.bots.contains(where: { $0.id == resolvedBotId }) else { return nil }
+        return mirror.beginDraftThread(projectId: projectId, botId: resolvedBotId)
+    }
+
+    /// 丢弃本地草稿话题（未发送直接返回时清理，不影响服务端）
+    public func discardDraftThread(threadId: String) {
+        guard mirror.isDraftThread(threadId), !sendingConversationIds.contains(threadId) else { return }
+        mirror.discardDraftThread(id: threadId)
+        drafts.clear(for: threadId, revision: drafts.draft(for: threadId).revision)
+    }
+
+    /// 丢弃某项目下所有未发送的草稿话题（回到项目主页时调用）
+    public func discardDraftThreads(projectId: String) {
+        let ids = mirror.draftThreads.values.filter { $0.projectId == projectId }.map(\.id)
+        for id in ids { discardDraftThread(threadId: id) }
+    }
+
+    /// 重新打开已关闭话题，成功时返回打开后的话题并更新镜像缓存，失败时提示
+    public func reopenThread(threadId: String) async -> BotThread? {
+        do {
+            if case .thread(let thread) = try await request(.reopenThread(threadId: threadId)) {
+                mirror.removeClosedThread(id: thread.id, projectId: thread.projectId)
+                mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+                return thread
+            }
+        } catch {
+            toast = L("重新打开话题失败：\(error.localizedDescription)", "Failed to reopen topic: \(error.localizedDescription)")
+        }
         return nil
     }
 
-    /// 打开项目续聊目标：优先最近访问话题，缺失时走默认落点（活跃项目新建 Lead 话题、只读项目回退可读话题）
-    public func resumeProjectThread(for projectId: String) async -> String? {
-        guard let project = mirror.project(id: projectId) else { return nil }
-        if let resume = mirror.projectResumeThread(for: projectId, lastVisitedThreadId: mirror.lastVisitedThreadByProject[projectId]) {
-            return resume.id
+    /// 拉取已关闭话题首页（reset 为真）或下一页（reset 为假，沿用镜像中的游标）
+    public func loadClosedThreads(projectId: String, reset: Bool, limit: Int? = nil) async {
+        guard !loadingClosedThreads.contains(projectId) else { return }
+        loadingClosedThreads.insert(projectId)
+        defer { loadingClosedThreads.remove(projectId) }
+        let cursor = reset ? nil : mirror.closedNextCursor(projectId: projectId)
+        do {
+            if case .closedThreads(let threads, let nextCursor) = try await request(
+                .listClosedThreads(projectId: projectId, cursor: cursor, limit: limit)
+            ) {
+                mirror.applyClosedThreads(
+                    projectId: projectId,
+                    threads: threads,
+                    nextCursor: nextCursor,
+                    append: !reset
+                )
+            }
+        } catch {
+            toast = L("加载已关闭话题失败：\(error.localizedDescription)", "Failed to load closed topics: \(error.localizedDescription)")
         }
-        if project.status == .active {
-            return await createProjectThread(botId: project.leadBotId, projectId: projectId)?.id
-        }
-        if let readable = mirror.projectThreads(projectId: projectId).first { return readable.id }
-        toast = L("没有可查看的话题", "No topic to open")
-        return nil
     }
 
     /// 发出项目请求并解包统一应答

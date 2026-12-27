@@ -197,7 +197,7 @@ func TestAutoThreadTitle_DefaultThreadNeverRenamed(t *testing.T) {
 	}
 }
 
-func TestAutoThreadTitle_BoardPostCardReusesThreadTitle(t *testing.T) {
+func TestAutoThreadTitle_BoardPostDoesNotChangeTitle(t *testing.T) {
 	e, st := newAuditEngine(t)
 	lead, err := e.createLead(protocol.ExternalAgent{ID: "claude-code", Name: "Claude Code"})
 	if err != nil {
@@ -214,18 +214,12 @@ func TestAutoThreadTitle_BoardPostCardReusesThreadTitle(t *testing.T) {
 	}
 	caller := installCallerOnThread(t, e, lead.ID, th.ID)
 	backend := &engineMCPBackend{eng: e}
-	card := &protocol.BoardCard{
-		ID:       "card-auto-1",
-		Rev:      1,
-		Title:    "分析季度\n销售数据 报告",
-		ThreadID: th.ID,
-	}
-	if _, err := backend.BoardPost(context.Background(), caller, "建卡", card); err != nil {
+	if _, err := backend.BoardPost(context.Background(), caller, "建卡说明"); err != nil {
 		t.Fatalf("BoardPost 失败: %v", err)
 	}
 	got := loadThreadByID(t, st, th.ID)
-	if got.Title != "分析季度 销售数据 报告" || got.TitleAuto {
-		t.Fatalf("卡片标题应升级并锁定话题标题: %+v", got)
+	if got.Title != defaultUserThreadTitle || !got.TitleAuto {
+		t.Fatalf("board_post 不应再升级或锁定话题标题: %+v", got)
 	}
 }
 
@@ -243,7 +237,7 @@ func TestAutoThreadTitle_ReplyTitleUpgradesAndLocks(t *testing.T) {
 	backend := &engineMCPBackend{eng: e}
 
 	createRunningTask(t, e, bot, th.ID, "task-auto-1")
-	if _, err := backend.Reply(context.Background(), caller, "task-auto-1", "结论一", "  整理\n发布清单  "); err != nil {
+	if _, err := backend.Reply(context.Background(), caller, "task-auto-1", "结论一", "  整理\n发布清单  ", false); err != nil {
 		t.Fatalf("Reply 失败: %v", err)
 	}
 	got := loadThreadByID(t, st, th.ID)
@@ -252,7 +246,7 @@ func TestAutoThreadTitle_ReplyTitleUpgradesAndLocks(t *testing.T) {
 	}
 
 	createRunningTask(t, e, bot, th.ID, "task-auto-2")
-	if _, err := backend.Reply(context.Background(), caller, "task-auto-2", "结论二", "不应覆盖"); err != nil {
+	if _, err := backend.Reply(context.Background(), caller, "task-auto-2", "结论二", "不应覆盖", false); err != nil {
 		t.Fatalf("第二次 Reply 失败: %v", err)
 	}
 	if again := loadThreadByID(t, st, th.ID); again.Title != "整理 发布清单" {
@@ -265,7 +259,7 @@ func TestAutoThreadTitle_ReplyTitleUpgradesAndLocks(t *testing.T) {
 	}
 	longCaller := installCallerOnThread(t, e, bot.ID, long.ID)
 	createRunningTask(t, e, bot, long.ID, "task-auto-3")
-	if _, err := backend.Reply(context.Background(), longCaller, "task-auto-3", "结论", strings.Repeat("长", 30)); err != nil {
+	if _, err := backend.Reply(context.Background(), longCaller, "task-auto-3", "结论", strings.Repeat("长", 30), false); err != nil {
 		t.Fatalf("Reply 长标题失败: %v", err)
 	}
 	if gotLong := loadThreadByID(t, st, long.ID); len([]rune(gotLong.Title)) != autoTitleReplyMaxRunes+1 || !strings.HasSuffix(gotLong.Title, "…") {
@@ -317,7 +311,7 @@ func TestAutoThreadTitle_ClaudeAiTitleFallback(t *testing.T) {
 	caller := installCallerOnThread(t, e, bot.ID, th.ID)
 	backend := &engineMCPBackend{eng: e}
 	createRunningTask(t, e, bot, th.ID, "task-claude-1")
-	if _, err := backend.Reply(context.Background(), caller, "task-claude-1", "结论", ""); err != nil {
+	if _, err := backend.Reply(context.Background(), caller, "task-claude-1", "结论", "", false); err != nil {
 		t.Fatalf("Reply 失败: %v", err)
 	}
 	got := loadThreadByID(t, st, th.ID)
@@ -342,7 +336,7 @@ func TestAutoThreadTitle_ClaudeAiTitleFallback(t *testing.T) {
 	})
 	caller2 := installCallerOnThread(t, e, bot.ID, th2.ID)
 	createRunningTask(t, e, bot, th2.ID, "task-claude-2")
-	if _, err := backend.Reply(context.Background(), caller2, "task-claude-2", "结论", ""); err != nil {
+	if _, err := backend.Reply(context.Background(), caller2, "task-claude-2", "结论", "", false); err != nil {
 		t.Fatalf("Reply 缺文件失败: %v", err)
 	}
 	if got2 := loadThreadByID(t, st, th2.ID); got2.Title != defaultUserThreadTitle || !got2.TitleAuto {

@@ -48,9 +48,10 @@ extension AppState {
         updateClientPreferences(updated)
     }
 
-    /// 当前有效的选中会话引用（存盘值失效时回退到排序后的第一项）
+    /// 当前有效的选中会话引用（存量值失效时：停留在项目主页则不回退，否则回退到排序后的第一项）
     var selectedConversationRef: ConversationRef? {
         if let selected = selectedConversation, isConversationAvailable(selected) { return selected }
+        if mainProjectHome != nil { return nil }
         return sortedConversationItems.first?.ref
     }
 

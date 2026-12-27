@@ -194,6 +194,24 @@ public final class ComposerDrafts {
         flushPersistence()
     }
 
+    /// 将草稿（含附件与引用上下文）从一个会话迁移到另一个会话，并清空原会话（懒创建草稿转为真实话题时使用）
+    public func moveDraft(from sourceId: String, to targetId: String) {
+        guard sourceId != targetId else { return }
+        let sourceDraft = draft(for: sourceId)
+        if let target = drafts[targetId], !Self.trimmedSegments(target.segments).hasContent,
+           attachmentsByID[targetId]?.isEmpty ?? true {
+            drafts[targetId] = ComposerDraft(botKey: targetId, segments: sourceDraft.segments, revision: target.revision)
+        } else {
+            mutate(targetId) { $0.segments = sourceDraft.segments }
+        }
+        if let attachments = attachmentsByID[sourceId], !attachments.isEmpty {
+            attachmentsByID[targetId] = attachments
+        }
+        drafts[sourceId] = ComposerDraft(botKey: sourceId, segments: [], revision: sourceDraft.revision + 1)
+        attachmentsByID[sourceId] = MessageAttachments()
+        flushPersistence()
+    }
+
     /// 恢复发送失败前的草稿与上下文
     public func restore(_ draft: ComposerDraft, attachments: MessageAttachments, for id: String) {
         mutate(id) { $0.segments = draft.segments }

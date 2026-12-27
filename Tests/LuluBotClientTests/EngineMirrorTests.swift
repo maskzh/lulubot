@@ -298,7 +298,7 @@ struct EngineMirrorTests {
         let projectDispatch = BotThread(id: "a-proj-dispatch", botId: "a", projectId: "p1", title: "proj", kind: .dispatch)
         let project = Project(id: "p1", name: "P", leadBotId: "a")
         mirror.apply(.bots([bot]))
-        mirror.apply(.projects([project], projectBoards: [:]))
+        mirror.apply(.projects([project]))
         mirror.apply(.threads(ThreadDelta(
             upserted: [def, user, schedule, privateDispatch, projectDispatch],
             removedIds: []

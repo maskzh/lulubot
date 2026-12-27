@@ -186,7 +186,7 @@ type Caller struct {
 
 // Backend 由 engine 注入的业务执行后端接口，承接协作、定时任务、子代理、交互卡片与 Mac 系统能力调用。
 type Backend interface {
-	Reply(ctx context.Context, caller Caller, taskID, text, title string) (string, error)
+	Reply(ctx context.Context, caller Caller, taskID, text, title string, closeThread bool) (string, error)
 	Post(ctx context.Context, caller Caller, taskID, text, label string) (string, error)
 	UpdateProfile(ctx context.Context, caller Caller, params ProfileUpdateParams) (string, error)
 	RenderCard(ctx context.Context, caller Caller, params RenderCardParams) (string, error)
@@ -194,7 +194,7 @@ type Backend interface {
 	ListBots(ctx context.Context, caller Caller) (string, error)
 	SendBotMessage(ctx context.Context, caller Caller, targetBot, message, parentTaskID, thread string) (string, error)
 	CancelBotMessage(ctx context.Context, caller Caller, taskID, reason string) (string, error)
-	BoardPost(ctx context.Context, caller Caller, text string, card *protocol.BoardCard) (string, error)
+	BoardPost(ctx context.Context, caller Caller, text string) (string, error)
 	BoardSnapshot(ctx context.Context, caller Caller) (string, error)
 
 	CreateBot(ctx context.Context, caller Caller, params CreateBotParams) (string, error)

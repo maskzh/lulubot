@@ -24,34 +24,95 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
     public let project: Project
     public let leadName: String?
     public let memberCount: Int
-    public let progress: ProjectProgressCounts
+    /// 是否存在等你确认的话题（侧栏项目图标橙点）
+    public let hasWaitingConfirmation: Bool
     public let isBusy: Bool
     public let unreadCount: Int
-    /// 列表第二行动态摘要（活跃话题状态/最新消息 → 看板卡片 → 项目目录）
+    /// 列表第二行动态摘要（活跃话题状态/最新消息 → 项目目录）
     public let latestActivityText: String?
     public var id: String { project.id }
     public init(
         project: Project,
         leadName: String?,
         memberCount: Int,
-        progress: ProjectProgressCounts,
+        hasWaitingConfirmation: Bool = false,
         isBusy: Bool,
         unreadCount: Int,
         latestActivityText: String? = nil
     ) {
-        self.project = project; self.leadName = leadName; self.memberCount = memberCount
-        self.progress = progress; self.isBusy = isBusy; self.unreadCount = unreadCount
+        self.project = project
+        self.leadName = leadName
+        self.memberCount = memberCount
+        self.hasWaitingConfirmation = hasWaitingConfirmation
+        self.isBusy = isBusy
+        self.unreadCount = unreadCount
         self.latestActivityText = latestActivityText
     }
 }
 
-/// 项目进展清单各状态计数（仅保留界面用到的受阻 / 进行中）
-public struct ProjectProgressCounts: Equatable, Sendable {
-    public let blocked: Int
-    public let doing: Int
-    /// 受阻与进行中卡片总数
-    public var total: Int { blocked + doing }
-    public init(blocked: Int, doing: Int) { self.blocked = blocked; self.doing = doing }
+/// 项目主页话题行的实时状态等级（排序优先级：等你确认 > 工作中 > 空闲 > 已关闭）
+public enum ProjectHomeRowStatus: Int, Comparable, Equatable, Sendable {
+    case waitingConfirmation = 0
+    case working = 1
+    case idle = 2
+    case closed = 3
+
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// 项目主页话题行模型（开放话题行与已关闭话题行共用）
+public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
+    public let thread: BotThread
+    /// 负责成员
+    public let bot: Bot?
+    /// 派单发起方（为空表示用户话题，或发起方即负责成员）
+    public let dispatcher: Bot?
+    public let statusLevel: ProjectHomeRowStatus
+    /// 实时状态文案：等你确认 / 工作中 / 空闲 / 已关闭
+    public let statusText: String
+    /// 第二行前缀：成员名，或「派单方 → 成员」
+    public let prefixText: String
+    /// 最新消息摘要
+    public let summary: String
+    public let unreadCount: Int
+    public let isClosed: Bool
+    public let lastActiveAt: Date
+    public var id: String { thread.id }
+
+    public init(
+        thread: BotThread,
+        bot: Bot?,
+        dispatcher: Bot?,
+        statusLevel: ProjectHomeRowStatus,
+        statusText: String,
+        prefixText: String,
+        summary: String,
+        unreadCount: Int,
+        isClosed: Bool,
+        lastActiveAt: Date
+    ) {
+        self.thread = thread
+        self.bot = bot
+        self.dispatcher = dispatcher
+        self.statusLevel = statusLevel
+        self.statusText = statusText
+        self.prefixText = prefixText
+        self.summary = summary
+        self.unreadCount = unreadCount
+        self.isClosed = isClosed
+        self.lastActiveAt = lastActiveAt
+    }
+
+    /// 第二行正文：等你确认 / 工作中 / 已关闭显示实时状态，空闲显示最新消息摘要（无消息回退话题标题）
+    public var detailText: String {
+        if isClosed || statusLevel == .waitingConfirmation || statusLevel == .working {
+            return statusText
+        }
+        return summary.isEmpty ? thread.title : summary
+    }
+
+    /// 第二行完整展示文案（前缀 + 正文）
+    public var previewText: String { "\(prefixText)\(L("：", ": "))\(detailText)" }
 }
 
 extension EngineMirror {
@@ -115,30 +176,96 @@ extension EngineMirror {
             }
     }
 
-    /// 点击项目时的默认落点：Lead 在本项目内的首选话题
-    public func projectLandingThread(projectId: String) -> BotThread? {
-        guard let project = project(id: projectId) else { return nil }
-        return projectThreads(projectId: projectId, botId: project.leadBotId).first
-    }
-
-    /// 单一续聊目标：优先最近访问且仍属于该项目的开放话题，否则回退到 Lead 落点话题
-    public func projectResumeThread(for projectId: String, lastVisitedThreadId: String?) -> BotThread? {
-        if let id = lastVisitedThreadId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
-           let thread = thread(id: id), thread.isOpen, !thread.isSystemBackground,
-           thread.projectId == projectId {
-            return thread
+    /// 项目主页开放话题行：平铺全部未关闭有消息话题，按「等你确认 > 工作中 > 最近活跃」排序
+    public func projectHomeRows(projectId: String) -> [ProjectHomeRow] {
+        let rows = projectThreads(projectId: projectId)
+            .filter { !tasks(for: $0.id).isEmpty }
+            .map { makeProjectHomeRow(thread: $0, isClosed: false) }
+        return rows.sorted { lhs, rhs in
+            if lhs.statusLevel != rhs.statusLevel { return lhs.statusLevel < rhs.statusLevel }
+            if lhs.lastActiveAt != rhs.lastActiveAt { return lhs.lastActiveAt > rhs.lastActiveAt }
+            return lhs.id < rhs.id
         }
-        return projectLandingThread(projectId: projectId)
     }
 
-    /// 使用镜像记录的最近访问话题解析续聊目标
-    public func projectResumeThread(for projectId: String) -> BotThread? {
-        projectResumeThread(for: projectId, lastVisitedThreadId: lastVisitedThreadByProject[projectId])
+    /// 项目主页「已关闭」分组行（按服务端分页顺序展示）
+    public func closedProjectRows(projectId: String) -> [ProjectHomeRow] {
+        (closedThreadsByProject[projectId] ?? []).map { makeProjectHomeRow(thread: $0, isClosed: true) }
+    }
+
+    /// 已关闭话题下一页游标（nil 表示没有更多）
+    public func closedNextCursor(projectId: String) -> String? {
+        closedNextCursorByProject[projectId]
+    }
+
+    /// 项目是否已拉取过已关闭话题首页
+    public func hasLoadedClosedThreads(projectId: String) -> Bool {
+        loadedClosedProjects.contains(projectId)
+    }
+
+    /// 构造单条项目主页话题行
+    private func makeProjectHomeRow(thread: BotThread, isClosed: Bool) -> ProjectHomeRow {
+        let bot = bots.first { $0.id == thread.botId }
+        let dispatcherId = thread.dispatchedByBotId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let dispatcher: Bot? = if !dispatcherId.isEmpty, dispatcherId != thread.botId {
+            bots.first { $0.id == dispatcherId }
+        } else {
+            nil
+        }
+        let ownerName = bot?.name ?? thread.botId
+        let prefix = dispatcher.map { "\($0.name) → \(ownerName)" } ?? ownerName
+        let summary = ConversationPreview.text(for: tasks(for: thread.id), fallback: "")
+        if isClosed {
+            return ProjectHomeRow(
+                thread: thread,
+                bot: bot,
+                dispatcher: dispatcher,
+                statusLevel: .closed,
+                statusText: L("已关闭", "Closed"),
+                prefixText: prefix,
+                summary: summary,
+                unreadCount: 0,
+                isClosed: true,
+                lastActiveAt: thread.lastActiveAt
+            )
+        }
+        let status = status(of: thread, bot: bot)
+        let waitingSurfaces = !pendingBlockingSurfaces(forThread: thread.id).isEmpty
+        let level: ProjectHomeRowStatus
+        let statusText: String
+        if status.state == .blocked || waitingSurfaces {
+            level = .waitingConfirmation
+            statusText = L("等你确认", "Needs Input")
+        } else if status.state == .working || status.state == .running || earliestPendingByThread[thread.id] != nil {
+            level = .working
+            statusText = L("工作中", "Working")
+        } else {
+            level = .idle
+            statusText = L("空闲", "Idle")
+        }
+        return ProjectHomeRow(
+            thread: thread,
+            bot: bot,
+            dispatcher: dispatcher,
+            statusLevel: level,
+            statusText: statusText,
+            prefixText: prefix,
+            summary: summary,
+            unreadCount: unreadCount(for: thread.id),
+            isClosed: false,
+            lastActiveAt: thread.lastActiveAt
+        )
     }
 
     /// 项目是否忙：仅活跃项目计入，任一项目话题有未完成任务或处于工作中 / 待处理
     public func isProjectBusy(projectId: String) -> Bool {
         project(id: projectId)?.status == .active && projectThreads(projectId: projectId).contains { isThreadBusy($0.id) }
+    }
+
+    /// 项目是否存在等你确认的话题（侧栏项目图标橙点）
+    public func hasWaitingConfirmation(projectId: String) -> Bool {
+        guard project(id: projectId)?.status == .active else { return false }
+        return projectThreads(projectId: projectId).contains { isWaitingForUser(threadId: $0.id) }
     }
 
     /// 项目未读数：仅活跃项目的开放话题计入
@@ -147,27 +274,21 @@ extension EngineMirror {
         return projectThreads(projectId: projectId).reduce(0) { $0 + unreadCount(for: $1.id) }
     }
 
-    /// 看板卡片关联话题是否存在未读（用于进展卡片行未读圆点）
-    public func hasUnread(for card: BoardCard, projectId: String) -> Bool {
-        guard let threadId = projectThreadId(for: card, projectId: projectId) else { return false }
-        return unreadCount(for: threadId) > 0
-    }
-
-    /// 项目概览摘要（Lead 名、成员数、进展计数、忙闲与未读）
+    /// 项目概览摘要（Lead 名、成员数、等你确认、忙闲与未读）
     public func projectOverview(projectId: String) -> ProjectOverview? {
         guard let project = project(id: projectId) else { return nil }
         return ProjectOverview(
             project: project,
             leadName: bots.first { $0.id == project.leadBotId }?.name,
             memberCount: members(of: projectId).count,
-            progress: projectProgressCounts(projectId: projectId),
+            hasWaitingConfirmation: hasWaitingConfirmation(projectId: projectId),
             isBusy: isProjectBusy(projectId: projectId),
             unreadCount: projectUnreadCount(projectId: projectId),
             latestActivityText: latestActivityText(for: project)
         )
     }
 
-    /// 项目列表第二行摘要：优先活跃话题的实时状态或最新消息，其次看板最高优先级卡片，最后项目目录
+    /// 项目列表第二行摘要：优先活跃话题的实时状态或最新消息，最后项目目录
     private func latestActivityText(for project: Project) -> String? {
         let sorted = projectThreads(projectId: project.id).sorted { lhs, rhs in
             lhs.lastActiveAt != rhs.lastActiveAt ? lhs.lastActiveAt > rhs.lastActiveAt : lhs.id < rhs.id
@@ -189,11 +310,7 @@ extension EngineMirror {
             guard !preview.isEmpty else { continue }
             return Self.singleLine("\(bot.name)\(L("：", ": "))\(preview)")
         }
-        // 2. 无对话消息时回退看板最高优先级卡片
-        if let card = projectCards(projectId: project.id).first {
-            return Self.singleLine("\(card.status.title)\(L("：", ": "))\(card.title)")
-        }
-        // 3. 既无消息也无看板卡片时展示项目目录
+        // 2. 无对话消息时展示项目目录
         if let dir = project.dir.map(Self.singleLine), !dir.isEmpty { return dir }
         return nil
     }
@@ -201,31 +318,6 @@ extension EngineMirror {
     /// 折叠换行符与连续空白为单行纯文本
     private static func singleLine(_ text: String) -> String {
         text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-    }
-
-    /// 项目看板卡片（受阻 → 进行中 → 待办 → 已完成，同状态保持服务端顺序）
-    public func projectCards(projectId: String) -> [BoardCard] {
-        (projectBoards[projectId]?.cards ?? []).enumerated().sorted { lhs, rhs in
-            let l = lhs.element.status.progressRank, r = rhs.element.status.progressRank
-            return l != r ? l < r : lhs.offset < rhs.offset
-        }.map(\.element)
-    }
-
-    /// 项目进展清单各状态计数（仅受阻 / 进行中）
-    public func projectProgressCounts(projectId: String) -> ProjectProgressCounts {
-        let cards = projectBoards[projectId]?.cards ?? []
-        return ProjectProgressCounts(
-            blocked: cards.filter { $0.status == .blocked }.count,
-            doing: cards.filter { $0.status == .doing }.count
-        )
-    }
-
-    /// 卡片对应的负责话题：优先卡片绑定话题，其次负责人当前在该项目内的开放话题
-    public func projectThreadId(for card: BoardCard, projectId: String) -> String? {
-        if let bound = card.threadId?.trimmingCharacters(in: .whitespacesAndNewlines), !bound.isEmpty,
-           let thread = thread(id: bound), thread.isOpen, thread.projectId == projectId { return thread.id }
-        guard card.ownerBotId != BoardCard.userActorId else { return nil }
-        return projectThreads(projectId: projectId, botId: card.ownerBotId).first?.id
     }
 
     /// 新建项目可选 Lead 候选（长期角色优先，没有长期角色时退回全部 Bot）

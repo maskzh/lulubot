@@ -20,6 +20,14 @@ import (
 // defaultUserThreadTitle 用户新建话题未传标题时的默认标题。
 const defaultUserThreadTitle = "新话题"
 
+// 已关闭话题分页常量。
+const (
+	// defaultListClosedThreadsLimit listClosedThreads 缺省每页条数。
+	defaultListClosedThreadsLimit = 30
+	// maxListClosedThreadsLimit listClosedThreads 每页条数上限。
+	maxListClosedThreadsLimit = 100
+)
+
 // cloneThread 复制话题值并深拷贝可变指针字段，确保主循环外快照不共享 Run。
 func cloneThread(th protocol.Thread) protocol.Thread {
 	if th.Run != nil {
@@ -29,6 +37,10 @@ func cloneThread(th protocol.Thread) protocol.Thread {
 	if th.TargetDir != nil {
 		target := *th.TargetDir
 		th.TargetDir = &target
+	}
+	if th.DispatchedByBotID != nil {
+		dispatched := *th.DispatchedByBotID
+		th.DispatchedByBotID = &dispatched
 	}
 	return th
 }
@@ -143,8 +155,8 @@ func preallocatedSession(integration protocol.AgentIntegration) protocol.ThreadS
 	}
 }
 
-// createThreadRecordLocked 构造并持久化一条新话题（不启动终端）。
-func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, targetDir *string, scheduleID *string, projectID *string) (protocol.Thread, error) {
+// createThreadRecordLocked 构造并持久化一条新话题（不启动终端）；dispatchedByBotID 仅派单话题传入发起 Bot ID。
+func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, targetDir *string, scheduleID *string, projectID *string, dispatchedByBotID *string) (protocol.Thread, error) {
 	now := protocol.NowTimestamp()
 	agent, _ := e.findAgentLocked(bot.AgentID)
 	integration := agent.Integration
@@ -175,23 +187,24 @@ func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, 
 		projectID = &pid
 	}
 	thread := protocol.Thread{
-		ID:           id,
-		BotID:        bot.ID,
-		ProjectID:    projectID,
-		Title:        title,
-		TitleAuto:    autoTitle,
-		Kind:         kind,
-		Status:       protocol.ThreadStatusOpen,
-		RunDir:       runDir,
-		TargetDir:    targetDir,
-		LaunchMode:   adapter.ResolveLaunchMode(integration, targetDir),
-		AgentID:      bot.AgentID,
-		Session:      preallocatedSession(integration),
-		Generation:   0,
-		ScheduleID:   scheduleID,
-		CreatedAt:    now,
-		UpdatedAt:    now,
-		LastActiveAt: now,
+		ID:                id,
+		BotID:             bot.ID,
+		ProjectID:         projectID,
+		Title:             title,
+		TitleAuto:         autoTitle,
+		Kind:              kind,
+		Status:            protocol.ThreadStatusOpen,
+		RunDir:            runDir,
+		TargetDir:         targetDir,
+		LaunchMode:        adapter.ResolveLaunchMode(integration, targetDir),
+		AgentID:           bot.AgentID,
+		Session:           preallocatedSession(integration),
+		Generation:        0,
+		ScheduleID:        scheduleID,
+		DispatchedByBotID: dispatchedByBotID,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+		LastActiveAt:      now,
 	}
 	if err := e.insertThreadLocked(thread); err != nil {
 		return protocol.Thread{}, err
@@ -537,7 +550,7 @@ func (e *Engine) createThread(botID, title string, targetDir *string, projectID 
 				return
 			}
 		}
-		thread, err = e.createThreadRecordLocked(bot, title, protocol.ThreadKindUser, resolvedTarget, nil, effectiveProject)
+		thread, err = e.createThreadRecordLocked(bot, title, protocol.ThreadKindUser, resolvedTarget, nil, effectiveProject, nil)
 		if err != nil {
 			return
 		}
@@ -627,6 +640,120 @@ func (e *Engine) hasAnyTaskOnThreadLocked(threadID string) bool {
 		}
 	}
 	return false
+}
+
+// reopenThread 重新打开活跃项目中非默认的已关闭话题；对已开放话题幂等。
+func (e *Engine) reopenThread(threadID string) (protocol.Thread, error) {
+	var (
+		thread protocol.Thread
+		err    error
+	)
+	if !e.doSync(func() {
+		th, _, ok := e.findThreadLocked(threadID)
+		if !ok {
+			err = fmt.Errorf("话题不存在：%s", threadID)
+			return
+		}
+		if th.IsDefault() {
+			err = fmt.Errorf("默认话题不可重新打开")
+			return
+		}
+		projectID := ptrValue(th.ProjectID)
+		if projectID == "" {
+			err = fmt.Errorf("话题不属于任何项目，不能重新打开")
+			return
+		}
+		project, ok := e.findProjectLocked(projectID)
+		if !ok || project.Status != protocol.ProjectStatusActive {
+			err = fmt.Errorf("话题所属项目已归档或正在归档，只读不可重新打开")
+			return
+		}
+		if th.IsOpen() {
+			thread = th
+			return
+		}
+		updated, changed, mutateErr := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+			if cur.IsOpen() {
+				return false
+			}
+			cur.Status = protocol.ThreadStatusOpen
+			return true
+		})
+		if mutateErr != nil {
+			err = mutateErr
+			return
+		}
+		if changed {
+			thread = updated
+			return
+		}
+		current, _, _ := e.findThreadLocked(threadID)
+		thread = current
+	}) {
+		return protocol.Thread{}, fmt.Errorf("引擎正在停止")
+	}
+	return thread, err
+}
+
+// listClosedThreads 按 (updatedAt desc, id asc) 分页列出项目已关闭话题，排除系统后台话题。
+func (e *Engine) listClosedThreads(projectID, cursor string, limit int) (protocol.ClosedThreadsResult, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return protocol.ClosedThreadsResult{}, fmt.Errorf("缺少 projectId")
+	}
+	if limit <= 0 {
+		limit = defaultListClosedThreadsLimit
+	}
+	if limit > maxListClosedThreadsLimit {
+		limit = maxListClosedThreadsLimit
+	}
+	cursor = strings.TrimSpace(cursor)
+	var result protocol.ClosedThreadsResult
+	if !e.doSync(func() {
+		if _, ok := e.findProjectLocked(projectID); !ok {
+			// 已归档 / 归档中项目仍可查，但项目记录必须存在
+			result = protocol.ClosedThreadsResult{ClosedThreads: []protocol.Thread{}}
+			return
+		}
+		items := make([]protocol.Thread, 0)
+		for _, th := range e.threads {
+			if ptrValue(th.ProjectID) != projectID || th.IsOpen() || th.IsSystemBackground() {
+				continue
+			}
+			items = append(items, cloneThread(th))
+		}
+		sort.SliceStable(items, func(i, j int) bool {
+			if !items[i].UpdatedAt.Equal(items[j].UpdatedAt) {
+				return items[i].UpdatedAt.After(items[j].UpdatedAt.Time)
+			}
+			return items[i].ID < items[j].ID
+		})
+		if cursor != "" {
+			idx := -1
+			for i, th := range items {
+				if th.ID == cursor {
+					idx = i
+					break
+				}
+			}
+			if idx < 0 {
+				result = protocol.ClosedThreadsResult{ClosedThreads: []protocol.Thread{}}
+				return
+			}
+			items = items[idx+1:]
+		}
+		page := items
+		var nextCursor *string
+		if len(page) > limit {
+			page = page[:limit]
+			last := page[len(page)-1].ID
+			nextCursor = &last
+		}
+		result = protocol.ClosedThreadsResult{ClosedThreads: page, NextCursor: nextCursor}
+	}) {
+		return protocol.ClosedThreadsResult{}, fmt.Errorf("引擎正在停止")
+	}
+	return result, nil
 }
 
 // renameThread 重命名话题并广播更新。

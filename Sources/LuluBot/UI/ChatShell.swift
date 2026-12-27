@@ -50,6 +50,10 @@ private final class ChatShellController: NSSplitViewController {
     private let toastHost: PassthroughHostingView<ChatToastPane>
     private let dropRing = DropRingView()
     private var onboarding: NSHostingView<AnyView>?
+    /// 主窗口项目主页宿主（覆盖在对话区上方，仅在主区停留在项目主页时显示）
+    private var projectHomeHost: NSHostingView<AnyView>?
+    /// 上一次渲染的「服务器|项目」键，用于避免重复重建 SwiftUI 根视图
+    private var projectHomeKey: String?
 
     init(state: AppState, context: ChatWindowContext, actions: ChatWindowActions) {
         self.state = state
@@ -112,6 +116,15 @@ private final class ChatShellController: NSSplitViewController {
         detail.titlebarSeparatorStyle = .none
         addSplitViewItem(detail)
 
+        if !context.isStandalone {
+            let home = NSHostingView(rootView: AnyView(EmptyView()))
+            home.sizingOptions = []
+            home.safeAreaRegions = []
+            home.isHidden = true
+            view.addSubview(home)
+            projectHomeHost = home
+        }
+
         dropRing.isHidden = true
         view.addSubview(topBar)
         view.addSubview(composer)
@@ -153,12 +166,49 @@ private final class ChatShellController: NSSplitViewController {
             dropRing.topAnchor.constraint(equalTo: deck.view.topAnchor, constant: inset),
             dropRing.bottomAnchor.constraint(equalTo: deck.view.bottomAnchor, constant: -inset),
         ])
+        if let projectHomeHost {
+            projectHomeHost.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                projectHomeHost.leadingAnchor.constraint(equalTo: deck.view.leadingAnchor),
+                projectHomeHost.trailingAnchor.constraint(equalTo: deck.view.trailingAnchor),
+                projectHomeHost.topAnchor.constraint(equalTo: view.topAnchor, constant: ChatTopBarPane.height),
+                projectHomeHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+        }
         observeOnboarding()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
         applySoftPockets()
+        observeProjectHome()
+    }
+
+    /// 监听主区是否停留在项目主页：切换时显示 / 隐藏项目主页宿主并重建对应项目根视图
+    private func observeProjectHome() {
+        guard !context.isStandalone, let projectHomeHost else { return }
+        let active = withObservationTracking {
+            state.isMainProjectHomeActive
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeProjectHome() }
+        }
+        guard active, let home = state.mainProjectHome,
+              let connection = state.pool.connection(for: home.serverId),
+              connection.session.mirror.project(id: home.projectId) != nil else {
+            projectHomeHost.isHidden = true
+            projectHomeKey = nil
+            projectHomeHost.rootView = AnyView(EmptyView())
+            return
+        }
+        if projectHomeKey != home.compositeKey {
+            projectHomeKey = home.compositeKey
+            connection.session.discardDraftThreads(projectId: home.projectId)
+            projectHomeHost.rootView = AnyView(
+                ChatProjectHomeHostView(state: state, connection: connection, projectId: home.projectId)
+            )
+        }
+        projectHomeHost.isHidden = false
+        showJumpButton(for: nil)
     }
 
     override func viewDidLayout() {

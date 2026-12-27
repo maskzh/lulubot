@@ -122,11 +122,12 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "reply",
 			Group:       protocol.ToolGroupCore,
-			Description: "完成任务（<lulubot task=\"…\"> 消息）后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。",
+			Description: "完成任务（<lulubot task=\"…\"> 消息）后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。派单话题完成并回传后可传 close=true 关闭本话题。",
 			Properties: map[string]map[string]any{
 				"task_id": {"type": "string"},
 				"text":    {"type": "string"},
 				"title":   strProp("可选，非默认新话题首次回复时可提供一个 6–12 字简短标题自动命名该话题"),
+				"close":   {"type": "boolean", "description": "可选，派单话题完成并回传结果后传 true，关闭本话题（事项完成）；用户发起的任务不会被关闭"},
 			},
 			Required: []string{"task_id", "text"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -145,7 +146,11 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if p := optionalTextArg(args, "title"); p != nil {
 					title = *p
 				}
-				return backend.Reply(ctx, scope, taskID, text, title)
+				closeThread := false
+				if p := optionalBoolArg(args, "close"); p != nil {
+					closeThread = *p
+				}
+				return backend.Reply(ctx, scope, taskID, text, title, closeThread)
 			},
 		},
 		{
@@ -687,34 +692,29 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			Tool{
 				Name:        "board_post",
 				Group:       protocol.ToolGroupCollaboration,
-				Description: "项目共享看板唯一写工具：写说明，或带 card 创建/更新任务卡（新卡 rev=1 仅 lead 或用户可建；更新必须 rev=当前 rev+1 且写者为当前负责人/lead/用户，旧负责人迟到更新会被拒绝并降级为 note 保留历史）。",
+				Description: "项目共享看板唯一写工具：写协作说明（只写 note；事项请用话题承载，卡片已停用）。",
 				Properties: map[string]map[string]any{
 					"text": {"type": "string"},
-					"card": {
-						"type":        "object",
-						"description": "可选卡片：{id, rev, title, status: todo|doing|blocked|done, ownerBotId, threadId, result, artifacts}",
-					},
 				},
 				Required: []string{"text"},
 				Handler: func(ctx context.Context, args map[string]any) (string, error) {
 					if err := requireBackend(); err != nil {
 						return "", err
 					}
-					body := ""
-					if text := optionalRawTextArg(args, "text"); text != nil {
-						body = *text
+					if _, hasCard := args["card"]; hasCard {
+						return "", ToolError{Message: "卡片已停用，事项请用话题承载"}
 					}
-					card, err := parseBoardCardArg(args["card"])
+					body, err := requiredTextArg(args, "text")
 					if err != nil {
 						return "", err
 					}
-					return backend.BoardPost(ctx, scope, body, card)
+					return backend.BoardPost(ctx, scope, body)
 				},
 			},
 			Tool{
 				Name:        "board_snapshot",
 				Group:       protocol.ToolGroupCollaboration,
-				Description: "读取项目共享看板快照（按调用者裁剪）：成员只看到自己的卡与相关未读，lead 看到所有未完成卡一行摘要与未读。",
+				Description: "读取项目共享看板快照（从项目开放话题派生，按调用者裁剪）：lead 看到本项目全部开放话题，成员只看到自己的开放话题，附相关未读。",
 				Properties:  map[string]map[string]any{},
 				Required:    []string{},
 				Handler: func(ctx context.Context, _ map[string]any) (string, error) {
@@ -870,7 +870,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			{
 				Name:        "project_list",
 				Group:       protocol.ToolGroupCore,
-				Description: "列出可见项目：全局 Lead 可看全部项目，项目 Lead 只看自己担任 Lead 的项目。返回项目 ID、名称、状态、Lead、成员、绑定目录、开放话题数与看板卡片统计。",
+				Description: "列出可见项目：全局 Lead 可看全部项目，项目 Lead 只看自己担任 Lead 的项目。返回项目 ID、名称、状态、Lead、成员、绑定目录，以及开放话题 / 工作中 / 等确认计数。",
 				Properties:  map[string]map[string]any{},
 				Required:    []string{},
 				Handler: func(ctx context.Context, _ map[string]any) (string, error) {
@@ -1067,27 +1067,6 @@ func (tb *Toolbox) Call(ctx context.Context, name, argumentsJSON string) (string
 	}
 	args := parseArguments(argumentsJSON)
 	return tool.Handler(ctx, args)
-}
-
-func parseBoardCardArg(raw any) (*protocol.BoardCard, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	m, ok := raw.(map[string]any)
-	if !ok {
-		return nil, ToolError{Message: "card 必须为 JSON 对象"}
-	}
-	buf, err := json.Marshal(m)
-	if err != nil {
-		return nil, ToolError{Message: "card 无法序列化"}
-	}
-	var card protocol.BoardCard
-	if err := json.Unmarshal(buf, &card); err != nil {
-		return nil, ToolError{Message: "card 字段格式不正确"}
-	}
-	// note 与 updatedAt 由看板投影派生，显式忽略 Agent 传入值防止伪造
-	card.Note, card.UpdatedAt = "", ""
-	return &card, nil
 }
 
 func parseArguments(argumentsJSON string) map[string]any {

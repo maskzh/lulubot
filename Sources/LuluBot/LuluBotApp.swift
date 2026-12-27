@@ -603,6 +603,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appState.sessionTerminalAction(forThreadId: targetRef.conversationId, owner: targetBot, connection: connection).action()
             return true
         case .newTopic:
+            if standaloneRef == nil, appState.isMainProjectHomeActive, let home = appState.mainProjectHome,
+               let connection = appState.pool.connection(for: home.serverId) {
+                appState.startProjectDraft(projectId: home.projectId, botId: nil, on: connection)
+                return true
+            }
             guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
                   let targetBot = appState.bot(for: targetRef) else { return false }
             appState.startNewTopic(for: targetBot, from: targetRef.conversationId, on: appState.connection(for: targetRef))

@@ -27,6 +27,8 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 		return
 	}
 	var refreshAgentID string
+	var stopClosedThreadID string
+	var stopClosedGeneration int
 	now := e.clock().UTC()
 
 	e.doSync(func() {
@@ -36,6 +38,17 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 		}
 		thread, _, ok := e.resolveCallerThreadLocked(botID, sessionKey)
 		if !ok {
+			// 已关闭但仍有残留 Run 的话题不再开放 Hook，但本轮结束的 Stop Hook 需触发终端回收
+			evName, _ := normalizeHookEvent(raw)
+			if evName == "Stop" {
+				for _, th := range e.threads {
+					if th.BotID != botID || th.IsOpen() || th.Run == nil || th.Run.TerminalName == "" || th.Run.TerminalName != strings.TrimSpace(sessionKey) {
+						continue
+					}
+					stopClosedThreadID, stopClosedGeneration = th.ID, th.Run.Generation
+					break
+				}
+			}
 			return
 		}
 		threadID := thread.ID
@@ -95,6 +108,9 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 			e.recordProcessStepLocked(threadID)
 		}
 	})
+	if stopClosedThreadID != "" {
+		e.spawnStopThreadRun(stopClosedThreadID, stopClosedGeneration)
+	}
 	if refreshAgentID != "" {
 		e.refreshAgentModelsForAgentAsync(refreshAgentID)
 	}

@@ -28,13 +28,11 @@ func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
 	for k, t := range e.readCursors {
 		wireCursors[k] = protocol.NewTimestamp(t)
 	}
-	explicitProjects, projectBoards := e.projectSnapshotLocked()
 	return protocol.EngineSnapshot{
 		Bots:                       append([]protocol.Bot{}, e.bots...),
 		Agents:                     append([]protocol.ExternalAgent{}, e.agents...),
 		Threads:                    e.openThreadsSnapshotLocked(),
-		Projects:                   explicitProjects,
-		ProjectBoards:              projectBoards,
+		Projects:                   e.projectSnapshotLocked(),
 		Tasks:                      protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation),
 		Surfaces:                   append([]protocol.BotSurface{}, e.surfaces...),
 		Schedules:                  append([]protocol.BotSchedule{}, e.schedules...),

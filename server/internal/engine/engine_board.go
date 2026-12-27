@@ -230,47 +230,16 @@ func (e *Engine) boardKeyForTaskLocked(task protocol.DispatchTask) string {
 }
 
 func (e *Engine) appendBoardEntryLocked(boardKey string, entry store.BoardEntry) (store.BoardEntry, bool, error) {
+	// 卡片已停用：历史 kind=card 日志只读兼容，新写入只接受总线类条目。
+	if entry.Kind == store.BoardEntryKindCard {
+		return store.BoardEntry{}, false, fmt.Errorf("卡片已停用，事项请用话题承载")
+	}
 	project, isProject := e.findProjectLocked(boardKey)
-	if isProject {
-		if project.Status != protocol.ProjectStatusActive {
-			return store.BoardEntry{}, false, fmt.Errorf("项目「%s」已归档或正在归档，看板已冻结", project.Name)
-		}
-		if entry.Kind == store.BoardEntryKindCard && entry.Card != nil {
-			validated, rejectNote, err := e.validateProjectBoardCardLocked(project, entry)
-			if err != nil {
-				if rejectNote != "" {
-					e.appendProjectCardRejectNoteLocked(project, entry, rejectNote)
-				}
-				return store.BoardEntry{}, false, err
-			}
-			entry = validated
-		}
+	if isProject && project.Status != protocol.ProjectStatusActive {
+		return store.BoardEntry{}, false, fmt.Errorf("项目「%s」已归档或正在归档，看板已冻结", project.Name)
 	}
 	res, inserted, err := e.store.AppendBoardEntry(boardKey, entry)
-	if err == nil && inserted && isProject && entry.Kind == store.BoardEntryKindCard {
-		e.broadcastProjectsLocked()
-	}
 	return res, inserted, err
-}
-
-func (e *Engine) appendProjectCardRejectNoteLocked(project protocol.Project, entry store.BoardEntry, reason string) {
-	text := strings.TrimSpace(entry.Text)
-	if text == "" && entry.Card != nil {
-		text = strings.TrimSpace(entry.Card.Title) + " " + strings.TrimSpace(entry.Card.Result)
-	}
-	noteText := fmt.Sprintf("卡片更新被拒绝（%s）：%s", reason, text)
-	if entry.Card != nil {
-		noteText = fmt.Sprintf("卡片 %s（rev %d）更新被拒绝（%s）：%s", entry.Card.ID, entry.Card.Rev, reason, text)
-	}
-	note := store.BoardEntry{
-		Kind: store.BoardEntryKindNote, TurnID: entry.TurnID, FromBotID: entry.FromBotID, FromName: entry.FromName,
-		FromThreadID: entry.FromThreadID, TargetBotID: entry.TargetBotID, TargetName: entry.TargetName,
-		Text: noteText, Depth: entry.Depth, DedupKey: entry.DedupKey,
-	}
-	if entry.DedupKey != "" {
-		note.DedupKey += ":rejected"
-	}
-	_, _, _ = e.store.AppendBoardEntry(project.ID, note)
 }
 
 func (e *Engine) markProjectBoardReadLocked(threadID string, seq int, actorBot protocol.Bot) {
@@ -290,127 +259,6 @@ func (e *Engine) markProjectBoardReadLocked(threadID string, seq int, actorBot p
 		Kind: store.BoardEntryKindRead, FromBotID: actorBot.ID, FromName: actorBot.Name, FromThreadID: threadID,
 		Text: fmt.Sprintf("已读至 #%d", seq), ReadSeq: seq, DedupKey: fmt.Sprintf("read:%s:%d", threadID, seq),
 	})
-}
-
-func (e *Engine) validateProjectBoardCardLocked(project protocol.Project, entry store.BoardEntry) (store.BoardEntry, string, error) {
-	card := *entry.Card
-	// note 与 updatedAt 由看板投影派生，剥离 Agent 传入值防止伪造
-	card.Note, card.UpdatedAt = "", ""
-	card.ID, card.Title, card.Status = strings.TrimSpace(card.ID), strings.TrimSpace(card.Title), strings.TrimSpace(card.Status)
-	card.OwnerBotID, card.ThreadID = strings.TrimSpace(card.OwnerBotID), strings.TrimSpace(card.ThreadID)
-	if card.ID == "" {
-		return entry, "", fmt.Errorf("卡片缺少 id")
-	}
-	entry.Card = &card
-	isUser := entry.FromBotID == protocol.BoardUserActorID || entry.FromBotID == ""
-	isLead := entry.FromBotID == project.LeadBotID
-	state, err := e.store.LoadBoardState(project.ID)
-	if err != nil {
-		return entry, "", fmt.Errorf("读取项目看板失败：%w", err)
-	}
-	existing, exists := state.Cards[card.ID]
-	checkOwnerAndThread := func(ownerID, threadID string) error {
-		owner, ok := e.findBotLocked(ownerID)
-		if !ok || !isBotProjectMember(project, owner) {
-			return fmt.Errorf("卡片负责人不是项目成员：%s", ownerID)
-		}
-		if threadID == "" {
-			return nil
-		}
-		th, _, ok := e.findThreadLocked(threadID)
-		if !ok || !th.IsOpen() {
-			return fmt.Errorf("卡片绑定话题不存在或已关闭：%s", threadID)
-		}
-		if ptrValue(th.ProjectID) != project.ID {
-			return fmt.Errorf("卡片绑定话题不属于项目「%s」：%s", project.Name, threadID)
-		}
-		if th.BotID != ownerID {
-			return fmt.Errorf("卡片绑定话题不属于当前负责人：%s", threadID)
-		}
-		return nil
-	}
-	if !exists {
-		if card.Rev != 0 && card.Rev != 1 {
-			reason := fmt.Sprintf("新卡版本号必须为 1（实际 %d）", card.Rev)
-			return entry, reason, fmt.Errorf("%s", reason)
-		}
-		if !isUser && !isLead {
-			return entry, "", fmt.Errorf("只有项目 lead 或用户可以创建卡片")
-		}
-		if card.Status == "" {
-			card.Status = protocol.BoardCardTodo
-		}
-		if !protocol.IsValidBoardCardStatus(card.Status) {
-			return entry, "", fmt.Errorf("卡片状态不合法：%s", card.Status)
-		}
-		if card.OwnerBotID == "" {
-			card.OwnerBotID = entry.FromBotID
-			if isUser {
-				card.OwnerBotID = project.LeadBotID
-			}
-		}
-		if err := checkOwnerAndThread(card.OwnerBotID, card.ThreadID); err != nil {
-			return entry, "", err
-		}
-		card.Rev = 1
-		if card.Artifacts == nil {
-			card.Artifacts = []string{}
-		}
-		entry.Card = &card
-		return entry, "", nil
-	}
-	if card.Rev != existing.Rev+1 {
-		reason := fmt.Sprintf("版本冲突：当前 rev=%d，更新需要 rev=%d（收到 %d）", existing.Rev, existing.Rev+1, card.Rev)
-		return entry, reason, fmt.Errorf("%s", reason)
-	}
-	if !isUser && !isLead && entry.FromBotID != existing.OwnerBotID {
-		reason := "只有当前负责人、lead 或用户可以更新卡片"
-		if entry.FromBotID != "" {
-			reason = fmt.Sprintf("旧负责人「%s」迟到更新被拒绝（当前负责人已变更为「%s」）", e.botNameByID(entry.FromBotID), e.botNameByID(existing.OwnerBotID))
-		}
-		return entry, reason, fmt.Errorf("%s，已作为 note 保留历史", reason)
-	}
-	if !isUser && !isLead && card.OwnerBotID != "" && card.OwnerBotID != existing.OwnerBotID {
-		reason := "只有 lead 或用户可以改派卡片负责人"
-		return entry, reason, fmt.Errorf("%s", reason)
-	}
-	updated := existing
-	updated.Note, updated.UpdatedAt = "", ""
-	updated.Rev = card.Rev
-	if card.Title != "" {
-		updated.Title = card.Title
-	}
-	if card.Status != "" {
-		if !protocol.IsValidBoardCardStatus(card.Status) {
-			return entry, "", fmt.Errorf("卡片状态不合法：%s", card.Status)
-		}
-		updated.Status = card.Status
-	}
-	ownerChanged := card.OwnerBotID != "" && card.OwnerBotID != existing.OwnerBotID
-	if ownerChanged {
-		updated.OwnerBotID = card.OwnerBotID
-	}
-	threadID := updated.ThreadID
-	if card.ThreadID != "" {
-		threadID = card.ThreadID
-	} else if ownerChanged {
-		threadID = ""
-	}
-	if err := checkOwnerAndThread(updated.OwnerBotID, threadID); err != nil {
-		return entry, "", err
-	}
-	updated.ThreadID = threadID
-	if card.Result != "" {
-		updated.Result = card.Result
-	}
-	if card.Artifacts != nil {
-		updated.Artifacts = append([]string{}, card.Artifacts...)
-	}
-	if updated.Artifacts == nil {
-		updated.Artifacts = []string{}
-	}
-	entry.Card = &updated
-	return entry, "", nil
 }
 
 // parseBoardMentions 从正文中精确解析 @Bot名（跳过 Markdown 代码块与行内代码、按名称长度降序、校验前后词边界、排除自己并尊重协作开关）。

@@ -1,0 +1,533 @@
+import Foundation
+import Testing
+@testable import LuluBotClient
+@testable import LuluBotCore
+@testable import LuluBotDesign
+@testable import LuluBotKit
+
+@MainActor
+@Suite("Step 2 项目主页：协议增量、排序、分页缓存、懒创建与自动重开")
+struct ProjectHomeTests {
+    private let baseDate = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func makeBot(_ id: String, name: String? = nil, projectId: String? = nil, isLead: Bool = false) -> Bot {
+        Bot(
+            id: id,
+            name: name ?? id,
+            agentId: "codex",
+            workspacePath: "/tmp/\(id)",
+            createdAt: baseDate,
+            isLead: isLead,
+            projectId: projectId
+        )
+    }
+
+    private func makeProject(
+        _ id: String = "prj-1",
+        name: String = "项目一",
+        leadBotId: String = "lead",
+        status: ProjectStatus = .active
+    ) -> Project {
+        Project(id: id, name: name, leadBotId: leadBotId, status: status, createdAt: baseDate)
+    }
+
+    private func makeThread(
+        _ id: String,
+        botId: String,
+        projectId: String? = "prj-1",
+        title: String? = nil,
+        kind: ThreadKind = .user,
+        status: ThreadStatus = .open,
+        lastActiveAt seconds: TimeInterval = 0,
+        dispatchedByBotId: String? = nil
+    ) -> BotThread {
+        BotThread(
+            id: id,
+            botId: botId,
+            projectId: projectId,
+            title: title ?? id,
+            kind: kind,
+            status: status,
+            lastActiveAt: baseDate.addingTimeInterval(seconds),
+            dispatchedByBotId: dispatchedByBotId
+        )
+    }
+
+    private func replyTask(
+        _ id: String,
+        bot: String,
+        thread: String,
+        at seconds: TimeInterval,
+        text: String
+    ) -> DispatchTask {
+        var task = DispatchTask(
+            id: id, botId: bot, botName: bot, prompt: "prompt-\(id)", threadId: thread,
+            createdAt: baseDate.addingTimeInterval(seconds)
+        )
+        task.completedAt = baseDate.addingTimeInterval(seconds + 1)
+        task.status = .completed
+        task.reply = TaskReply(text: text, createdAt: baseDate.addingTimeInterval(seconds + 1))
+        return task
+    }
+
+    private func pendingTask(_ id: String, bot: String, thread: String, at seconds: TimeInterval) -> DispatchTask {
+        DispatchTask(
+            id: id, botId: bot, botName: bot, prompt: id, threadId: thread,
+            createdAt: baseDate.addingTimeInterval(seconds), status: .running
+        )
+    }
+
+    private func threadJSON(id: String, status: String = "open", dispatchedBy: String? = nil) -> String {
+        let dispatched = dispatchedBy.map { ",\"dispatchedByBotId\":\"\($0)\"" } ?? ""
+        return """
+        {"id":"\(id)","botId":"role","projectId":"prj-1","title":"\(id)","kind":"dispatch","status":"\(status)",
+         "runDir":"/tmp/\(id)","launchMode":"hosted","agentId":"codex","generation":0,
+         "session":{"integration":"codex","externalId":"","state":"none"},"lastActiveAt":"2026-12-26T09:30:00Z",
+         "createdAt":"2026-12-26T09:30:00Z","updatedAt":"2026-12-26T09:30:00Z"\(dispatched)}
+        """
+    }
+
+    // MARK: - 协议增量
+
+    @Test("Thread.dispatchedByBotId 解码，reopenThread / listClosedThreads 请求与 closedThreads 应答编解码")
+    func protocolV13AdditiveCodec() throws {
+        let withDispatch = try EngineProtocol.decode(
+            BotThread.self,
+            from: Data(threadJSON(id: "t-dispatch", dispatchedBy: "lead").utf8)
+        )
+        #expect(withDispatch.dispatchedByBotId == "lead")
+        let plain = try EngineProtocol.decode(BotThread.self, from: Data(threadJSON(id: "t-plain").utf8))
+        #expect(plain.dispatchedByBotId == nil)
+        let encodedThread = try EngineProtocol.encode(plain)
+        #expect(!String(decoding: encodedThread, as: UTF8.self).contains("dispatchedByBotId"))
+
+        let reopen = try EngineProtocol.encode(EngineRequest.reopenThread(threadId: "t-1"))
+        let reopenObject = try #require(try JSONSerialization.jsonObject(with: reopen) as? [String: Any])
+        #expect(reopenObject["method"] as? String == "reopenThread")
+        #expect((reopenObject["params"] as? [String: Any])?["threadId"] as? String == "t-1")
+        let reopenDecoded = try EngineProtocol.decode(EngineRequest.self, from: reopen)
+        guard case .reopenThread(let reopenedId) = reopenDecoded else {
+            Issue.record("应解码回 reopenThread")
+            return
+        }
+        #expect(reopenedId == "t-1")
+
+        let list = try EngineProtocol.encode(
+            EngineRequest.listClosedThreads(projectId: "prj-1", cursor: "t-9", limit: 2)
+        )
+        let listObject = try #require(try JSONSerialization.jsonObject(with: list) as? [String: Any])
+        #expect(listObject["method"] as? String == "listClosedThreads")
+        let listParams = try #require(listObject["params"] as? [String: Any])
+        #expect(listParams["projectId"] as? String == "prj-1")
+        #expect(listParams["cursor"] as? String == "t-9")
+        #expect(listParams["limit"] as? Int == 2)
+        let listMinimal = try EngineProtocol.encode(EngineRequest.listClosedThreads(projectId: "prj-1"))
+        let minimalParams = try #require(
+            (try JSONSerialization.jsonObject(with: listMinimal) as? [String: Any])?["params"] as? [String: Any]
+        )
+        #expect(minimalParams["cursor"] == nil)
+        #expect(minimalParams["limit"] == nil)
+
+        let replyFrame = Data("""
+        {"id":3,"result":{"closedThreads":[\(threadJSON(id: "t-1", status: "closed")),\(threadJSON(id: "t-2", status: "closed"))],"nextCursor":"t-2"}}
+        """.utf8)
+        let inbound = try EngineProtocol.decodeServerFrame(from: replyFrame)
+        guard case .frame(.reply(let id, .closedThreads(let threads, let nextCursor))) = inbound else {
+            Issue.record("应解码出 closedThreads 分支应答")
+            return
+        }
+        #expect(id == 3)
+        #expect(threads.map(\.id) == ["t-1", "t-2"])
+        #expect(nextCursor == "t-2")
+
+        let emptyFrame = Data(#"{"id":4,"result":{"closedThreads":[]}}"#.utf8)
+        guard case .frame(.reply(_, .closedThreads(let emptyThreads, let emptyCursor))) = try EngineProtocol.decodeServerFrame(from: emptyFrame) else {
+            Issue.record("空 closedThreads 应可解码")
+            return
+        }
+        #expect(emptyThreads.isEmpty)
+        #expect(emptyCursor == nil)
+
+        let encodedReply = try EngineProtocol.encode(EngineReply.closedThreads(threads, nextCursor: "t-2"))
+        let replyObject = try #require(try JSONSerialization.jsonObject(with: encodedReply) as? [String: Any])
+        let result = try #require(replyObject["result"] as? [String: Any])
+        #expect((result["closedThreads"] as? [[String: Any]])?.count == 2)
+        #expect(result["nextCursor"] as? String == "t-2")
+    }
+
+    // MARK: - 排序与派单来源
+
+    @Test("项目主页行按等你确认 > 工作中 > 最近活跃排序，派单显示发起方 → 成员，过滤空话题与系统后台话题")
+    func projectHomeRowsSortingAndDispatchPrefix() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        let role = makeBot("role", name: "Claude", projectId: "prj-1")
+        mirror.apply(.bots([lead, role]))
+        mirror.apply(.projects([makeProject()]))
+
+        let waiting = makeThread("t-waiting", botId: "role", lastActiveAt: 1)
+        let working = makeThread("t-working", botId: "role", lastActiveAt: 2)
+        let idleNew = makeThread("t-idle-new", botId: "lead", lastActiveAt: 20)
+        let idleOld = makeThread("t-idle-old", botId: "role", lastActiveAt: 10)
+        let empty = makeThread("t-empty", botId: "role", lastActiveAt: 99)
+        let dispatch = makeThread(
+            "t-dispatch", botId: "role", title: "派单任务", kind: .dispatch,
+            lastActiveAt: 5, dispatchedByBotId: "lead"
+        )
+        let selfDispatch = makeThread(
+            "t-self", botId: "lead", title: "自派", kind: .dispatch,
+            lastActiveAt: 6, dispatchedByBotId: "lead"
+        )
+        let schedule = makeThread("t-schedule", botId: "lead", kind: .schedule, lastActiveAt: 100)
+        mirror.apply(.threads(ThreadDelta(
+            upserted: [waiting, working, idleNew, idleOld, empty, dispatch, selfDispatch, schedule],
+            removedIds: []
+        )))
+        mirror.apply(.tasks([
+            replyTask("w", bot: "role", thread: "t-waiting", at: 1, text: "等待确认旧回复"),
+            replyTask("work", bot: "role", thread: "t-working", at: 2, text: "工作中"),
+            replyTask("in", bot: "lead", thread: "t-idle-new", at: 20, text: "最新空闲回复"),
+            replyTask("io", bot: "role", thread: "t-idle-old", at: 10, text: "旧空闲回复"),
+            replyTask("d", bot: "role", thread: "t-dispatch", at: 5, text: "派单回复"),
+            replyTask("s", bot: "lead", thread: "t-self", at: 6, text: "自派回复")
+        ]))
+        mirror.apply(.threadActivities([:]))
+        mirror.apply(.tasksChanged(TaskDelta(upserted: [pendingTask("wp", bot: "role", thread: "t-working", at: 2)], removedIds: [])))
+        mirror.apply(.threadStatuses([
+            "t-waiting": BotRuntimeStatus(state: .blocked, message: "等待确认"),
+            "t-working": BotRuntimeStatus(state: .working)
+        ]))
+
+        let rows = mirror.projectHomeRows(projectId: "prj-1")
+        #expect(rows.map(\.id) == ["t-waiting", "t-working", "t-idle-new", "t-idle-old", "t-self", "t-dispatch"])
+        #expect(rows[0].statusLevel == .waitingConfirmation)
+        #expect(rows[0].statusText == L("等你确认", "Needs Input"))
+        #expect(rows[1].statusLevel == .working)
+        #expect(rows[2].statusLevel == .idle)
+        #expect(rows[2].detailText == "最新空闲回复")
+        #expect(rows[2].previewText == "Lumi\(L("：", ": "))最新空闲回复")
+
+        let dispatchRow = rows.first { $0.id == "t-dispatch" }!
+        #expect(dispatchRow.prefixText == "Lumi → Claude")
+        #expect(dispatchRow.dispatcher?.id == "lead")
+        #expect(dispatchRow.bot?.id == "role")
+        #expect(dispatchRow.previewText.hasPrefix("Lumi → Claude\(L("：", ": "))"))
+
+        let selfRow = rows.first { $0.id == "t-self" }!
+        #expect(selfRow.prefixText == "Lumi")
+        #expect(selfRow.dispatcher == nil)
+        #expect(!rows.contains { $0.id == "t-empty" || $0.id == "t-schedule" })
+        #expect(mirror.hasWaitingConfirmation(projectId: "prj-1"))
+    }
+
+    @Test("已关闭话题行使用「已关闭」状态，保留派单前缀并按分页顺序展示")
+    func closedRowsUseClosedStatus() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        let role = makeBot("role", name: "Claude", projectId: "prj-1")
+        mirror.apply(.bots([lead, role]))
+        mirror.apply(.projects([makeProject()]))
+        let closed = makeThread(
+            "t-closed", botId: "role", title: "已完成", kind: .dispatch,
+            status: .closed, lastActiveAt: 5, dispatchedByBotId: "lead"
+        )
+        mirror.applyClosedThreads(projectId: "prj-1", threads: [closed], nextCursor: nil, append: false)
+
+        let rows = mirror.closedProjectRows(projectId: "prj-1")
+        #expect(rows.count == 1)
+        #expect(rows[0].isClosed)
+        #expect(rows[0].statusLevel == .closed)
+        #expect(rows[0].statusText == L("已关闭", "Closed"))
+        #expect(rows[0].prefixText == "Lumi → Claude")
+        #expect(rows[0].previewText == "Lumi → Claude\(L("：", ": "))\(L("已关闭", "Closed"))")
+        #expect(rows[0].unreadCount == 0)
+        // 已关闭话题可从镜像按 id 解析（进入只读聊天页与发送自动重开需要）
+        #expect(mirror.thread(id: "t-closed")?.status == .closed)
+    }
+
+    // MARK: - 已关闭分页缓存
+
+    @Test("已关闭缓存支持首页替换、游标续接去重、新关闭插入与重开移除")
+    func closedThreadsCacheAppendAndReopen() {
+        let mirror = EngineMirror()
+        let t1 = makeThread("t-1", botId: "role", status: .closed)
+        let t2 = makeThread("t-2", botId: "role", status: .closed)
+        let t3 = makeThread("t-3", botId: "role", status: .closed)
+
+        mirror.applyClosedThreads(projectId: "prj-1", threads: [t1], nextCursor: "t-1", append: false)
+        #expect(mirror.closedProjectRows(projectId: "prj-1").map(\.id) == ["t-1"])
+        #expect(mirror.closedNextCursor(projectId: "prj-1") == "t-1")
+        #expect(mirror.hasLoadedClosedThreads(projectId: "prj-1"))
+
+        mirror.applyClosedThreads(projectId: "prj-1", threads: [t1, t2], nextCursor: nil, append: true)
+        #expect(mirror.closedProjectRows(projectId: "prj-1").map(\.id) == ["t-1", "t-2"])
+        #expect(mirror.closedNextCursor(projectId: "prj-1") == nil)
+
+        // 已加载过已关闭列表时，新关闭的话题插入最前
+        mirror.recordClosedThread(t3, projectId: "prj-1")
+        #expect(mirror.closedProjectRows(projectId: "prj-1").map(\.id) == ["t-3", "t-1", "t-2"])
+
+        // 重新打开事件（threads upserted）会把话题从已关闭缓存移出
+        var reopened = t1
+        reopened.status = .open
+        mirror.apply(.threads(ThreadDelta(upserted: [reopened], removedIds: [])))
+        #expect(mirror.closedProjectRows(projectId: "prj-1").map(\.id) == ["t-3", "t-2"])
+        #expect(mirror.threads.map(\.id) == ["t-1"])
+
+        // 未加载过已关闭列表的项目不误插缓存、不误标已加载
+        let t4 = makeThread("t-4", botId: "role", projectId: "prj-2", status: .closed)
+        mirror.recordClosedThread(t4, projectId: "prj-2")
+        #expect(mirror.closedProjectRows(projectId: "prj-2").isEmpty)
+        #expect(!mirror.hasLoadedClosedThreads(projectId: "prj-2"))
+    }
+
+    @Test("EngineSession 按游标分页拉取已关闭话题并写入镜像缓存")
+    func sessionLoadsClosedThreadsWithCursor() async {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-home-\(UUID().uuidString).sock"), kind: .mobile))
+        let t1 = makeThread("t-1", botId: "role", status: .closed)
+        let t2 = makeThread("t-2", botId: "role", status: .closed)
+        var requests: [EngineRequest] = []
+        session.requestInterceptor = { request in
+            requests.append(request)
+            switch request {
+            case .listClosedThreads(_, let cursor, _):
+                if cursor == nil {
+                    return .closedThreads([t1], nextCursor: "t-1")
+                }
+                return .closedThreads([t2], nextCursor: nil)
+            default:
+                return .ok
+            }
+        }
+
+        await session.loadClosedThreads(projectId: "prj-1", reset: true, limit: 1)
+        #expect(session.mirror.closedProjectRows(projectId: "prj-1").map(\.id) == ["t-1"])
+        #expect(session.mirror.closedNextCursor(projectId: "prj-1") == "t-1")
+        #expect(session.loadingClosedThreads.isEmpty)
+
+        await session.loadClosedThreads(projectId: "prj-1", reset: false)
+        #expect(session.mirror.closedProjectRows(projectId: "prj-1").map(\.id) == ["t-1", "t-2"])
+        #expect(session.mirror.closedNextCursor(projectId: "prj-1") == nil)
+
+        #expect(requests.count == 2)
+        guard case .listClosedThreads(let firstProject, let firstCursor, let firstLimit) = requests[0],
+              case .listClosedThreads(let secondProject, let secondCursor, let secondLimit) = requests[1] else {
+            Issue.record("应按 listClosedThreads 请求分页")
+            return
+        }
+        #expect(firstProject == "prj-1")
+        #expect(firstCursor == nil)
+        #expect(firstLimit == 1)
+        #expect(secondProject == "prj-1")
+        #expect(secondCursor == "t-1")
+        #expect(secondLimit == nil)
+    }
+
+    // MARK: - 懒创建状态机
+
+    @Test("懒创建草稿不产生服务端话题；未发送直接丢弃后不留空话题")
+    func lazyDraftDiscardLeavesNoEmptyTopic() async {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-draft-\(UUID().uuidString).sock"), kind: .mobile))
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        session.mirror.apply(.bots([lead]))
+        session.mirror.apply(.projects([makeProject()]))
+        var requests: [EngineRequest] = []
+        session.requestInterceptor = { request in
+            requests.append(request)
+            return .ok
+        }
+
+        let draft = session.beginProjectDraft(projectId: "prj-1")
+        #expect(draft != nil)
+        #expect(draft?.isDraft == true)
+        #expect(draft?.projectId == "prj-1")
+        #expect(draft?.botId == "lead")
+        #expect(session.mirror.threads.isEmpty)
+        #expect(session.mirror.projectHomeRows(projectId: "prj-1").isEmpty)
+        #expect(session.mirror.thread(id: draft!.id)?.id == draft!.id)
+        #expect(session.mirror.target(for: draft!.id)?.bot.id == "lead")
+
+        session.drafts.setPlainText("写到一半放弃", for: draft!.id)
+        session.discardDraftThread(threadId: draft!.id)
+        #expect(!session.mirror.isDraftThread(draft!.id))
+        #expect(session.mirror.threads.isEmpty)
+        #expect(!session.drafts.hasContent(for: draft!.id))
+        #expect(requests.isEmpty)
+
+        // 归档项目不可开启草稿
+        var archived = makeProject()
+        archived.status = .archived
+        session.mirror.apply(.projects([archived]))
+        #expect(session.beginProjectDraft(projectId: "prj-1") == nil)
+        #expect(session.toast != nil)
+    }
+
+    @Test("懒创建草稿首次发送才 createThread，随后迁移草稿到真实话题并发送")
+    func lazyDraftCreatesThreadOnFirstSend() async throws {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-draft-send-\(UUID().uuidString).sock"), kind: .mobile))
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        session.mirror.apply(.bots([lead]))
+        session.mirror.apply(.projects([makeProject()]))
+        let draft = try #require(session.beginProjectDraft(projectId: "prj-1", botId: "lead"))
+        session.drafts.setPlainText("帮我看下构建", for: draft.id)
+
+        let created = makeThread("t-created", botId: "lead", title: "帮我看下构建")
+        var requests: [EngineRequest] = []
+        var callbackDraftId: String?
+        var callbackThreadId: String?
+        session.onDraftThreadCreated = { draftId, thread in
+            callbackDraftId = draftId
+            callbackThreadId = thread.id
+        }
+        session.requestInterceptor = { request in
+            requests.append(request)
+            switch request {
+            case .createThread:
+                return .thread(created)
+            default:
+                return .ok
+            }
+        }
+
+        let sent = await session.submitDraft(to: ChatTarget(bot: lead, thread: draft))
+        #expect(sent)
+        #expect(requests.count == 2)
+        guard case .createThread(let botId, _, _, let projectId) = requests[0],
+              case .dispatchUserMessage(let threadId, let prompt, _, _, _, _) = requests[1] else {
+            Issue.record("应先 createThread 再 dispatchUserMessage")
+            return
+        }
+        #expect(botId == "lead")
+        #expect(projectId == "prj-1")
+        #expect(threadId == "t-created")
+        #expect(prompt.contains("帮我看下构建"))
+        #expect(callbackDraftId == draft.id)
+        #expect(callbackThreadId == "t-created")
+        #expect(!session.mirror.isDraftThread(draft.id))
+        #expect(session.mirror.thread(id: "t-created") != nil)
+        #expect(!session.drafts.hasContent(for: draft.id))
+        #expect(!session.drafts.hasContent(for: "t-created"))
+        #expect(session.sendingConversationIds.isEmpty)
+    }
+
+    @Test("懒创建创建话题失败时保留草稿与草稿页状态，不发送消息")
+    func lazyDraftCreateFailureKeepsDraft() async throws {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-draft-fail-\(UUID().uuidString).sock"), kind: .mobile))
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        session.mirror.apply(.bots([lead]))
+        session.mirror.apply(.projects([makeProject()]))
+        let draft = try #require(session.beginProjectDraft(projectId: "prj-1"))
+        session.drafts.setPlainText("保留内容", for: draft.id)
+        var requests: [EngineRequest] = []
+        session.requestInterceptor = { request in
+            requests.append(request)
+            throw EngineClient.ClientError.failure("服务端拒绝")
+        }
+
+        let sent = await session.submitDraft(to: ChatTarget(bot: lead, thread: draft))
+        #expect(!sent)
+        #expect(requests.count == 1)
+        guard case .createThread = requests[0] else {
+            Issue.record("首次失败只应尝试 createThread")
+            return
+        }
+        #expect(session.mirror.isDraftThread(draft.id))
+        #expect(session.mirror.threads.isEmpty)
+        #expect(session.drafts.draft(for: draft.id).segments.plainText == "保留内容")
+        #expect(session.sendingConversationIds.isEmpty)
+        #expect(session.toast != nil)
+    }
+
+    // MARK: - 已关闭话题发消息自动重开
+
+    @Test("在已关闭话题里发消息先 reopenThread 再发送，并更新开放/已关闭缓存")
+    func sendingInClosedThreadReopensFirst() async throws {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-reopen-\(UUID().uuidString).sock"), kind: .mobile))
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        let role = makeBot("role", name: "Claude", projectId: "prj-1")
+        session.mirror.apply(.bots([lead, role]))
+        session.mirror.apply(.projects([makeProject()]))
+        let closed = makeThread("t-closed", botId: "role", status: .closed)
+        session.mirror.applyClosedThreads(projectId: "prj-1", threads: [closed], nextCursor: nil, append: false)
+        session.drafts.setPlainText("继续处理", for: closed.id)
+
+        var requests: [EngineRequest] = []
+        session.requestInterceptor = { request in
+            requests.append(request)
+            switch request {
+            case .reopenThread(let threadId):
+                var opened = closed
+                opened.status = .open
+                #expect(threadId == closed.id)
+                return .thread(opened)
+            default:
+                return .ok
+            }
+        }
+
+        let sent = await session.submitDraft(to: ChatTarget(bot: role, thread: closed))
+        #expect(sent)
+        #expect(requests.count == 2)
+        guard case .reopenThread(let reopenedId) = requests[0],
+              case .dispatchUserMessage(let targetId, _, _, _, _, _) = requests[1] else {
+            Issue.record("应先 reopenThread 再 dispatchUserMessage")
+            return
+        }
+        #expect(reopenedId == "t-closed")
+        #expect(targetId == "t-closed")
+        #expect(session.mirror.thread(id: "t-closed")?.isOpen == true)
+        #expect(session.mirror.closedProjectRows(projectId: "prj-1").isEmpty)
+        #expect(session.mirror.threads.map(\.id) == ["t-closed"])
+        #expect(!session.drafts.hasContent(for: "t-closed"))
+    }
+
+    @Test("归档项目的已关闭话题发送不重开，保留草稿并提示")
+    func sendingInArchivedProjectClosedThreadDoesNotReopen() async {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-archived-reopen-\(UUID().uuidString).sock"), kind: .mobile))
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        let role = makeBot("role", name: "Claude", projectId: "prj-1")
+        session.mirror.apply(.bots([lead, role]))
+        session.mirror.apply(.projects([makeProject(status: .archived)]))
+        let closed = makeThread("t-closed", botId: "role", status: .closed)
+        session.mirror.applyClosedThreads(projectId: "prj-1", threads: [closed], nextCursor: nil, append: false)
+        session.drafts.setPlainText("归档后不可写", for: closed.id)
+        var requests: [EngineRequest] = []
+        session.requestInterceptor = { request in
+            requests.append(request)
+            return .ok
+        }
+
+        let sent = await session.submitDraft(to: ChatTarget(bot: role, thread: closed))
+        #expect(!sent)
+        #expect(requests.isEmpty)
+        #expect(session.drafts.draft(for: "t-closed").segments.plainText == "归档后不可写")
+        #expect(session.toast == L("话题已只读或已关闭，无法发送", "This topic is read-only or closed"))
+    }
+
+    @Test("reopenThread 成功移出已关闭缓存并写入开放话题，失败提示且保持原状")
+    func reopenThreadHelperUpdatesCaches() async {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-reopen-helper-\(UUID().uuidString).sock"), kind: .mobile))
+        let closed = makeThread("t-closed", botId: "role", status: .closed)
+        session.mirror.applyClosedThreads(projectId: "prj-1", threads: [closed], nextCursor: nil, append: false)
+        var opened = closed
+        opened.status = .open
+        session.requestInterceptor = { request in
+            switch request {
+            case .reopenThread(let threadId):
+                if threadId != "t-closed" { throw EngineClient.ClientError.failure("话题不存在") }
+                return .thread(opened)
+            default:
+                return .ok
+            }
+        }
+
+        let reopened = await session.reopenThread(threadId: "t-closed")
+        #expect(reopened?.status == .open)
+        #expect(session.mirror.closedProjectRows(projectId: "prj-1").isEmpty)
+        #expect(session.mirror.threads.map(\.id) == ["t-closed"])
+
+        let missing = await session.reopenThread(threadId: "missing")
+        #expect(missing == nil)
+        #expect(session.toast?.contains("话题不存在") == true)
+    }
+}

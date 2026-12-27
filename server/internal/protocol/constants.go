@@ -2,8 +2,8 @@ package protocol
 
 // 线协议核心参数常量。
 const (
-	// Version 当前线协议版本号（Protocol v12）。
-	Version = 12
+	// Version 当前线协议版本号（Protocol v13）。
+	Version = 13
 	// DefaultPort 远程 WebSocket 与同端口 HTTP 服务的默认监听端口。
 	DefaultPort = 7788
 	// HistoryLimitPerConversation 单会话推给客户端的最近任务窗口条数上限。
@@ -181,6 +181,10 @@ const (
 	MethodCloseThread = "closeThread"
 	// MethodRenameThread 重命名指定话题方法。
 	MethodRenameThread = "renameThread"
+	// MethodReopenThread 重新打开已关闭话题方法。
+	MethodReopenThread = "reopenThread"
+	// MethodListClosedThreads 分页列出项目已关闭话题方法。
+	MethodListClosedThreads = "listClosedThreads"
 	// MethodRunScheduleNow 立即触发一次定时任务方法。
 	MethodRunScheduleNow = "runScheduleNow"
 	// MethodToggleScheduleEnabled 切换定时任务启用状态方法。

@@ -421,3 +421,34 @@ func TestCLIBotIM(t *testing.T) {
 		t.Fatalf("原飞书渠道配置或密钥被覆盖: %+v", kept)
 	}
 }
+
+func TestCLIThreadReopenAndClosedList(t *testing.T) {
+	startThreadCLITestServer(t)
+
+	if out := mustThreadCLI(t, "thread", "create", "小助手", "--title", "待关闭项目话题", "--project", "演示项目"); !strings.Contains(out, "已创建话题「待关闭项目话题」") {
+		t.Fatalf("thread create 项目话题输出不符: %q", out)
+	}
+	th := findThreadByTitle(t, "待关闭项目话题")
+	mustThreadCLI(t, "thread", "close", "待关闭项目话题")
+	if out := mustThreadCLI(t, "thread", "list", "--project", "演示项目"); strings.Contains(out, th.ID) {
+		t.Fatalf("已关闭话题不应出现在开放列表: %q", out)
+	}
+	if out := mustThreadCLI(t, "thread", "list", "--project", "演示项目", "--closed"); !strings.Contains(out, th.ID) || !strings.Contains(out, "待关闭项目话题") || !strings.Contains(out, "[closed]") {
+		t.Fatalf("thread list --closed 输出不符: %q", out)
+	}
+	if code, _, errOut := runThreadCLI(t, "thread", "list", "--closed"); code == exitCodeOK || !strings.Contains(errOut, "--project") {
+		t.Fatalf("list --closed 缺少 --project 应报错: code=%d err=%s", code, errOut)
+	}
+	if out := mustThreadCLI(t, "thread", "reopen", "待关闭项目话题"); !strings.Contains(out, "已重新打开话题「待关闭项目话题」") {
+		t.Fatalf("thread reopen 输出不符: %q", out)
+	}
+	if got := findThreadByTitle(t, "待关闭项目话题"); got.ID != th.ID {
+		t.Fatalf("重新打开后应回到开放话题列表: %+v", got)
+	}
+	if out := mustThreadCLI(t, "thread", "list", "--project", "演示项目", "--closed"); strings.Contains(out, th.ID) {
+		t.Fatalf("重新打开后不应再出现在已关闭列表: %q", out)
+	}
+	if code, _, errOut := runThreadCLI(t, "thread", "reopen", "Lulu"); code == exitCodeOK || !strings.Contains(errOut, "默认话题") {
+		t.Fatalf("reopen 默认话题应报错: code=%d err=%s", code, errOut)
+	}
+}

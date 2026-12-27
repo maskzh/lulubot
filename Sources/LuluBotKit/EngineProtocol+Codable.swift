@@ -70,6 +70,8 @@ extension EngineRequest: Codable {
         case createThread
         case closeThread
         case renameThread
+        case reopenThread
+        case listClosedThreads
         case createProject
         case updateProject
         case inviteProjectMember
@@ -150,6 +152,7 @@ extension EngineRequest: Codable {
         case uploadId
         case isLast
         case beforeTaskId
+        case cursor
         case limit
         case query
         case audio
@@ -298,6 +301,14 @@ extension EngineRequest: Codable {
             var p = try begin(.renameThread)
             try p.encode(threadId, forKey: .threadId)
             try p.encode(title, forKey: .title)
+        case .reopenThread(let threadId):
+            var p = try begin(.reopenThread)
+            try p.encode(threadId, forKey: .threadId)
+        case .listClosedThreads(let projectId, let cursor, let limit):
+            var p = try begin(.listClosedThreads)
+            try p.encode(projectId, forKey: .projectId)
+            try p.encodeIfPresent(cursor, forKey: .cursor)
+            try p.encodeIfPresent(limit, forKey: .limit)
         case .createProject(let name, let dir, let leadBotId):
             var p = try begin(.createProject)
             try p.encode(name, forKey: .name)
@@ -536,6 +547,14 @@ extension EngineRequest: Codable {
                 threadId: try p.decode(String.self, forKey: .threadId),
                 title: try p.decode(String.self, forKey: .title)
             )
+        case .reopenThread:
+            return .reopenThread(threadId: try p.decode(String.self, forKey: .threadId))
+        case .listClosedThreads:
+            return .listClosedThreads(
+                projectId: try p.decode(String.self, forKey: .projectId),
+                cursor: try p.decodeIfPresent(String.self, forKey: .cursor),
+                limit: try p.decodeIfPresent(Int.self, forKey: .limit)
+            )
         case .createProject:
             return .createProject(
                 name: try p.decode(String.self, forKey: .name),
@@ -694,6 +713,8 @@ extension EngineReply: Codable {
         case bot
         case thread
         case project
+        case closedThreads
+        case nextCursor
         case blockers
         case needsConfirm
         case archived
@@ -752,6 +773,9 @@ extension EngineReply: Codable {
             try r.encode(result.blockers, forKey: .blockers)
             try r.encode(result.needsConfirm, forKey: .needsConfirm)
             try r.encode(result.archived, forKey: .archived)
+        case .closedThreads(let threads, let nextCursor):
+            try r.encode(threads, forKey: .closedThreads)
+            try r.encodeIfPresent(nextCursor, forKey: .nextCursor)
         case .imTest(let result):
             try r.encode(result, forKey: .imTest)
         case .mcpSession(let session):
@@ -827,6 +851,12 @@ extension EngineReply: Codable {
                 needsConfirm: try r.decodeIfPresent(Bool.self, forKey: .needsConfirm) ?? false,
                 archived: try r.decodeIfPresent(Bool.self, forKey: .archived) ?? false
             ))
+        }
+        if r.contains(.closedThreads) {
+            return .closedThreads(
+                try r.decodeIfPresent([BotThread].self, forKey: .closedThreads) ?? [],
+                nextCursor: try r.decodeIfPresent(String.self, forKey: .nextCursor)
+            )
         }
         if r.contains(.imTest) {
             return .imTest(try r.decode(IMTestResult.self, forKey: .imTest))

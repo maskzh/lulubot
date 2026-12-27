@@ -1,15 +1,30 @@
 import LuluBotClient
 import LuluBotCore
 import SwiftUI
-/// 项目圆角方形图标（与长期 Bot 圆形头像区分；品牌浅底 + 文件夹符号，忙碌点复用头像徽标）
+
+/// 项目圆角方形图标（与长期 Bot 圆形头像区分；品牌浅底 + 文件夹符号，徽标表示等你确认 / 忙碌）
 public struct ProjectIcon: View {
     let size: CGFloat
     let isBusy: Bool
+    /// 是否存在等你确认的话题（橙色圆点，优先于忙碌点）
+    let hasWaitingConfirmation: Bool
     let cornerRadius: CGFloat
     /// 图标符号边长占图标框的比例
     private static let symbolRatio: CGFloat = 0.46
-    public init(size: CGFloat, isBusy: Bool = false, cornerRadius: CGFloat = DS.Radius.md) {
-        self.size = size; self.isBusy = isBusy; self.cornerRadius = cornerRadius
+    public init(
+        size: CGFloat,
+        isBusy: Bool = false,
+        hasWaitingConfirmation: Bool = false,
+        cornerRadius: CGFloat = DS.Radius.md
+    ) {
+        self.size = size
+        self.isBusy = isBusy
+        self.hasWaitingConfirmation = hasWaitingConfirmation
+        self.cornerRadius = cornerRadius
+    }
+    private var badgeState: BotRuntimeState {
+        if hasWaitingConfirmation { return .blocked }
+        return isBusy ? .working : .offline
     }
     public var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -18,9 +33,10 @@ public struct ProjectIcon: View {
             .overlay {
                 Image(systemName: "folder.fill").font(.system(size: size * Self.symbolRatio, weight: .semibold)).foregroundStyle(BrandTheme.accent)
             }
-            .botStatusBadge(state: isBusy ? .working : .offline, avatarSize: size).accessibilityHidden(true)
+            .botStatusBadge(state: badgeState, avatarSize: size).accessibilityHidden(true)
     }
 }
+
 /// 项目成员身份标签（负责人 / 成员）
 public struct ProjectRoleBadge: View {
     let role: ProjectMemberKind
@@ -38,95 +54,7 @@ public struct ProjectRoleBadge: View {
         }
     }
 }
-/// 看板卡片状态圆点
-public struct ProjectCardStatusDot: View {
-    let status: BoardCardStatus
-    public init(status: BoardCardStatus) { self.status = status }
-    /// 状态圆点颜色
-    public static func color(for status: BoardCardStatus) -> Color {
-        switch status {
-        case .blocked: return .orange
-        case .doing: return BrandTheme.accent
-        case .todo: return .secondary
-        case .done: return .green
-        }
-    }
-    /// 状态文案
-    public static func title(for status: BoardCardStatus) -> String { status.title }
-    public var body: some View {
-        Circle().fill(Self.color(for: status)).frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize).accessibilityHidden(true)
-    }
-}
-/// 顶栏轻量进展胶囊内容：有受阻 / 进行中时显示极简状态点计数，无卡片时弱化展示
-public struct ProjectProgressBadge: View {
-    let counts: ProjectProgressCounts
-    public init(counts: ProjectProgressCounts) { self.counts = counts }
-    public var body: some View {
-        HStack(spacing: DS.Spacing.xs) {
-            Image(systemName: "chart.bar.doc.horizontal").font(.caption.weight(.semibold))
-            Text(L("进展", "Progress")).font(.caption.weight(.semibold))
-            if counts.blocked > 0 { countDot(.blocked, counts.blocked) }
-            if counts.doing > 0 { countDot(.doing, counts.doing) }
-        }
-        .foregroundStyle(counts.total == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-        .fixedSize()
-    }
-    private func countDot(_ status: BoardCardStatus, _ count: Int) -> some View {
-        HStack(spacing: DS.Spacing.xxs) {
-            ProjectCardStatusDot(status: status)
-            Text("\(count)").font(.caption2.weight(.semibold).monospacedDigit()).foregroundStyle(.primary)
-        }
-    }
-}
-/// 顶栏项目名 + 「成员 · 话题 ▾」胶囊内容
-public struct ProjectHeaderCapsule: View {
-    let project: Project
-    let bot: Bot
-    let thread: BotThread
-    /// 是否显示「成员 · 话题 ▾」入口提示（iOS 标题栏空间紧凑时只靠点击标题拉起）
-    let showsMembersAffordance: Bool
-    /// 项目内开放话题总数
-    let openTopicCount: Int
-    /// 当前话题之外是否存在忙碌或有未读的开放话题
-    let hasOtherTopicActivity: Bool
-    public init(
-        project: Project,
-        bot: Bot,
-        thread: BotThread,
-        showsMembersAffordance: Bool = true,
-        openTopicCount: Int = 0,
-        hasOtherTopicActivity: Bool = false
-    ) {
-        self.project = project; self.bot = bot; self.thread = thread; self.showsMembersAffordance = showsMembersAffordance
-        self.openTopicCount = openTopicCount; self.hasOtherTopicActivity = hasOtherTopicActivity
-    }
-    public var body: some View {
-        HStack(spacing: DS.Spacing.sm) {
-            ProjectIcon(size: DS.Avatar.md)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: DS.Spacing.xs) {
-                    Text(project.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.tail)
-                        .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
-                        .fixedSize(horizontal: true, vertical: false)
-                    BotTopicBadge(openCount: openTopicCount, hasOtherActivity: hasOtherTopicActivity)
-                }
-                Text(bot.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-                    .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            if showsMembersAffordance {
-                HStack(spacing: DS.Spacing.xxs) {
-                    Text(L("成员 · 话题", "Members · Topics")).font(.caption.weight(.medium))
-                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-                }
-                .foregroundStyle(.secondary)
-                .fixedSize()
-            }
-        }
-        .help(helpText).accessibilityLabel(helpText)
-    }
-    private var helpText: String { "\(project.name) · \(bot.name) · \(thread.title) · \(L("成员与话题", "Members & Topics"))" }
-}
+
 /// 已归档项目顶部只读提示胶囊
 public struct ProjectReadOnlyNotice: View {
     let project: Project
@@ -140,6 +68,7 @@ public struct ProjectReadOnlyNotice: View {
         .glassEffect(.regular, in: .capsule).accessibilityLabel(L("项目已归档，只读", "Project archived, read-only"))
     }
 }
+
 /// 项目列表行（共享）：圆角方形图标、名称、副标题、时间、未读与归档标记
 public struct ProjectListRow: View {
     let project: Project
@@ -149,6 +78,7 @@ public struct ProjectListRow: View {
     let date: Date?
     let unreadCount: Int
     let isBusy: Bool
+    let hasWaitingConfirmation: Bool
     let isArchived: Bool
     /// 列表头像直径（对齐 iOS 首页会话列表行）
     private static var iconSize: CGFloat { DS.Avatar.xl }
@@ -161,14 +91,20 @@ public struct ProjectListRow: View {
         date: Date? = nil,
         unreadCount: Int = 0,
         isBusy: Bool = false,
+        hasWaitingConfirmation: Bool = false,
         isArchived: Bool = false
     ) {
         self.project = project; self.subtitle = subtitle; self.secondarySubtitle = secondarySubtitle
-        self.date = date; self.unreadCount = unreadCount; self.isBusy = isBusy; self.isArchived = isArchived
+        self.date = date; self.unreadCount = unreadCount; self.isBusy = isBusy
+        self.hasWaitingConfirmation = hasWaitingConfirmation; self.isArchived = isArchived
     }
     public var body: some View {
         HStack(alignment: .center, spacing: DS.Spacing.xl) {
-            ProjectIcon(size: Self.iconSize, isBusy: isBusy)
+            ProjectIcon(
+                size: Self.iconSize,
+                isBusy: isBusy,
+                hasWaitingConfirmation: hasWaitingConfirmation
+            )
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                 HStack(alignment: .center, spacing: DS.Spacing.md) {
                     Text(project.name).font(.headline).foregroundStyle(.primary).lineLimit(1).layoutPriority(1)
@@ -201,15 +137,6 @@ public struct ProjectListRow: View {
         }
     }
 }
-/// 项目进展菜单项文案（双端共用）
-public enum ProjectProgressMenuText {
-    /// 菜单项标题
-    public static let title = L("项目进展", "Project Progress")
-    /// 菜单项副标题：进行中与受阻数量摘要
-    public static func subtitle(for counts: ProjectProgressCounts) -> String {
-        L("进行中 \(counts.doing) · 受阻 \(counts.blocked)", "\(counts.doing) doing · \(counts.blocked) blocked")
-    }
-}
 
 /// 归档确认弹窗文案（Mac 与 iOS 共用，确认样式由各端原生弹窗承载）
 public enum ProjectArchivePrompt {
@@ -224,14 +151,14 @@ public enum ProjectArchivePrompt {
     /// 确认按钮文案
     public static let confirmTitle = L("归档", "Archive")
 }
-/// 项目摘要副标题文案（成员数与进展计数）
+
+/// 项目摘要副标题文案（负责人、成员数与动态摘要）
 public enum ProjectSubtitle {
-    /// 活跃项目列表用：Lead + 成员数 + 进展摘要
+    /// 活跃项目列表第一行副标题：负责人 + 成员数
     public static func forOverview(_ overview: ProjectOverview) -> String {
         var parts: [String] = []
         if let lead = overview.leadName { parts.append(L("负责人：\(lead)", "Lead: \(lead)")) }
         parts.append(L("\(overview.memberCount) 位成员", "\(overview.memberCount) members"))
-        if overview.progress.total > 0 { parts.append(L("\(overview.progress.total) 项进行中", "\(overview.progress.total) active")) }
         return parts.joined(separator: " · ")
     }
     /// 已归档项目列表用

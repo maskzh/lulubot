@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
@@ -20,9 +19,8 @@ func TestP2BoardReplayIgnoresStaleStateAndStrictLog(t *testing.T) {
 	if err := st.EnsureProjectDirs(project); err != nil {
 		t.Fatal(err)
 	}
-	card := &protocol.BoardCard{ID: "c-1", Rev: 1, Title: "t", Status: protocol.BoardCardTodo, OwnerBotID: "b1", Artifacts: []string{}}
 	wake := BoardEntry{Kind: BoardEntryKindWake, TurnID: "turn-a", TaskID: "task-a", DedupKey: "wake:turn-a:1"}
-	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{Kind: BoardEntryKindCard, TurnID: "turn-a", TaskID: "task-a", Card: card, DedupKey: "card:c-1:1"}); err != nil {
+	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{Kind: BoardEntryKindNote, TurnID: "turn-a", TaskID: "task-a", Text: "初始说明", DedupKey: "note:1"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{Kind: BoardEntryKindRead, FromThreadID: "th-1", Text: "已读", ReadSeq: 2, DedupKey: "read:th-1:2"}); err != nil {
@@ -42,7 +40,7 @@ func TestP2BoardReplayIgnoresStaleStateAndStrictLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.LastSeq != 3 || state.WakeCountByTurn["turn-a"] != 1 || state.ReadSeqByThread["th-1"] != 2 || state.Cards["c-1"].Rev != 1 {
+	if state.LastSeq != 3 || state.WakeCountByTurn["turn-a"] != 1 || state.ReadSeqByThread["th-1"] != 2 {
 		t.Fatalf("重放应以日志为准: %+v", state)
 	}
 	entries, err := reopened.LoadBoardEntries(project.ID)
@@ -169,84 +167,45 @@ func TestP2BoardCompleteTailWithoutNewlineKeepsBudget(t *testing.T) {
 	}
 }
 
-func TestBoardCardProjectionDerivesNoteAndUpdatedAt(t *testing.T) {
+func TestBoardReplayIgnoresHistoricalCardAndPreservesBudget(t *testing.T) {
 	dir := t.TempDir()
 	st := NewFileStore(dir)
 	if err := st.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}
-	project := protocol.Project{ID: "prj-derived", Name: "派生", Status: protocol.ProjectStatusActive}
+	project := protocol.Project{ID: "prj-legacy-card", Name: "历史卡片", Status: protocol.ProjectStatusActive}
 	if err := st.EnsureProjectDirs(project); err != nil {
 		t.Fatal(err)
 	}
-	firstTS := time.Date(2026, 12, 26, 9, 30, 0, 0, time.UTC)
-	card := &protocol.BoardCard{
-		ID: "c-1", Rev: 1, Title: "事项", Status: protocol.BoardCardTodo, OwnerBotID: "b1",
-		Note: "伪造说明", UpdatedAt: "1999-01-01T00:00:00.000Z", Artifacts: []string{},
-	}
-	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{
-		Kind: BoardEntryKindCard, Text: "  真实说明  ",
-		Timestamp: protocol.NewTimestamp(firstTS), Card: card, DedupKey: "card:c-1:1",
-	}); err != nil {
+	// 模拟真实历史日志：含 kind=card、wake、read、note，且不写 board-state.json
+	raw := `{"seq":1,"ts":"2026-12-26T09:30:00Z","kind":"card","turnId":"turn-a","taskId":"task-a","text":"历史说明","card":{"id":"c-1","rev":1,"title":"历史事项","status":"todo","ownerBotId":"b1"},"dedupKey":"card:c-1:1"}
+{"seq":2,"ts":"2026-12-26T09:31:00Z","kind":"wake","turnId":"turn-a","taskId":"task-b","text":"唤醒","dedupKey":"wake:turn-a:1"}
+{"seq":3,"ts":"2026-12-26T09:32:00Z","kind":"read","fromThreadId":"th-1","text":"已读","readSeq":3,"dedupKey":"read:th-1:3"}
+{"seq":4,"ts":"2026-12-26T09:33:00Z","kind":"note","text":"备注","dedupKey":"note:4"}
+`
+	if err := os.WriteFile(st.BoardFilePath(project.ID), []byte(raw), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	state, err := st.LoadBoardState(project.ID)
+	state, err := NewFileStore(dir).LoadBoardState(project.ID)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("重放历史日志失败: %v", err)
 	}
-	got := state.Cards["c-1"]
-	wantTS := firstTS.Format(protocol.WireTimeLayout)
-	if got.Note != "真实说明" || got.UpdatedAt != wantTS {
-		t.Fatalf("卡片投影应由日志派生 note/updatedAt: note=%q updatedAt=%q want=%q", got.Note, got.UpdatedAt, wantTS)
+	if state.LastSeq != 4 || state.WakeCountByTurn["turn-a"] != 1 || state.ReadSeqByThread["th-1"] != 3 {
+		t.Fatalf("历史 card 日志重放不得重置预算与已读: %+v", state)
 	}
-
-	// 普通 note 条目与降级 note 条目都不改变卡片派生字段
-	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{
-		Kind: BoardEntryKindNote, Text: "普通说明",
-		Timestamp: protocol.NewTimestamp(firstTS.Add(time.Hour)), DedupKey: "note:plain",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	state, err = st.LoadBoardState(project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got = state.Cards["c-1"]
-	if got.Note != "真实说明" || got.UpdatedAt != wantTS {
-		t.Fatalf("普通 note 不应覆盖卡片派生字段: note=%q updatedAt=%q", got.Note, got.UpdatedAt)
-	}
-
-	// 删除状态文件模拟日志回放，仍能重建相同派生字段
-	if err := os.Remove(filepath.Join(st.ProjectDir(project.ID), BoardStateFileName)); err != nil {
+	// 删除缓存后再次重放结果一致
+	if err := os.Remove(filepath.Join(st.ProjectDir(project.ID), BoardStateFileName)); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	replayed, err := NewFileStore(dir).LoadBoardState(project.ID)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("删缓存后重放失败: %v", err)
 	}
-	got = replayed.Cards["c-1"]
-	if got.Note != "真实说明" || got.UpdatedAt != wantTS {
-		t.Fatalf("日志回放应重建派生字段: note=%q updatedAt=%q", got.Note, got.UpdatedAt)
+	if replayed.LastSeq != 4 || replayed.WakeCountByTurn["turn-a"] != 1 || replayed.ReadSeqByThread["th-1"] != 3 {
+		t.Fatalf("删缓存后重放不得重置预算与已读: %+v", replayed)
 	}
-
-	// 卡片更新以新条目派生字段覆盖，忽略卡面伪造值
-	secondTS := firstTS.Add(2 * time.Hour)
-	updatedCard := &protocol.BoardCard{
-		ID: "c-1", Rev: 2, Status: protocol.BoardCardDoing,
-		Note: "伪造更新说明", UpdatedAt: "1998-01-01T00:00:00.000Z",
-	}
-	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{
-		Kind: BoardEntryKindCard, Text: "  第二次说明  ",
-		Timestamp: protocol.NewTimestamp(secondTS), Card: updatedCard, DedupKey: "card:c-1:2",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	state, err = st.LoadBoardState(project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got = state.Cards["c-1"]
-	if got.Note != "第二次说明" || got.UpdatedAt != secondTS.Format(protocol.WireTimeLayout) {
-		t.Fatalf("卡片更新应覆盖派生字段: note=%q updatedAt=%q", got.Note, got.UpdatedAt)
+	// 新写入不再接受 kind=card
+	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{Kind: BoardEntryKindCard, Card: &legacyCardRecord{Title: "历史事项"}}); err == nil {
+		t.Fatalf("新写入 kind=card 应被拒绝")
 	}
 }

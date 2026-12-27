@@ -659,7 +659,7 @@ func TestM3All55Methods(t *testing.T) {
 		protocol.MethodSetSecret,
 	}
 	if len(all56) != 55 {
-		t.Fatalf("Protocol v12 应精确包含 55 个方法, got %d", len(all56))
+		t.Fatalf("Protocol v13 应精确包含 55 个方法, got %d", len(all56))
 	}
 
 	for _, method := range all56 {

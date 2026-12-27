@@ -171,7 +171,7 @@ struct ConversationSearchModelTests {
         let projectThread = BotThread(id: "t-lead", botId: "lead", projectId: "prj-1", title: "项目话题", kind: .user)
         let roleThread = BotThread(id: "role", botId: "role", projectId: "prj-1", title: "Role", kind: .default)
         mirror.apply(.bots([lead, role]))
-        mirror.apply(.projects([project], projectBoards: [:]))
+        mirror.apply(.projects([project]))
         mirror.apply(.threads(ThreadDelta(upserted: [privateThread, projectThread, roleThread], removedIds: [])))
 
         let model = Model(

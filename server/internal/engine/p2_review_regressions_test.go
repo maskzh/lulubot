@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,20 +197,21 @@ func TestP2PrivateThreadIndependentAndDispatchAuth(t *testing.T) {
 		t.Fatalf("非成员向项目话题派单应被拒绝: %+v", r)
 	}
 
-	// 卡片 threadId 绑定必须属于本项目且属于当前负责人
-	if r := mcpCallInThread(t, h, c, lead.ID, leadThread.ID, "board_post", map[string]any{
-		"text": "建卡", "card": map[string]any{"id": "c-bind", "rev": 1, "title": "绑定", "status": "todo", "ownerBotId": member.ID},
-	}); r.Error != nil {
-		t.Fatalf("建卡失败: %+v", r.Error)
+	// 卡片已停用：带 card 调用一律拒绝且不落盘
+	for _, tc := range []struct {
+		bot    string
+		thread string
+	}{
+		{lead.ID, leadThread.ID}, {member.ID, memberThread.ID},
+	} {
+		if r := mcpCallInThread(t, h, c, tc.bot, tc.thread, "board_post", map[string]any{
+			"text": "建卡", "card": map[string]any{"id": "c-bind", "title": "绑定"},
+		}); r.Error == nil || !strings.Contains(r.Error.Message, "卡片已停用") {
+			t.Fatalf("带 card 的 board_post 应被拒绝: %+v", r)
+		}
 	}
-	if r := mcpCallInThread(t, h, c, member.ID, memberThread.ID, "board_post", map[string]any{
-		"text": "改绑外部私聊", "card": map[string]any{"id": "c-bind", "rev": 2, "threadId": outsider.ID},
-	}); r.Error == nil {
-		t.Fatalf("卡片绑定项目外私聊话题应被拒绝: %+v", r)
-	}
-	state, err := h.store.LoadBoardState(project.ID)
-	if err != nil || state.Cards["c-bind"].ThreadID != "" {
-		t.Fatalf("被拒的卡片 threadId 不应写入投影: card=%+v err=%v", state.Cards["c-bind"], err)
+	if _, err := h.store.LoadBoardState(project.ID); err != nil {
+		t.Fatalf("读取看板状态失败: %v", err)
 	}
 
 	// 熔断回合内派单被拒（先写唯一熔断 system 条目）

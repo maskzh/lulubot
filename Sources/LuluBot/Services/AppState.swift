@@ -81,6 +81,8 @@ final class AppState {
     var hasLoadedSnapshot: Bool { mirror.hasLoadedSnapshot }
     /// 当前选中的会话（跨服务器引用）
     var selectedConversation: ConversationRef?
+    /// 主窗口当前的项目主页上下文（serverId + projectId）；与 selectedConversation 并列，聊天页据此显示返回项目主页
+    var selectedProjectHome: ProjectHomeRef?
     /// 当前位于前台聚焦窗口的会话（由 AppDelegate 随窗口/应用激活实时同步，用于自动标已读与 Bark 抑制）
     var focusedConversation: ConversationRef?
     /// 当前 macOS 应用是否处于前台活跃状态（用于 Bark 智能抑制）
@@ -339,11 +341,17 @@ final class AppState {
         syncPresenceForAll()
     }
 
-    /// 配置单台连接的客户端回调（@ 菜单目录等）
+    /// 配置单台连接的客户端回调（@ 菜单目录、懒创建草稿转正导航等）
     func configureConnection(_ connection: MacConnection) {
         connection.session.mentionCatalog = { [weak self, weak connection] target in
             guard let self, let connection else { return [] }
             return self.buildMentionCatalog(for: target, connection: connection)
+        }
+        connection.session.onDraftThreadCreated = { [weak self, weak connection] draftId, thread in
+            guard let self, let connection else { return }
+            let draftRef = ConversationRef(serverId: connection.id, conversationId: draftId)
+            guard self.selectedConversation == draftRef else { return }
+            self.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
         }
     }
 
@@ -419,6 +427,10 @@ final class AppState {
         switch event {
         case .bots, .threads, .threadsSnapshot:
             ensureValidSelection()
+            if let home = selectedProjectHome, home.serverId == serverId,
+               connection.session.mirror.project(id: home.projectId) == nil {
+                selectedProjectHome = nil
+            }
             if serverId == ServerIdentifier.local {
                 rebuildSkillCache()
             }
@@ -569,9 +581,13 @@ final class AppState {
         selectConversation(ConversationRef(serverId: serverId, conversationId: bot.id))
     }
 
-    /// 主窗口切到指定伺服器会话
+    /// 主窗口切到指定伺服器会话；从项目主页进入项目内话题时保留项目上下文以便返回，否则清空项目上下文
     func selectConversation(_ ref: ConversationRef) {
-        pool.connection(for: ref)?.session.mirror.recordVisitedThread(ref.conversationId)
+        if let home = selectedProjectHome {
+            let inSameProject = home.serverId == ref.serverId
+                && pool.connection(for: ref)?.session.mirror.thread(id: ref.conversationId)?.projectId == home.projectId
+            if !inSameProject { selectedProjectHome = nil }
+        }
         guard selectedConversation != ref else { return }
         selectedConversation = ref
         UserDefaults.standard.set(ref.compositeKey, forKey: Self.selectedConversationDefaultsKey)

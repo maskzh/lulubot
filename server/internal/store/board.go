@@ -27,7 +27,7 @@ const (
 	BoardEntryKindReply = "reply"
 	// BoardEntryKindNote 普通说明或拒绝记录条目类型。
 	BoardEntryKindNote = "note"
-	// BoardEntryKindCard 卡片创建/更新条目类型（唯一改变卡片投影的条目）。
+	// BoardEntryKindCard 历史卡片条目类型（只读兼容：重放时忽略投影，新写入拒绝）。
 	BoardEntryKindCard = "card"
 	// BoardEntryKindFeedback 用户通过引用历史消息追加的反馈条目类型。
 	BoardEntryKindFeedback = "feedback"
@@ -48,25 +48,30 @@ const (
 // ErrInvalidBoardRootTaskID 表示看板键不合法（存在路径穿越或非法字符风险）。
 var ErrInvalidBoardRootTaskID = errors.New("非法的协作板根任务 ID")
 
+// legacyCardRecord 历史 kind=card 条目中仅需读取的最小字段（未读渲染回退标题用）。
+type legacyCardRecord struct {
+	Title string `json:"title"`
+}
+
 // BoardEntry 共享协作板中的单条不可变消息记录（board.jsonl 一行一条）。
 type BoardEntry struct {
-	Seq            int                 `json:"seq"`
-	Timestamp      protocol.Timestamp  `json:"ts"`
-	Kind           string              `json:"kind"`
-	TurnID         string              `json:"turnId,omitempty"`
-	TaskID         string              `json:"taskId"`
-	ParentTaskID   string              `json:"parentTaskId,omitempty"`
-	FromBotID      string              `json:"fromBotId,omitempty"`
-	FromName       string              `json:"fromName"`
-	FromThreadID   string              `json:"fromThreadId,omitempty"`
-	TargetBotID    string              `json:"targetBotId,omitempty"`
-	TargetName     string              `json:"targetName,omitempty"`
-	TargetThreadID string              `json:"targetThreadId,omitempty"`
-	Mentions       []string            `json:"mentions,omitempty"`
-	Text           string              `json:"text"`
-	Card           *protocol.BoardCard `json:"card,omitempty"`
-	Depth          int                 `json:"depth,omitempty"`
-	ReadSeq        int                 `json:"readSeq,omitempty"`
+	Seq            int                `json:"seq"`
+	Timestamp      protocol.Timestamp `json:"ts"`
+	Kind           string             `json:"kind"`
+	TurnID         string             `json:"turnId,omitempty"`
+	TaskID         string             `json:"taskId"`
+	ParentTaskID   string             `json:"parentTaskId,omitempty"`
+	FromBotID      string             `json:"fromBotId,omitempty"`
+	FromName       string             `json:"fromName"`
+	FromThreadID   string             `json:"fromThreadId,omitempty"`
+	TargetBotID    string             `json:"targetBotId,omitempty"`
+	TargetName     string             `json:"targetName,omitempty"`
+	TargetThreadID string             `json:"targetThreadId,omitempty"`
+	Mentions       []string           `json:"mentions,omitempty"`
+	Text           string             `json:"text"`
+	Card           *legacyCardRecord  `json:"card,omitempty"`
+	Depth          int                `json:"depth,omitempty"`
+	ReadSeq        int                `json:"readSeq,omitempty"`
 	DedupKey       string              `json:"dedupKey,omitempty"`
 }
 
@@ -104,19 +109,18 @@ type WatchedSubagentRef struct {
 
 // BoardState 共享协作板的持久化元数据（board-state.json）。
 type BoardState struct {
-	RootTaskID                   string                        `json:"rootTaskId"`
-	CoordinatorBotID             string                        `json:"coordinatorBotId,omitempty"`
-	LastSeq                      int                           `json:"lastSeq"`
-	WakeCount                    int                           `json:"wakeCount"`
-	CircuitBroken                bool                          `json:"circuitBroken,omitempty"`
-	WakeCountByTurn              map[string]int                `json:"wakeCountByTurn,omitempty"`
-	CircuitBrokenByTurn          map[string]bool               `json:"circuitBrokenByTurn,omitempty"`
-	ReadSeqByThread              map[string]int                `json:"readSeqByThread"`
-	PendingWakeByThread          map[string]bool               `json:"pendingWakeByThread,omitempty"`
-	PendingWakeRequesterByThread map[string]string             `json:"pendingWakeRequesterByThread,omitempty"`
-	PendingWakeTaskIDByThread    map[string]string             `json:"pendingWakeTaskIdByThread,omitempty"`
-	Subagents                    map[string]SubagentWatch      `json:"subagents,omitempty"`
-	Cards                        map[string]protocol.BoardCard `json:"cards,omitempty"`
+	RootTaskID                   string                   `json:"rootTaskId"`
+	CoordinatorBotID             string                   `json:"coordinatorBotId,omitempty"`
+	LastSeq                      int                      `json:"lastSeq"`
+	WakeCount                    int                      `json:"wakeCount"`
+	CircuitBroken                bool                     `json:"circuitBroken,omitempty"`
+	WakeCountByTurn              map[string]int           `json:"wakeCountByTurn,omitempty"`
+	CircuitBrokenByTurn          map[string]bool          `json:"circuitBrokenByTurn,omitempty"`
+	ReadSeqByThread              map[string]int           `json:"readSeqByThread"`
+	PendingWakeByThread          map[string]bool          `json:"pendingWakeByThread,omitempty"`
+	PendingWakeRequesterByThread map[string]string        `json:"pendingWakeRequesterByThread,omitempty"`
+	PendingWakeTaskIDByThread    map[string]string        `json:"pendingWakeTaskIdByThread,omitempty"`
+	Subagents                    map[string]SubagentWatch `json:"subagents,omitempty"`
 }
 
 // UnmarshalJSON 兼容读取旧版按 Bot 命名的协作板水位字段（默认话题 ID 与 Bot ID 相同，语义直接沿用）。
@@ -161,7 +165,6 @@ func emptyBoardState(boardKey string) BoardState {
 		PendingWakeByThread:          map[string]bool{},
 		PendingWakeRequesterByThread: map[string]string{},
 		PendingWakeTaskIDByThread:    map[string]string{},
-		Cards:                        map[string]protocol.BoardCard{},
 	}
 }
 
@@ -181,7 +184,6 @@ func (st *BoardState) ensureMaps(boardKey string) {
 	initMap(&st.PendingWakeByThread)
 	initMap(&st.PendingWakeRequesterByThread)
 	initMap(&st.PendingWakeTaskIDByThread)
-	initMap(&st.Cards)
 }
 
 func cloneMap[K comparable, V any](in map[K]V) map[K]V {
@@ -202,12 +204,6 @@ func cloneBoardState(src BoardState, boardKey string) BoardState {
 	out.PendingWakeRequesterByThread = cloneMap(src.PendingWakeRequesterByThread)
 	out.PendingWakeTaskIDByThread = cloneMap(src.PendingWakeTaskIDByThread)
 	out.Subagents = cloneMap(src.Subagents)
-	out.Cards = make(map[string]protocol.BoardCard, len(src.Cards))
-	for k, card := range src.Cards {
-		cp := card
-		cp.Artifacts = append([]string(nil), card.Artifacts...)
-		out.Cards[k] = cp
-	}
 	return out
 }
 
@@ -215,7 +211,6 @@ func cloneBoardEntry(entry BoardEntry) BoardEntry {
 	cp := entry
 	if entry.Card != nil {
 		card := *entry.Card
-		card.Artifacts = append([]string(nil), entry.Card.Artifacts...)
 		cp.Card = &card
 	}
 	cp.Mentions = append([]string(nil), entry.Mentions...)
@@ -357,15 +352,7 @@ func foldBoardEntry(state *BoardState, entry BoardEntry, boardKey string) {
 		state.LastSeq = entry.Seq
 	}
 	switch entry.Kind {
-	case BoardEntryKindCard:
-		if entry.Card != nil && entry.Card.ID != "" {
-			cp := *entry.Card
-			cp.Artifacts = append([]string(nil), entry.Card.Artifacts...)
-			// 说明与更新时间只由卡片日志条目派生，覆盖 Agent 传入值，保证回放可重建
-			cp.Note = strings.TrimSpace(entry.Text)
-			cp.UpdatedAt = entry.Timestamp.UTC().Format(protocol.WireTimeLayout)
-			state.Cards[cp.ID] = cp
-		}
+	// 历史 kind=card 条目只读兼容：不构建任何投影，仅保留上方 lastSeq 与调用方的去重索引。
 	case BoardEntryKindRead:
 		threadID := strings.TrimSpace(entry.FromThreadID)
 		if threadID != "" && entry.ReadSeq > state.ReadSeqByThread[threadID] {
@@ -447,6 +434,10 @@ func (s *FileStore) loadBoardCacheUnlocked(boardKey string) (*boardCache, error)
 func (s *FileStore) AppendBoardEntry(rootTaskID string, entry BoardEntry) (BoardEntry, bool, error) {
 	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
 		return BoardEntry{}, false, err
+	}
+	// 卡片已停用：历史 kind=card 日志只读兼容，新写入只接受总线类条目。
+	if entry.Kind == BoardEntryKindCard {
+		return BoardEntry{}, false, fmt.Errorf("卡片已停用，事项请用话题承载")
 	}
 	var result BoardEntry
 	var inserted bool

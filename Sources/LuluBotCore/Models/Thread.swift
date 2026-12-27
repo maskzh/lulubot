@@ -29,6 +29,8 @@ public struct ThreadRun: Codable, Equatable, Sendable {
 
 /// 客户端话题镜像（只保留界面实际使用的字段，其余服务端字段解码时自动忽略）
 public struct BotThread: Codable, Equatable, Sendable, Identifiable {
+    /// 懒创建草稿话题的本地合成 ID 前缀（仅在客户端存在，发出首条消息后由真实话题替换）
+    public static let draftIdPrefix = "draft-"
     public let id: String
     public let botId: String
     /// 话题所属项目 ID；为空表示不属于任何项目
@@ -39,8 +41,12 @@ public struct BotThread: Codable, Equatable, Sendable, Identifiable {
     public var lastActiveAt: Date
     public var targetDir: String?
     public var run: ThreadRun?
+    /// 派单话题的发起 Bot（仅创建时写入，存量不回填；用于显示「发起方 → 成员」）
+    public var dispatchedByBotId: String?
 
     public var isOpen: Bool { status == .open }
+    /// 是否为尚未真正创建的懒创建草稿话题
+    public var isDraft: Bool { id.hasPrefix(Self.draftIdPrefix) }
     public var isDefault: Bool { kind == .default || id == botId }
     /// 是否为系统后台话题（独立定时任务或非项目单聊的 Bot 间派单）：不进用户话题列表、不计入顶栏徽标与未读
     public var isSystemBackground: Bool {
@@ -61,7 +67,8 @@ public struct BotThread: Codable, Equatable, Sendable, Identifiable {
         status: ThreadStatus = .open,
         lastActiveAt: Date = Date(),
         targetDir: String? = nil,
-        run: ThreadRun? = nil
+        run: ThreadRun? = nil,
+        dispatchedByBotId: String? = nil
     ) {
         self.id = id
         self.botId = botId
@@ -72,5 +79,6 @@ public struct BotThread: Codable, Equatable, Sendable, Identifiable {
         self.lastActiveAt = lastActiveAt
         self.targetDir = targetDir
         self.run = run
+        self.dispatchedByBotId = dispatchedByBotId
     }
 }

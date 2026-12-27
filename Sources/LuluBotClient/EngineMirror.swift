@@ -18,10 +18,14 @@ public final class EngineMirror {
     public private(set) var threads: [BotThread] = []
     /// 项目列表（快照与在线事件统一整表替换）
     public private(set) var projects: [Project] = []
-    /// 各项目看板派生摘要（projectId → 卡片列表）
-    public private(set) var projectBoards: [String: ProjectBoardSummary] = [:]
-    /// 各项目最近访问的话题 ID（进入项目话题时更新，刷新后清空）
-    public private(set) var lastVisitedThreadByProject: [String: String] = [:]
+    /// 各项目按需分页加载的已关闭话题（projectId → 已加载列表）
+    public private(set) var closedThreadsByProject: [String: [BotThread]] = [:]
+    /// 各项目已关闭话题的下一页游标（nil 表示没有更多）
+    public private(set) var closedNextCursorByProject: [String: String] = [:]
+    /// 已至少完成过一次已关闭话题首页拉取的项目
+    public private(set) var loadedClosedProjects: Set<String> = []
+    /// 懒创建草稿话题（本地合成 ID → 合成话题，未发出首条消息前不会出现在开放话题列表）
+    public private(set) var draftThreads: [String: BotThread] = [:]
     /// 全部任务（新的在前）
     public private(set) var tasks: [DispatchTask] = []
     /// Bot 通过 render 创建的 A2UI 交互卡片
@@ -101,8 +105,7 @@ public final class EngineMirror {
             botUsages: botUsages,
             speechRecognitionAvailable: speechRecognitionAvailable,
             generatedContents: generatedContents,
-            projects: projects,
-            projectBoards: projectBoards
+            projects: projects
         )
     }
 
@@ -122,18 +125,23 @@ public final class EngineMirror {
             installedAgentIds = Set(next)
         case .threads(let delta):
             let next = delta.applied(to: threads).filter(\.isOpen)
+            removeClosedThreads(ids: Set(delta.upserted.filter(\.isOpen).map(\.id)))
             guard threads != next else { return false }
             threads = next
             recomputeUnreadCounts()
         case .threadsSnapshot(let next):
             let open = next.filter(\.isOpen)
+            if !closedThreadsByProject.isEmpty {
+                closedThreadsByProject = [:]
+                closedNextCursorByProject = [:]
+                loadedClosedProjects = []
+            }
             guard threads != open else { return false }
             threads = open
             recomputeUnreadCounts()
-        case .projects(let nextProjects, let nextBoards):
-            guard projects != nextProjects || projectBoards != nextBoards else { return false }
+        case .projects(let nextProjects):
+            guard projects != nextProjects else { return false }
             projects = nextProjects
-            projectBoards = nextBoards
             recomputeUnreadCounts()
         case .tasks(let next):
             guard tasks != next else { return false }
@@ -408,15 +416,6 @@ public final class EngineMirror {
 
     // MARK: - 已读 / 未读查询与乐观更新
 
-    /// 记录进入项目话题：更新该项目最近访问的话题 ID（仅开放且非系统后台话题）
-    public func recordVisitedThread(_ threadId: String) {
-        guard let thread = thread(id: threadId), let projectId = thread.projectId,
-              thread.isOpen, !thread.isSystemBackground else { return }
-        if lastVisitedThreadByProject[projectId] != threadId {
-            lastVisitedThreadByProject[projectId] = threadId
-        }
-    }
-
     /// 指定话题当前的未读条数
     public func unreadCount(for conversationId: String) -> Int {
         unreadCountByConversation[conversationId] ?? 0
@@ -526,7 +525,7 @@ extension EngineSnapshot {
     public var events: [EngineEvent] {
         [
             .serverSettings(serverSettings), .agents(agents), .threadsSnapshot(threads),
-            .projects(projects, projectBoards: projectBoards), .bots(bots),
+            .projects(projects), .bots(bots),
             .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .threadStatuses(threadStatuses),
             .sessionTitles(sessionTitles), .threadActivities(threadActivities), .subagents(subagentsByThread),
             .imStatuses(imStatuses), .sharedSkills(sharedSkills)
@@ -589,7 +588,81 @@ extension EngineMirror {
     }
 
     public func thread(id: String) -> BotThread? {
-        threads.first { $0.id == id }
+        if let open = threads.first(where: { $0.id == id }) { return open }
+        for list in closedThreadsByProject.values {
+            if let closed = list.first(where: { $0.id == id }) { return closed }
+        }
+        return draftThreads[id]
+    }
+
+    /// 是否为本地懒创建草稿话题
+    public func isDraftThread(_ id: String) -> Bool {
+        draftThreads[id] != nil
+    }
+
+    /// 创建本地草稿话题并登记到镜像（不产生任何服务端话题）
+    public func beginDraftThread(projectId: String, botId: String) -> BotThread {
+        let draft = BotThread(
+            id: BotThread.draftIdPrefix + UUID().uuidString.lowercased(),
+            botId: botId,
+            projectId: projectId,
+            title: L("新话题", "New Topic"),
+            kind: .user,
+            status: .open
+        )
+        draftThreads[draft.id] = draft
+        return draft
+    }
+
+    /// 丢弃本地草稿话题（未发送直接返回时清理）
+    public func discardDraftThread(id: String) {
+        draftThreads.removeValue(forKey: id)
+    }
+
+    /// 写入一页已关闭话题（append 为真时按游标续接并去重）
+    public func applyClosedThreads(projectId: String, threads: [BotThread], nextCursor: String?, append: Bool) {
+        if append {
+            var merged = closedThreadsByProject[projectId] ?? []
+            let existing = Set(merged.map(\.id))
+            merged.append(contentsOf: threads.filter { !existing.contains($0.id) })
+            closedThreadsByProject[projectId] = merged
+        } else {
+            closedThreadsByProject[projectId] = threads
+        }
+        if let nextCursor, !nextCursor.isEmpty {
+            closedNextCursorByProject[projectId] = nextCursor
+        } else {
+            closedNextCursorByProject.removeValue(forKey: projectId)
+        }
+        loadedClosedProjects.insert(projectId)
+    }
+
+    /// 新关闭的话题写入已关闭缓存（仅在该项目已加载过已关闭列表时追加，避免误标为已加载）
+    public func recordClosedThread(_ thread: BotThread, projectId: String) {
+        guard loadedClosedProjects.contains(projectId) else { return }
+        var list = closedThreadsByProject[projectId] ?? []
+        list.removeAll { $0.id == thread.id }
+        list.insert(thread, at: 0)
+        closedThreadsByProject[projectId] = list
+    }
+
+    /// 从已关闭缓存移除已重新打开的话题
+    public func removeClosedThread(id: String, projectId: String? = nil) {
+        if let projectId {
+            closedThreadsByProject[projectId]?.removeAll { $0.id == id }
+            return
+        }
+        for key in closedThreadsByProject.keys {
+            closedThreadsByProject[key]?.removeAll { $0.id == id }
+        }
+    }
+
+    /// 从全部项目的已关闭缓存移除指定话题集合（重新打开时由 threads 事件驱动）
+    private func removeClosedThreads(ids: Set<String>) {
+        guard !ids.isEmpty, !closedThreadsByProject.isEmpty else { return }
+        for key in closedThreadsByProject.keys {
+            closedThreadsByProject[key]?.removeAll { ids.contains($0.id) }
+        }
     }
 
     /// 该 Bot 的私聊开放话题（项目话题与系统后台话题不进入私聊未读、忙闲、排序与切换列表）

@@ -2,6 +2,8 @@
 
 本文档定义 Protocol v12 相对 v11 的变化。v12 在服务端完整引入 **Thread（话题）** 模型，支持单 Bot 多话题并行，并彻底移除已弃用的群聊协议面、运行态与数据模型；传输层、帧结构、时间戳、二进制编码与通用前向兼容规则沿用 v11。
 
+> **2026-12-27 修订**：依据 `docs/adr-thread-as-work-item.md`，项目看板卡片（`BoardCard` / `ProjectBoardSummary` / `board_post.card`）已停用，并在 v13 中移除；新增的 `Thread.dispatchedByBotId`、`reopenThread`、`listClosedThreads`、`reply.close` 在 v12 上以纯加法先行引入，详见 `docs/protocol-v13.md`。下文标注「v13 移除」的段落只用于理解历史实现。
+
 ---
 
 ## 1. 握手与版本校验
@@ -111,7 +113,8 @@
 - `BotSurface` 新增 `threadId?: string`、`generation?: int`；卡片回调先校验所属话题归属、开放状态与 `generation`，通过后才写入动作、通知等待者、改已读并投递回调。
 - `BotSchedule` 新增 `threadId?: string`：主会话模式指向默认话题，独立会话模式指向 `thread-<scheduleId>` 话题。
 - `EngineSnapshot` 以 `threads: [Thread]`（仅包含开放话题，按 Bot、默认话题优先、最近活跃排序）、`threadStatuses`、`threadActivities`、`subagentsByThread` 替代旧 Bot 维度字段；`sessionTitles`、`readCursors`、`botModels`、`botUsages` 等按话题 ID 索引的字典使用 `threadId` 作为键。
-- `EngineSnapshot` 新增 `projects: [Project]` 与 `projectBoards: {projectId: ProjectBoardSummary}`（轻量看板派生摘要：仅卡片列表，话题运行态复用 `threadStatuses`，不下发 `board.jsonl` 条目流）。
+- `EngineSnapshot` 新增 `projects: [Project]` 与 `projectBoards: {projectId: ProjectBoardSummary}`（轻量看板派生摘要：仅卡片列表，话题运行态复用 `threadStatuses`，不下发 `board.jsonl` 条目流）。**`projectBoards` 已冻结（ADR Step 1 起不再产生新卡片），v13 移除。**
+- 新增应答分支（ADR Step 1 先行引入）：`reopenThread` → `{"thread": Thread}`；`listClosedThreads` → `{"closedThreads": [Thread], "nextCursor"?: string}`。`Thread` 新增可选字段 `dispatchedByBotId?`。见 `docs/protocol-v13.md` §2–§3。
 
 ---
 
@@ -123,7 +126,7 @@
 | `threadStatuses` | `threadStatuses: {threadId: BotRuntimeStatus}` | 各话题运行态全量字典替换 |
 | `threadActivities` | `threadActivities: {threadId: BotActivity}` | 各话题实时过程活动全量字典替换 |
 | `subagents` | `subagentsByThread: {threadId: [SubagentTerminalInfo]}` | 各父话题下子代理终端列表替换 |
-| `projects` | `projects: [Project]`, `projectBoards: {projectId: ProjectBoardSummary}` | 项目全量列表与看板摘要替换；仅在 `kind=card` 或项目元数据变化时广播，不随 read/wake/reply 广播 |
+| `projects` | `projects: [Project]`, `projectBoards: {projectId: ProjectBoardSummary}` | 项目全量列表与看板摘要替换；仅在 `kind=card` 或项目元数据变化时广播，不随 read/wake/reply 广播（v13 起只剩 `projects`） |
 
 以下事件被移除：`groups`、`botStatuses`、`botActivities`、`scheduleSessionStatuses`。其余事件（`bots`、`agents`、`tasks`、`tasksChanged`、`taskSteps`、`surfaces`、`schedules`、`readCursors`、`sessionTitles`、`notify`、`clearNotifications`、`toast`、`generatedContents` 等）结构保持兼容，其中与话题相关的字典键均为 `threadId`。
 
@@ -222,6 +225,8 @@ Protocol 版本保持 `12`，以下为 P2-Step 1 在 v12 上补充的项目协�
 
 ### 9.2 看板日志与投影
 
+> 卡片部分（`card` 字段、写前校验、`ProjectBoardSummary`）已停用，v13 移除。新写入不再接受 `kind=card`，历史条目只读兼容、不再投影，见 `docs/protocol-v13.md` §6。
+
 `board.jsonl` 每行一条统一 `store.BoardEntry`（项目看板与非项目协作共用）：
 
 ```json
@@ -280,22 +285,23 @@ Protocol 版本保持 `12`，以下为 P2-Step 1 在 v12 上补充的项目协�
 | `removeProjectMember` | `projectId: string`, `botId: string` | 移除受邀成员（不可移除 lead） |
 | `archiveProject` | `projectId: string`, `confirm?: bool` | `confirm=false` 仅返回阻塞项与 `needsConfirm=true`；`confirm=true` 执行安全归档并返回 `archived=true`；已归档幂等返回且不改 `archivedAt` |
 
-归档安全边界：置 `archiving` 拒新派单/延迟唤醒 → 汇总阻塞项（项目内运行中/阻塞话题、`doing`/`blocked` 卡片）→ 对全部 `Thread.projectId == 本项目` 话题取消存量任务并复用 `stopThreadRun` 停终端，**不关闭话题**（不再调 `closeThreadLocked`）；归档后所有成员话题保留开放只读可查，写入与新建由 `Project.Status` 经唯一 `threadServiceErrLocked` 冻结，空闲回收也不会关闭非活跃项目的只读话题 → 仅清理项目角色非默认话题 `RunDir` 中可再生的托管配置/软链 → 冻结看板置 `archived`；启动对账续做 `archiving`。**绝不**递归删除 `RunDir`（保留 `history.jsonl`）、绝不删除或修改外部 `dir`/worktree、绝不停长期角色在其他项目或私聊中的话题、绝不删除卡片/看板/对话记录。`createProject`/`updateProject` 拒绝 `dir` 落入 LuluBot 托管数据目录。
+归档安全边界：置 `archiving` 拒新派单/延迟唤醒 → 汇总阻塞项（项目内运行中/阻塞话题；ADR Step 1 起不再统计卡片）→ 对全部 `Thread.projectId == 本项目` 话题取消存量任务并复用 `stopThreadRun` 停终端，**不关闭话题**（不再调 `closeThreadLocked`）；归档后所有成员话题保留开放只读可查，写入与新建由 `Project.Status` 经唯一 `threadServiceErrLocked` 冻结，空闲回收也不会关闭非活跃项目的只读话题 → 仅清理项目角色非默认话题 `RunDir` 中可再生的托管配置/软链 → 冻结看板置 `archived`；启动对账续做 `archiving`。**绝不**递归删除 `RunDir`（保留 `history.jsonl`）、绝不删除或修改外部 `dir`/worktree、绝不停长期角色在其他项目或私聊中的话题、绝不删除或改写看板日志与对话记录。`createProject`/`updateProject` 拒绝 `dir` 落入 LuluBot 托管数据目录。
 
 ### 9.5 MCP 工具与运行环境
 
 - `bot_create` 参数 `name`, `summary?`, `persona?`（等价 instructions）, `agent?`, `instructions?`, `project?`, `template_bot?`：
   - 带 `project` 时创建项目角色，仅该项目 lead 可调用；`template_bot` 只复制人设与默认引擎配置快照（Agent / Model / Effort），不复制记忆、历史、IM、凭据与 Lead 权限。
 - 原生项目工具（归属 core 工具组，复用引擎项目逻辑）：
-  - `project_list`：`{}`，全局 Lead 看全部项目；仅项目 Lead 只看自己任 Lead 的项目。返回项目 ID、名称、状态、Lead、成员、绑定目录、开放话题数与看板卡片统计。
+  - `project_list`：`{}`，全局 Lead 看全部项目；仅项目 Lead 只看自己任 Lead 的项目。返回项目 ID、名称、状态、Lead、成员、绑定目录，以及开放话题 / 工作中 / 等确认计数（ADR Step 1 起替代看板卡片统计）。
   - `project_create`：`{name, dir?, lead?}`，仅全局 Lead 可注册与调用（后端二次校验 `IsLead`）；`lead` 为 Bot 名称或 ID，默认调用方自己。
   - `project_update`：`{project, name?, dir?, clear_dir?, lead?}`，全局 Lead 或该项目 Lead 可调用。
   - `project_invite_member`：`{project, bot}`，邀请长期 Bot 加入项目；全局 Lead 或该项目 Lead 可调用。
   - `project_remove_member`：`{project, bot}`，移除受邀成员；全局 Lead 或该项目 Lead 可调用。
   - `project_archive`：`{project, confirm?}`，`confirm` 严格为 JSON 布尔值（缺省 false，其他类型报参数错误）；默认只返回预检结果、项目 ID 与阻塞项并提示先征得用户确认，`confirm=true` 才执行归档；全局 Lead 或该项目 Lead 可调用。
   - 解析与权限：`project` 完整 ID 优先，名称重名时报歧义并要求改用完整 ID；权限与状态在写入闭包内按最新项目复核。普通非 Lead Bot 不暴露且后端拒绝全部 6 个工具；仅活跃项目 Lead 具备项目 Lead 权限，只能操作自己担任 Lead 的项目，不能创建新项目。
-- `board_post`：`{text, card?}`，项目共享看板唯一写工具，带 `card` 即按 §9.2 校验创建/更新卡片，不带 `card` 写 `note`。
-- `board_snapshot`：`{}`，项目看板唯一读工具，按调用者裁剪（成员只得自己的卡与相关未读；lead 得所有未完成卡一行摘要与未读），并推进调用话题的已读水位。
+- `board_post`：`{text}`，项目共享看板唯一写工具，只写 `note`（`card` 参数已移除，见 ADR §5.5）。
+- `board_snapshot`：`{}`，项目看板唯一读工具，输出从 Thread 派生的「开放话题 + 未读」（格式见 ADR §5.5）：Lead 得本项目全部开放话题（用户话题只有标题与状态），成员只得自己的开放话题；未读裁剪不变，并推进调用话题的已读水位。
+- `reply` 新增 `close?: boolean`：只对「Bot 派单任务 + 本人的开放派单话题 + 活跃项目 + 无其他未完成任务」生效，见 ADR §5.2。
 - 项目层指令：话题/Bot 工作区 `AGENTS.md` 只注入项目元数据（名称、lead、成员、目录、看板与 files 路径）及指向项目目录 `AGENTS.md` / `CONTEXT.md` 的引用，绝不复制其内容。
 - 记忆命名空间：长期角色在项目内召回 `bot.memoryNamespace` + `project-<id>`；项目角色召回 `project-<id>` 与自身空间（`MemoryBootHook` 支持多命名空间）；归档不自动把项目记忆写入全局。
 - 归档后的项目角色：`Bot` 记录保留（只读署名），禁止投递与 MCP 调用。

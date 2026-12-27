@@ -141,13 +141,13 @@ func TestServerAuth(t *testing.T) {
 		t.Fatalf("未握手拦截后应断开连接")
 	}
 
-	// 2. v11 客户端连接 v12 服务端返回 protocol_mismatch、升级提示并断开连接
+	// 2. v12 客户端连接 v13 服务端返回 protocol_mismatch、升级提示并断开连接
 	c2, _, err := websocket.Dial(ctx, wsURL, nil)
 	if err != nil {
 		t.Fatalf("WS 建连失败: %v", err)
 	}
 	badVer, _ := protocol.NewClientFrame(0, protocol.MethodHello, protocol.HelloParams{
-		ProtocolVersion: protocol.Version - 1,
+		ProtocolVersion: 12,
 		Build:           "old",
 		Client:          protocol.ClientKindMobile,
 	})

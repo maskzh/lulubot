@@ -136,15 +136,16 @@ struct BotRail: View {
         .nativeContextActions { railMenuModel(for: item) }
     }
 
-    /// 侧栏项目项：点击直接进入 Lead 在项目内的话题（零中转页）
+    /// 侧栏项目项：点击进入项目主页
     private func projectRailItem(_ item: ServerProjectItem<ConversationModels>) -> some View {
         let connection = item.connection
         let isSelected = state.selectedProject(on: connection)?.id == item.project.id
         return Button {
-            state.openProject(item.project.id, on: connection)
+            state.openProjectHome(item.project.id, on: connection)
         } label: {
             SidebarProjectItem(
                 isBusy: item.overview.isBusy,
+                hasWaitingConfirmation: item.overview.hasWaitingConfirmation,
                 unreadCount: item.overview.unreadCount,
                 isSelected: isSelected
             )
@@ -278,9 +279,10 @@ struct SidebarBotItem: View {
     }
 }
 
-/// 头像栏中的项目项：圆角方形图标 + 汇总忙闲 / 未读，选中时外圈强调色描边
+/// 头像栏中的项目项：圆角方形图标 + 等你确认橙点 / 忙碌 / 未读，选中时外圈强调色描边
 struct SidebarProjectItem: View {
     let isBusy: Bool
+    let hasWaitingConfirmation: Bool
     let unreadCount: Int
     let isSelected: Bool
 
@@ -294,7 +296,12 @@ struct SidebarProjectItem: View {
     private var size: CGFloat { BotRail.avatarSize }
 
     var body: some View {
-        ProjectIcon(size: size, isBusy: isBusy, cornerRadius: Self.iconRadius)
+        ProjectIcon(
+            size: size,
+            isBusy: isBusy,
+            hasWaitingConfirmation: hasWaitingConfirmation,
+            cornerRadius: Self.iconRadius
+        )
             .padding(Self.ringWidth + Self.ringGap)
             .overlay {
                 if isSelected {

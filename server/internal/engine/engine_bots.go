@@ -215,7 +215,7 @@ func (e *Engine) createBotRecordSpec(spec botCreateSpec) (protocol.Bot, error) {
 	}
 	var threadErr error
 	if !e.doSync(func() {
-		_, threadErr = e.createThreadRecordLocked(bot, bot.Name, protocol.ThreadKindDefault, nil, nil, nil)
+		_, threadErr = e.createThreadRecordLocked(bot, bot.Name, protocol.ThreadKindDefault, nil, nil, nil, nil)
 	}) {
 		return protocol.Bot{}, fmt.Errorf("引擎正在停止")
 	}
