@@ -361,6 +361,9 @@ func foldBoardEntry(state *BoardState, entry BoardEntry, boardKey string) {
 		if entry.Card != nil && entry.Card.ID != "" {
 			cp := *entry.Card
 			cp.Artifacts = append([]string(nil), entry.Card.Artifacts...)
+			// 说明与更新时间只由卡片日志条目派生，覆盖 Agent 传入值，保证回放可重建
+			cp.Note = strings.TrimSpace(entry.Text)
+			cp.UpdatedAt = entry.Timestamp.UTC().Format(protocol.WireTimeLayout)
 			state.Cards[cp.ID] = cp
 		}
 	case BoardEntryKindRead:

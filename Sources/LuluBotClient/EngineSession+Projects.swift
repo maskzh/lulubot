@@ -85,6 +85,20 @@ extension EngineSession {
         return nil
     }
 
+    /// 打开项目续聊目标：优先最近访问话题，缺失时走默认落点（活跃项目新建 Lead 话题、只读项目回退可读话题）
+    public func resumeProjectThread(for projectId: String) async -> String? {
+        guard let project = mirror.project(id: projectId) else { return nil }
+        if let resume = mirror.projectResumeThread(for: projectId, lastVisitedThreadId: mirror.lastVisitedThreadByProject[projectId]) {
+            return resume.id
+        }
+        if project.status == .active {
+            return await createProjectThread(botId: project.leadBotId, projectId: projectId)?.id
+        }
+        if let readable = mirror.projectThreads(projectId: projectId).first { return readable.id }
+        toast = L("没有可查看的话题", "No topic to open")
+        return nil
+    }
+
     /// 发出项目请求并解包统一应答
     private func requestProject(_ request: EngineRequest, failurePrefix: String) async -> ProjectResult? {
         do {

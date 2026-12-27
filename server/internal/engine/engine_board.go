@@ -294,6 +294,8 @@ func (e *Engine) markProjectBoardReadLocked(threadID string, seq int, actorBot p
 
 func (e *Engine) validateProjectBoardCardLocked(project protocol.Project, entry store.BoardEntry) (store.BoardEntry, string, error) {
 	card := *entry.Card
+	// note 与 updatedAt 由看板投影派生，剥离 Agent 传入值防止伪造
+	card.Note, card.UpdatedAt = "", ""
 	card.ID, card.Title, card.Status = strings.TrimSpace(card.ID), strings.TrimSpace(card.Title), strings.TrimSpace(card.Status)
 	card.OwnerBotID, card.ThreadID = strings.TrimSpace(card.OwnerBotID), strings.TrimSpace(card.ThreadID)
 	if card.ID == "" {
@@ -373,6 +375,7 @@ func (e *Engine) validateProjectBoardCardLocked(project protocol.Project, entry 
 		return entry, reason, fmt.Errorf("%s", reason)
 	}
 	updated := existing
+	updated.Note, updated.UpdatedAt = "", ""
 	updated.Rev = card.Rev
 	if card.Title != "" {
 		updated.Title = card.Title

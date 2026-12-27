@@ -571,6 +571,7 @@ final class AppState {
 
     /// 主窗口切到指定伺服器会话
     func selectConversation(_ ref: ConversationRef) {
+        pool.connection(for: ref)?.session.mirror.recordVisitedThread(ref.conversationId)
         guard selectedConversation != ref else { return }
         selectedConversation = ref
         UserDefaults.standard.set(ref.compositeKey, forKey: Self.selectedConversationDefaultsKey)

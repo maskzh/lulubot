@@ -20,6 +20,8 @@ public final class EngineMirror {
     public private(set) var projects: [Project] = []
     /// 各项目看板派生摘要（projectId → 卡片列表）
     public private(set) var projectBoards: [String: ProjectBoardSummary] = [:]
+    /// 各项目最近访问的话题 ID（进入项目话题时更新，刷新后清空）
+    public private(set) var lastVisitedThreadByProject: [String: String] = [:]
     /// 全部任务（新的在前）
     public private(set) var tasks: [DispatchTask] = []
     /// Bot 通过 render 创建的 A2UI 交互卡片
@@ -405,6 +407,15 @@ public final class EngineMirror {
     }
 
     // MARK: - 已读 / 未读查询与乐观更新
+
+    /// 记录进入项目话题：更新该项目最近访问的话题 ID（仅开放且非系统后台话题）
+    public func recordVisitedThread(_ threadId: String) {
+        guard let thread = thread(id: threadId), let projectId = thread.projectId,
+              thread.isOpen, !thread.isSystemBackground else { return }
+        if lastVisitedThreadByProject[projectId] != threadId {
+            lastVisitedThreadByProject[projectId] = threadId
+        }
+    }
 
     /// 指定话题当前的未读条数
     public func unreadCount(for conversationId: String) -> Int {

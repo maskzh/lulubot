@@ -110,6 +110,21 @@ extension EngineMirror {
         return projectThreads(projectId: projectId, botId: project.leadBotId).first
     }
 
+    /// 单一续聊目标：优先最近访问且仍属于该项目的开放话题，否则回退到 Lead 落点话题
+    public func projectResumeThread(for projectId: String, lastVisitedThreadId: String?) -> BotThread? {
+        if let id = lastVisitedThreadId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+           let thread = thread(id: id), thread.isOpen, !thread.isSystemBackground,
+           thread.projectId == projectId {
+            return thread
+        }
+        return projectLandingThread(projectId: projectId)
+    }
+
+    /// 使用镜像记录的最近访问话题解析续聊目标
+    public func projectResumeThread(for projectId: String) -> BotThread? {
+        projectResumeThread(for: projectId, lastVisitedThreadId: lastVisitedThreadByProject[projectId])
+    }
+
     /// 项目是否忙：仅活跃项目计入，任一项目话题有未完成任务或处于工作中 / 待处理
     public func isProjectBusy(projectId: String) -> Bool {
         project(id: projectId)?.status == .active && projectThreads(projectId: projectId).contains { isThreadBusy($0.id) }
@@ -119,6 +134,12 @@ extension EngineMirror {
     public func projectUnreadCount(projectId: String) -> Int {
         guard project(id: projectId)?.status == .active else { return 0 }
         return projectThreads(projectId: projectId).reduce(0) { $0 + unreadCount(for: $1.id) }
+    }
+
+    /// 看板卡片关联话题是否存在未读（用于进展卡片行未读圆点）
+    public func hasUnread(for card: BoardCard, projectId: String) -> Bool {
+        guard let threadId = projectThreadId(for: card, projectId: projectId) else { return false }
+        return unreadCount(for: threadId) > 0
     }
 
     /// 项目概览摘要（Lead 名、成员数、进展计数、忙闲与未读）

@@ -627,3 +627,30 @@ func TestToolbox_ProjectToolsExposureAndArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestParseBoardCardArgStripsForgedDerivedFields(t *testing.T) {
+	card, err := parseBoardCardArg(map[string]any{
+		"id": "c-1", "rev": float64(1), "title": "事项", "status": protocol.BoardCardTodo,
+		"ownerBotId": "b1", "note": "伪造说明", "updatedAt": "1999-01-01T00:00:00.000Z",
+	})
+	if err != nil {
+		t.Fatalf("解析卡片参数失败: %v", err)
+	}
+	if card == nil || card.ID != "c-1" || card.Title != "事项" {
+		t.Fatalf("普通卡片字段应保留: %+v", card)
+	}
+	if card.Note != "" || card.UpdatedAt != "" {
+		t.Fatalf("应剥除 Agent 传入的 note/updatedAt: note=%q updatedAt=%q", card.Note, card.UpdatedAt)
+	}
+	// 大小写变体同样应被忽略
+	card, err = parseBoardCardArg(map[string]any{
+		"id": "c-2", "title": "事项", "status": protocol.BoardCardTodo,
+		"ownerBotId": "b1", "Note": "伪造", "UpdatedAt": "1999-01-01T00:00:00.000Z",
+	})
+	if err != nil {
+		t.Fatalf("解析大小写变体失败: %v", err)
+	}
+	if card.Note != "" || card.UpdatedAt != "" {
+		t.Fatalf("应忽略大小写变体的 note/updatedAt: note=%q updatedAt=%q", card.Note, card.UpdatedAt)
+	}
+}

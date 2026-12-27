@@ -398,7 +398,7 @@ struct ChatTopBarPane: View {
                 state.selectConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
             }
             .frame(width: DS.Layout.popoverWidth)
-            .frame(maxHeight: DS.Layout.popoverMaxHeight)
+            .frame(maxHeight: DS.Layout.projectProgressPopoverMaxHeight)
         }
         .accessibilityLabel(counts.blocked > 0
             ? L("更多，\(counts.blocked) 项受阻", "More, \(counts.blocked) blocked")

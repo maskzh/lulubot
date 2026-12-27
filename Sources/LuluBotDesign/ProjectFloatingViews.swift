@@ -2,22 +2,52 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 紧凑单行进展清单（共享浮层内容）：状态点 + 标题 + 负责人，点击直切负责话题
+/// 项目进展清单（Mac 进展 popover 与 iOS 独立进展页共用）：
+/// 原生分组列表按状态分组，单卡三层信息（标题 / 摘要 / 元信息），已完成默认折叠
 public struct ProjectProgressListView: View {
     let mirror: EngineMirror
     let projectId: String
     let onSelectThread: (String) -> Void
+    /// 已完成分组展开状态；nil 表示按是否有未完成卡片自动决定默认态
+    @State private var doneExpanded: Bool?
+
     public init(mirror: EngineMirror, projectId: String, onSelectThread: @escaping (String) -> Void) {
-        self.mirror = mirror; self.projectId = projectId; self.onSelectThread = onSelectThread
+        self.mirror = mirror
+        self.projectId = projectId
+        self.onSelectThread = onSelectThread
     }
+
     public var body: some View {
-        let cards = mirror.projectCards(projectId: projectId)
-        if cards.isEmpty {
+        let allCards = mirror.projectCards(projectId: projectId)
+        if allCards.isEmpty {
             ContentUnavailableView(L("还没有进展卡片", "No progress cards yet"), systemImage: "chart.bar.doc.horizontal")
         } else {
+            let hasUnfinished = allCards.contains { $0.status != .done }
+            let doneCards = allCards.filter { $0.status == .done }
             List {
-                ForEach(cards) { card in
-                    cardRow(card)
+                ForEach([BoardCardStatus.blocked, .doing, .todo], id: \.self) { status in
+                    let sectionCards = allCards.filter { $0.status == status }
+                    if !sectionCards.isEmpty {
+                        Section {
+                            ForEach(sectionCards) { card in cardRow(card) }
+                        } header: {
+                            sectionHeader(status: status, count: sectionCards.count)
+                        }
+                    }
+                }
+                if !doneCards.isEmpty {
+                    Section {
+                        DisclosureGroup(isExpanded: doneExpandedBinding(hasUnfinished: hasUnfinished)) {
+                            ForEach(doneCards) { card in cardRow(card) }
+                        } label: {
+                            HStack(spacing: DS.Spacing.sm) {
+                                ProjectCardStatusDot(status: .done)
+                                Text(L("已完成 · \(doneCards.count)", "Done · \(doneCards.count)"))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                            }
+                        }
+                    }
                 }
             }
             #if os(iOS)
@@ -28,35 +58,89 @@ public struct ProjectProgressListView: View {
         }
     }
 
+    /// 已完成分组展开绑定：未手动切换时，存在未完成卡片则折叠，全部已完成则展开
+    private func doneExpandedBinding(hasUnfinished: Bool) -> Binding<Bool> {
+        Binding(
+            get: { doneExpanded ?? !hasUnfinished },
+            set: { doneExpanded = $0 }
+        )
+    }
+
+    private func sectionHeader(status: BoardCardStatus, count: Int) -> some View {
+        HStack(spacing: DS.Spacing.sm) {
+            ProjectCardStatusDot(status: status)
+            Text("\(ProjectCardStatusDot.title(for: status)) · \(count)")
+        }
+        .font(.subheadline.weight(.semibold))
+        .textCase(nil)
+    }
+
     private func ownerName(for card: BoardCard) -> String {
         mirror.bots.first { $0.id == card.ownerBotId }?.name
             ?? (card.ownerBotId == BoardCard.userActorId ? L("用户", "User") : card.ownerBotId)
     }
 
-    /// 原生列表行：状态点、标题、负责人，可切换时显示右箭头
+    /// 单卡三层信息：标题行（未读圆点）、摘要行、底行元信息（负责人 / 时间 / 产物数与跳转箭头）
     private func cardRow(_ card: BoardCard) -> some View {
         let threadId = mirror.projectThreadId(for: card, projectId: projectId)
+        let owner = mirror.bots.first { $0.id == card.ownerBotId }
         let name = ownerName(for: card)
+        let hasUnread = mirror.hasUnread(for: card, projectId: projectId)
         return Button {
             if let threadId { onSelectThread(threadId) }
         } label: {
-            HStack(spacing: DS.Spacing.md) {
-                ProjectCardStatusDot(status: card.status)
-                Text(card.title)
-                    .font(.body)
-                    .foregroundStyle(threadId == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-                    .lineLimit(1)
-                Spacer(minLength: DS.Spacing.sm)
-                Text(name)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                if threadId != nil {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
+                    Text(card.title)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(threadId == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    if hasUnread {
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: DS.Bubble.typingDotSize))
+                            .foregroundStyle(BrandTheme.accent)
+                            .accessibilityLabel(L("有未读消息", "Unread messages"))
+                    }
+                }
+                if let summary = card.displaySummary {
+                    Text(summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                HStack(spacing: DS.Spacing.sm) {
+                    if let owner {
+                        BotAvatar(bot: owner, size: DS.Avatar.xs)
+                    }
+                    Text(name)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if let updatedAt = card.updatedAt {
+                        Text(ChatTimeFormat.listStamp(updatedAt))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    if !card.artifacts.isEmpty {
+                        Text(L("\(card.artifacts.count) 个产物", "\(card.artifacts.count) artifacts"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    Spacer(minLength: DS.Spacing.sm)
+                    if threadId != nil {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

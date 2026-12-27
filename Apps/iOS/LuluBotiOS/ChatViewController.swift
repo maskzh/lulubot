@@ -167,6 +167,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         if !isPrewarming {
             isVisibleOnScreen = true
             isAppActive = UIApplication.shared.applicationState == .active
+            session.mirror.recordVisitedThread(conversationId)
             syncReadState()
             mentionOverlayController.setVisibleOnScreen(true)
             triggerDebugProjectSheetIfNeeded()
@@ -191,7 +192,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             case "info":
                 self.onOpenProjectInfo(liveProject.id)
             case "progress":
-                self.presentProjectProgressSheet(liveProject)
+                self.popToProjectProgress()
             case "members":
                 self.presentProjectMembersSheet(target: target, project: liveProject)
             default:
@@ -893,7 +894,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     /// 项目会话「更多」菜单：项目进展（含数量摘要）、查看生成内容、用 Rex 打开（成员与话题仍可长按顶栏胶囊打开）
     private func projectMoreMenuModel(target: ChatTarget, project: Project) -> MenuModel {
         let counts = mirror.projectProgressCounts(projectId: project.id)
-        let liveProject = mirror.project(id: project.id) ?? project
         let status = ServerConnectionStatus(session: session)
         var elements: [MenuElement] = [
             .action(
@@ -901,10 +901,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 subtitle: ProjectProgressMenuText.subtitle(for: counts),
                 icon: .systemImage(Self.progressSymbolName)
             ) { [weak self] in
-                DispatchQueue.main.async {
-                    guard let self else { return }
-                    let current = self.mirror.project(id: liveProject.id) ?? liveProject
-                    self.presentProjectProgressSheet(current)
+                DispatchQueue.main.async { [weak self] in
+                    self?.popToProjectProgress()
                 }
             },
             .action(
@@ -993,15 +991,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         ))
     }
 
-    /// 进展按钮：底部 sheet 紧凑单行进展清单，点卡片直切负责话题
-    private func presentProjectProgressSheet(_ project: Project) {
-        presentProjectSheet(AnyView(
-            ProjectProgressSheet(mirror: mirror, projectId: project.id) { [weak self] threadId in
-                self?.selectThreadFromSheet(threadId)
-            }
-            .dynamicTypeSize(dynamicTypeSize)
-            .environment(\.remoteFiles, session.remoteFiles)
-        ))
+    /// 「项目进展」菜单：固定 pop 回上一级进展页（项目聊天页下层恒为该项目进展页）
+    private func popToProjectProgress() {
+        guard let nav = navigationController, nav.viewControllers.count >= 2 else { return }
+        nav.popViewController(animated: true)
     }
 
     private func createProjectTopicFromSheet(_ bot: Bot, in project: Project) {

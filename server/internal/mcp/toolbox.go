@@ -1080,6 +1080,8 @@ func parseBoardCardArg(raw any) (*protocol.BoardCard, error) {
 	if err := json.Unmarshal(buf, &card); err != nil {
 		return nil, ToolError{Message: "card 字段格式不正确"}
 	}
+	// note 与 updatedAt 由看板投影派生，显式忽略 Agent 传入值防止伪造
+	card.Note, card.UpdatedAt = "", ""
 	return &card, nil
 }
 
