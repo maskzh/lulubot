@@ -316,6 +316,22 @@ func (e *Engine) reloadStateLocked(broadcast bool, reloadThreads bool) {
 
 func (e *Engine) reloadTasksLocked(broadcast bool) {
 	nextTasks := e.store.LoadTasks()
+	// 保留进行中任务仅存于内存的实时过程步骤，防止磁盘重载覆盖未结单步骤。
+	if len(e.tasks) > 0 {
+		memSteps := make(map[string][]protocol.TaskStep)
+		for _, cur := range e.tasks {
+			if protocol.IsPendingTaskStatus(cur.Status) && len(cur.Steps) > 0 {
+				memSteps[cur.ID] = cur.Steps
+			}
+		}
+		if len(memSteps) > 0 {
+			for i := range nextTasks {
+				if steps, ok := memSteps[nextTasks[i].ID]; ok && protocol.IsPendingTaskStatus(nextTasks[i].Status) {
+					nextTasks[i].Steps = steps
+				}
+			}
+		}
+	}
 	if reflect.DeepEqual(e.tasks, nextTasks) {
 		return
 	}

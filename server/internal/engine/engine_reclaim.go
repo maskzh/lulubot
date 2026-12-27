@@ -12,6 +12,12 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
+// 子代理并发详情查询常量。
+const (
+	// maxConcurrentSubagentGets 单次子代理刷新中并发调用 hc get 的最大协程数上限。
+	maxConcurrentSubagentGets = 8
+)
+
 // --- 编码子代理状态刷新与停止 ---
 
 func (e *Engine) refreshSubagents(ctx context.Context) {
@@ -51,16 +57,18 @@ func (e *Engine) refreshSubagents(ctx context.Context) {
 func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 	type subagentTarget struct {
 		threadID string
-		terminal string
-		bot      protocol.Bot
+		run      *protocol.ThreadRun
+		address  string
 	}
 	var (
 		targets                []subagentTarget
 		prevByName             map[string]protocol.SubagentTerminalInfo
+		prevMapSnapshot        map[string][]protocol.SubagentTerminalInfo
 		shouldNotifyTransition bool
 	)
 	if !e.doSync(func() {
 		prevByName = make(map[string]protocol.SubagentTerminalInfo)
+		prevMapSnapshot = copySubagentsMap(e.subagentsByThread)
 		for _, list := range e.subagentsByThread {
 			for _, item := range list {
 				prevByName[item.Name] = item
@@ -71,58 +79,105 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 			if !th.IsOpen() || th.Run == nil || th.Run.TerminalName == "" {
 				continue
 			}
-			bot, ok := e.findBotLocked(th.BotID)
-			if !ok {
+			if _, ok := e.findBotLocked(th.BotID); !ok {
 				continue
 			}
-			targets = append(targets, subagentTarget{threadID: th.ID, terminal: th.Run.TerminalName, bot: bot})
+			addr := ""
+			if st, ok := e.threadStatuses[th.ID]; ok && st.Address != nil {
+				addr = *st.Address
+			}
+			runCopy := *th.Run
+			targets = append(targets, subagentTarget{threadID: th.ID, run: &runCopy, address: addr})
 		}
 	}) {
 		return
 	}
 
 	nextMap := make(map[string][]protocol.SubagentTerminalInfo)
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	now := e.clock().UTC()
-
-	for _, t := range targets {
-		wg.Add(1)
-		go func(tgt subagentTarget) {
-			defer wg.Done()
-			listed := e.runtime.ListSubagents(ctx, tgt.terminal, false)
-			if len(listed) == 0 {
-				return
+	targetByThread := make(map[string]subagentTarget, len(targets))
+	if len(targets) > 0 {
+		targetByParent := make(map[string]subagentTarget, len(targets)*2)
+		for _, t := range targets {
+			targetByThread[t.threadID] = t
+			targetByParent[t.run.TerminalName] = t
+			if t.address != "" {
+				targetByParent[t.address] = t
 			}
-			detailed := make([]protocol.SubagentTerminalInfo, 0, len(listed))
-			for _, item := range listed {
-				snap := item
-				if full := e.runtime.GetSubagentInfo(ctx, item.Name); full != nil {
-					snap = *full
-				}
-				snap.Status.Title = nil
-				if !snap.IsLive {
+		}
+		listed, listErr := e.runtime.ListSubagentsChecked(ctx, "", false)
+		if listErr != nil {
+			// 全局 ls 失败时保留上次状态与阻塞告警，避免瞬态报错清空所有子代理
+			e.reconcileWatchedSubagents(ctx, prevMapSnapshot)
+			return
+		}
+		if len(listed) > 0 {
+			now := e.clock().UTC()
+			detailed := make([]*protocol.SubagentTerminalInfo, len(listed))
+			sem := make(chan struct{}, maxConcurrentSubagentGets)
+			var wg sync.WaitGroup
+			for i, item := range listed {
+				wg.Add(1)
+				go func(idx int, base protocol.SubagentTerminalInfo) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+
+					snap := base
+					if full := e.runtime.GetSubagentInfo(ctx, base.Name); full != nil {
+						snap = *full
+					}
+					if (snap.ParentSessionName == nil || *snap.ParentSessionName == "") &&
+						base.ParentSessionName != nil && *base.ParentSessionName != "" {
+						p := *base.ParentSessionName
+						snap.ParentSessionName = &p
+					}
+					snap.Status.Title = nil
+					if !snap.IsLive {
+						return
+					}
+					var prev *protocol.SubagentTerminalInfo
+					if p, ok := prevByName[snap.Name]; ok {
+						cp := p
+						prev = &cp
+					}
+					snap.Elapsed = computeSubagentElapsed(snap, prev, now)
+					detailed[idx] = &snap
+				}(i, item)
+			}
+			wg.Wait()
+
+			for _, snap := range detailed {
+				if snap == nil || snap.ParentSessionName == nil || *snap.ParentSessionName == "" {
 					continue
 				}
-				var prev *protocol.SubagentTerminalInfo
-				if p, ok := prevByName[snap.Name]; ok {
-					cp := p
-					prev = &cp
+				tgt, matched := targetByParent[*snap.ParentSessionName]
+				if !matched {
+					continue
 				}
-				snap.Elapsed = computeSubagentElapsed(snap, prev, now)
-				detailed = append(detailed, snap)
+				nextMap[tgt.threadID] = append(nextMap[tgt.threadID], *snap)
 			}
-			if len(detailed) > 0 {
-				sort.Slice(detailed, func(i, j int) bool { return detailed[i].Name < detailed[j].Name })
-				mu.Lock()
-				nextMap[tgt.threadID] = detailed
-				mu.Unlock()
+			for threadID := range nextMap {
+				sort.Slice(nextMap[threadID], func(i, j int) bool {
+					return nextMap[threadID][i].Name < nextMap[threadID][j].Name
+				})
 			}
-		}(t)
+		}
 	}
-	wg.Wait()
 
 	e.doSync(func() {
+		filtered := make(map[string][]protocol.SubagentTerminalInfo, len(nextMap))
+		for threadID, items := range nextMap {
+			tgt, ok := targetByThread[threadID]
+			if !ok {
+				continue
+			}
+			curTh, _, found := e.findThreadLocked(threadID)
+			if !found || !curTh.IsOpen() || !sameThreadRunIdentity(curTh.Run, tgt.run) {
+				continue
+			}
+			filtered[threadID] = items
+		}
+		nextMap = filtered
 		if !reflect.DeepEqual(e.subagentsByThread, nextMap) {
 			e.subagentsByThread = nextMap
 			e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByThread: copySubagentsMap(e.subagentsByThread)})

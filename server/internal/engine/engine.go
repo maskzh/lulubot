@@ -154,6 +154,16 @@ type Engine struct {
 	taskStoreMu    sync.Mutex
 	surfaceStoreMu sync.Mutex
 
+	// herdr 终端状态刷新的按终端去重与合并调度器（不同终端并发刷新，同终端突发事件合并）
+	refreshMu       sync.Mutex
+	refreshInFlight map[string]bool
+	refreshPending  map[string]bool
+
+	// 话题状态与标题回写的单调序号（仅由 runLoop 单协程读写，拦截并发查询中乱序到达的旧快照）
+	threadRefreshSeq       uint64
+	threadLatestAppliedSeq map[string]uint64
+	threadTitleSeq         map[string]uint64
+
 	// blocking 交互卡片的即时唤醒协调器（跨协程并发安全）
 	surfaceWaiters *blockingSurfaceWaiter
 
@@ -373,6 +383,10 @@ func New(st store.Store, opts Options) *Engine {
 		generatedContentBaseURL:    opts.GeneratedContentBaseURL,
 		helpers:                    adapter.Helpers{LulubotPath: lulubotBin, MemoryPath: memPath},
 		surfaceWaiters:             newBlockingSurfaceWaiter(),
+		refreshInFlight:            make(map[string]bool),
+		refreshPending:             make(map[string]bool),
+		threadLatestAppliedSeq:     make(map[string]uint64),
+		threadTitleSeq:             make(map[string]uint64),
 		bots:                       []protocol.Bot{},
 		agents:                     []protocol.ExternalAgent{},
 		installedAgentIDs:          []string{},
@@ -472,6 +486,7 @@ func (e *Engine) Start() error {
 
 // Stop 优雅停止后台循环、IM 渠道、内嵌 Tailscale 节点、引擎托管的 MCP HTTP 服务与单写者主循环（不停止外部 herdr-core 进程）。
 func (e *Engine) Stop() {
+	var pendingSteps map[string][]protocol.TaskStep
 	e.stopOnce.Do(func() {
 		e.cancel()
 		e.stopTailnet()
@@ -480,11 +495,26 @@ func (e *Engine) Stop() {
 		e.wakeAllBlockingSurfaceWaiters()
 		e.doSync(func() {
 			e.turnState.stopAllTimers()
+			for _, tk := range e.tasks {
+				if protocol.IsPendingTaskStatus(tk.Status) && len(tk.Steps) > 0 {
+					if pendingSteps == nil {
+						pendingSteps = make(map[string][]protocol.TaskStep)
+					}
+					pendingSteps[tk.ID] = append([]protocol.TaskStep(nil), tk.Steps...)
+				}
+			}
 		})
 		close(e.stopCh)
 	})
 	<-e.doneCh
 	e.bgWG.Wait()
+	for taskID, steps := range pendingSteps {
+		_, _ = e.mutateTask(taskID, func(tk *protocol.DispatchTask) {
+			if protocol.IsPendingTaskStatus(tk.Status) {
+				tk.Steps = append([]protocol.TaskStep(nil), steps...)
+			}
+		})
+	}
 	if e.scheduler != nil {
 		e.scheduler.Wait()
 	}

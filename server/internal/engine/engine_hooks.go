@@ -116,19 +116,31 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 	}
 }
 
+func (e *Engine) taskStepsLocked(taskID string) []protocol.TaskStep {
+	for i := range e.tasks {
+		if e.tasks[i].ID == taskID {
+			if len(e.tasks[i].Steps) == 0 {
+				return nil
+			}
+			return append([]protocol.TaskStep(nil), e.tasks[i].Steps...)
+		}
+	}
+	return nil
+}
+
 func (e *Engine) recordProcessStepLocked(threadID string) {
-	var target *protocol.DispatchTask
+	targetIdx := -1
 	for i := range e.tasks {
 		tk := e.tasks[i]
 		if tk.ThreadID == threadID && tk.Status == protocol.TaskStatusRunning && (tk.Reply == nil || len(tk.FollowUps) > 0) {
-			cp := tk
-			target = &cp
+			targetIdx = i
 			break
 		}
 	}
-	if target == nil {
+	if targetIdx < 0 {
 		return
 	}
+	target := &e.tasks[targetIdx]
 	var texts []string
 	if act, ok := e.threadActivities[threadID]; ok && !act.UpdatedAt.Before(target.CreatedAt.Time) {
 		if act.Kind != "thinking" && act.Kind != "preparingReply" {
@@ -156,30 +168,23 @@ func (e *Engine) recordProcessStepLocked(threadID string) {
 		return
 	}
 
+	// 进行中过程步骤仅在主循环内存维护并即时广播，任务结单/reply/停机时一并落盘，避免高频 Hook 阻塞主循环写盘。
 	nowTS := protocol.NewTimestamp(e.clock().UTC())
-	updated, ok := e.mutateTask(target.ID, func(tk *protocol.DispatchTask) {
-		for _, txt := range newTexts {
-			if len(tk.Steps) > 0 && tk.Steps[len(tk.Steps)-1].Text == txt {
-				continue
-			}
-			tk.Steps = append(tk.Steps, protocol.TaskStep{Text: txt, CreatedAt: nowTS})
-			if len(tk.Steps) > maxStepsPerTask {
-				tk.Steps = tk.Steps[len(tk.Steps)-maxStepsPerTask:]
-			}
+	updatedSteps := append([]protocol.TaskStep(nil), target.Steps...)
+	for _, txt := range newTexts {
+		if len(updatedSteps) > 0 && updatedSteps[len(updatedSteps)-1].Text == txt {
+			continue
 		}
-	})
-	if !ok {
+		updatedSteps = append(updatedSteps, protocol.TaskStep{Text: txt, CreatedAt: nowTS})
+		if len(updatedSteps) > maxStepsPerTask {
+			updatedSteps = updatedSteps[len(updatedSteps)-maxStepsPerTask:]
+		}
+	}
+	if reflect.DeepEqual(target.Steps, updatedSteps) {
 		return
 	}
-	for i := range e.tasks {
-		if e.tasks[i].ID == updated.ID {
-			if !reflect.DeepEqual(e.tasks[i].Steps, updated.Steps) {
-				e.tasks[i].Steps = updated.Steps
-				e.broadcastLocked(protocol.EventTaskSteps, protocol.TaskStepsEventData{Task: e.tasks[i]})
-			}
-			break
-		}
-	}
+	target.Steps = updatedSteps
+	e.broadcastLocked(protocol.EventTaskSteps, protocol.TaskStepsEventData{Task: *target})
 }
 
 // --- 钩子载荷解析 ---

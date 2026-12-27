@@ -10,12 +10,27 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// LoadTasks 逐条容错读取 state/tasks.json，按创建时间倒序排列（最新在前）。
-func (s *FileStore) LoadTasks() []protocol.DispatchTask {
-	tasks := readLossyArray[protocol.DispatchTask](s.tasksFile)
+func sortTasksByCreatedAtDesc(tasks []protocol.DispatchTask) {
 	sort.SliceStable(tasks, func(i, j int) bool {
 		return tasks[i].CreatedAt.After(tasks[j].CreatedAt.Time)
 	})
+}
+
+func (s *FileStore) loadTasksChecked() ([]protocol.DispatchTask, error) {
+	tasks, err := readLossyArrayChecked[protocol.DispatchTask](s.tasksFile)
+	if err != nil {
+		return nil, err
+	}
+	sortTasksByCreatedAtDesc(tasks)
+	return tasks, nil
+}
+
+// LoadTasks 逐条容错读取 state/tasks.json，按创建时间倒序排列（最新在前）。
+func (s *FileStore) LoadTasks() []protocol.DispatchTask {
+	tasks, err := s.loadTasksChecked()
+	if err != nil {
+		return []protocol.DispatchTask{}
+	}
 	return tasks
 }
 
@@ -43,7 +58,10 @@ func (s *FileStore) FindTaskByID(conversationID, taskID string) (protocol.Dispat
 // UpsertTask 新增或更新任务，并在单会话终态任务超出上限时归档到 history.jsonl。
 func (s *FileStore) UpsertTask(task protocol.DispatchTask) error {
 	return s.withLock(func() error {
-		tasks := s.LoadTasks()
+		tasks, err := s.loadTasksChecked()
+		if err != nil {
+			return err
+		}
 		idx := -1
 		for i := range tasks {
 			if tasks[i].ID == task.ID {
@@ -65,7 +83,10 @@ func (s *FileStore) UpdateTask(id string, mutate func(*protocol.DispatchTask) bo
 	var result protocol.DispatchTask
 	var updated bool
 	err := s.withLock(func() error {
-		tasks := s.LoadTasks()
+		tasks, loadErr := s.loadTasksChecked()
+		if loadErr != nil {
+			return loadErr
+		}
 		for i := range tasks {
 			if tasks[i].ID != id {
 				continue
@@ -90,7 +111,10 @@ func (s *FileStore) UpdateTask(id string, mutate func(*protocol.DispatchTask) bo
 // DeleteTask 按 ID 删除任务。
 func (s *FileStore) DeleteTask(id string) error {
 	return s.withLock(func() error {
-		tasks := s.LoadTasks()
+		tasks, loadErr := s.loadTasksChecked()
+		if loadErr != nil {
+			return loadErr
+		}
 		kept := make([]protocol.DispatchTask, 0, len(tasks))
 		for _, tk := range tasks {
 			if tk.ID != id {
@@ -122,6 +146,7 @@ func partitionTasks(tasks []protocol.DispatchTask) (kept []protocol.DispatchTask
 }
 
 func (s *FileStore) persistTasksUnlocked(tasks []protocol.DispatchTask) error {
+	sortTasksByCreatedAtDesc(tasks)
 	kept, evicted := partitionTasks(tasks)
 	if len(evicted) == 0 {
 		return writeJSONAtomic(s.tasksFile, kept, true)

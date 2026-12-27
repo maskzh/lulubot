@@ -117,11 +117,7 @@ func (e *Engine) startFollowingEvents() {
 						e.applySessionTitleEvent(ev.Terminal, ev.Title)
 						continue
 					}
-					if ev.Terminal != "" {
-						e.refreshBotStates(ctx, ev.Terminal)
-					} else {
-						e.refreshBotStates(ctx, "")
-					}
+					e.scheduleBotStateRefresh(ev.Terminal)
 				}
 			} else if isFirstConnect {
 				e.refreshBotStates(ctx, "")
@@ -132,6 +128,53 @@ func (e *Engine) startFollowingEvents() {
 				return
 			case <-time.After(eventStreamReconnectDelay):
 			}
+		}
+	})
+}
+
+// scheduleBotStateRefresh 按终端名并发调度并合并突发状态刷新，避免事件消费协程串行阻塞。
+func (e *Engine) scheduleBotStateRefresh(terminalName string) {
+	key := strings.TrimSpace(terminalName)
+	e.refreshMu.Lock()
+	if e.refreshInFlight == nil {
+		e.refreshInFlight = make(map[string]bool)
+	}
+	if e.refreshPending == nil {
+		e.refreshPending = make(map[string]bool)
+	}
+	if e.refreshInFlight[key] {
+		e.refreshPending[key] = true
+		e.refreshMu.Unlock()
+		return
+	}
+	e.refreshInFlight[key] = true
+	e.refreshMu.Unlock()
+
+	e.spawn(func(ctx context.Context) {
+		released := false
+		defer func() {
+			if released {
+				return
+			}
+			e.refreshMu.Lock()
+			delete(e.refreshInFlight, key)
+			delete(e.refreshPending, key)
+			e.refreshMu.Unlock()
+		}()
+		for {
+			if ctx.Err() == nil {
+				e.refreshBotStates(ctx, key)
+			}
+			e.refreshMu.Lock()
+			if ctx.Err() != nil || !e.refreshPending[key] {
+				delete(e.refreshInFlight, key)
+				delete(e.refreshPending, key)
+				released = true
+				e.refreshMu.Unlock()
+				return
+			}
+			delete(e.refreshPending, key)
+			e.refreshMu.Unlock()
 		}
 	})
 }
@@ -275,6 +318,11 @@ func (e *Engine) applySessionTitleEvent(terminal, title string) {
 			if th.Run == nil || th.Run.TerminalName != terminal {
 				continue
 			}
+			e.threadRefreshSeq++
+			if e.threadTitleSeq == nil {
+				e.threadTitleSeq = make(map[string]uint64)
+			}
+			e.threadTitleSeq[th.ID] = e.threadRefreshSeq
 			if title == "" {
 				if _, exists := e.sessionTitles[th.ID]; exists {
 					delete(e.sessionTitles, th.ID)
@@ -331,10 +379,13 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 
 	var (
 		targets                []protocol.Thread
+		reqSeq                 uint64
 		shouldRefreshSubagents bool
 		shouldNotifyTransition bool
 	)
 	if !e.doSync(func() {
+		e.threadRefreshSeq++
+		reqSeq = e.threadRefreshSeq
 		isSubagent := false
 		if terminalName != "" {
 			if strings.HasPrefix(terminalName, subagentTerminalPrefix) {
@@ -413,31 +464,49 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 		activitiesChanged := false
 		for _, r := range results {
 			th := r.thread
-			bot, botOK := e.findBotLocked(th.BotID)
+			curTh, _, curOK := e.findThreadLocked(th.ID)
+			if !curOK || !sameThreadRunIdentity(curTh.Run, th.Run) {
+				continue
+			}
+			if e.threadLatestAppliedSeq == nil {
+				e.threadLatestAppliedSeq = make(map[string]uint64)
+			}
+			if reqSeq < e.threadLatestAppliedSeq[th.ID] {
+				continue
+			}
+			e.threadLatestAppliedSeq[th.ID] = reqSeq
+
+			bot, botOK := e.findBotLocked(curTh.BotID)
 			if !botOK {
 				continue
 			}
-			threadID := th.ID
+			threadID := curTh.ID
 			st := r.status
-			if !th.IsOpen() {
+			if !curTh.IsOpen() {
 				// 已关闭但仍运行的话题：只跟踪本轮是否结束，结束后交由回收流程停止终端
 				if _, ok := e.threadActivities[threadID]; ok {
 					delete(e.threadActivities, threadID)
 					activitiesChanged = true
 				}
-				if th.Run != nil && th.Run.Generation > 0 && (st.State == protocol.BotStateIdle || st.State == protocol.BotStateOffline) {
-					stopClosed = append(stopClosed, projectThreadStop{threadID: threadID, generation: th.Run.Generation})
+				if curTh.Run != nil && curTh.Run.Generation > 0 && (st.State == protocol.BotStateIdle || st.State == protocol.BotStateOffline) {
+					stopClosed = append(stopClosed, projectThreadStop{threadID: threadID, generation: curTh.Run.Generation})
 				}
 				continue
 			}
-			if st.Title != nil && *st.Title != "" {
-				if e.sessionTitles[threadID] != *st.Title {
-					e.sessionTitles[threadID] = *st.Title
+			if e.threadTitleSeq == nil {
+				e.threadTitleSeq = make(map[string]uint64)
+			}
+			if reqSeq >= e.threadTitleSeq[threadID] {
+				e.threadTitleSeq[threadID] = reqSeq
+				if st.Title != nil && *st.Title != "" {
+					if e.sessionTitles[threadID] != *st.Title {
+						e.sessionTitles[threadID] = *st.Title
+						titlesChanged = true
+					}
+				} else if _, existed := e.sessionTitles[threadID]; existed {
+					delete(e.sessionTitles, threadID)
 					titlesChanged = true
 				}
-			} else if _, existed := e.sessionTitles[threadID]; existed {
-				delete(e.sessionTitles, threadID)
-				titlesChanged = true
 			}
 			st.Title = nil
 
@@ -525,6 +594,16 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 	if shouldRefreshSubagents {
 		e.refreshSubagents(ctx)
 	}
+}
+
+func sameThreadRunIdentity(a, b *protocol.ThreadRun) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Generation == b.Generation && a.TerminalName == b.TerminalName
 }
 
 func (e *Engine) answerBlocked(threadID, text string) {

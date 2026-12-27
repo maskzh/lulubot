@@ -312,15 +312,26 @@ func isSafeSingleSegmentID(id string) bool {
 	return !strings.ContainsAny(id, `/\`+"\x00")
 }
 
-// readLossyArray 逐元素解码 JSON 数组，跳过损坏条目，避免单条坏记录清空整份历史。
-func readLossyArray[T any](path string) []T {
+// readLossyArrayChecked 优先单遍快速解码 JSON 数组，单条损坏时回退逐条容错解码；
+// 仅文件不存在视为合法空集，其他读取或顶层 JSON 解析错误显式返回，避免写路径误把异常当空数组覆盖磁盘。
+func readLossyArrayChecked[T any](path string) ([]T, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return []T{}
+		if errors.Is(err, os.ErrNotExist) {
+			return []T{}, nil
+		}
+		return nil, err
+	}
+	var fast []T
+	if err := json.Unmarshal(data, &fast); err == nil {
+		if fast == nil {
+			return []T{}, nil
+		}
+		return fast, nil
 	}
 	var rawItems []json.RawMessage
 	if err := json.Unmarshal(data, &rawItems); err != nil {
-		return []T{}
+		return nil, fmt.Errorf("解析 %s 失败: %w", path, err)
 	}
 	out := make([]T, 0, len(rawItems))
 	for _, item := range rawItems {
@@ -328,6 +339,15 @@ func readLossyArray[T any](path string) []T {
 		if err := json.Unmarshal(item, &v); err == nil {
 			out = append(out, v)
 		}
+	}
+	return out, nil
+}
+
+// readLossyArray 优先单遍快速解码 JSON 数组，遇损坏时回退逐元素容错解码，避免单条坏记录清空整份历史。
+func readLossyArray[T any](path string) []T {
+	out, err := readLossyArrayChecked[T](path)
+	if err != nil {
+		return []T{}
 	}
 	return out
 }
@@ -436,7 +456,10 @@ func (s *FileStore) DeleteBot(id string) error {
 			}
 		}
 		if fileExists(s.tasksFile) {
-			tasks := s.LoadTasks()
+			tasks, loadErr := s.loadTasksChecked()
+			if loadErr != nil {
+				return loadErr
+			}
 			kept := make([]protocol.DispatchTask, 0, len(tasks))
 			for _, tk := range tasks {
 				if tk.BotID == id {
