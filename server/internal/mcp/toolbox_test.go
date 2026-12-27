@@ -702,71 +702,79 @@ func TestToolbox_ProjectMemoryAliases(t *testing.T) {
 		return nil
 	}
 
-	// 普通项目成员：可搜/列项目记忆，但 bot_memory_save 不暴露 namespace 参数
-	memberMem := &stubMemory{}
-	memberTB := NewToolbox(ToolboxConfig{
+	// 活跃项目普通成员：可搜/列项目记忆，且暴露 namespace 可写入本项目共享记忆
+	activeMem := &stubMemory{}
+	activeTB := NewToolbox(ToolboxConfig{
 		Caller:                 sampleBot(false),
 		Backend:                &stubBackend{},
-		Memory:                 memberMem,
+		Memory:                 activeMem,
 		ProjectMemoryNamespace: projectNS,
-		CanWriteProjectMemory:  false,
+		ProjectMemoryWritable:  true,
 	})
-	if _, ok := toolProps(memberTB, "bot_memory_search")["namespace"]; !ok {
+	if _, ok := toolProps(activeTB, "bot_memory_search")["namespace"]; !ok {
 		t.Fatal("项目话题下普通成员的 bot_memory_search 应暴露 namespace 参数")
 	}
-	if _, ok := toolProps(memberTB, "bot_memory_save")["namespace"]; ok {
-		t.Fatal("无项目写权限时 bot_memory_save 不应暴露 namespace 参数")
+	if _, ok := toolProps(activeTB, "bot_memory_save")["namespace"]; !ok {
+		t.Fatal("活跃项目普通成员应暴露 bot_memory_save 的 namespace 参数")
 	}
-	if _, err := memberTB.Call(ctx, "bot_memory_search", `{"query":"架构","namespace":"project"}`); err != nil {
+	if _, err := activeTB.Call(ctx, "bot_memory_search", `{"query":"架构","namespace":"project"}`); err != nil {
 		t.Fatalf("成员按 project 别名搜索失败: %v", err)
 	}
-	if memberMem.lastSearchNS != projectNS {
-		t.Fatalf("project 别名应映射到项目命名空间 %s，实际 %q", projectNS, memberMem.lastSearchNS)
+	if activeMem.lastSearchNS != projectNS {
+		t.Fatalf("project 别名应映射到项目命名空间 %s，实际 %q", projectNS, activeMem.lastSearchNS)
 	}
-	if _, err := memberTB.Call(ctx, "bot_memory_list", `{"namespace":"project"}`); err != nil {
+	if _, err := activeTB.Call(ctx, "bot_memory_list", `{"namespace":"project"}`); err != nil {
 		t.Fatalf("成员按 project 别名列出项目记忆失败: %v", err)
 	}
-	if memberMem.lastListNS != projectNS {
-		t.Fatalf("list 的 project 别名应映射到 %s，实际 %q", projectNS, memberMem.lastListNS)
+	if activeMem.lastListNS != projectNS {
+		t.Fatalf("list 的 project 别名应映射到 %s，实际 %q", projectNS, activeMem.lastListNS)
 	}
-	if _, err := memberTB.Call(ctx, "bot_memory_save", `{"title":"个人习惯","content":"写中文注释"}`); err != nil {
+	saved, err := activeTB.Call(ctx, "bot_memory_save", `{"title":"拍板","content":"采用方案 A","namespace":"project"}`)
+	if err != nil || !strings.Contains(saved, "（"+projectNS+"）") {
+		t.Fatalf("活跃项目普通成员写 project 记忆失败: saved=%q err=%v", saved, err)
+	}
+	if activeMem.lastSaveNamespace != projectNS {
+		t.Fatalf("project 别名应写入 %s，实际 %q", projectNS, activeMem.lastSaveNamespace)
+	}
+	if _, err := activeTB.Call(ctx, "bot_memory_save", `{"title":"习惯","content":"写中文注释"}`); err != nil {
 		t.Fatalf("成员默认保存失败: %v", err)
 	}
-	if memberMem.lastSaveNamespace != "bot-1" {
-		t.Fatalf("省略 namespace 应默认存到自己的 bot-1，实际 %q", memberMem.lastSaveNamespace)
+	if activeMem.lastSaveNamespace != "bot-1" {
+		t.Fatalf("省略 namespace 应默认存到自己的 bot-1，实际 %q", activeMem.lastSaveNamespace)
 	}
-
-	// 项目负责人（非全局 Lead）：可 expose namespace，并把 project 别名写入项目空间
-	leadMem := &stubMemory{}
-	leadTB := NewToolbox(ToolboxConfig{
-		Caller:                 sampleBot(false),
-		Backend:                &stubBackend{},
-		Memory:                 leadMem,
-		ProjectMemoryNamespace: projectNS,
-		CanWriteProjectMemory:  true,
-	})
-	if _, ok := toolProps(leadTB, "bot_memory_save")["namespace"]; !ok {
-		t.Fatal("项目负责人应暴露 bot_memory_save 的 namespace 参数")
-	}
-	saved, err := leadTB.Call(ctx, "bot_memory_save", `{"title":"拍板","content":"采用方案 A","namespace":"project"}`)
-	if err != nil || !strings.Contains(saved, "（"+projectNS+"）") {
-		t.Fatalf("项目负责人写 project 记忆失败: saved=%q err=%v", saved, err)
-	}
-	if leadMem.lastSaveNamespace != projectNS {
-		t.Fatalf("project 别名应写入 %s，实际 %q", projectNS, leadMem.lastSaveNamespace)
-	}
-	if _, err := leadTB.Call(ctx, "bot_memory_save", `{"title":"习惯","content":"内容","namespace":"bot"}`); err != nil || leadMem.lastSaveNamespace != "bot-1" {
-		t.Fatalf("bot 别名应映射到自身命名空间: ns=%q err=%v", leadMem.lastSaveNamespace, err)
-	}
-	if _, err := leadTB.Call(ctx, "bot_memory_save", `{"title":"通用","content":"内容","namespace":"shared"}`); err != nil || leadMem.lastSaveNamespace != SharedMemoryNamespace {
-		t.Fatalf("shared 别名应映射到共享命名空间: ns=%q err=%v", leadMem.lastSaveNamespace, err)
+	if _, err := activeTB.Call(ctx, "bot_memory_save", `{"title":"习惯","content":"内容","namespace":"bot"}`); err != nil || activeMem.lastSaveNamespace != "bot-1" {
+		t.Fatalf("bot 别名应映射到自身命名空间: ns=%q err=%v", activeMem.lastSaveNamespace, err)
 	}
 	for _, name := range []string{"bot_memory_update", "bot_memory_delete"} {
-		for _, tool := range leadTB.Tools() {
+		for _, tool := range activeTB.Tools() {
 			if tool.Name == name && !strings.Contains(tool.Description, "本项目共享记忆") {
-				t.Fatalf("项目负责人的 %s 描述应说明可操作本项目共享记忆: %s", name, tool.Description)
+				t.Fatalf("活跃项目成员的 %s 描述应说明可维护本项目共享记忆: %s", name, tool.Description)
 			}
 		}
+	}
+
+	// 归档项目普通成员：项目记忆只读，不暴露 save 的 namespace 参数，描述注明只读
+	archivedMemberMem := &stubMemory{}
+	archivedMemberTB := NewToolbox(ToolboxConfig{
+		Caller:                 sampleBot(false),
+		Backend:                &stubBackend{},
+		Memory:                 archivedMemberMem,
+		ProjectMemoryNamespace: "project-prj-archived",
+		ProjectMemoryWritable:  false,
+	})
+	if _, ok := toolProps(archivedMemberTB, "bot_memory_save")["namespace"]; ok {
+		t.Fatal("归档项目普通成员的 bot_memory_save 不应暴露 namespace 参数")
+	}
+	for _, tool := range archivedMemberTB.Tools() {
+		if tool.Name == "bot_memory_save" && !strings.Contains(tool.Description, "当前项目记忆只读") {
+			t.Fatalf("归档项目普通成员的 save 描述应注明项目记忆只读: %s", tool.Description)
+		}
+	}
+	if _, err := archivedMemberTB.Call(ctx, "bot_memory_search", `{"query":"架构","namespace":"project"}`); err != nil {
+		t.Fatalf("归档项目成员仍可按 project 别名搜索项目记忆: %v", err)
+	}
+	if archivedMemberMem.lastSearchNS != "project-prj-archived" {
+		t.Fatalf("归档项目 project 别名应映射到项目命名空间，实际 %q", archivedMemberMem.lastSearchNS)
 	}
 
 	// 全局 Lead 位于归档项目话题：save 描述与提示应注明项目记忆只读，不引导写 project
@@ -775,7 +783,7 @@ func TestToolbox_ProjectMemoryAliases(t *testing.T) {
 		Backend:                &stubBackend{},
 		Memory:                 &stubMemory{},
 		ProjectMemoryNamespace: "project-prj-archived",
-		CanWriteProjectMemory:  false,
+		ProjectMemoryWritable:  false,
 	})
 	for _, tool := range archivedLeadTB.Tools() {
 		if tool.Name == "bot_memory_save" {

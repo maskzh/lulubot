@@ -244,7 +244,7 @@ type ToolboxConfig struct {
 	ProjectID                  string
 	IsProjectLead              bool
 	ProjectMemoryNamespace     string
-	CanWriteProjectMemory      bool
+	ProjectMemoryWritable      bool // 当前项目记忆是否可写（活跃项目为 true，归档/归档中只读）
 	Agents                     []AgentOption
 	Backend                    Backend
 	GeneratedContents          *store.GeneratedContentStore

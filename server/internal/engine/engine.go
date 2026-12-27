@@ -433,6 +433,9 @@ func New(st store.Store, opts Options) *Engine {
 		doneCh:                     make(chan struct{}),
 	}
 	e.scheduler = e.newScheduler()
+	if e.memoryClient != nil {
+		e.memoryClient.SetProjectAccess(e.projectMemoryAccess)
+	}
 	if e.runtime != nil {
 		e.runtime.SetOnAutoConfirmEnded(func(terminalName string) {
 			e.spawn(func(ctx context.Context) {
