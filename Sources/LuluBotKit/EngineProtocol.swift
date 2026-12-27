@@ -243,8 +243,8 @@ public enum InboundServerFrame: Sendable {
 }
 
 public enum EngineProtocol {
-    /// 协议版本：Protocol v12 为按话题寻址的跨语言显式 JSON-RPC 风格线协议
-    public static let version = 12
+    /// 协议版本：Protocol v13 为按话题寻址的跨语言显式 JSON-RPC 风格线协议
+    public static let version = 13
 
     /// 每个会话推给客户端的最近消息条数（更早的客户端从不显示，不推）
     public static let historyLimitPerConversation = 50

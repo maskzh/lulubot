@@ -1,5 +1,7 @@
 # Lulu Bot Protocol v13 规范（相对 v12 的增量）
 
+- 状态：生效（2026-12-27，`protocol.Version = 13` 已落地）
+
 本文档只描述 v13 相对 v12 的变化，其余全部沿用 `docs/protocol-v12.md`。决策依据见 `docs/adr-thread-as-work-item.md`（事项 = Thread，移除 BoardCard，看板只做协作总线）。
 
 - §2、§3、§5 的新增能力在 ADR 的 Step 1 中以**纯加法**先在 v12 上引入（可选字段、新方法，老客户端忽略即可）。

@@ -183,7 +183,7 @@ struct GoServerInteropTests {
             createdAt: createdAt.addingTimeInterval(30),
             completedAt: replyTime,
             status: .completed,
-            reply: TaskReply(text: "Protocol v12 互通正常", createdAt: replyTime)
+            reply: TaskReply(text: "Protocol v13 互通正常", createdAt: replyTime)
         )
         try writeFixture([currentTask], to: "tasks.json")
 
@@ -344,7 +344,7 @@ struct GoServerInteropTests {
         #expect(snap.threads.contains { $0.botId == botBeta.id && $0.kind == .default })
         #expect(snap.threads.contains { $0.botId == botAlpha.id && $0.kind == .schedule && $0.id == "thread-\(schedule.id)" })
         #expect(snap.threads.allSatisfy { $0.status == .open })
-        #expect(snap.tasks.contains { $0.id == currentTask.id && $0.threadId == botAlpha.id && $0.reply?.text == "Protocol v12 互通正常" })
+        #expect(snap.tasks.contains { $0.id == currentTask.id && $0.threadId == botAlpha.id && $0.reply?.text == "Protocol v13 互通正常" })
         #expect(snap.surfaces.map(\.id) == [surface.id])
         #expect(snap.schedules.map(\.id) == [schedule.id])
         #expect(snap.serverSettings.barkPushEnabled == true)
@@ -573,6 +573,22 @@ struct GoServerInteropTests {
         #expect(unknownErr["code"] as? String == RPCError.unknownMethodCode)
         rawConn.close()
 
+        // 12b. v12 客户端连接 v13 server 返回 protocol_mismatch 与升级提示
+        let legacyConn = try await FrameConnection.connect(to: wsEndpoint)
+        defer { legacyConn.close() }
+        var legacyFrames: [Data] = []
+        legacyConn.start(
+            onFrame: { legacyFrames.append($0) },
+            onClose: {}
+        )
+        legacyConn.send(ClientFrame(id: 1, request: .hello(protocolVersion: 12, build: "legacy-v12", client: .mobile)))
+        #expect(try await waitUntil { legacyFrames.count >= 1 })
+        let legacyObj = try #require(try JSONSerialization.jsonObject(with: legacyFrames[0]) as? [String: Any])
+        let legacyErr = try #require(legacyObj["error"] as? [String: Any])
+        #expect(legacyErr["code"] as? String == RPCError.protocolMismatchCode)
+        let legacyMessage = try #require(legacyErr["message"] as? String)
+        #expect(legacyMessage.contains("请升级客户端"))
+
         // 13. P2 项目端到端：EngineSession ↔ Go server 创建 / 更新 / 成员 / 项目话题 / 两段式归档与镜像同步
         let projectClient = EngineClient(endpoint: wsEndpoint, serverURL: nil, kind: .mobile)
         let projectSession = EngineSession(client: projectClient)
@@ -587,7 +603,6 @@ struct GoServerInteropTests {
         #expect(createdProject.memberBotIds.isEmpty)
         #expect(try await waitUntil { projectSession.mirror.project(id: createdProject.id) != nil })
         #expect(projectSession.mirror.activeProjects.map(\.id).contains(createdProject.id))
-        #expect(projectSession.mirror.projectBoards[createdProject.id]?.cards.isEmpty == true)
 
         let updatedProject = try #require(await projectSession.updateProject(projectId: createdProject.id, name: "联调项目·改名"))
         #expect(updatedProject.name == "联调项目·改名")

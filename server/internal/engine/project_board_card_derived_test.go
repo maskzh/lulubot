@@ -17,7 +17,7 @@ func TestProjectBoardPostCardRejectedAndNoteWritten(t *testing.T) {
 
 	r := mcpCallInThread(t, h, c, lead.ID, leadThread.ID, "board_post", map[string]any{
 		"text": "  初始说明  ",
-		"card": map[string]any{"id": "c-1", "rev": 1, "title": "事项", "status": protocol.BoardCardTodo, "ownerBotId": lead.ID},
+		"card": map[string]any{"id": "c-1", "rev": 1, "title": "事项", "status": "todo", "ownerBotId": lead.ID},
 	})
 	if r.Error == nil || r.Error.Message != "卡片已停用，事项请用话题承载" {
 		t.Fatalf("带 card 的 board_post 应直接拒绝: %+v", r)

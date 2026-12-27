@@ -520,7 +520,6 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             _ = mirror.bots
             _ = mirror.threads
             _ = mirror.projects
-            _ = mirror.projectBoards
             _ = mirror.closedThreadsByProject
             _ = mirror.draftThreads
             _ = mirror.threadStatuses

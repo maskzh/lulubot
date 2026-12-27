@@ -74,7 +74,7 @@ struct EngineSessionTests {
         let project = Project(id: "prj-1", name: "项目", leadBotId: lead.id, status: .archived)
         let thread = BotThread(id: "t-1", botId: lead.id, projectId: project.id, title: "话题", kind: .user)
         session.mirror.apply(.bots([lead]))
-        session.mirror.apply(.projects([project], projectBoards: [:]))
+        session.mirror.apply(.projects([project]))
         session.mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
         session.drafts.setPlainText("保留的草稿", for: thread.id)
 

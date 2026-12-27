@@ -2,8 +2,8 @@ package protocol
 
 // 线协议核心参数常量。
 const (
-	// Version 当前线协议版本号（Protocol v12）。
-	Version = 12
+	// Version 当前线协议版本号（Protocol v13）。
+	Version = 13
 	// DefaultPort 远程 WebSocket 与同端口 HTTP 服务的默认监听端口。
 	DefaultPort = 7788
 	// HistoryLimitPerConversation 单会话推给客户端的最近任务窗口条数上限。

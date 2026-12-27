@@ -143,20 +143,16 @@ func projectsEqual(a, b protocol.Project) bool {
 		((a.ArchivedAt == nil && b.ArchivedAt == nil) || (a.ArchivedAt != nil && b.ArchivedAt != nil && a.ArchivedAt.Equal(*b.ArchivedAt)))
 }
 
-func (e *Engine) projectSnapshotLocked() ([]protocol.Project, map[string]protocol.ProjectBoardSummary) {
+func (e *Engine) projectSnapshotLocked() []protocol.Project {
 	projects := make([]protocol.Project, len(e.projects))
-	boards := make(map[string]protocol.ProjectBoardSummary, len(e.projects))
 	for i, p := range e.projects {
 		projects[i] = cloneProject(p)
-		// projectBoards 已冻结（Step 1 起不再产生卡片投影），仅保留协议字段与空卡片列表。
-		boards[p.ID] = protocol.ProjectBoardSummary{ProjectID: p.ID, Cards: []protocol.BoardCard{}}
 	}
-	return projects, boards
+	return projects
 }
 
 func (e *Engine) broadcastProjectsLocked() {
-	projects, boards := e.projectSnapshotLocked()
-	e.broadcastLocked(protocol.EventProjects, protocol.ProjectsEventData{Projects: projects, ProjectBoards: boards})
+	e.broadcastLocked(protocol.EventProjects, protocol.ProjectsEventData{Projects: e.projectSnapshotLocked()})
 }
 
 func isBotProjectMember(project protocol.Project, bot protocol.Bot) bool {

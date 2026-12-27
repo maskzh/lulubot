@@ -3,7 +3,7 @@ import Testing
 import LuluBotCore
 @testable import LuluBotKit
 
-@Suite("Protocol v12 跨语言线协议黄金 JSON 校验")
+@Suite("Protocol v13 跨语言线协议黄金 JSON 校验")
 struct ProtocolV9Tests {
     /// 固定基准时间（2026-12-15T09:40:01.000Z）
     private static let fixedDate = Date(timeIntervalSince1970: 1_797_327_601)
@@ -14,9 +14,9 @@ struct ProtocolV9Tests {
         String(decoding: try EngineProtocol.encode(value), as: UTF8.self)
     }
 
-    @Test("协议版本号为 12")
-    func protocolVersionIsTwelve() {
-        #expect(EngineProtocol.version == 12)
+    @Test("协议版本号为 13")
+    func protocolVersionIsThirteen() {
+        #expect(EngineProtocol.version == 13)
     }
 
     @Test("RFC3339 编解码保留毫秒精度并兼容整秒、微秒、纳秒与时区偏移")
@@ -51,24 +51,24 @@ struct ProtocolV9Tests {
         // 1. hello 带 token
         let helloWithToken = ClientFrame(
             id: 0,
-            request: .hello(protocolVersion: 12, build: "1234-1700000000", client: .mobile, token: "sec-tok")
+            request: .hello(protocolVersion: 13, build: "1234-1700000000", client: .mobile, token: "sec-tok")
         )
         #expect(
             try jsonString(helloWithToken)
-                == #"{"id":0,"method":"hello","params":{"build":"1234-1700000000","client":"mobile","protocolVersion":12,"token":"sec-tok"}}"#
+                == #"{"id":0,"method":"hello","params":{"build":"1234-1700000000","client":"mobile","protocolVersion":13,"token":"sec-tok"}}"#
         )
         let decodedHello = try EngineProtocol.decode(ClientFrame.self, from: EngineProtocol.encode(helloWithToken))
         guard case .hello(let v, let b, let c, let t) = decodedHello.request else {
             Issue.record("应解码为 hello")
             return
         }
-        #expect(decodedHello.id == 0 && v == 12 && b == "1234-1700000000" && c == .mobile && t == "sec-tok")
+        #expect(decodedHello.id == 0 && v == 13 && b == "1234-1700000000" && c == .mobile && t == "sec-tok")
 
         // 2. hello 不带 token（省略键）
-        let helloPlain = ClientFrame(id: 0, request: .hello(protocolVersion: 12, build: "dev", client: .app))
+        let helloPlain = ClientFrame(id: 0, request: .hello(protocolVersion: 13, build: "dev", client: .app))
         #expect(
             try jsonString(helloPlain)
-                == #"{"id":0,"method":"hello","params":{"build":"dev","client":"app","protocolVersion":12}}"#
+                == #"{"id":0,"method":"hello","params":{"build":"dev","client":"app","protocolVersion":13}}"#
         )
 
         // 3. 无参方法编码为 params: {}，解码兼容省略或 null
@@ -450,8 +450,8 @@ struct ProtocolV9Tests {
         #expect(subagents.contains(#""subagentsByThread":{}"#))
     }
 
-    @Test("v11 存量 JSON 与 v12 线格式兼容解码一致：旧任务缺 threadId 回退 botId、旧 Bot 忽略已移除字段")
-    func legacyV11JSONCompatDecodesUnderV12() throws {
+    @Test("v11 存量 JSON 与 v13 线格式兼容解码一致：旧任务缺 threadId 回退 botId、旧 Bot 忽略已移除字段")
+    func legacyV11JSONCompatDecodesUnderV13() throws {
         let decoder = EngineProtocol.makeDecoder()
         let legacyBot = Data(#"{"id":"b1","name":"Lulu","agentId":"codex","workspacePath":"/tmp/b1","memoryNamespace":"bot-lulu","enabledMCPs":[],"enabledSkills":[],"createdAt":"2026-12-15T09:40:01Z","isLead":false,"herdrSessionName":"bot-lulu","sessionId":"s-1","hasConversation":true}"#.utf8)
         let bot = try decoder.decode(Bot.self, from: legacyBot)

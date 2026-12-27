@@ -435,7 +435,6 @@ type EngineSnapshot struct {
 	Agents                     []ExternalAgent                   `json:"agents"`
 	Threads                    []Thread                          `json:"threads"`
 	Projects                   []Project                         `json:"projects"`
-	ProjectBoards              map[string]ProjectBoardSummary    `json:"projectBoards"`
 	Tasks                      []DispatchTask                    `json:"tasks"`
 	Surfaces                   []BotSurface                      `json:"surfaces"`
 	Schedules                  []BotSchedule                     `json:"schedules"`
@@ -472,9 +471,6 @@ func (s EngineSnapshot) MarshalJSON() ([]byte, error) {
 	}
 	if a.Projects == nil {
 		a.Projects = []Project{}
-	}
-	if a.ProjectBoards == nil {
-		a.ProjectBoards = map[string]ProjectBoardSummary{}
 	}
 	if a.Tasks == nil {
 		a.Tasks = []DispatchTask{}
@@ -549,9 +545,6 @@ func (s *EngineSnapshot) UnmarshalJSON(data []byte) error {
 	}
 	if a.Projects == nil {
 		a.Projects = []Project{}
-	}
-	if a.ProjectBoards == nil {
-		a.ProjectBoards = map[string]ProjectBoardSummary{}
 	}
 	if a.Tasks == nil {
 		a.Tasks = []DispatchTask{}

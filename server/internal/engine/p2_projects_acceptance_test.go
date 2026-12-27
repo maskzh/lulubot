@@ -307,8 +307,8 @@ func TestP2ProjectArchiveStopsOnlyProjectThreads(t *testing.T) {
 	if snap.Snapshot == nil {
 		t.Fatalf("snapshot 失败")
 	}
-	if got := snap.Snapshot.Snapshot.ProjectBoards[project.ID]; len(got.Cards) != 0 {
-		t.Fatalf("项目看板摘要应存在且无卡片: %+v", got)
+	if len(snap.Snapshot.Snapshot.Projects) == 0 {
+		t.Fatalf("快照应包含项目列表")
 	}
 }
 

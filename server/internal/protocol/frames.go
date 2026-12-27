@@ -784,8 +784,7 @@ type SpeechRecognitionAvailableEventData struct {
 }
 
 type ProjectsEventData struct {
-	Projects      []Project                      `json:"projects"`
-	ProjectBoards map[string]ProjectBoardSummary `json:"projectBoards"`
+	Projects []Project `json:"projects"`
 }
 
 func (d ProjectsEventData) MarshalJSON() ([]byte, error) {
@@ -793,9 +792,6 @@ func (d ProjectsEventData) MarshalJSON() ([]byte, error) {
 	a := alias(d)
 	if a.Projects == nil {
 		a.Projects = []Project{}
-	}
-	if a.ProjectBoards == nil {
-		a.ProjectBoards = map[string]ProjectBoardSummary{}
 	}
 	return json.Marshal(a)
 }

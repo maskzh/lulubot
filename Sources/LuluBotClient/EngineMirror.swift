@@ -18,8 +18,6 @@ public final class EngineMirror {
     public private(set) var threads: [BotThread] = []
     /// 项目列表（快照与在线事件统一整表替换）
     public private(set) var projects: [Project] = []
-    /// 各项目看板派生摘要（projectId → 卡片列表；协议兼容保留，界面不再使用）
-    public private(set) var projectBoards: [String: ProjectBoardSummary] = [:]
     /// 各项目按需分页加载的已关闭话题（projectId → 已加载列表）
     public private(set) var closedThreadsByProject: [String: [BotThread]] = [:]
     /// 各项目已关闭话题的下一页游标（nil 表示没有更多）
@@ -107,8 +105,7 @@ public final class EngineMirror {
             botUsages: botUsages,
             speechRecognitionAvailable: speechRecognitionAvailable,
             generatedContents: generatedContents,
-            projects: projects,
-            projectBoards: projectBoards
+            projects: projects
         )
     }
 
@@ -142,10 +139,9 @@ public final class EngineMirror {
             guard threads != open else { return false }
             threads = open
             recomputeUnreadCounts()
-        case .projects(let nextProjects, let nextBoards):
-            guard projects != nextProjects || projectBoards != nextBoards else { return false }
+        case .projects(let nextProjects):
+            guard projects != nextProjects else { return false }
             projects = nextProjects
-            projectBoards = nextBoards
             recomputeUnreadCounts()
         case .tasks(let next):
             guard tasks != next else { return false }
@@ -529,7 +525,7 @@ extension EngineSnapshot {
     public var events: [EngineEvent] {
         [
             .serverSettings(serverSettings), .agents(agents), .threadsSnapshot(threads),
-            .projects(projects, projectBoards: projectBoards), .bots(bots),
+            .projects(projects), .bots(bots),
             .tasks(tasks), .surfaces(surfaces), .schedules(schedules), .threadStatuses(threadStatuses),
             .sessionTitles(sessionTitles), .threadActivities(threadActivities), .subagents(subagentsByThread),
             .imStatuses(imStatuses), .sharedSkills(sharedSkills)

@@ -205,7 +205,7 @@ func TestBoardReplayIgnoresHistoricalCardAndPreservesBudget(t *testing.T) {
 		t.Fatalf("删缓存后重放不得重置预算与已读: %+v", replayed)
 	}
 	// 新写入不再接受 kind=card
-	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{Kind: BoardEntryKindCard, Card: &protocol.BoardCard{ID: "c-2"}}); err == nil {
+	if _, _, err := st.AppendBoardEntry(project.ID, BoardEntry{Kind: BoardEntryKindCard, Card: &legacyCardRecord{Title: "历史事项"}}); err == nil {
 		t.Fatalf("新写入 kind=card 应被拒绝")
 	}
 }

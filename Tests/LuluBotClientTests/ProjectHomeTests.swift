@@ -163,7 +163,7 @@ struct ProjectHomeTests {
         let lead = makeBot("lead", name: "Lumi", isLead: true)
         let role = makeBot("role", name: "Claude", projectId: "prj-1")
         mirror.apply(.bots([lead, role]))
-        mirror.apply(.projects([makeProject()], projectBoards: [:]))
+        mirror.apply(.projects([makeProject()]))
 
         let waiting = makeThread("t-waiting", botId: "role", lastActiveAt: 1)
         let working = makeThread("t-working", botId: "role", lastActiveAt: 2)
@@ -226,7 +226,7 @@ struct ProjectHomeTests {
         let lead = makeBot("lead", name: "Lumi", isLead: true)
         let role = makeBot("role", name: "Claude", projectId: "prj-1")
         mirror.apply(.bots([lead, role]))
-        mirror.apply(.projects([makeProject()], projectBoards: [:]))
+        mirror.apply(.projects([makeProject()]))
         let closed = makeThread(
             "t-closed", botId: "role", title: "已完成", kind: .dispatch,
             status: .closed, lastActiveAt: 5, dispatchedByBotId: "lead"
@@ -330,7 +330,7 @@ struct ProjectHomeTests {
         let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-draft-\(UUID().uuidString).sock"), kind: .mobile))
         let lead = makeBot("lead", name: "Lumi", isLead: true)
         session.mirror.apply(.bots([lead]))
-        session.mirror.apply(.projects([makeProject()], projectBoards: [:]))
+        session.mirror.apply(.projects([makeProject()]))
         var requests: [EngineRequest] = []
         session.requestInterceptor = { request in
             requests.append(request)
@@ -357,7 +357,7 @@ struct ProjectHomeTests {
         // 归档项目不可开启草稿
         var archived = makeProject()
         archived.status = .archived
-        session.mirror.apply(.projects([archived], projectBoards: [:]))
+        session.mirror.apply(.projects([archived]))
         #expect(session.beginProjectDraft(projectId: "prj-1") == nil)
         #expect(session.toast != nil)
     }
@@ -367,7 +367,7 @@ struct ProjectHomeTests {
         let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-draft-send-\(UUID().uuidString).sock"), kind: .mobile))
         let lead = makeBot("lead", name: "Lumi", isLead: true)
         session.mirror.apply(.bots([lead]))
-        session.mirror.apply(.projects([makeProject()], projectBoards: [:]))
+        session.mirror.apply(.projects([makeProject()]))
         let draft = try #require(session.beginProjectDraft(projectId: "prj-1", botId: "lead"))
         session.drafts.setPlainText("帮我看下构建", for: draft.id)
 
@@ -415,7 +415,7 @@ struct ProjectHomeTests {
         let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-draft-fail-\(UUID().uuidString).sock"), kind: .mobile))
         let lead = makeBot("lead", name: "Lumi", isLead: true)
         session.mirror.apply(.bots([lead]))
-        session.mirror.apply(.projects([makeProject()], projectBoards: [:]))
+        session.mirror.apply(.projects([makeProject()]))
         let draft = try #require(session.beginProjectDraft(projectId: "prj-1"))
         session.drafts.setPlainText("保留内容", for: draft.id)
         var requests: [EngineRequest] = []
@@ -446,7 +446,7 @@ struct ProjectHomeTests {
         let lead = makeBot("lead", name: "Lumi", isLead: true)
         let role = makeBot("role", name: "Claude", projectId: "prj-1")
         session.mirror.apply(.bots([lead, role]))
-        session.mirror.apply(.projects([makeProject()], projectBoards: [:]))
+        session.mirror.apply(.projects([makeProject()]))
         let closed = makeThread("t-closed", botId: "role", status: .closed)
         session.mirror.applyClosedThreads(projectId: "prj-1", threads: [closed], nextCursor: nil, append: false)
         session.drafts.setPlainText("继续处理", for: closed.id)
@@ -487,7 +487,7 @@ struct ProjectHomeTests {
         let lead = makeBot("lead", name: "Lumi", isLead: true)
         let role = makeBot("role", name: "Claude", projectId: "prj-1")
         session.mirror.apply(.bots([lead, role]))
-        session.mirror.apply(.projects([makeProject(status: .archived)], projectBoards: [:]))
+        session.mirror.apply(.projects([makeProject(status: .archived)]))
         let closed = makeThread("t-closed", botId: "role", status: .closed)
         session.mirror.applyClosedThreads(projectId: "prj-1", threads: [closed], nextCursor: nil, append: false)
         session.drafts.setPlainText("归档后不可写", for: closed.id)

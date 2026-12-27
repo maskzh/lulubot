@@ -165,9 +165,6 @@ func runProjectView(target string, stdout, stderr io.Writer, showDetail bool) in
 	}
 	for _, item := range projects {
 		_, _ = fmt.Fprintln(stdout, projectSummaryLine(item))
-		for _, card := range snap.ProjectBoards[item.ID].Cards {
-			_, _ = fmt.Fprintf(stdout, "  - %s [%s] %s (owner=%s) rev=%d\n", card.ID, card.Status, card.Title, card.OwnerBotID, card.Rev)
-		}
 		if showDetail {
 			printProjectMembers(stdout, snap, item)
 			printProjectOpenThreads(stdout, snap, item)

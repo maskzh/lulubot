@@ -27,7 +27,7 @@ const (
 	BoardEntryKindReply = "reply"
 	// BoardEntryKindNote 普通说明或拒绝记录条目类型。
 	BoardEntryKindNote = "note"
-	// BoardEntryKindCard 卡片创建/更新条目类型（唯一改变卡片投影的条目）。
+	// BoardEntryKindCard 历史卡片条目类型（只读兼容：重放时忽略投影，新写入拒绝）。
 	BoardEntryKindCard = "card"
 	// BoardEntryKindFeedback 用户通过引用历史消息追加的反馈条目类型。
 	BoardEntryKindFeedback = "feedback"
@@ -48,25 +48,30 @@ const (
 // ErrInvalidBoardRootTaskID 表示看板键不合法（存在路径穿越或非法字符风险）。
 var ErrInvalidBoardRootTaskID = errors.New("非法的协作板根任务 ID")
 
+// legacyCardRecord 历史 kind=card 条目中仅需读取的最小字段（未读渲染回退标题用）。
+type legacyCardRecord struct {
+	Title string `json:"title"`
+}
+
 // BoardEntry 共享协作板中的单条不可变消息记录（board.jsonl 一行一条）。
 type BoardEntry struct {
-	Seq            int                 `json:"seq"`
-	Timestamp      protocol.Timestamp  `json:"ts"`
-	Kind           string              `json:"kind"`
-	TurnID         string              `json:"turnId,omitempty"`
-	TaskID         string              `json:"taskId"`
-	ParentTaskID   string              `json:"parentTaskId,omitempty"`
-	FromBotID      string              `json:"fromBotId,omitempty"`
-	FromName       string              `json:"fromName"`
-	FromThreadID   string              `json:"fromThreadId,omitempty"`
-	TargetBotID    string              `json:"targetBotId,omitempty"`
-	TargetName     string              `json:"targetName,omitempty"`
-	TargetThreadID string              `json:"targetThreadId,omitempty"`
-	Mentions       []string            `json:"mentions,omitempty"`
-	Text           string              `json:"text"`
-	Card           *protocol.BoardCard `json:"card,omitempty"`
-	Depth          int                 `json:"depth,omitempty"`
-	ReadSeq        int                 `json:"readSeq,omitempty"`
+	Seq            int                `json:"seq"`
+	Timestamp      protocol.Timestamp `json:"ts"`
+	Kind           string             `json:"kind"`
+	TurnID         string             `json:"turnId,omitempty"`
+	TaskID         string             `json:"taskId"`
+	ParentTaskID   string             `json:"parentTaskId,omitempty"`
+	FromBotID      string             `json:"fromBotId,omitempty"`
+	FromName       string             `json:"fromName"`
+	FromThreadID   string             `json:"fromThreadId,omitempty"`
+	TargetBotID    string             `json:"targetBotId,omitempty"`
+	TargetName     string             `json:"targetName,omitempty"`
+	TargetThreadID string             `json:"targetThreadId,omitempty"`
+	Mentions       []string           `json:"mentions,omitempty"`
+	Text           string             `json:"text"`
+	Card           *legacyCardRecord  `json:"card,omitempty"`
+	Depth          int                `json:"depth,omitempty"`
+	ReadSeq        int                `json:"readSeq,omitempty"`
 	DedupKey       string              `json:"dedupKey,omitempty"`
 }
 
@@ -206,7 +211,6 @@ func cloneBoardEntry(entry BoardEntry) BoardEntry {
 	cp := entry
 	if entry.Card != nil {
 		card := *entry.Card
-		card.Artifacts = append([]string(nil), entry.Card.Artifacts...)
 		cp.Card = &card
 	}
 	cp.Mentions = append([]string(nil), entry.Mentions...)
