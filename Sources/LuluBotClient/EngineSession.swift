@@ -36,6 +36,12 @@ public final class EngineSession {
     public private(set) var sendingConversationIds: Set<String> = []
     /// 正在识别语音的会话（期间输入框显示「识别中…」且不可编辑）
     public internal(set) var transcribingConversationIds: Set<String> = []
+    /// 正在拉取已关闭话题分页的项目（防止重复并发请求）
+    public internal(set) var loadingClosedThreads: Set<String> = []
+    /// 懒创建草稿发出首条消息并成功创建真实话题时回调（draftId → 真实话题），供两端替换导航页
+    @ObservationIgnored public var onDraftThreadCreated: ((_ draftId: String, _ thread: BotThread) -> Void)?
+    /// 测试用请求拦截器（nil 时走真实 EngineClient）
+    @ObservationIgnored var requestInterceptor: ((EngineRequest) async throws -> EngineReply)?
 
     /// 提示自动消失的时长
     private static let toastDuration: Duration = .seconds(2.6)
@@ -101,7 +107,8 @@ public final class EngineSession {
 
     @discardableResult
     public func request(_ request: EngineRequest) async throws -> EngineReply {
-        try await client.request(request)
+        if let requestInterceptor { return try await requestInterceptor(request) }
+        return try await client.request(request)
     }
 
     /// 发出不需要结果的操作，失败时提示（Mac 与 iOS 的所有按钮操作都走这里）
@@ -183,6 +190,7 @@ public final class EngineSession {
     public func renameThread(threadId: String, title: String) async -> BotThread? {
         do {
             if case .thread(let thread) = try await request(.renameThread(threadId: threadId, title: title)) {
+                mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
                 return thread
             }
         } catch {
@@ -195,6 +203,9 @@ public final class EngineSession {
     public func closeThread(threadId: String) async -> BotThread? {
         do {
             if case .thread(let thread) = try await request(.closeThread(threadId: threadId)) {
+                if let projectId = thread.projectId {
+                    mirror.recordClosedThread(thread, projectId: projectId)
+                }
                 return thread
             }
         } catch {
@@ -204,6 +215,8 @@ public final class EngineSession {
     }
 
     /// 发送会话草稿：没有内容时提示，发送中不重复发送，失败时提示并保留草稿；返回是否成功发出
+    /// - 懒创建草稿话题：发出首条消息时才 `createThread`，随后把草稿迁到真实话题再发送
+    /// - 已关闭项目话题：先 `reopenThread` 重新打开，成功后再发送
     /// - Parameter sendNow: 立即发送（单聊有进行中任务时补键催促 Agent 立刻处理）
     @discardableResult
     public func submitDraft(to target: ChatTarget, sendNow: Bool = false) async -> Bool {
@@ -212,17 +225,59 @@ public final class EngineSession {
             toast = L("请输入指令或附加内容", "Enter a message or attach content")
             return false
         }
-        // 上传附件与请求前统一校验目标话题开放且所属项目为 active，只读时保留草稿并跳过上传
-        guard let thread = mirror.thread(id: target.id) ?? (mirror.threads.isEmpty ? target.thread : nil),
-              thread.isOpen,
-              mirror.isThreadWritable(thread) else {
+        if mirror.isDraftThread(target.id) {
+            return await submitDraftFromLazyDraft(target: target, sendNow: sendNow)
+        }
+        // 上传附件与请求前统一校验目标话题可写：开放话题要求所属项目为 active；已关闭话题仅活跃项目中可自动重开
+        guard let thread = mirror.thread(id: target.id) ?? (mirror.threads.isEmpty ? target.thread : nil) else {
+            toast = L("话题已只读或已关闭，无法发送", "This topic is read-only or closed")
+            return false
+        }
+        let canReopenClosed: Bool = {
+            guard !thread.isOpen, !thread.isDefault, !thread.isSystemBackground,
+                  let projectId = thread.projectId else { return false }
+            return mirror.project(id: projectId)?.status == .active
+        }()
+        guard canReopenClosed || (thread.isOpen && mirror.isThreadWritable(thread)) else {
             toast = L("话题已只读或已关闭，无法发送", "This topic is read-only or closed")
             return false
         }
         sendingConversationIds.insert(target.id)
         defer { sendingConversationIds.remove(target.id) }
         do {
-            try await sendDraft(to: target, mentionCatalog: mentionCatalog(target), sendNow: sendNow)
+            var sendTarget = target
+            if !thread.isOpen {
+                guard let reopened = await reopenThread(threadId: target.id) else { return false }
+                sendTarget = ChatTarget(bot: target.bot, thread: reopened)
+            }
+            try await sendDraft(to: sendTarget, mentionCatalog: mentionCatalog(sendTarget), sendNow: sendNow)
+            return true
+        } catch {
+            toast = L("发送失败：\(error.localizedDescription)", "Failed to send: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// 懒创建草稿发出首条消息：创建真实话题 → 迁移草稿 → 发送；创建失败保留草稿与草稿页
+    private func submitDraftFromLazyDraft(target: ChatTarget, sendNow: Bool) async -> Bool {
+        guard let thread = mirror.thread(id: target.id),
+              let projectId = thread.projectId,
+              mirror.project(id: projectId)?.status == .active else {
+            toast = L("话题已只读或已关闭，无法发送", "This topic is read-only or closed")
+            return false
+        }
+        sendingConversationIds.insert(target.id)
+        defer { sendingConversationIds.remove(target.id) }
+        guard let created = await createThread(botId: target.bot.id, projectId: projectId) else { return false }
+        mirror.apply(.threads(ThreadDelta(upserted: [created], removedIds: [])))
+        drafts.moveDraft(from: target.id, to: created.id)
+        mirror.discardDraftThread(id: target.id)
+        onDraftThreadCreated?(target.id, created)
+        let realTarget = ChatTarget(bot: target.bot, thread: created)
+        sendingConversationIds.insert(created.id)
+        defer { sendingConversationIds.remove(created.id) }
+        do {
+            try await sendDraft(to: realTarget, mentionCatalog: mentionCatalog(realTarget), sendNow: sendNow)
             return true
         } catch {
             toast = L("发送失败：\(error.localizedDescription)", "Failed to send: \(error.localizedDescription)")

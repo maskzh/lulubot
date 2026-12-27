@@ -124,6 +124,10 @@ public enum EngineRequest: Sendable {
     case closeThread(threadId: String)
     /// 重命名指定话题，应答 `.thread`
     case renameThread(threadId: String, title: String)
+    /// 重新打开活跃项目中非默认的已关闭话题，应答 `.thread`（已开放时幂等）
+    case reopenThread(threadId: String)
+    /// 按 (updatedAt desc, id asc) 分页列出项目已关闭话题，应答 `.closedThreads`
+    case listClosedThreads(projectId: String, cursor: String? = nil, limit: Int? = nil)
 
     /// 新建项目，应答 `.project`
     case createProject(name: String, dir: String? = nil, leadBotId: String? = nil)
@@ -196,6 +200,8 @@ public enum EngineReply: Sendable {
     case thread(BotThread)
     /// 项目管理操作应答（含归档预检阻塞项与归档结果）
     case project(ProjectResult)
+    /// 项目已关闭话题分页应答（当前页与下一页游标）
+    case closedThreads([BotThread], nextCursor: String?)
     case imTest(IMTestResult)
     /// 未识别出调用方时为 nil（如用户在 Bot 工作区之外自己运行 Agent）
     case mcpSession(MCPSession?)

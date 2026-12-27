@@ -16,16 +16,15 @@ extension AppState {
         connection(for: ref)?.session.mirror.target(for: ref.conversationId)
     }
 
-    /// 在该 Bot 下新建话题并切换过去（防抖与创建统一由 `EngineSession.startNewTopic` 处理；项目内话题自动归属当前项目）
+    /// 在该 Bot 下新建话题并切换过去：项目内走懒创建草稿页，单聊沿用立即创建（`EngineSession.startNewTopic`）
     func startNewTopic(for bot: Bot, from threadId: String? = nil, on connection: MacConnection? = nil) {
         let target = connection ?? localConnection
-        let projectId = threadId.flatMap { target.session.mirror.thread(id: $0)?.projectId }
+        if let threadId, let projectId = target.session.mirror.thread(id: threadId)?.projectId {
+            startProjectDraft(projectId: projectId, botId: bot.id, on: target)
+            return
+        }
         Task { @MainActor in
-            guard let targetThreadId = await target.session.startNewTopic(
-                botId: bot.id,
-                fromThreadId: threadId,
-                projectId: projectId
-            ) else { return }
+            guard let targetThreadId = await target.session.startNewTopic(botId: bot.id, fromThreadId: threadId) else { return }
             selectConversation(ConversationRef(serverId: target.id, conversationId: targetThreadId))
         }
     }

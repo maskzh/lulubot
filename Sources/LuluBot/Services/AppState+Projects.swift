@@ -3,7 +3,7 @@ import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
 
-// MARK: - 项目：跨服列表与打开落点
+// MARK: - 项目：跨服列表与主区项目主页导航
 
 extension AppState {
     /// 跨服活跃项目列表（侧栏项目分区用）
@@ -16,31 +16,59 @@ extension AppState {
         pool.archivedProjectItems()
     }
 
-    /// 当前选中会话所属项目
+    /// 主窗口当前项目上下文（已不存在时为 nil）
+    var mainProjectHome: ProjectHomeRef? {
+        guard let home = selectedProjectHome,
+              let connection = pool.connection(for: home.serverId),
+              connection.session.mirror.project(id: home.projectId) != nil else { return nil }
+        return home
+    }
+
+    /// 主窗口是否正停留在项目主页（选中会话为空且项目上下文有效）
+    var isMainProjectHomeActive: Bool {
+        selectedConversation == nil && mainProjectHome != nil
+    }
+
+    /// 当前选中会话所属项目；停留在项目主页时取项目主页上下文（侧栏项目项高亮用）
     func selectedProject(on connection: MacConnection) -> Project? {
+        if let home = mainProjectHome, home.serverId == connection.id {
+            return connection.session.mirror.project(id: home.projectId)
+        }
         guard let ref = selectedConversationRef, ref.serverId == connection.id,
               let target = connection.session.mirror.target(for: ref.conversationId) else { return nil }
         return connection.session.mirror.project(for: target.thread)
     }
 
-    /// 点击项目：由共享引擎会话解析落点话题后切到对应聊天页
-    func openProject(_ projectId: String, on connection: MacConnection) {
-        Task { @MainActor in
-            guard let threadId = await connection.session.openProjectThread(for: projectId) else { return }
-            selectConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
-        }
+    /// 点击侧栏项目图标：主区切到该项目主页（不再直接续聊）
+    func openProjectHome(_ projectId: String, on connection: MacConnection) {
+        guard connection.session.mirror.project(id: projectId) != nil else { return }
+        selectedProjectHome = ProjectHomeRef(serverId: connection.id, projectId: projectId)
+        selectedConversation = nil
+        pool.connection(for: connection.id)?.session.toast = nil
+        panelFocusRevision += 1
     }
 
-    /// 点击已归档项目：打开其只读可读话题
+    /// 点击已归档项目：同样进入项目主页只读态
     func openArchivedProject(_ item: ServerProjectItem<ConversationModels>) {
-        openProject(item.project.id, on: item.connection)
+        openProjectHome(item.project.id, on: item.connection)
     }
 
-    /// 在项目内为某成员新建话题并切过去
-    func startProjectTopic(for bot: Bot, in project: Project, on connection: MacConnection) {
-        Task { @MainActor in
-            guard let thread = await connection.session.createProjectThread(botId: bot.id, projectId: project.id) else { return }
-            selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
+    /// 聊天页左上角 ‹ 返回项目主页（优先沿用当前项目上下文，其次按当前话题所属项目推导）
+    func backToProjectHome() {
+        guard let ref = selectedConversation,
+              let connection = connection(for: ref),
+              let thread = connection.session.mirror.thread(id: ref.conversationId),
+              let projectId = selectedProjectHome?.projectId ?? thread.projectId else { return }
+        openProjectHome(projectId, on: connection)
+    }
+
+    /// 为项目成员开启懒创建草稿话题并在主区打开其聊天页（发出首条消息才真正创建话题）
+    func startProjectDraft(projectId: String, botId: String? = nil, on connection: MacConnection? = nil) {
+        let target = connection ?? pool.connection(for: selectedProjectHome?.serverId ?? "") ?? localConnection
+        guard let draft = target.session.beginProjectDraft(projectId: projectId, botId: botId) else { return }
+        if selectedProjectHome == nil || selectedProjectHome?.projectId != projectId || selectedProjectHome?.serverId != target.id {
+            selectedProjectHome = ProjectHomeRef(serverId: target.id, projectId: projectId)
         }
+        selectConversation(ConversationRef(serverId: target.id, conversationId: draft.id))
     }
 }

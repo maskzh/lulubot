@@ -278,6 +278,7 @@ final class ConversationStackContainerController: UIViewController {
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenSettings = onOpenSettings
+        installDraftThreadCallbacks()
         if let searchController, searchController.searchBar.text != searchState.query {
             searchController.searchBar.text = searchState.query
         }
@@ -332,9 +333,6 @@ final class ConversationStackContainerController: UIViewController {
         let nav = activeNavigationController
         detachFromOtherNavigationStackIfNeeded(vc, target: nav)
         let finishJump = { if let jumpTarget { vc.jump(to: jumpTarget) } }
-        if let connection = state.pool.connection(for: ref) {
-            connection.session.mirror.recordVisitedThread(ref.conversationId)
-        }
         if resetToRoot {
             if nav.presentedViewController != nil {
                 nav.dismiss(animated: false)
@@ -367,70 +365,75 @@ final class ConversationStackContainerController: UIViewController {
         finishJump()
     }
 
-    /// 从项目聊天页「更多 › 项目进展」推入独立进展页：形成 [根页, 聊天页, 进展页]
-    func pushProjectProgress(for ref: ConversationRef, projectId: String) {
-        guard let connection = state.pool.connection(for: ref) else { return }
+    /// 推入项目主页（点项目列表行、搜索命中、归档项目与新建项目完成后的统一落点）
+    func pushProjectHome(for connection: ServerConnection<ConversationModels>, projectId: String) {
         let nav = activeNavigationController
-        if let top = nav.topViewController as? ProjectProgressHostingController,
+        if let top = nav.topViewController as? ProjectHomeHostingController,
            top.serverId == connection.id, top.projectId == projectId {
             return
         }
-        let vc = makeProjectProgressController(for: connection, projectId: projectId)
-        if nav.viewControllers.isEmpty {
-            nav.setViewControllers([vc], animated: true)
-        } else {
-            nav.pushViewController(vc, animated: true)
-        }
-    }
-
-    /// 进展页点卡片跳转话题：目标即栈下聊天页则直接 pop 回来；否则先替换栈下聊天页再平滑 pop 回来，绝不叠多层聊天页
-    private func openThreadFromProjectProgress(
-        _ threadId: String,
-        connection: ServerConnection<ConversationModels>,
-        projectId: String
-    ) {
-        let nav = activeNavigationController
-        guard let progress = nav.topViewController as? ProjectProgressHostingController,
-              progress.serverId == connection.id,
-              progress.projectId == projectId else {
-            pushConversation(ConversationRef(serverId: connection.id, conversationId: threadId))
+        if let existing = nav.viewControllers.last(where: {
+            guard let page = $0 as? ProjectHomeHostingController else { return false }
+            return page.serverId == connection.id && page.projectId == projectId
+        }) {
+            nav.popToViewController(existing, animated: true)
             return
         }
-        let targetRef = ConversationRef(serverId: connection.id, conversationId: threadId)
-        connection.session.mirror.recordVisitedThread(threadId)
-        if let below = nav.viewControllers.dropLast().last as? ChatViewController, below.ref == targetRef {
-            nav.popViewController(animated: true)
-            return
-        }
-        guard let targetVC = dequeueController(for: targetRef) else { return }
-        detachFromOtherNavigationStackIfNeeded(targetVC, target: nav)
-        if let root = nav.viewControllers.first, root !== targetVC {
-            nav.setViewControllers([root, targetVC, progress], animated: false)
-        } else {
-            nav.setViewControllers([targetVC, progress], animated: false)
-        }
-        nav.popViewController(animated: true)
-    }
-
-    /// 构造项目进展页宿主控制器（隐藏底部 Tab Bar）
-    private func makeProjectProgressController(
-        for connection: ServerConnection<ConversationModels>,
-        projectId: String
-    ) -> ProjectProgressHostingController {
-        let page = ProjectProgressPage(
+        let page = ProjectHomePage(
             session: connection.session,
             projectId: projectId,
-            onOpenThread: { [weak self] threadId in
-                self?.openThreadFromProjectProgress(threadId, connection: connection, projectId: projectId)
+            onOpenThread: { [weak self] thread in
+                self?.pushConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
+            },
+            onNewTopic: { [weak self] bot in
+                self?.openProjectDraft(projectId: projectId, bot: bot, connection: connection)
             }
         )
         .dynamicTypeSize(dynamicTypeSize)
         .environment(\.remoteFiles, connection.session.remoteFiles)
-        let vc = ProjectProgressHostingController(serverId: connection.id, projectId: projectId, rootView: AnyView(page))
+        let vc = ProjectHomeHostingController(serverId: connection.id, projectId: projectId, rootView: AnyView(page))
         vc.navigationItem.largeTitleDisplayMode = .never
         vc.navigationItem.backButtonDisplayMode = .minimal
         vc.hidesBottomBarWhenPushed = true
-        return vc
+        nav.pushViewController(vc, animated: true)
+    }
+
+    /// 为项目成员开启懒创建草稿话题并推入其聊天页（发出首条消息前不产生服务端话题）
+    private func openProjectDraft(projectId: String, bot: Bot, connection: ServerConnection<ConversationModels>) {
+        guard let draft = connection.session.beginProjectDraft(projectId: projectId, botId: bot.id) else { return }
+        pushConversation(ConversationRef(serverId: connection.id, conversationId: draft.id))
+    }
+
+    /// 为各连接安装懒创建草稿转正回调：首条消息发出并创建真实话题后替换栈顶草稿聊天页
+    private func installDraftThreadCallbacks() {
+        for connection in state.connections {
+            connection.session.onDraftThreadCreated = { [weak self, weak connection] draftId, thread in
+                guard let self, let connection else { return }
+                self.handleDraftThreadCreated(draftId: draftId, thread: thread, connection: connection)
+            }
+        }
+    }
+
+    private func handleDraftThreadCreated(
+        draftId: String,
+        thread: BotThread,
+        connection: ServerConnection<ConversationModels>
+    ) {
+        let draftRef = ConversationRef(serverId: connection.id, conversationId: draftId)
+        let realRef = ConversationRef(serverId: connection.id, conversationId: thread.id)
+        for nav in allNavigationControllers {
+            guard let index = nav.viewControllers.firstIndex(where: { ($0 as? ChatViewController)?.ref == draftRef }) else { continue }
+            if index == nav.viewControllers.count - 1 {
+                replaceTopConversation(with: realRef, in: nav)
+            } else {
+                guard let vc = dequeueController(for: realRef) else { return }
+                detachFromOtherNavigationStackIfNeeded(vc, target: nav)
+                var stack = nav.viewControllers
+                stack[index] = vc
+                nav.setViewControllers(stack, animated: false)
+            }
+            return
+        }
     }
 
     /// 监听分享与控制中心的深链跳转请求：由容器控制器常驻监听，避免栈底根视图离屏后暂停 `.onChange`
@@ -474,18 +477,6 @@ final class ConversationStackContainerController: UIViewController {
         activeNavigationController.pushViewController(vc, animated: true)
     }
 
-    /// 推入项目信息页（点顶栏项目胶囊与「更多」菜单「项目信息」共用，与 Bot 详情页一样压入当前导航栈）
-    private func pushProjectInfo(for ref: ConversationRef, projectId: String) {
-        guard let connection = state.pool.connection(for: ref) else { return }
-        let page = ProjectInfoPage(session: connection.session, projectId: projectId)
-            .dynamicTypeSize(dynamicTypeSize)
-            .environment(\.remoteFiles, connection.session.remoteFiles)
-        let vc = UIHostingController(rootView: AnyView(page))
-        vc.navigationItem.largeTitleDisplayMode = .never
-        vc.hidesBottomBarWhenPushed = true
-        activeNavigationController.pushViewController(vc, animated: true)
-    }
-
     /// 推入当前会话所属 Bot 的生成内容页（聊天页「更多」菜单入口）
     private func pushGeneratedContent(for ref: ConversationRef) {
         guard let connection = state.pool.connection(for: ref),
@@ -520,6 +511,9 @@ final class ConversationStackContainerController: UIViewController {
                 onLocateMessage: { [weak self] ref, target in
                     self?.pushConversation(ref, jumpTarget: target)
                 },
+                onOpenProject: { [weak self] connection, projectId in
+                    self?.pushProjectHome(for: connection, projectId: projectId)
+                },
                 onOpenSettings: { [weak self] in
                     self?.onOpenSettings()
                 }
@@ -539,6 +533,9 @@ final class ConversationStackContainerController: UIViewController {
                 },
                 onLocateMessage: { [weak self] ref, target in
                     self?.pushConversation(ref, jumpTarget: target)
+                },
+                onOpenProject: { [weak self] connection, projectId in
+                    self?.pushProjectHome(for: connection, projectId: projectId)
                 }
             )
             .dynamicTypeSize(dynamicTypeSize)
@@ -579,10 +576,6 @@ final class ConversationStackContainerController: UIViewController {
             dynamicTypeSize: dynamicTypeSize,
             onOpenDetail: { [weak self] in self?.pushDetail(for: ref) },
             onOpenGeneratedContent: { [weak self] in self?.pushGeneratedContent(for: ref) },
-            onOpenProjectInfo: { [weak self] projectId in self?.pushProjectInfo(for: ref, projectId: projectId) },
-            onOpenProjectProgress: { [weak self] projectId in
-                self?.pushProjectProgress(for: ref, projectId: projectId)
-            },
             onSelectThread: { [weak self] threadId in
                 self?.replaceTopConversation(
                     with: ConversationRef(serverId: connection.id, conversationId: threadId)
@@ -628,13 +621,10 @@ final class ConversationStackContainerController: UIViewController {
     }
 
     /// 就地替换栈顶聊天页为目标话题：只替换栈顶，保留其下页面
-    func replaceTopConversation(with ref: ConversationRef) {
+    func replaceTopConversation(with ref: ConversationRef, in targetNav: UINavigationController? = nil) {
         guard let vc = dequeueController(for: ref) else { return }
-        let nav = activeNavigationController
+        let nav = targetNav ?? activeNavigationController
         detachFromOtherNavigationStackIfNeeded(vc, target: nav)
-        if let connection = state.pool.connection(for: ref) {
-            connection.session.mirror.recordVisitedThread(ref.conversationId)
-        }
         if nav.topViewController === vc {
             syncVisibleConversation()
             return
@@ -651,20 +641,9 @@ final class ConversationStackContainerController: UIViewController {
         scheduleIdlePrewarmIfNeeded()
     }
 
-    /// 空闲预热候选顺序：若当前停留在某项目进展页，把该项目续聊目标话题排到最前
+    /// 空闲预热候选顺序：按当前连接顺序的开放可运行话题
     private func prewarmRefs() -> [ConversationRef] {
-        var refs = allOpenRefs()
-        guard let progress = activeNavigationController.topViewController as? ProjectProgressHostingController,
-              let connection = state.pool.connection(for: ConversationRef(serverId: progress.serverId, conversationId: progress.projectId)),
-              let thread = connection.session.mirror.projectResumeThread(
-                  for: progress.projectId,
-                  lastVisitedThreadId: connection.session.mirror.lastVisitedThreadByProject[progress.projectId]
-              ),
-              connection.session.mirror.runnableThreads.contains(where: { $0.id == thread.id }) else { return refs }
-        let priority = ConversationRef(serverId: connection.id, conversationId: thread.id)
-        refs.removeAll { $0 == priority }
-        refs.insert(priority, at: 0)
-        return refs
+        allOpenRefs()
     }
 
     /// 快照就绪后按连接与侧栏顺序空闲预挂载未挂载的顶部会话，与 Mac 端共用 `ConversationMountPool` 节拍
@@ -756,12 +735,9 @@ final class ConversationStackContainerController: UIViewController {
         mountPool.evictAll()
     }
 
-    /// 同步当前可见聊天页所属会话（用于仅在打开的会话上显示提示与标记已读），同时记录项目最近访问话题
+    /// 同步当前可见聊天页所属会话（用于仅在打开的会话上显示提示与标记已读）
     private func syncVisibleConversation() {
         let visible = activeNavigationController.viewControllers.compactMap({ $0 as? ChatViewController }).last?.ref
-        if let visible, let connection = state.pool.connection(for: visible) {
-            connection.session.mirror.recordVisitedThread(visible.conversationId)
-        }
         if state.visibleConversation != visible { state.visibleConversation = visible }
     }
 }

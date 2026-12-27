@@ -2,164 +2,23 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目进展清单（Mac 进展 popover 与 iOS 独立进展页共用）：
-/// 原生分组列表按状态分组，单卡三层信息（标题 / 摘要 / 元信息），已完成默认折叠
-public struct ProjectProgressListView: View {
-    let mirror: EngineMirror
-    let projectId: String
-    let onSelectThread: (String) -> Void
-    /// 已完成分组展开状态；nil 表示按是否有未完成卡片自动决定默认态
-    @State private var doneExpanded: Bool?
-
-    public init(mirror: EngineMirror, projectId: String, onSelectThread: @escaping (String) -> Void) {
-        self.mirror = mirror
-        self.projectId = projectId
-        self.onSelectThread = onSelectThread
-    }
-
-    public var body: some View {
-        let allCards = mirror.projectCards(projectId: projectId)
-        if allCards.isEmpty {
-            ContentUnavailableView(L("还没有进展卡片", "No progress cards yet"), systemImage: "chart.bar.doc.horizontal")
-        } else {
-            let hasUnfinished = allCards.contains { $0.status != .done }
-            let doneCards = allCards.filter { $0.status == .done }
-            List {
-                ForEach([BoardCardStatus.blocked, .doing, .todo], id: \.self) { status in
-                    let sectionCards = allCards.filter { $0.status == status }
-                    if !sectionCards.isEmpty {
-                        Section {
-                            ForEach(sectionCards) { card in cardRow(card) }
-                        } header: {
-                            sectionHeader(status: status, count: sectionCards.count)
-                        }
-                    }
-                }
-                if !doneCards.isEmpty {
-                    Section {
-                        DisclosureGroup(isExpanded: doneExpandedBinding(hasUnfinished: hasUnfinished)) {
-                            ForEach(doneCards) { card in cardRow(card) }
-                        } label: {
-                            HStack(spacing: DS.Spacing.sm) {
-                                ProjectCardStatusDot(status: .done)
-                                Text(L("已完成 · \(doneCards.count)", "Done · \(doneCards.count)"))
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                            }
-                        }
-                    }
-                }
-            }
-            #if os(iOS)
-            .listStyle(.insetGrouped)
-            #else
-            .listStyle(.inset)
-            #endif
-        }
-    }
-
-    /// 已完成分组展开绑定：未手动切换时，存在未完成卡片则折叠，全部已完成则展开
-    private func doneExpandedBinding(hasUnfinished: Bool) -> Binding<Bool> {
-        Binding(
-            get: { doneExpanded ?? !hasUnfinished },
-            set: { doneExpanded = $0 }
-        )
-    }
-
-    private func sectionHeader(status: BoardCardStatus, count: Int) -> some View {
-        HStack(spacing: DS.Spacing.sm) {
-            ProjectCardStatusDot(status: status)
-            Text("\(ProjectCardStatusDot.title(for: status)) · \(count)")
-        }
-        .font(.subheadline.weight(.semibold))
-        .textCase(nil)
-    }
-
-    private func ownerName(for card: BoardCard) -> String {
-        mirror.bots.first { $0.id == card.ownerBotId }?.name
-            ?? (card.ownerBotId == BoardCard.userActorId ? L("用户", "User") : card.ownerBotId)
-    }
-
-    /// 单卡三层信息：标题行（未读圆点）、摘要行、底行元信息（负责人 / 时间 / 产物数与跳转箭头）
-    private func cardRow(_ card: BoardCard) -> some View {
-        let threadId = mirror.projectThreadId(for: card, projectId: projectId)
-        let owner = mirror.bots.first { $0.id == card.ownerBotId }
-        let name = ownerName(for: card)
-        let hasUnread = mirror.hasUnread(for: card, projectId: projectId)
-        return Button {
-            if let threadId { onSelectThread(threadId) }
-        } label: {
-            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
-                    Text(card.title)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(threadId == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if hasUnread {
-                        Image(systemName: "circle.fill")
-                            .font(.system(size: DS.Bubble.typingDotSize))
-                            .foregroundStyle(BrandTheme.accent)
-                            .accessibilityLabel(L("有未读消息", "Unread messages"))
-                    }
-                }
-                if let summary = card.displaySummary {
-                    Text(summary)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-                HStack(spacing: DS.Spacing.sm) {
-                    if let owner {
-                        BotAvatar(bot: owner, size: DS.Avatar.xs)
-                    }
-                    Text(name)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    if let updatedAt = card.updatedAt {
-                        Text(ChatTimeFormat.listStamp(updatedAt))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    if !card.artifacts.isEmpty {
-                        Text(L("\(card.artifacts.count) 个产物", "\(card.artifacts.count) artifacts"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    Spacer(minLength: DS.Spacing.sm)
-                    if threadId != nil {
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .tint(.primary)
-        .disabled(threadId == nil)
-        .accessibilityLabel("\(ProjectCardStatusDot.title(for: card.status))，\(card.title)，\(name)")
-    }
-}
-
-/// 项目信息浮层内容（共享）：原生分组表单展示绑定目录、成员与邀请 / 移除，归档预检 → 原生确认弹窗 → 确认归档
+/// 项目信息（共享）：原生分组表单展示绑定目录、成员（每人可发起新话题）、邀请 / 移除，归档预检 → 原生确认弹窗 → 确认归档
 public struct ProjectInfoView: View {
     let session: EngineSession
     let projectId: String
+    /// 点击成员行「新话题」时回调：调用方据此进入该成员的懒创建草稿话题
+    let onNewTopic: ((Bot) -> Void)?
     @State private var pendingArchive: ProjectResult?
     @State private var isPrechecking = false
-    public init(session: EngineSession, projectId: String) {
-        self.session = session; self.projectId = projectId
+
+    public init(session: EngineSession, projectId: String, onNewTopic: ((Bot) -> Void)? = nil) {
+        self.session = session
+        self.projectId = projectId
+        self.onNewTopic = onNewTopic
     }
+
     private var mirror: EngineMirror { session.mirror }
+
     public var body: some View {
         Group {
             if let project = mirror.project(id: projectId) {
@@ -232,6 +91,19 @@ public struct ProjectInfoView: View {
                             .lineLimit(1)
                         Spacer(minLength: DS.Spacing.sm)
                         ProjectRoleBadge(role: member.role)
+                        if project.status == .active, let onNewTopic {
+                            Button {
+                                onNewTopic(member.bot)
+                            } label: {
+                                Label(L("新话题", "New Topic"), systemImage: "plus.bubble")
+                                    .labelStyle(.titleAndIcon)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(BrandTheme.accent)
+                                    .fixedSize()
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(L("为「\(member.bot.name)」新建话题", "New topic for \(member.bot.name)"))
+                        }
                         if member.role == .invited, project.status == .active {
                             Button {
                                 Task { _ = await session.removeProjectMember(projectId: projectId, botId: member.bot.id) }
@@ -289,7 +161,7 @@ public struct ProjectInfoView: View {
                 .tint(.orange)
                 .disabled(isPrechecking)
             } footer: {
-                Text(L("归档前会先预检运行中的话题与卡片，确认后才执行。", "Archiving first checks running topics and cards, then asks you to confirm."))
+                Text(L("归档前会先预检运行中的话题，确认后才执行。", "Archiving first checks running topics, then asks you to confirm."))
             }
         case .archiving:
             Section {

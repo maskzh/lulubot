@@ -601,7 +601,7 @@ struct GoServerInteropTests {
         #expect(projectThread.projectId == createdProject.id)
         #expect(projectThread.botId == botAlpha.id)
         #expect(try await waitUntil { projectSession.mirror.thread(id: projectThread.id)?.projectId == createdProject.id })
-        #expect(await projectSession.openProjectThread(for: createdProject.id) == projectThread.id)
+        #expect(projectSession.mirror.projectThreads(projectId: createdProject.id).map(\.id) == [projectThread.id])
         let members = projectSession.mirror.members(of: createdProject.id)
         #expect(members.first?.bot.id == botAlpha.id)
         #expect(members.first?.threads.map(\.thread.id) == [projectThread.id])
@@ -640,7 +640,7 @@ struct GoServerInteropTests {
         #expect(projectSession.mirror.isReadOnlyProjectThread(projectThread.id))
         #expect(!wsThreadEvents.contains { $0.removedIds.contains(projectThread.id) })
         #expect(projectSession.mirror.archivedProjects.map(\.id).contains(createdProject.id))
-        #expect(await projectSession.openProjectThread(for: createdProject.id) != nil)
+        #expect(projectSession.mirror.projectThreads(projectId: createdProject.id).contains { $0.id == projectThread.id })
         for request in [
             EngineRequest.dispatchUserMessage(threadId: projectThread.id, prompt: "归档后应拒绝", displayPrompt: "归档后应拒绝", segments: nil),
             EngineRequest.createThread(botId: botAlpha.id, title: "归档后新建", projectId: createdProject.id)

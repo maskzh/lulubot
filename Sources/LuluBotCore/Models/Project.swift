@@ -1,5 +1,17 @@
 import Foundation
 
+/// 项目主页导航引用（跨服务器：serverId + projectId）
+public struct ProjectHomeRef: Hashable, Sendable {
+    public let serverId: String
+    public let projectId: String
+    public var compositeKey: String { "\(serverId)|\(projectId)" }
+
+    public init(serverId: String, projectId: String) {
+        self.serverId = serverId
+        self.projectId = projectId
+    }
+}
+
 /// 项目状态（对应服务端 `active | archiving | archived`）
 public enum ProjectStatus: String, Codable, Equatable, Sendable {
     /// 活跃，可派单与写看板

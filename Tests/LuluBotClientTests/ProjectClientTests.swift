@@ -259,8 +259,8 @@ struct ProjectClientTests {
         #expect(mirror.members(of: "prj-2").map(\.role) == [.lead])
     }
 
-    @Test("项目内成员话题分组、默认落点与进展清单排序")
-    func groupsMemberTopicsAndSortsProgress() {
+    @Test("项目内成员话题分组与成员反查")
+    func groupsMemberTopics() {
         let mirror = EngineMirror()
         let lead = makeBot("lead", isLead: true)
         let role = makeBot("role", projectId: "prj-1")
@@ -282,33 +282,12 @@ struct ProjectClientTests {
         )))
 
         #expect(mirror.projectThreads(projectId: "prj-1").map(\.id) == ["role", "t-role", "t-lead", "t-inv"])
-        #expect(mirror.projectLandingThread(projectId: "prj-1")?.id == "t-lead")
         #expect(mirror.projectThreads(projectId: "prj-1", botId: "role").first?.id == "role")
         let members = mirror.members(of: "prj-1")
         #expect(members.map(\.bot.id) == ["lead", "role", "invited"])
         #expect(members[0].threads.map(\.thread.id) == ["t-lead"])
         #expect(members[1].threads.map(\.thread.id) == ["role", "t-role"])
         #expect(members[2].threads.map(\.thread.id) == ["t-inv"])
-
-        // 看板卡片按 blocked → doing → todo → done 排序，同状态保持输入顺序
-        let cards = [
-            BoardCard(id: "c1", title: "done1", status: .done, ownerBotId: "lead"),
-            BoardCard(id: "c2", title: "todo1", status: .todo, ownerBotId: "lead"),
-            BoardCard(id: "c3", title: "doing1", status: .doing, ownerBotId: "role", threadId: "t-role"),
-            BoardCard(id: "c4", title: "blocked1", status: .blocked, ownerBotId: "invited"),
-            BoardCard(id: "c5", title: "doing2", status: .doing, ownerBotId: "user")
-        ]
-        mirror.apply(.projects([project], projectBoards: ["prj-1": ProjectBoardSummary(projectId: "prj-1", cards: cards)]))
-        #expect(mirror.projectCards(projectId: "prj-1").map(\.id) == ["c4", "c3", "c5", "c2", "c1"])
-        let counts = mirror.projectProgressCounts(projectId: "prj-1")
-        #expect(counts.blocked == 1)
-        #expect(counts.doing == 2)
-        #expect(counts.total == 3)
-
-        // 卡片跳转：绑定话题优先，否则负责人项目话题；用户卡片不跳
-        #expect(mirror.projectThreadId(for: cards[2], projectId: "prj-1") == "t-role")
-        #expect(mirror.projectThreadId(for: cards[0], projectId: "prj-1") == "t-lead")
-        #expect(mirror.projectThreadId(for: cards[4], projectId: "prj-1") == nil)
     }
 
     @Test("项目汇总忙闲/未读；归档与关闭话题后总未读不残留")
@@ -541,8 +520,8 @@ struct ProjectClientTests {
         #expect(mirror.projectOverview(projectId: "prj-1")?.latestActivityText == "Idle\(colon)空闲消息")
     }
 
-    @Test("latestActivityText 无消息时回退看板最高优先级卡片，再无卡片回退项目目录，空项目为 nil")
-    func latestActivityFallsBackToBoardThenDir() {
+    @Test("latestActivityText 无消息时回退项目目录，空项目为 nil（不再回退卡片）")
+    func latestActivityFallsBackToDirectory() {
         let mirror = EngineMirror()
         let lead = makeBot("lead", name: "Lumi", isLead: true)
         mirror.apply(.bots([lead]))
@@ -557,7 +536,7 @@ struct ProjectClientTests {
             ])
         ]))
 
-        #expect(mirror.projectOverview(projectId: "prj-board")?.latestActivityText == "\(BoardCardStatus.blocked.title)\(colon)受阻卡")
+        #expect(mirror.projectOverview(projectId: "prj-board")?.latestActivityText == "/tmp/board")
         #expect(mirror.projectOverview(projectId: "prj-dir")?.latestActivityText == "/tmp/lulu-work")
         #expect(mirror.projectOverview(projectId: "prj-empty")?.latestActivityText == nil)
 
@@ -570,9 +549,8 @@ struct ProjectClientTests {
     @Test("ProjectSubtitle 第二行：活跃回退暂无动态，已归档优先动态、回退成员数")
     func projectSubtitleSecondLineRules() {
         let project = makeProject("prj-1", leadBotId: "lead")
-        let counts = ProjectProgressCounts(blocked: 0, doing: 0)
         let noActivity = ProjectOverview(
-            project: project, leadName: "Lumi", memberCount: 3, progress: counts,
+            project: project, leadName: "Lumi", memberCount: 3,
             isBusy: false, unreadCount: 0, latestActivityText: nil
         )
         #expect(noActivity.latestActivityText == nil)
@@ -580,7 +558,7 @@ struct ProjectClientTests {
         #expect(ProjectSubtitle.secondaryForArchived(noActivity) == L("3 位成员", "3 members"))
 
         let withActivity = ProjectOverview(
-            project: project, leadName: "Lumi", memberCount: 3, progress: counts,
+            project: project, leadName: "Lumi", memberCount: 3,
             isBusy: false, unreadCount: 0, latestActivityText: "Lumi\(colon)最新回复"
         )
         #expect(ProjectSubtitle.secondaryForOverview(withActivity) == "Lumi\(colon)最新回复")
@@ -588,7 +566,7 @@ struct ProjectClientTests {
 
         // 兼容旧构造：省略 latestActivityText 默认为 nil
         let legacy = ProjectOverview(
-            project: project, leadName: nil, memberCount: 1, progress: counts, isBusy: false, unreadCount: 0
+            project: project, leadName: nil, memberCount: 1, isBusy: false, unreadCount: 0
         )
         #expect(legacy.latestActivityText == nil)
     }
@@ -604,6 +582,8 @@ private extension EngineRequest {
         case .removeProjectMember: return "removeProjectMember"
         case .archiveProject: return "archiveProject"
         case .createThread: return "createThread"
+        case .reopenThread: return "reopenThread"
+        case .listClosedThreads: return "listClosedThreads"
         default: return ""
         }
     }
