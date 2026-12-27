@@ -61,6 +61,21 @@ func TestTransientReadFailureAbortsTaskWrites(t *testing.T) {
 	if len(restored) != 1 || restored[0].ID != "task-keep" {
 		t.Fatalf("恢复权限后原任务应完好保留: %+v", restored)
 	}
+
+	// DeleteBot 遇到 tasks.json 读失败时必须在删除 Bot 与话题前中止，不得产生半删状态
+	if err := s.SaveBots([]protocol.Bot{{ID: "bot-1", Name: "Bot1", CreatedAt: now}}); err != nil {
+		t.Fatalf("SaveBots 失败: %v", err)
+	}
+	if err := os.Chmod(s.tasksFile, 0o000); err != nil {
+		t.Fatalf("chmod 0000 失败: %v", err)
+	}
+	if err := s.DeleteBot("bot-1"); err == nil {
+		t.Fatalf("tasks.json 不可读时 DeleteBot 应返回错误")
+	}
+	_ = os.Chmod(s.tasksFile, 0o644)
+	if bots := s.LoadBots(); len(bots) != 1 || bots[0].ID != "bot-1" {
+		t.Fatalf("DeleteBot 失败后不应出现半删状态: %+v", bots)
+	}
 }
 
 func TestReadLossyArrayFastPathFallbackAndOrdering(t *testing.T) {

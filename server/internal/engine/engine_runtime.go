@@ -315,7 +315,9 @@ func (e *Engine) leadBotLocked() (protocol.Bot, bool) {
 func (e *Engine) applySessionTitleEvent(terminal, title string) {
 	e.doAsync(func() {
 		for _, th := range e.threads {
-			if th.Run == nil || th.Run.TerminalName != terminal {
+			st := e.threadStatuses[th.ID]
+			addrMatch := st.Address != nil && *st.Address == terminal
+			if (th.Run == nil || th.Run.TerminalName != terminal) && !addrMatch {
 				continue
 			}
 			e.threadRefreshSeq++
@@ -413,34 +415,42 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 				}
 			}
 			shouldRefreshSubagents = true
-			return
-		}
-		for _, th := range e.threads {
-			if !e.threadNeedsRuntimeTrackingLocked(th) {
-				continue
-			}
-			st := e.threadStatuses[th.ID]
-			addrMatch := st.Address != nil && *st.Address == terminalName
-			if (th.Run != nil && th.Run.TerminalName == terminalName) || addrMatch {
-				targets = append(targets, cloneThread(th))
-			}
-		}
-		if len(targets) == 0 {
-			// 未知终端：刷新子代理与全量话题状态
+		} else {
 			for _, th := range e.threads {
-				if e.threadNeedsRuntimeTrackingLocked(th) {
+				if !e.threadNeedsRuntimeTrackingLocked(th) {
+					continue
+				}
+				st := e.threadStatuses[th.ID]
+				addrMatch := st.Address != nil && *st.Address == terminalName
+				if (th.Run != nil && th.Run.TerminalName == terminalName) || addrMatch {
 					targets = append(targets, cloneThread(th))
 				}
 			}
-			shouldRefreshSubagents = true
+			if len(targets) == 0 {
+				// 未知终端：刷新子代理与全量话题状态
+				for _, th := range e.threads {
+					if e.threadNeedsRuntimeTrackingLocked(th) {
+						targets = append(targets, cloneThread(th))
+					}
+				}
+				shouldRefreshSubagents = true
+			}
+		}
+		// 发起查询时立即记录各目标话题最新请求序号，确保新请求尚在途时旧响应也不能抢先触发不可逆结算。
+		if e.threadLatestRequestedSeq == nil {
+			e.threadLatestRequestedSeq = make(map[string]uint64)
+		}
+		for _, th := range targets {
+			e.threadLatestRequestedSeq[th.ID] = reqSeq
 		}
 	}) {
 		return
 	}
 
 	type threadResult struct {
-		thread protocol.Thread
-		status protocol.BotRuntimeStatus
+		thread   protocol.Thread
+		status   protocol.BotRuntimeStatus
+		queryErr error
 	}
 	results := make([]threadResult, len(targets))
 	var wg sync.WaitGroup
@@ -449,10 +459,11 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 		go func(idx int, t protocol.Thread) {
 			defer wg.Done()
 			st := protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
+			var qErr error
 			if t.Run != nil && t.Run.TerminalName != "" {
-				st = e.runtime.QueryTerminalStatus(ctx, t.Run.TerminalName)
+				st, qErr = e.runtime.QueryTerminalStatusChecked(ctx, t.Run.TerminalName)
 			}
-			results[idx] = threadResult{thread: t, status: st}
+			results[idx] = threadResult{thread: t, status: st, queryErr: qErr}
 		}(i, th)
 	}
 	wg.Wait()
@@ -463,18 +474,17 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 		titlesChanged := false
 		activitiesChanged := false
 		for _, r := range results {
+			if r.queryErr != nil {
+				continue
+			}
 			th := r.thread
 			curTh, _, curOK := e.findThreadLocked(th.ID)
 			if !curOK || !sameThreadRunIdentity(curTh.Run, th.Run) {
 				continue
 			}
-			if e.threadLatestAppliedSeq == nil {
-				e.threadLatestAppliedSeq = make(map[string]uint64)
-			}
-			if reqSeq < e.threadLatestAppliedSeq[th.ID] {
+			if reqSeq < e.threadLatestRequestedSeq[th.ID] {
 				continue
 			}
-			e.threadLatestAppliedSeq[th.ID] = reqSeq
 
 			bot, botOK := e.findBotLocked(curTh.BotID)
 			if !botOK {

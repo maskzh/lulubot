@@ -315,7 +315,11 @@ func (e *Engine) reloadStateLocked(broadcast bool, reloadThreads bool) {
 }
 
 func (e *Engine) reloadTasksLocked(broadcast bool) {
-	nextTasks := e.store.LoadTasks()
+	nextTasks, err := e.store.LoadTasksChecked()
+	if err != nil {
+		log.Printf("[engine] 读取任务列表失败，保留内存现状：%v", err)
+		return
+	}
 	// 保留进行中任务仅存于内存的实时过程步骤，防止磁盘重载覆盖未结单步骤。
 	if len(e.tasks) > 0 {
 		memSteps := make(map[string][]protocol.TaskStep)

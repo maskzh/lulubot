@@ -140,7 +140,19 @@ func TestHookStepsStayInMemoryUntilReplyOrStop(t *testing.T) {
 		t.Fatalf("10 次 Hook 应触发 0 次磁盘 UpdateTask，实际=%d", got)
 	}
 
-	// reload 后进行中任务的内存步骤不能被磁盘旧内容覆盖
+	// 模拟 tasks.json 瞬态不可读时的 reload：必须保留内存任务与已记录步骤，不得清表
+	tasksPath := filepath.Join(root, "state", "tasks.json")
+	if err := os.Chmod(tasksPath, 0o000); err != nil {
+		t.Fatalf("chmod 0000 tasks.json 失败: %v", err)
+	}
+	if r := c.call(protocol.MethodReload, nil); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("tasks.json 不可读时 reload 失败: %+v", r)
+	}
+	if err := os.Chmod(tasksPath, 0o644); err != nil {
+		t.Fatalf("chmod 0644 tasks.json 失败: %v", err)
+	}
+
+	// 恢复权限后正常 reload，进行中任务的内存步骤仍不能被磁盘旧内容覆盖
 	if r := c.call(protocol.MethodReload, nil); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("reload 失败: %+v", r)
 	}
@@ -352,14 +364,16 @@ func TestEventFollowerRefreshesTerminalsConcurrentlyAndCoalescesBursts(t *testin
 }
 
 type controlledOutOfOrderRunner struct {
-	mu              sync.Mutex
-	armed           bool
-	armedCall       int
-	firstGetEntered chan struct{}
-	releaseFirstGet chan struct{}
-	initPayload     string
-	firstPayload    string
-	secondPayload   string
+	mu               sync.Mutex
+	armed            bool
+	armedCall        int
+	firstGetEntered  chan struct{}
+	releaseFirstGet  chan struct{}
+	secondGetEntered chan struct{}
+	releaseSecondGet chan struct{}
+	initPayload      string
+	firstPayload     string
+	secondPayload    string
 }
 
 func (r *controlledOutOfOrderRunner) Run(_ context.Context, spec rt.CommandSpec) (string, error) {
@@ -385,6 +399,11 @@ func (r *controlledOutOfOrderRunner) Run(_ context.Context, spec rt.CommandSpec)
 			close(r.firstGetEntered)
 			<-r.releaseFirstGet
 			return first, nil
+		}
+		if callNo == 2 {
+			close(r.secondGetEntered)
+			<-r.releaseSecondGet
+			return second, nil
 		}
 		return second, nil
 	default:
@@ -419,11 +438,14 @@ func TestStaleOutOfOrderRefreshDoesNotFailRunningTaskOrOverwriteTitle(t *testing
 	})
 
 	runner := &controlledOutOfOrderRunner{
-		firstGetEntered: make(chan struct{}),
-		releaseFirstGet: make(chan struct{}),
-		initPayload:     fmt.Sprintf(`{"name":%q,"state":"live","address":"t99z","status":{"state":"working"},"turn":1,"title":"init-title"}`, term),
-		firstPayload:    fmt.Sprintf(`{"name":%q,"state":"finished","title":"stale-title"}`, term),
-		secondPayload:   fmt.Sprintf(`{"name":%q,"state":"live","address":"t99z","status":{"state":"working"},"turn":1,"title":"fresh-title"}`, term),
+		firstGetEntered:  make(chan struct{}),
+		releaseFirstGet:  make(chan struct{}),
+		secondGetEntered: make(chan struct{}),
+		releaseSecondGet: make(chan struct{}),
+		initPayload:      fmt.Sprintf(`{"name":%q,"state":"live","address":"t99z","status":{"state":"working"},"turn":1,"title":"init-title"}`, term),
+		// 携带 exit_code + reason 确保若未被序号守卫拦截会直接触发不可逆 AgentExited 失败结算
+		firstPayload:  fmt.Sprintf(`{"name":%q,"state":"finished","exit_code":1,"reason":"exited","title":"stale-title"}`, term),
+		secondPayload: fmt.Sprintf(`{"name":%q,"state":"live","address":"t99z","status":{"state":"working"},"turn":1,"title":"fresh-title"}`, term),
 	}
 	eng := engine.New(st, engine.Options{
 		Build: "perf-test", HomeDirectory: root,
@@ -451,40 +473,49 @@ func TestStaleOutOfOrderRefreshDoesNotFailRunningTaskOrOverwriteTitle(t *testing
 	c1 := h.dialUnix(protocol.ClientKindTool)
 	c2 := h.dialUnix(protocol.ClientKindTool)
 
-	// 启动完成后开启乱序拦截：第一次刷新阻塞在 get，待第二次刷新（working）完成后再放行旧响应（offline）
+	// 交错时序：A(reqSeq=1) 发起 -> B(reqSeq=2) 发起但在途阻塞 -> A 带着退出失败结果先返回 -> 必须被丢弃 -> B 返回 working
 	runner.mu.Lock()
 	runner.armed = true
 	runner.mu.Unlock()
 
 	firstDone := make(chan protocol.EngineReply, 1)
 	go func() { firstDone <- c1.call(protocol.MethodRefreshBotStates, nil) }()
-
 	select {
 	case <-runner.firstGetEntered:
 	case <-time.After(2 * time.Second):
-		t.Fatalf("等待首次刷新进入 get 超时")
+		t.Fatalf("等待 A 刷新进入 get 超时")
 	}
 
-	if r := c2.call(protocol.MethodRefreshBotStates, nil); r.Kind != protocol.ReplyKindOK {
-		t.Fatalf("第二次 refreshBotStates 失败: %+v", r)
+	secondDone := make(chan protocol.EngineReply, 1)
+	go func() { secondDone <- c2.call(protocol.MethodRefreshBotStates, nil) }()
+	select {
+	case <-runner.secondGetEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("等待 B 刷新进入 get 超时")
 	}
 
+	// B 仍在途时放行 A（带 exit_code=1），A 必须因 reqSeq < latestRequestedSeq 被丢弃，不能触发失败结算
 	close(runner.releaseFirstGet)
 	if r := <-firstDone; r.Kind != protocol.ReplyKindOK {
-		t.Fatalf("第一次 refreshBotStates 失败: %+v", r)
+		t.Fatalf("A refreshBotStates 失败: %+v", r)
+	}
+	for _, tk := range st.LoadTasks() {
+		if tk.ID == "task-ooo" && tk.Status != protocol.TaskStatusRunning {
+			t.Fatalf("B 尚在途时旧退出响应 A 错误结算了运行中任务: status=%q err=%v", tk.Status, tk.ErrorMessage)
+		}
+	}
+
+	close(runner.releaseSecondGet)
+	if r := <-secondDone; r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("B refreshBotStates 失败: %+v", r)
 	}
 
 	snap := c2.call(protocol.MethodSnapshot, nil).Snapshot.Snapshot
 	if stGot := snap.ThreadStatuses["th-ooo"].State; stGot != protocol.BotStateWorking {
-		t.Fatalf("旧 offline 响应覆写了较新 working 状态: got=%q", stGot)
+		t.Fatalf("期望状态保持 working: got=%q", stGot)
 	}
 	if titleGot := snap.SessionTitles["th-ooo"]; titleGot != "fresh-title" {
-		t.Fatalf("旧响应覆写了较新标题: got=%q", titleGot)
-	}
-	for _, tk := range st.LoadTasks() {
-		if tk.ID == "task-ooo" && tk.Status != protocol.TaskStatusRunning {
-			t.Fatalf("旧 offline 响应错误结算了运行中任务: status=%q err=%v", tk.Status, tk.ErrorMessage)
-		}
+		t.Fatalf("期望标题为 fresh-title: got=%q", titleGot)
 	}
 }
 

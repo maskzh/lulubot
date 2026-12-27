@@ -16,7 +16,8 @@ func sortTasksByCreatedAtDesc(tasks []protocol.DispatchTask) {
 	})
 }
 
-func (s *FileStore) loadTasksChecked() ([]protocol.DispatchTask, error) {
+// LoadTasksChecked 严格检查读盘与顶层 JSON 解码错误地读取 state/tasks.json，按创建时间倒序排列。
+func (s *FileStore) LoadTasksChecked() ([]protocol.DispatchTask, error) {
 	tasks, err := readLossyArrayChecked[protocol.DispatchTask](s.tasksFile)
 	if err != nil {
 		return nil, err
@@ -27,7 +28,7 @@ func (s *FileStore) loadTasksChecked() ([]protocol.DispatchTask, error) {
 
 // LoadTasks 逐条容错读取 state/tasks.json，按创建时间倒序排列（最新在前）。
 func (s *FileStore) LoadTasks() []protocol.DispatchTask {
-	tasks, err := s.loadTasksChecked()
+	tasks, err := s.LoadTasksChecked()
 	if err != nil {
 		return []protocol.DispatchTask{}
 	}
@@ -58,7 +59,7 @@ func (s *FileStore) FindTaskByID(conversationID, taskID string) (protocol.Dispat
 // UpsertTask 新增或更新任务，并在单会话终态任务超出上限时归档到 history.jsonl。
 func (s *FileStore) UpsertTask(task protocol.DispatchTask) error {
 	return s.withLock(func() error {
-		tasks, err := s.loadTasksChecked()
+		tasks, err := s.LoadTasksChecked()
 		if err != nil {
 			return err
 		}
@@ -83,7 +84,7 @@ func (s *FileStore) UpdateTask(id string, mutate func(*protocol.DispatchTask) bo
 	var result protocol.DispatchTask
 	var updated bool
 	err := s.withLock(func() error {
-		tasks, loadErr := s.loadTasksChecked()
+		tasks, loadErr := s.LoadTasksChecked()
 		if loadErr != nil {
 			return loadErr
 		}
@@ -111,7 +112,7 @@ func (s *FileStore) UpdateTask(id string, mutate func(*protocol.DispatchTask) bo
 // DeleteTask 按 ID 删除任务。
 func (s *FileStore) DeleteTask(id string) error {
 	return s.withLock(func() error {
-		tasks, loadErr := s.loadTasksChecked()
+		tasks, loadErr := s.LoadTasksChecked()
 		if loadErr != nil {
 			return loadErr
 		}

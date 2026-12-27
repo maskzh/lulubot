@@ -307,13 +307,9 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 					allInteractive = append(allInteractive, sf.ID)
 				}
 			}
-			memSteps := b.snapshotTaskSteps(taskID)
 			_, replaced, err := b.eng.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
 				if tk.Reply == nil || tk.Status == protocol.TaskStatusCancelled || tk.Status == protocol.TaskStatusFailed {
 					return false
-				}
-				if len(memSteps) > 0 {
-					tk.Steps = append([]protocol.TaskStep(nil), memSteps...)
 				}
 				tk.PostReplies = append(tk.PostReplies, *tk.Reply)
 				sortTaskRepliesByTime(tk.PostReplies)

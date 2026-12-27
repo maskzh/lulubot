@@ -63,12 +63,10 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 	var (
 		targets                []subagentTarget
 		prevByName             map[string]protocol.SubagentTerminalInfo
-		prevMapSnapshot        map[string][]protocol.SubagentTerminalInfo
 		shouldNotifyTransition bool
 	)
 	if !e.doSync(func() {
 		prevByName = make(map[string]protocol.SubagentTerminalInfo)
-		prevMapSnapshot = copySubagentsMap(e.subagentsByThread)
 		for _, list := range e.subagentsByThread {
 			for _, item := range list {
 				prevByName[item.Name] = item
@@ -106,8 +104,7 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 		}
 		listed, listErr := e.runtime.ListSubagentsChecked(ctx, "", false)
 		if listErr != nil {
-			// 全局 ls 失败时保留上次状态与阻塞告警，避免瞬态报错清空所有子代理
-			e.reconcileWatchedSubagents(ctx, prevMapSnapshot)
+			// 全局 ls 失败时保留上次 UI 状态并跳过本轮对账，避免用旧快照误停子代理
 			return
 		}
 		if len(listed) > 0 {

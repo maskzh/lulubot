@@ -83,6 +83,7 @@ type Store interface {
 	SaveAgents(agents []protocol.ExternalAgent) error
 
 	LoadTasks() []protocol.DispatchTask
+	LoadTasksChecked() ([]protocol.DispatchTask, error)
 	FindTaskByID(conversationID, taskID string) (protocol.DispatchTask, bool)
 	UpsertTask(task protocol.DispatchTask) error
 	UpdateTask(id string, mutate func(*protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error)
@@ -411,6 +412,14 @@ func (s *FileStore) DeleteBot(id string) error {
 		if err != nil {
 			return err
 		}
+		var tasks []protocol.DispatchTask
+		hasTasksFile := fileExists(s.tasksFile)
+		if hasTasksFile {
+			tasks, err = s.LoadTasksChecked()
+			if err != nil {
+				return err
+			}
+		}
 		if target != nil {
 			s.removeAvatarFile(target.Avatar)
 		}
@@ -455,11 +464,7 @@ func (s *FileStore) DeleteBot(id string) error {
 				return err
 			}
 		}
-		if fileExists(s.tasksFile) {
-			tasks, loadErr := s.loadTasksChecked()
-			if loadErr != nil {
-				return loadErr
-			}
+		if hasTasksFile {
 			kept := make([]protocol.DispatchTask, 0, len(tasks))
 			for _, tk := range tasks {
 				if tk.BotID == id {
