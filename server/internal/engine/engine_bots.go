@@ -31,8 +31,8 @@ const (
 	newBotBaseName = "新 Bot"
 	// botShortIDLength 新建 Bot 默认目录与会话短 ID 长度。
 	botShortIDLength = 6
-	// contextResetPromptText 开启新话题分割线展示文案。
-	contextResetPromptText = "已开启新话题"
+	// contextResetPromptText 清空上下文分割线展示文案。
+	contextResetPromptText = "已清空上下文"
 )
 
 func (e *Engine) findBotLocked(botID string) (protocol.Bot, bool) {

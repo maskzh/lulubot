@@ -53,7 +53,8 @@ struct ChatHeaderCapsuleView: View {
     }
 
     private func content(for target: ChatTarget) -> some View {
-        BotSessionHeader(
+        let topicItems = mirror.switchItems(for: target.bot)
+        return BotSessionHeader(
             bot: target.bot,
             status: mirror.status(of: target.thread, bot: target.bot),
             agent: mirror.agent(for: target.bot),
@@ -61,7 +62,11 @@ struct ChatHeaderCapsuleView: View {
             modelSummary: mirror.modelSummary(for: target.bot),
             enabledScheduleCount: mirror.enabledScheduleCount(for: target.bot),
             scheduleAlertLevel: mirror.scheduleAlertLevel(for: target.bot),
-            scheduleAlertSummary: mirror.scheduleAlertSummary(for: target.bot)
+            scheduleAlertSummary: mirror.scheduleAlertSummary(for: target.bot),
+            openTopicCount: topicItems.count,
+            hasOtherTopicActivity: topicItems.contains {
+                $0.thread.id != target.thread.id && ($0.isBusy || $0.unreadCount > 0)
+            }
         )
     }
 }

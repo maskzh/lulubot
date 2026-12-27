@@ -960,26 +960,33 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         return MenuModel(title: status == .connected ? "" : status.title, elements: elements)
     }
 
-    /// 项目会话「更多」图标（有受阻卡片时右上角叠极简橙色微点）
+    /// 项目会话「更多」图标：无受阻时直接返回系统模板图标，有受阻时注册深浅色双变体图片以自动跟随外观切换
     private static func projectMoreImage(symbolName: String, hasBlocked: Bool) -> UIImage? {
+        guard hasBlocked else { return UIImage(systemName: symbolName) }
         let config = UIImage.SymbolConfiguration(pointSize: DS.FontSize.xl, weight: .medium)
         guard let base = UIImage(systemName: symbolName, withConfiguration: config) else { return nil }
-        let tinted = base.withTintColor(.label, renderingMode: .alwaysOriginal)
-        guard hasBlocked else { return tinted }
         let dotSize = DS.Bubble.typingDotSize
-        let size = CGSize(width: tinted.size.width + dotSize / 2, height: tinted.size.height + dotSize / 2)
-        let image = UIGraphicsImageRenderer(size: size).image { _ in
-            tinted.draw(in: CGRect(origin: .zero, size: tinted.size))
-            let dotRect = CGRect(
-                x: tinted.size.width - dotSize / 2,
-                y: tinted.size.height / 2 - dotSize / 2,
-                width: dotSize,
-                height: dotSize
-            )
-            UIColor.systemOrange.setFill()
-            UIBezierPath(ovalIn: dotRect).fill()
+        let size = CGSize(width: base.size.width + dotSize / 2, height: base.size.height + dotSize / 2)
+        let asset = UIImageAsset()
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let labelColor = UIColor.label.resolvedColor(with: traits)
+            let dotColor = UIColor.systemOrange.resolvedColor(with: traits)
+            let tinted = base.withTintColor(labelColor, renderingMode: .alwaysOriginal)
+            let rendered = UIGraphicsImageRenderer(size: size).image { _ in
+                tinted.draw(in: CGRect(origin: .zero, size: base.size))
+                let dotRect = CGRect(
+                    x: base.size.width - dotSize / 2,
+                    y: base.size.height / 2 - dotSize / 2,
+                    width: dotSize,
+                    height: dotSize
+                )
+                dotColor.setFill()
+                UIBezierPath(ovalIn: dotRect).fill()
+            }.withRenderingMode(.alwaysOriginal)
+            asset.register(rendered, with: traits)
         }
-        return image.withRenderingMode(.alwaysOriginal)
+        return asset.image(with: .current)
     }
 
     /// 全高 page sheet 通用配置（使用系统默认 .large()，不设半高 detent）

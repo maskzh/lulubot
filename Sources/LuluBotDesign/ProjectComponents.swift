@@ -93,16 +93,31 @@ public struct ProjectHeaderCapsule: View {
     let thread: BotThread
     /// 是否显示「成员 · 话题 ▾」入口提示（iOS 标题栏空间紧凑时只靠点击标题拉起）
     let showsMembersAffordance: Bool
-    public init(project: Project, bot: Bot, thread: BotThread, showsMembersAffordance: Bool = true) {
+    /// 项目内开放话题总数
+    let openTopicCount: Int
+    /// 当前话题之外是否存在忙碌或有未读的开放话题
+    let hasOtherTopicActivity: Bool
+    public init(
+        project: Project,
+        bot: Bot,
+        thread: BotThread,
+        showsMembersAffordance: Bool = true,
+        openTopicCount: Int = 0,
+        hasOtherTopicActivity: Bool = false
+    ) {
         self.project = project; self.bot = bot; self.thread = thread; self.showsMembersAffordance = showsMembersAffordance
+        self.openTopicCount = openTopicCount; self.hasOtherTopicActivity = hasOtherTopicActivity
     }
     public var body: some View {
         HStack(spacing: DS.Spacing.md) {
             ProjectIcon(size: DS.Avatar.md)
             VStack(alignment: .leading, spacing: 0) {
-                Text(project.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.tail)
-                    .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
+                HStack(spacing: DS.Spacing.sm) {
+                    Text(project.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
+                    BotTopicBadge(openCount: openTopicCount, hasOtherActivity: hasOtherTopicActivity)
+                }
                 Text("\(bot.name) · \(thread.title)").font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
                     .fixedSize(horizontal: true, vertical: false)

@@ -210,7 +210,7 @@ public struct ContextResetDivider: View {
             HStack(spacing: DS.Spacing.xs) {
                 Image(systemName: "plus.bubble")
                     .font(.caption2)
-                Text(L("已开启新话题 · \(timeStr)", "New topic · \(timeStr)"))
+                Text(L("已清空上下文 · \(timeStr)", "Context cleared · \(timeStr)"))
                     .font(.caption2)
             }
             .foregroundStyle(.tertiary)
