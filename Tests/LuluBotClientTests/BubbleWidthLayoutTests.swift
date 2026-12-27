@@ -43,12 +43,30 @@ struct BubbleWidthLayoutTests {
         return (rep, bounds.size)
     }
 
-    private func maxChannel(_ rep: NSBitmapImageRep, x: Int, y: Int) -> Int {
-        guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return 0 }
-        let r = Int(round(color.redComponent * 255))
-        let g = Int(round(color.greenComponent * 255))
-        let b = Int(round(color.blueComponent * 255))
-        return max(r, g, b)
+    /// 读取原始位图字节求得最大通道值，避免逐像素 NSColor 转换长期占用主线程
+    private func maxChannel(
+        _ rep: NSBitmapImageRep,
+        data: UnsafePointer<UInt8>,
+        x: Int,
+        y: Int
+    ) -> Int {
+        let bytesPerPixel = rep.bitsPerPixel / 8
+        let offset = y * rep.bytesPerRow + x * bytesPerPixel
+        let isAlphaFirst = rep.bitmapFormat.contains(.alphaFirst)
+        let alphaIndex = isAlphaFirst ? 0 : 3
+        let colorIndex = isAlphaFirst ? 1 : 0
+        let alpha = Int(data[offset + alphaIndex])
+        guard alpha > 0 else { return 0 }
+        let raw = max(
+            Int(data[offset + colorIndex]),
+            Int(data[offset + colorIndex + 1]),
+            Int(data[offset + colorIndex + 2])
+        )
+        // 位图默认存储预乘 alpha，按直通色口径还原（与 NSColor 组件一致）
+        if !rep.bitmapFormat.contains(.alphaNonpremultiplied), alpha != 255 {
+            return Int((Double(raw) * 255.0 / Double(alpha)).rounded())
+        }
+        return raw
     }
 
     /// 扫描指定水平与垂直区间内非背景像素的 [minX, maxX]（含）
@@ -57,10 +75,11 @@ struct BubbleWidthLayoutTests {
         xRange: ClosedRange<Int>,
         yRange: ClosedRange<Int>
     ) -> (minX: Int, maxX: Int)? {
+        guard let data = rep.bitmapData else { return nil }
         var minX = Int.max
         var maxX = Int.min
         for y in yRange {
-            for x in xRange where maxChannel(rep, x: x, y: y) >= Self.litThreshold {
+            for x in xRange where maxChannel(rep, data: data, x: x, y: y) >= Self.litThreshold {
                 if x < minX { minX = x }
                 if x > maxX { maxX = x }
             }

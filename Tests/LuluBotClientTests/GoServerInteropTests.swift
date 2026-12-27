@@ -11,6 +11,8 @@ struct GoServerInteropTests {
     private static let buildTimeoutSeconds: TimeInterval = 60
     /// 等待 Go 服务端输出监听地址的超时上限
     private static let serverStartupTimeout: Duration = .seconds(10)
+    /// 客户端就绪与事件轮询等待上限（并行全量测试时主线程会先排队执行其他 UI 布局测试）
+    private static let waitTimeout: Duration = .seconds(10)
     /// 等待异步事件与进程退出的轮询间隔
     private static let pollInterval: Duration = .milliseconds(25)
     /// 跨语言时间比对允许的误差（整秒持久化字段容差）
@@ -71,7 +73,7 @@ struct GoServerInteropTests {
     }
 
     /// 轮询等待条件满足
-    private func waitUntil(timeout: Duration = .seconds(5), _ condition: () -> Bool) async throws -> Bool {
+    private func waitUntil(timeout: Duration = GoServerInteropTests.waitTimeout, _ condition: () -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + timeout
         while !condition(), ContinuousClock.now < deadline {
             try await Task.sleep(for: Self.pollInterval)
@@ -327,7 +329,7 @@ struct GoServerInteropTests {
             }
         }
         unixClient.start()
-        #expect(await unixClient.waitUntilReady(timeout: .seconds(5)))
+        #expect(await unixClient.waitUntilReady(timeout: Self.waitTimeout))
 
         let snap = try #require(unixSnapshot)
         #expect(snap.generatedContents?.map(\.id) == ["demo-page"])
@@ -372,7 +374,7 @@ struct GoServerInteropTests {
             }
         }
         wsClient.start()
-        #expect(await wsClient.waitUntilReady(timeout: .seconds(5)))
+        #expect(await wsClient.waitUntilReady(timeout: Self.waitTimeout))
         #expect(wsSnapshot?.bots.map(\.id) == [botBeta.id, botAlpha.id])
         let cursorBeforeMutations = try #require(wsClient.eventCursor)
 
@@ -454,7 +456,7 @@ struct GoServerInteropTests {
         }
         resumedClient.resume(from: cursorBeforeMutations)
         resumedClient.start()
-        #expect(await resumedClient.waitUntilReady(timeout: .seconds(5)))
+        #expect(await resumedClient.waitUntilReady(timeout: Self.waitTimeout))
         #expect(resumedSnapshotCount == 0)
         #expect(resumedBotEvents.last?.first { $0.id == botBeta.id }?.isPinned == true)
         #expect(!resumedRexEvents.isEmpty)
@@ -594,7 +596,7 @@ struct GoServerInteropTests {
         let projectSession = EngineSession(client: projectClient)
         projectSession.start()
         defer { projectClient.stop() }
-        #expect(await projectClient.waitUntilReady(timeout: .seconds(5)))
+        #expect(await projectClient.waitUntilReady(timeout: Self.waitTimeout))
         #expect(try await waitUntil { projectSession.mirror.hasLoadedSnapshot })
 
         let createdProject = try #require(await projectSession.createProject(name: "联调项目"))
@@ -683,7 +685,7 @@ struct GoServerInteropTests {
         wsClient.stop()
         resumedClient.stop()
 
-        let exited = try await waitUntil(timeout: .seconds(5)) { !serverProcess.isRunning }
+        let exited = try await waitUntil(timeout: Self.waitTimeout) { !serverProcess.isRunning }
         #expect(exited, "shutdownServer 后 Go server 进程应优雅退出")
         #expect(serverProcess.terminationStatus == 0)
     }
@@ -744,7 +746,7 @@ struct GoServerInteropTests {
         client.start()
         defer { client.stop() }
 
-        let gotLegacyStop = try await waitUntil(timeout: .seconds(3)) {
+        let gotLegacyStop = try await waitUntil(timeout: Self.waitTimeout) {
             received.snapshot().contains(#"{"id":0,"request":{"stopServer":{}}}"#)
         }
         acceptTask.cancel()

@@ -8,8 +8,8 @@ import Testing
 @MainActor
 @Suite("远程回复附件", .serialized)
 struct RemoteReplyAttachmentTests {
-    /// 后台预编译完成等待上限
-    private static let waitLimit: Duration = .seconds(2)
+    /// 后台预编译完成等待上限（并行全量测试时主线程会先排队执行其他 UI 布局测试）
+    private static let waitLimit: Duration = .seconds(10)
     /// 轮询间隔
     private static let pollInterval: Duration = .milliseconds(20)
 
