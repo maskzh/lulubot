@@ -222,38 +222,42 @@ class MigrateScriptTest(unittest.TestCase):
             with open(os.path.join(home, "state", "schema.json"), encoding="utf-8") as f:
                 self.assertEqual(json.load(f), {"version": 3, "storage": "sqlite"})
 
-    def test_unknown_or_legacy_disabled_tool_groups_block_migration(self):
+    def test_unknown_disabled_tool_group_blocks_migration(self):
         with tempfile.TemporaryDirectory() as tmp:
             verify = make_verify(tmp)
-            for bad in ("magpieImage", "magpieVideo", "future_group"):
-                home = self.make_home(tmp + "-" + bad)
-                os.makedirs(home, exist_ok=True)
-                write_json(os.path.join(home, "state", "schema.json"), {"version": 2})
-                basic_state(home, bot={
-                    "id": "b", "name": "B", "agentId": "pi", "workspacePath": os.path.join(home, "bots", "b"),
-                    "createdAt": "2026-12-20T10:00:00Z", "disabledToolGroups": ["memory", bad],
-                })
-                proc = run_script(home, "--cleanup", "--verify-bin", verify)
-                self.assertNotEqual(proc.returncode, 0, f"{bad} 应拒绝迁移")
-                self.assertIn("未知或已废弃工具组", proc.stderr + proc.stdout)
-                self.assertFalse(os.path.exists(os.path.join(home, "state", "lulubot.db")))
-                self.assertFalse(os.path.exists(os.path.join(home, "state", "lulubot.db.tmp")))
-                with open(os.path.join(home, "state", "schema.json"), encoding="utf-8") as f:
-                    self.assertEqual(json.load(f), {"version": 2})
-                self.assertTrue(os.path.exists(os.path.join(home, "state", "bots.json")))
-
-    def test_known_artifact_tool_groups_allowed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = self.make_home(tmp)
-            verify = make_verify(tmp)
+            home = self.make_home(tmp + "-future_group")
+            os.makedirs(home, exist_ok=True)
+            write_json(os.path.join(home, "state", "schema.json"), {"version": 2})
             basic_state(home, bot={
                 "id": "b", "name": "B", "agentId": "pi", "workspacePath": os.path.join(home, "bots", "b"),
-                "createdAt": "2026-12-20T10:00:00Z",
-                "disabledToolGroups": ["memory", "artifactImage", "artifactVideo", "core"],
+                "createdAt": "2026-12-20T10:00:00Z", "disabledToolGroups": ["memory", "future_group"],
             })
             proc = run_script(home, "--cleanup", "--verify-bin", verify)
-            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-            self.assertTrue(os.path.exists(os.path.join(home, "state", "lulubot.db")))
+            self.assertNotEqual(proc.returncode, 0, "未知工具组应拒绝迁移")
+            self.assertIn("未知工具组", proc.stderr + proc.stdout)
+            self.assertFalse(os.path.exists(os.path.join(home, "state", "lulubot.db")))
+            self.assertFalse(os.path.exists(os.path.join(home, "state", "lulubot.db.tmp")))
+            with open(os.path.join(home, "state", "schema.json"), encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"version": 2})
+            self.assertTrue(os.path.exists(os.path.join(home, "state", "bots.json")))
+
+    def test_known_and_legacy_v1_tool_groups_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verify = make_verify(tmp)
+            for tag, groups in (
+                ("new", ["memory", "artifactImage", "artifactVideo", "core"]),
+                ("legacy", ["memory", "magpieImage", "magpieVideo", "artifacts"]),
+            ):
+                home = self.make_home(tmp + "-" + tag)
+                os.makedirs(home, exist_ok=True)
+                basic_state(home, bot={
+                    "id": "b", "name": "B", "agentId": "pi", "workspacePath": os.path.join(home, "bots", "b"),
+                    "createdAt": "2026-12-20T10:00:00Z",
+                    "disabledToolGroups": groups,
+                })
+                proc = run_script(home, "--cleanup", "--verify-bin", verify)
+                self.assertEqual(proc.returncode, 0, f"{tag} 应放行: {proc.stderr + proc.stdout}")
+                self.assertTrue(os.path.exists(os.path.join(home, "state", "lulubot.db")))
 
     def test_verify_bin_required_and_bad_bot_name_blocked(self):
         with tempfile.TemporaryDirectory() as tmp:

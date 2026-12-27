@@ -7,8 +7,8 @@ TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2})(?:\.(\d+))?([Zz]|
 ZERO_MS = -62135596800000  # Go time.Time 零值的毫秒时间戳
 JSON = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
 TS_KEYS = {"createdAt", "updatedAt", "completedAt", "startedAt", "lastActiveAt", "lastFiredAt", "nextFireAt", "fireAt", "archivedAt", "timestamp", "ts", "statusSince", "keyExpiry", "since", "fiveHourResetsAt", "sevenDayResetsAt"}
-# 允许写入 disabledToolGroups 的可选工具组白名单（与 protocol.AllOptionalToolGroups 对齐；旧名 magpieImage / magpieVideo 已废弃）。
-OPTIONAL_TOOL_GROUPS = {"cards", "artifacts", "collaboration", "schedules", "subagents", "memory", "appleServices", "artifactImage", "artifactVideo", "magpieSearch"}
+# 允许写入 SQLite v1 的可选工具组白名单（含 JSON 时代合法旧名 magpieImage / magpieVideo，改名统一由 Go migrateSQLiteV2 负责；真正未知组名拒绝导入）。
+OPTIONAL_TOOL_GROUPS = {"cards", "artifacts", "collaboration", "schedules", "subagents", "memory", "appleServices", "artifactImage", "artifactVideo", "magpieImage", "magpieVideo", "magpieSearch"}
 TS_SKIP_SUBTREES = {"data", "context", "components"}
 BENIGN_ANOMS = {"history_thread_id_filled"}
 def now_ms(raw):
@@ -40,7 +40,7 @@ def validate_disabled_tool_groups(bot, bid):
     for group in groups:
         if not isinstance(group, str): raise SystemExit(f"Bot {bid} 的 disabledToolGroups 含非字符串项: {group!r}")
         if group != "core" and group not in OPTIONAL_TOOL_GROUPS:
-            raise SystemExit(f"Bot {bid} 的 disabledToolGroups 含未知或已废弃工具组: {group!r}")
+            raise SystemExit(f"Bot {bid} 的 disabledToolGroups 含未知工具组: {group!r}")
 def validate_schedule(sc, label):
     validate_ts(sc, label)
     kind = sc.get("kind")
