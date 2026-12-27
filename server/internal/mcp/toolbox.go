@@ -126,6 +126,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			Properties: map[string]map[string]any{
 				"task_id": {"type": "string"},
 				"text":    {"type": "string"},
+				"title":   strProp("可选，非默认新话题首次回复时可提供一个 6–12 字简短标题自动命名该话题"),
 			},
 			Required: []string{"task_id", "text"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -140,7 +141,11 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if err != nil {
 					return "", err
 				}
-				return backend.Reply(ctx, scope, taskID, text)
+				title := ""
+				if p := optionalTextArg(args, "title"); p != nil {
+					title = *p
+				}
+				return backend.Reply(ctx, scope, taskID, text, title)
 			},
 		},
 		{

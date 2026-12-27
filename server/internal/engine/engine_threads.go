@@ -157,6 +157,8 @@ func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, 
 		id = bot.ID
 		runDir = bot.WorkspacePath
 	}
+	// autoTitle 未传自定义标题的新非默认话题标记为自动标题，允许后续升级。
+	autoTitle := false
 	if strings.TrimSpace(title) == "" {
 		switch kind {
 		case protocol.ThreadKindDefault:
@@ -165,6 +167,7 @@ func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, 
 			title = "定时任务"
 		default:
 			title = defaultUserThreadTitle
+			autoTitle = true
 		}
 	}
 	if projectID == nil && bot.ProjectID != nil && strings.TrimSpace(*bot.ProjectID) != "" {
@@ -176,6 +179,7 @@ func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, 
 		BotID:        bot.ID,
 		ProjectID:    projectID,
 		Title:        title,
+		TitleAuto:    autoTitle,
 		Kind:         kind,
 		Status:       protocol.ThreadStatusOpen,
 		RunDir:       runDir,
@@ -641,10 +645,12 @@ func (e *Engine) renameThread(threadID, title string) (protocol.Thread, error) {
 			return
 		}
 		_, _, err = e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
-			if cur.Title == trimmed {
+			if cur.Title == trimmed && !cur.TitleAuto {
 				return false
 			}
 			cur.Title = trimmed
+			// 用户手工重命名后锁定标题，不再被自动标题覆盖。
+			cur.TitleAuto = false
 			return true
 		})
 		if err != nil {

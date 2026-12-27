@@ -67,10 +67,12 @@ const (
 
 // Thread 单个话题元数据（state/threads.json）。
 type Thread struct {
-	ID           string        `json:"id"`
-	BotID        string        `json:"botId"`
-	ProjectID    *string       `json:"projectId,omitempty"`
-	Title        string        `json:"title"`
+	ID        string  `json:"id"`
+	BotID     string  `json:"botId"`
+	ProjectID *string `json:"projectId,omitempty"`
+	Title     string  `json:"title"`
+	// TitleAuto 表示标题由系统自动生成且尚未被用户手工重命名，可被更精炼的标题升级。
+	TitleAuto    bool          `json:"titleAuto,omitempty"`
 	Kind         string        `json:"kind"`
 	Status       string        `json:"status"`
 	RunDir       string        `json:"runDir"`
@@ -121,6 +123,11 @@ func (t *Thread) Normalize() {
 // IsOpen 判断话题是否处于开放状态。
 func (t Thread) IsOpen() bool {
 	return t.Status != ThreadStatusClosed
+}
+
+// IsDefault 判断是否为 Bot 唯一的默认话题（沿用 botId 作为话题 ID）。
+func (t Thread) IsDefault() bool {
+	return t.Kind == ThreadKindDefault || t.ID == t.BotID
 }
 
 // IsSystemBackground 判断是否为系统后台话题（定时任务或非项目单聊的 Bot 间派单）。
