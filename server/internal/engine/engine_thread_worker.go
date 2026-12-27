@@ -33,6 +33,8 @@ const (
 	subagentAutoWakeLimit = 20
 	// deliveryRetention 终态发件箱行保留期。
 	deliveryRetention = 7 * 24 * time.Hour
+	// deliveryCleanupInterval 周期维护循环中清理终态发件箱行的最小间隔。
+	deliveryCleanupInterval = 1 * time.Hour
 	// defaultConfirmRetryDelay 启动对账终端查询失败时的默认重查间隔。
 	defaultConfirmRetryDelay = 200 * time.Millisecond
 	// defaultStopRetryBaseDelay stop 投递失败退避基准时长。
@@ -43,6 +45,8 @@ const (
 	indeterminateDeliveryMessage = "服务重启时这条消息可能已送达，也可能没有；请打开终端确认后重试"
 	// deliveryLostMessage 对账后任务缺少有效投递基线时的失败提示。
 	deliveryLostMessage = "投递状态丢失，请重试"
+	// deliveryTimeoutIndeterminateMessage 消息类 IO 超时且无法确认送达时的结果不明提示。
+	deliveryTimeoutIndeterminateMessage = "消息发送超时，结果不明；请打开终端确认后重试"
 )
 
 // 发件箱 kind / 状态 / 优先级常量。
@@ -210,7 +214,7 @@ func (e *Engine) runThreadWorker(w *threadWorkerState) {
 		if res.needEnsure {
 			thread, bot, agent, ensureRes, err := e.ensureSessionForJob(res.job)
 			if err != nil {
-				if errors.Is(err, errDeliveryInvalid) {
+				if errors.Is(err, errDeliveryInvalid) || errors.Is(err, context.Canceled) {
 					continue
 				}
 				e.failPendingDelivery(res.job, err)
@@ -257,6 +261,9 @@ func (e *Engine) executeDeliveryJob(job *deliveryJob, cached *workerEnsureCache)
 		return deliveryOutcome{State: ""}
 	}
 	if ctx.Err() != nil {
+		if isMessageDeliveryKind(kind) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return e.confirmTimedOutMessageOutcome(job, "")
+		}
 		return ctxErrOutcome(ctx.Err())
 	}
 	switch kind {
@@ -283,7 +290,13 @@ func (e *Engine) executeDeliveryJob(job *deliveryJob, cached *workerEnsureCache)
 				return deliveryOutcome{State: ""}
 			}
 			if ctx.Err() != nil {
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return e.confirmTimedOutMessageOutcome(job, "")
+				}
 				return ctxErrOutcome(ctx.Err())
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return e.confirmTimedOutMessageOutcome(job, "")
 			}
 			return deliveryOutcome{State: deliveryStateFailed, Result: err.Error()}
 		}
@@ -308,12 +321,9 @@ func (e *Engine) executeDeliveryJob(job *deliveryJob, cached *workerEnsureCache)
 			}
 		}
 		var preState string
-		var preTurn *int
 		wantSendNow := kind == deliveryKindFollowup && p.FollowUp != nil && p.FollowUp.SendNow
 		if wantSendNow {
-			st := e.runtime.QueryTerminalStatus(ctx, termName)
-			preState = st.State
-			preTurn = st.Turn
+			preState = e.runtime.QueryTerminalStatus(ctx, termName).State
 		}
 		dispatch := func() (*int, *rt.SendReceipt, error) {
 			if ensureRes.DidStart {
@@ -339,7 +349,13 @@ func (e *Engine) executeDeliveryJob(job *deliveryJob, cached *workerEnsureCache)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return e.confirmTimedOutMessageOutcome(job, termName)
+				}
 				return ctxErrOutcome(ctx.Err())
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return e.confirmTimedOutMessageOutcome(job, termName)
 			}
 			return deliveryOutcome{State: deliveryStateFailed, Result: err.Error()}
 		}
@@ -362,9 +378,11 @@ func (e *Engine) executeDeliveryJob(job *deliveryJob, cached *workerEnsureCache)
 			}
 		}
 		if ctx.Err() != nil && baseline == nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return e.confirmTimedOutMessageOutcome(job, termName)
+			}
 			return ctxErrOutcome(ctx.Err())
 		}
-		_ = preTurn
 		return deliveryOutcome{State: deliveryStateDone, Baseline: baseline, TerminalName: termName, Generation: thread.Run.Generation}
 	case deliveryKindInterrupt:
 		if e.runtime == nil || !e.runtime.IsAvailable() {

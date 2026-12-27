@@ -399,6 +399,8 @@ func migrateSQLiteV3(tx *sql.Tx) error {
 			PRIMARY KEY (board_key, event_seq, target_thread_id)
 		) WITHOUT ROWID`,
 		`CREATE INDEX board_deliveries_pending ON board_deliveries(target_thread_id, board_key, event_seq) WHERE state IN ('pending','enqueued')`,
+		`ALTER TABLE tasks ADD COLUMN retry_epoch INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE tasks ADD COLUMN attempt_generation INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, stmt := range stmts {
 		if _, err := tx.Exec(stmt); err != nil {

@@ -335,7 +335,6 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 		replyResult    string
 		replyErr       error
 		completedTask  protocol.DispatchTask
-		requesterName  string
 		supplementUser bool
 		didComplete    bool
 	)
@@ -344,7 +343,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 			if err := b.validateCallerLocked(caller); err != nil {
 				return err
 			}
-			rec, found, getErr := s.tx.GetTask(taskID)
+			rec, found, getErr := s.GetTask(taskID)
 			if getErr != nil {
 				return getErr
 			}
@@ -374,7 +373,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 						replyResult = alreadyRepliedMessage
 						return nil
 					}
-					surfaces, surfErr := s.tx.LoadSurfaces()
+					surfaces, surfErr := s.LoadSurfaces()
 					if surfErr != nil {
 						return surfErr
 					}
@@ -426,7 +425,6 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 				if suppErr := b.eng.forwardBotSupplementTx(s, caller.Bot, *requester, task, body, now); suppErr != nil {
 					return suppErr
 				}
-				requesterName = requester.Name
 				replyResult = fmt.Sprintf("补充已转交给「%s」，原任务已完成。", requester.Name)
 				return nil
 			}
@@ -436,7 +434,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 			if body == "" {
 				return mcp.ToolError{Message: "回复不能为空"}
 			}
-			surfaces, surfErr := s.tx.LoadSurfaces()
+			surfaces, surfErr := s.LoadSurfaces()
 			if surfErr != nil {
 				return surfErr
 			}
@@ -474,7 +472,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 				replyResult = alreadyRepliedMessage
 				return nil
 			}
-			updated, ok, completeErr := b.eng.completeTaskInTx(s, taskID, 0)
+			updated, ok, routeNotice, completeErr := b.eng.completeTaskInTx(s, taskID, 0)
 			if completeErr != nil {
 				return completeErr
 			}
@@ -484,8 +482,9 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 			}
 			completedTask = updated
 			didComplete = true
-			if requester != nil {
-				requesterName = requester.Name
+			if routeNotice != "" {
+				replyResult = routeNotice
+			} else if requester != nil {
 				replyResult = fmt.Sprintf("已回传给「%s」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。", requester.Name)
 			} else if len(task.FollowUps) > 0 {
 				replyResult = "已送达用户。如还有尚未处理的补充消息，处理完后再调用一次 reply。"
@@ -524,7 +523,6 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 	} else if supplementUser {
 		b.notifyTasksChanged()
 	}
-	_ = requesterName
 	return replyResult, nil
 }
 
@@ -646,7 +644,7 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 			if err := b.validateCallerLocked(caller); err != nil {
 				return err
 			}
-			rec, found, err := s.tx.GetTask(taskID)
+			rec, found, err := s.GetTask(taskID)
 			if err != nil {
 				return err
 			}

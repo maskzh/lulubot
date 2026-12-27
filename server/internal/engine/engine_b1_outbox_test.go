@@ -250,9 +250,23 @@ func seedB1TaskDelivery(t *testing.T, st *store.SQLStore, task protocol.Dispatch
 		}
 		d.DedupKey = fmt.Sprintf("%s:%s:%s:%s", d.ThreadID, d.Kind, d.ID, suffix)
 	}
-	if _, err := st.EnqueueDelivery(d); err != nil {
+	if _, err := st.CommitTasks(func(tx store.TaskTx) error {
+		_, err := tx.InsertDelivery(d)
+		return err
+	}); err != nil {
 		t.Fatalf("写入投递行失败: %v", err)
 	}
+}
+
+// b1DeliveriesForThread 通过事务读路径查询话题全部投递行（含终态）。
+func b1DeliveriesForThread(st store.Store, threadID string) ([]store.Delivery, error) {
+	var rows []store.Delivery
+	_, err := st.CommitTasks(func(tx store.TaskTx) error {
+		var err error
+		rows, err = tx.ListDeliveriesForThread(threadID)
+		return err
+	})
+	return rows, err
 }
 
 func b1RunningTask(id string, bot protocol.Bot, threadID string) protocol.DispatchTask {
@@ -404,12 +418,12 @@ func TestB1ConfirmSendingBySendTokenNoResend(t *testing.T) {
 	if got := runner.snapshot(func(r *b1Runner) []string { return r.sends }); len(got) != 0 {
 		for _, msg := range got {
 			if strings.Contains(msg, "tok-confirm") {
-				rows, _ := eng.store.ListDeliveriesForThread(bot.ID)
+				rows, _ := b1DeliveriesForThread(eng.store, bot.ID)
 				t.Fatalf("凭 send_token 确认已送达时不得重发原消息: sends=%v rows=%+v calls=%v", got, rows, runner.calls)
 			}
 		}
 	}
-	rows, _ := eng.store.ListDeliveriesForThread(bot.ID)
+	rows, _ := b1DeliveriesForThread(eng.store, bot.ID)
 	deliverRows := 0
 	for _, d := range rows {
 		if d.Kind == deliveryKindDeliver {
@@ -605,7 +619,7 @@ func TestB1KeysFingerprintMismatchRejected(t *testing.T) {
 		}
 		all, _ := eng.store.ListDeliveriesForTask("")
 		_ = all
-		raw, err := eng.store.ListDeliveriesForThread(bot.ID)
+		raw, err := b1DeliveriesForThread(eng.store, bot.ID)
 		if err != nil {
 			return false
 		}
@@ -720,7 +734,7 @@ func TestB1ControlPreemptsStuckMessageAttempt(t *testing.T) {
 		got, ok := eng.store.FindTaskByID(bot.ID, task.ID)
 		return ok && got.Status == protocol.TaskStatusCancelled
 	})
-	rows, err := eng.store.ListDeliveriesForThread(bot.ID)
+	rows, err := b1DeliveriesForThread(eng.store, bot.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -786,7 +800,6 @@ func TestB1PreemptTimeoutIsolatesOldWorkerAndForcesStop(t *testing.T) {
 func TestB1StopForceFailureKeepsBarrierAndRetriesBeforeMessage(t *testing.T) {
 	var kills atomic.Int32
 	var kill1, kill2 chan struct{} = make(chan struct{}), make(chan struct{})
-	var msgSentBeforeStopSuccess atomic.Bool
 	runner := &b1Runner{}
 	runner.onKill = func(_ context.Context, _ string, call int) error {
 		kills.Add(1)
@@ -820,7 +833,7 @@ func TestB1StopForceFailureKeepsBarrierAndRetriesBeforeMessage(t *testing.T) {
 		t.Fatal("首次强停未执行")
 	}
 	b1Wait(t, "强停失败行回到 pending 保持屏障", func() bool {
-		rows, err := eng.store.ListDeliveriesForThread(bot.ID)
+		rows, err := b1DeliveriesForThread(eng.store, bot.ID)
 		if err != nil {
 			return false
 		}
@@ -845,7 +858,6 @@ func TestB1StopForceFailureKeepsBarrierAndRetriesBeforeMessage(t *testing.T) {
 	if len(runner.snapshot(func(r *b1Runner) []string { return r.sends })) != 0 {
 		t.Fatal("强停屏障期间普通消息不得插队发送")
 	}
-	_ = msgSentBeforeStopSuccess
 	b1Wait(t, "强停成功后放行普通消息", func() bool {
 		return len(runner.snapshot(func(r *b1Runner) []string { return r.sends })) == 1
 	})
@@ -890,7 +902,7 @@ func TestB1StopIfIdleInvalidRestoresRunAndDoesNotBlockMessage(t *testing.T) {
 	b1Wait(t, "ifIdle 作废恢复 running 并放行消息", func() bool {
 		return len(runner.snapshot(func(r *b1Runner) []string { return r.sends })) == 1
 	})
-	rows, _ := eng.store.ListDeliveriesForThread(th.ID)
+	rows, _ := b1DeliveriesForThread(eng.store, th.ID)
 	stopSuperseded := false
 	for _, d := range rows {
 		if d.Kind == deliveryKindStop && d.State == deliveryStateSuperseded {
@@ -997,7 +1009,7 @@ func TestB1FollowupReplyCreatesNewQueuedTaskAndCancelDoesNotRevive(t *testing.T)
 			t.Fatal(insertErr)
 		}
 		b1Wait(t, "追问随取消任务作废", func() bool {
-			rows, _ := eng.store.ListDeliveriesForThread(bot.ID)
+			rows, _ := b1DeliveriesForThread(eng.store, bot.ID)
 			for _, d := range rows {
 				if d.Kind == deliveryKindFollowup && d.State == deliveryStateSuperseded {
 					return true

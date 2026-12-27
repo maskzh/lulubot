@@ -413,9 +413,6 @@ func (b *engineMCPBackend) SubagentSend(ctx context.Context, caller mcp.Caller, 
 	}
 	rootID, token, seq, managed, prepErr := b.eng.prepareSubagentSendTx(caller.Bot.ID, caller.ThreadID, trimmedID, trimmedMsg, curTurn, force)
 	if prepErr != nil {
-		if rootID == "" {
-			return "", mcp.ToolError{Message: prepErr.Error()}
-		}
 		return "", mcp.ToolError{Message: prepErr.Error()}
 	}
 	if !managed {

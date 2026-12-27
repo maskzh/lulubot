@@ -164,20 +164,12 @@ func (e *Engine) enqueueDeliverForTaskOnLoop(task protocol.DispatchTask, bot pro
 	if latestBot, ok := e.findBotLocked(bot.ID); ok {
 		bot = latestBot
 	}
-	rows, rowsErr := e.store.ListDeliveriesForTask(task.ID)
-	if rowsErr != nil {
-		log.Printf("[outbox] 读取任务投递历史失败 %s：%v", task.ID, rowsErr)
-		return
-	}
-	metaEpoch, err := e.store.TaskRetryEpoch(task.ID)
+	storedEpoch, err := e.store.TaskRetryEpoch(task.ID)
 	if err != nil {
 		log.Printf("[outbox] 读取任务重试轮次失败 %s：%v", task.ID, err)
 		return
 	}
-	epoch := taskRetryEpochRows(rows) + 1
-	if int(metaEpoch) > epoch {
-		epoch = int(metaEpoch)
-	}
+	epoch := taskRetryEpochValue(storedEpoch)
 	token := newDeliveryToken()
 	payload := e.buildTaskDeliveryPayloadLocked(task, bot, threadID, deliveryKindDeliver, nil, epoch, token)
 	commitErr := e.commitLocked(func(s *txSession) error {
@@ -261,14 +253,11 @@ func (e *Engine) mergeFollowUpAndEnqueueOnLoop(taskID string, fu protocol.TaskFo
 	}
 	taskCopy := cloneTaskSnapshot(base)
 	taskCopy.FollowUps = append(taskCopy.FollowUps, fu)
-	rows, rowsErr := e.store.ListDeliveriesForTask(taskID)
-	if rowsErr != nil {
-		return protocol.DispatchTask{}, false, rowsErr
+	epoch, epochErr := e.store.TaskRetryEpoch(taskID)
+	if epochErr != nil {
+		return protocol.DispatchTask{}, false, epochErr
 	}
-	epoch := taskRetryEpochRows(rows)
-	if metaEpoch, metaErr := e.store.TaskRetryEpoch(taskID); metaErr == nil && int(metaEpoch) > epoch {
-		epoch = int(metaEpoch)
-	}
+	epoch = taskRetryEpochValue(epoch)
 	token := newDeliveryToken()
 	fuCopy := fu
 	payload := e.buildTaskDeliveryPayloadLocked(taskCopy, bot, threadID, deliveryKindFollowup, &fuCopy, epoch, token)
@@ -334,15 +323,12 @@ func (e *Engine) enqueueReminderOnLoop(task protocol.DispatchTask, bot protocol.
 	taskCopy.ReplyReminded = true
 	taskCopy.AwaitTurnAfter = nil
 	prevAwait := intPtrCopy(base.AwaitTurnAfter)
-	rows, rowsErr := e.store.ListDeliveriesForTask(base.ID)
-	if rowsErr != nil {
-		log.Printf("[outbox] 读取提醒投递历史失败 %s：%v", base.ID, rowsErr)
+	storedEpoch, epochErr := e.store.TaskRetryEpoch(base.ID)
+	if epochErr != nil {
+		log.Printf("[outbox] 读取任务重试轮次失败 %s：%v", base.ID, epochErr)
 		return
 	}
-	epoch := taskRetryEpochRows(rows)
-	if metaEpoch, metaErr := e.store.TaskRetryEpoch(base.ID); metaErr == nil && int(metaEpoch) > epoch {
-		epoch = int(metaEpoch)
-	}
+	epoch := taskRetryEpochValue(storedEpoch)
 	token := newDeliveryToken()
 	payload := e.buildTaskDeliveryPayloadLocked(taskCopy, bot, threadID, deliveryKindReminder, nil, epoch, token)
 	payload.PreviousAwait = prevAwait
@@ -532,7 +518,7 @@ func (e *Engine) supersedeControlAffectedRowTx(s *txSession, d store.Delivery, r
 		if d.Kind == deliveryKindFollowup {
 			p := unmarshalDeliveryPayload(d.Payload)
 			p.ReconcileOnly = true
-			return s.tx.UpdateDeliveryPayload(d.ID, marshalDeliveryPayload(p), nowMs)
+			return s.UpdateDeliveryPayload(d.ID, marshalDeliveryPayload(p), nowMs)
 		}
 		_, err := s.SetDeliveryState(d.ID, []string{deliveryStateSending}, deliveryStateSuperseded, reason, nowMs)
 		return err
@@ -620,13 +606,12 @@ func (e *Engine) enqueueScheduleDelivery(req schedule.DeliveryRequest) error {
 	nowMs := now.UnixMilli()
 	token := newDeliveryToken()
 	message := strings.Replace(req.Message, "<lulubot ", fmt.Sprintf("<lulubot send=\"%s\" ", token), 1)
-	var closedThreadID string
 	err := e.commitOnLoop(func(s *txSession) error {
 		bot, ok := e.findBotLocked(req.Bot.ID)
 		if !ok {
 			return fmt.Errorf("目标 Bot 不存在")
 		}
-		sched, found, err := s.tx.GetSchedule(req.Schedule.ID)
+		sched, found, err := s.GetSchedule(req.Schedule.ID)
 		if err != nil {
 			return err
 		}
@@ -672,7 +657,7 @@ func (e *Engine) enqueueScheduleDelivery(req schedule.DeliveryRequest) error {
 		if !ok || !th.IsOpen() {
 			return nil
 		}
-		pauseVersion, err := s.tx.SchedulePauseVersion(sched.ID)
+		pauseVersion, err := s.SchedulePauseVersion(sched.ID)
 		if err != nil {
 			return err
 		}
@@ -695,7 +680,6 @@ func (e *Engine) enqueueScheduleDelivery(req schedule.DeliveryRequest) error {
 		})
 		return nil
 	})
-	_ = closedThreadID
 	if err != nil {
 		return err
 	}

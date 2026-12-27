@@ -291,7 +291,10 @@ func TestP2PendingWakeCircuitUsesOriginalTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := st.InsertBoardDelivery(store.BoardDelivery{BoardKey: project.ID, EventSeq: report.Seq, TargetThreadID: th.ID, State: "pending"}); err != nil {
+			if _, err := st.CommitTasks(func(tx store.TaskTx) error {
+				_, err := tx.InsertBoardDelivery(store.BoardDelivery{BoardKey: project.ID, EventSeq: report.Seq, TargetThreadID: th.ID, State: "pending"})
+				return err
+			}); err != nil {
 				t.Fatal(err)
 			}
 			if _, _, err := st.AppendBoardEntry(project.ID, store.BoardEntry{

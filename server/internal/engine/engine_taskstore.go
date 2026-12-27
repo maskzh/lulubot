@@ -184,6 +184,15 @@ func (e *Engine) applyTaskUpsertMemoryLocked(task protocol.DispatchTask, seq int
 			break
 		}
 	}
+	if s := e.activeTx; s != nil {
+		existed := oldIdx >= 0
+		var oldTask protocol.DispatchTask
+		if existed {
+			oldTask = cloneTaskSnapshot(e.tasks[oldIdx])
+		}
+		oldSeq, hadSeq := e.taskSeqs[task.ID]
+		s.recordUndo(func() { e.restoreTaskMemoryUndo(task.ID, oldTask, existed, oldSeq, hadSeq) })
+	}
 	if oldIdx >= 0 && protocol.IsPendingTaskStatus(task.Status) && len(e.tasks[oldIdx].Steps) > 0 {
 		task.Steps = append([]protocol.TaskStep(nil), e.tasks[oldIdx].Steps...)
 	}
@@ -193,6 +202,39 @@ func (e *Engine) applyTaskUpsertMemoryLocked(task protocol.DispatchTask, seq int
 		e.tasks = append(e.tasks, task)
 	}
 	e.taskSeqs[task.ID] = seq
+	e.sortTasksMemoryLocked()
+}
+
+// restoreTaskMemoryUndo 回滚单条任务的内存镜像与 seq 记录。
+func (e *Engine) restoreTaskMemoryUndo(taskID string, oldTask protocol.DispatchTask, existed bool, oldSeq int64, hadSeq bool) {
+	idx := -1
+	for i := range e.tasks {
+		if e.tasks[i].ID == taskID {
+			idx = i
+			break
+		}
+	}
+	if existed {
+		if idx >= 0 {
+			e.tasks[idx] = oldTask
+		} else {
+			e.tasks = append(e.tasks, oldTask)
+		}
+	} else if idx >= 0 {
+		e.tasks = append(e.tasks[:idx], e.tasks[idx+1:]...)
+	}
+	if hadSeq {
+		if e.taskSeqs == nil {
+			e.taskSeqs = make(map[string]int64)
+		}
+		e.taskSeqs[taskID] = oldSeq
+	} else if e.taskSeqs != nil {
+		delete(e.taskSeqs, taskID)
+	}
+	e.sortTasksMemoryLocked()
+}
+
+func (e *Engine) sortTasksMemoryLocked() {
 	sort.SliceStable(e.tasks, func(i, j int) bool {
 		im, jm := e.tasks[i].CreatedAt.UnixMilli(), e.tasks[j].CreatedAt.UnixMilli()
 		if im != jm {

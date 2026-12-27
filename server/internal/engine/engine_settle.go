@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -121,7 +122,7 @@ func (e *Engine) remindReplyLocked(task protocol.DispatchTask, bot protocol.Bot)
 
 func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
 	if err := e.withTx(func(s *txSession) error {
-		_, _, txErr := e.completeTaskInTx(s, task.ID, 0)
+		_, _, _, txErr := e.completeTaskInTx(s, task.ID, 0)
 		return txErr
 	}); err != nil {
 		log.Printf("[engine] 完成任务 %s 失败：%v", task.ID, err)
@@ -129,7 +130,8 @@ func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
 }
 
 // completeTaskInTx 在同一事务内完成任务、写看板回复事件并执行回传路由与唤醒任务创建。
-func (e *Engine) completeTaskInTx(s *txSession, taskID string, replyEventSeq int) (protocol.DispatchTask, bool, error) {
+// 永久不可达路由不报错、照常结单并返回 routeNotice；仅瞬态存储失败返回 error 触发回滚。
+func (e *Engine) completeTaskInTx(s *txSession, taskID string, replyEventSeq int) (protocol.DispatchTask, bool, string, error) {
 	nowTS := protocol.NewTimestamp(e.clock().UTC())
 	memSteps := e.taskStepsLocked(taskID)
 	e.turnState.cancelSettle(taskID)
@@ -147,7 +149,7 @@ func (e *Engine) completeTaskInTx(s *txSession, taskID string, replyEventSeq int
 		return true
 	})
 	if err != nil || !ok {
-		return updated, ok, err
+		return updated, ok, "", err
 	}
 	if _, err := e.dismissActiveBlockingSurfacesTx(s, func(sf protocol.BotSurface) bool {
 		hasOtherPending := false
@@ -162,22 +164,41 @@ func (e *Engine) completeTaskInTx(s *txSession, taskID string, replyEventSeq int
 		}
 		return !hasOtherPending && sf.TaskID == nil && sf.BotID == updated.BotID
 	}); err != nil {
-		return protocol.DispatchTask{}, false, err
+		return protocol.DispatchTask{}, false, "", err
 	}
 	boardEventSeq := replyEventSeq
+	routeNotice := ""
 	if updated.Reply != nil {
 		if caller, ok := e.findBotLocked(updated.BotID); ok {
-			event, _, appendErr := e.appendBoardReplyTx(s, updated, caller, updated.Reply.Text, "reply:"+updated.ID)
+			dedupKey := "reply:" + updated.ID
+			event, _, appendErr := e.appendBoardReplyTx(s, updated, caller, updated.Reply.Text, dedupKey)
 			if appendErr != nil {
-				return protocol.DispatchTask{}, false, appendErr
-			}
-			if boardEventSeq == 0 {
+				if !errors.Is(appendErr, ErrRouteUnavailable) {
+					return protocol.DispatchTask{}, false, "", appendErr
+				}
+				// 永久不可达仍保留看板回复事件、系统记录与 dropped 台账，避免结论丢失
+				if fallbackEntry, fallbackInserted, fallbackErr := e.appendBoardReplyEntryCoreTx(s, updated, caller, updated.Reply.Text, dedupKey); fallbackErr != nil {
+					return protocol.DispatchTask{}, false, "", fallbackErr
+				} else if fallbackInserted || fallbackEntry.Seq > 0 {
+					event = fallbackEntry
+					boardEventSeq = fallbackEntry.Seq
+				}
+				notice, noticeErr := e.recordCompletedRouteUnavailableTx(s, updated, boardEventSeq, appendErr)
+				if noticeErr != nil {
+					return protocol.DispatchTask{}, false, "", noticeErr
+				}
+				routeNotice = notice
+			} else if boardEventSeq == 0 {
 				boardEventSeq = event.Seq
 			}
 		}
 	}
-	if err := e.routeCompletedTaskTx(s, updated, boardEventSeq); err != nil {
-		return protocol.DispatchTask{}, false, err
+	if routeNotice == "" {
+		notice, routeErr := e.routeCompletedTaskTx(s, updated, boardEventSeq)
+		if routeErr != nil {
+			return protocol.DispatchTask{}, false, "", routeErr
+		}
+		routeNotice = notice
 	}
 	s.AfterCommit(func() {
 		e.archiveTopicTaskLocked(updated)
@@ -199,7 +220,7 @@ func (e *Engine) completeTaskInTx(s *txSession, taskID string, replyEventSeq int
 		}
 		e.flushThreadQueueLocked(updated.ThreadID)
 	})
-	return updated, true, nil
+	return updated, true, routeNotice, nil
 }
 
 func (e *Engine) failTaskLocked(taskID, reason string) {

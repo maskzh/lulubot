@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -177,13 +176,16 @@ func TestB2FromThreadIDStrictRouting(t *testing.T) {
 	stageAUpsertTask(t, eng, task)
 	caller := installCallerOnThread(t, eng, member.ID, memberThread.ID)
 	backend := &engineMCPBackend{eng: eng}
-	_, err := backend.Reply(context.Background(), caller, task.ID, "回传关闭话题", "", false)
-	if !errors.Is(err, ErrRouteUnavailable) {
-		t.Fatalf("目标话题关闭应返回 ErrRouteUnavailable，实际: %v", err)
+	result, err := backend.Reply(context.Background(), caller, task.ID, "回传关闭话题", "", false)
+	if err != nil {
+		t.Fatalf("来源话题关闭属永久不可达，reply 应正常结单不回滚: %v", err)
+	}
+	if !strings.Contains(result, "结论已保存") || !strings.Contains(result, "未回传") {
+		t.Fatalf("reply 应返回清晰提示，实际: %q", result)
 	}
 	got, _ := stageATaskByID(t, eng.store, task.ID)
-	if got.Status != protocol.TaskStatusRunning || got.Reply != nil {
-		t.Fatalf("回传不可达时 reply 事务必须回滚保持 running: %+v", got)
+	if got.Status != protocol.TaskStatusCompleted || got.Reply == nil || got.Reply.Text != "回传关闭话题" {
+		t.Fatalf("永久不可达时结论应保存并正常 completed: %+v", got)
 	}
 	closed, _, _ := eng.findThreadLocked(leadThread.ID)
 	if closed.Status != protocol.ThreadStatusClosed {
@@ -194,20 +196,112 @@ func TestB2FromThreadIDStrictRouting(t *testing.T) {
 			t.Fatalf("不可达时不得改投其他话题: %+v", tk)
 		}
 	}
-	if entries, _ := eng.store.LoadBoardEntries(project.ID); len(entries) != 0 {
-		t.Fatalf("reply 回滚不得写入看板事件: %+v", entries)
+	entries, _ := eng.store.LoadBoardEntries(project.ID)
+	var replySeq int
+	sawSystemNotice := false
+	for _, entry := range entries {
+		if entry.Kind == store.BoardEntryKindReply && entry.TaskID == task.ID && entry.Text == "回传关闭话题" {
+			replySeq = entry.Seq
+		}
+		if entry.Kind == store.BoardEntryKindSystem && entry.TaskID == task.ID && strings.Contains(entry.Text, "未回传") {
+			sawSystemNotice = true
+		}
+	}
+	if replySeq == 0 {
+		t.Fatalf("reply 永久不可达仍应照写看板回复事件: %+v", entries)
+	}
+	if !sawSystemNotice {
+		t.Fatalf("应写出发送方可感知的系统记录: %+v", entries)
+	}
+	var boardRows []store.BoardDelivery
+	if _, err := eng.store.CommitTasks(func(tx store.TaskTx) error {
+		var err error
+		boardRows, err = tx.ListBoardDeliveries(project.ID, leadThread.ID, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(boardRows) != 1 || boardRows[0].EventSeq != replySeq || boardRows[0].State != "dropped" || boardRows[0].WakeTaskID != nil {
+		t.Fatalf("永久不可达应把 board_deliveries 标 dropped: %+v", boardRows)
+	}
+
+	// 后续开放话题仍可正常回传入队（queued 不被阻塞）
+	openTask := b2ProjectTask("task-open-after-closed", lead, member, leadThread2, memberThread, time.Now().UTC())
+	stageAUpsertTask(t, eng, openTask)
+	if result, err := backend.Reply(context.Background(), caller, openTask.ID, "开放话题回传", "", false); err != nil || strings.Contains(result, "未回传") {
+		t.Fatalf("开放话题回传应正常成功: result=%q err=%v", result, err)
+	}
+	var openRows []store.BoardDelivery
+	if _, err := eng.store.CommitTasks(func(tx store.TaskTx) error {
+		var err error
+		openRows, err = tx.ListBoardDeliveries(project.ID, leadThread2.ID, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(openRows) != 1 || openRows[0].State != "enqueued" || openRows[0].WakeTaskID == nil {
+		t.Fatalf("后续开放话题回复应正常入队 queued 唤醒: %+v", openRows)
 	}
 
 	// 缺少 FromThreadID 的项目任务不得回退到项目外默认单聊
 	taskNoFrom := b2ProjectTask("task-no-from", lead, member, leadThread, memberThread, time.Now().UTC())
 	taskNoFrom.FromThreadID = nil
 	stageAUpsertTask(t, eng, taskNoFrom)
-	if _, err := backend.Reply(context.Background(), caller, taskNoFrom.ID, "缺少来源", "", false); !errors.Is(err, ErrRouteUnavailable) {
-		t.Fatalf("缺少 FromThreadID 应返回 ErrRouteUnavailable，实际: %v", err)
+	noFromResult, err := backend.Reply(context.Background(), caller, taskNoFrom.ID, "缺少来源", "", false)
+	if err != nil {
+		t.Fatalf("缺少 FromThreadID 属永久不可达，应正常结单返回提示: %v", err)
+	}
+	if !strings.Contains(noFromResult, "结论已保存") || !strings.Contains(noFromResult, "未回传") {
+		t.Fatalf("缺少 FromThreadID 应返回清晰提示，实际: %q", noFromResult)
 	}
 	gotNoFrom, _ := stageATaskByID(t, eng.store, taskNoFrom.ID)
-	if gotNoFrom.Status != protocol.TaskStatusRunning || gotNoFrom.Reply != nil {
-		t.Fatalf("缺少 FromThreadID 时不得假报成功: %+v", gotNoFrom)
+	if gotNoFrom.Status != protocol.TaskStatusCompleted || gotNoFrom.Reply == nil || gotNoFrom.Reply.Text != "缺少来源" {
+		t.Fatalf("缺少 FromThreadID 应保存结论并 completed: %+v", gotNoFrom)
+	}
+	for _, tk := range eng.store.LoadTasks() {
+		if tk.BotID == lead.ID && tk.ThreadID == lead.ID {
+			t.Fatalf("缺少 FromThreadID 不得回退到默认单聊: %+v", tk)
+		}
+	}
+
+	// 上游 Bot 已删除（不存在）：同样永久不可达，结论保存并 dropped 台账
+	ghostTask := b2ProjectTask("task-ghost-upstream", lead, member, leadThread2, memberThread, time.Now().UTC())
+	ghostID := "ghost-bot-deleted"
+	ghostTask.FromBotID = &ghostID
+	stageAUpsertTask(t, eng, ghostTask)
+	ghostResult, err := backend.Reply(context.Background(), caller, ghostTask.ID, "上游已删除回传", "", false)
+	if err != nil || !strings.Contains(ghostResult, "结论已保存") || !strings.Contains(ghostResult, "未回传") {
+		t.Fatalf("上游 Bot 删除应正常结单并返回提示: result=%q err=%v", ghostResult, err)
+	}
+	gotGhost, _ := stageATaskByID(t, eng.store, ghostTask.ID)
+	if gotGhost.Status != protocol.TaskStatusCompleted || gotGhost.Reply == nil {
+		t.Fatalf("上游 Bot 删除应保存结论并 completed: %+v", gotGhost)
+	}
+	ghostReplySeq := 0
+	for _, entry := range mustBoardEntries(t, eng, project.ID) {
+		if entry.Kind == store.BoardEntryKindReply && entry.TaskID == ghostTask.ID {
+			ghostReplySeq = entry.Seq
+		}
+	}
+	if ghostReplySeq == 0 {
+		t.Fatal("上游 Bot 删除时看板回复事件应照写")
+	}
+	var ghostRows []store.BoardDelivery
+	if _, err := eng.store.CommitTasks(func(tx store.TaskTx) error {
+		var err error
+		ghostRows, err = tx.ListBoardDeliveries(project.ID, leadThread2.ID, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ghostDropped := false
+	for _, row := range ghostRows {
+		if row.EventSeq == ghostReplySeq && row.State == "dropped" && row.WakeTaskID == nil {
+			ghostDropped = true
+		}
+	}
+	if !ghostDropped {
+		t.Fatalf("上游 Bot 删除应把对应 board_deliveries 标 dropped: %+v", ghostRows)
 	}
 
 	// 用户取消触发回流不可达：写可见系统记录且正常完成取消
@@ -220,7 +314,7 @@ func TestB2FromThreadIDStrictRouting(t *testing.T) {
 	if gotCancel.Status != protocol.TaskStatusCancelled {
 		t.Fatalf("取消应正常完成: %+v", gotCancel)
 	}
-	entries, _ := eng.store.LoadBoardEntries(project.ID)
+	entries, _ = eng.store.LoadBoardEntries(project.ID)
 	foundNotice := false
 	for _, entry := range entries {
 		if entry.Kind == store.BoardEntryKindSystem && strings.Contains(entry.Text, "回传目标不可达") {
@@ -230,6 +324,15 @@ func TestB2FromThreadIDStrictRouting(t *testing.T) {
 	if !foundNotice {
 		t.Fatalf("取消回流不可达应写入可见系统记录: %+v", entries)
 	}
+}
+
+func mustBoardEntries(t *testing.T, eng *Engine, boardKey string) []store.BoardEntry {
+	t.Helper()
+	entries, err := eng.store.LoadBoardEntries(boardKey)
+	if err != nil {
+		t.Fatalf("读取看板事件失败: %v", err)
+	}
+	return entries
 }
 
 func TestB2BoardLedgerBatchesZeroLoss(t *testing.T) {
@@ -260,8 +363,11 @@ func TestB2BoardLedgerBatchesZeroLoss(t *testing.T) {
 		}
 		seqs = append(seqs, entry.Seq)
 		tid := taskID
-		if err := eng.store.InsertBoardDelivery(store.BoardDelivery{
-			BoardKey: boardKey, EventSeq: entry.Seq, TargetThreadID: lead.ID, WakeTaskID: &tid, State: "enqueued",
+		if _, err := eng.store.CommitTasks(func(tx store.TaskTx) error {
+			_, err := tx.InsertBoardDelivery(store.BoardDelivery{
+				BoardKey: boardKey, EventSeq: entry.Seq, TargetThreadID: lead.ID, WakeTaskID: &tid, State: "enqueued",
+			})
+			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -433,90 +539,6 @@ func TestB2CollaborationLimits20(t *testing.T) {
 	if !state.CircuitBrokenByTurn["turn-wake"] || state.WakeCountByTurn["turn-wake"] != 20 {
 		t.Fatalf("第 21 次唤醒应熔断: %+v", state)
 	}
-}
-
-func b2InjectLegacyWake(t *testing.T, root, boardKey, threadID, requester, taskID string) {
-	t.Helper()
-	path := filepath.Join(root, "state", store.SQLiteDBFileName)
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=rw&_txlock=immediate&_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var body string
-	if err := db.QueryRow(`SELECT body FROM board_state WHERE board_key=?`, boardKey).Scan(&body); err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err := json.Unmarshal([]byte(body), &fields); err != nil {
-		t.Fatal(err)
-	}
-	fields["pending"+"WakeByThread"] = map[string]bool{threadID: true}
-	fields["pending"+"WakeRequesterByThread"] = map[string]string{threadID: requester}
-	fields["pending"+"WakeTaskIdByThread"] = map[string]string{threadID: taskID}
-	raw, _ := json.Marshal(fields)
-	if _, err := db.Exec(`UPDATE board_state SET body=? WHERE board_key=?`, string(raw), boardKey); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestB2LegacyWakeMigrationRestartIdempotentAndQueuedFlush(t *testing.T) {
-	root := t.TempDir()
-	raw := openStageAStore(t, root)
-	eng := b2StartEngine(t, root, raw, newStageAEngineRunner(), nil)
-	lead := stageACreateLead(t, eng)
-	boardKey := "legacy-board"
-	entry, _, err := raw.AppendBoardEntry(boardKey, store.BoardEntry{
-		Kind: store.BoardEntryKindReply, TaskID: "legacy-parent", FromName: "OtherBot", Text: "旧挂起正文", DedupKey: "legacy:1",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = entry
-	eng.Stop()
-	b2InjectLegacyWake(t, root, boardKey, lead.ID, "", "")
-	// 首次重启：迁移为 queued 唤醒任务 + board_deliveries，并清空旧标记
-	raw2 := openStageAStore(t, root)
-	eng2 := b2StartEngine(t, root, raw2, newStageAEngineRunner(), nil)
-	rows, err := raw2.ListPendingBoardDeliveries(lead.ID)
-	if err != nil || len(rows) != 1 || rows[0].BoardKey != boardKey || rows[0].WakeTaskID == nil {
-		t.Fatalf("旧挂起标记应转换为 board_deliveries 并绑定任务: %+v err=%v", rows, err)
-	}
-	var tasks []protocol.DispatchTask
-	for _, tk := range raw2.LoadTasks() {
-		if tk.ThreadID == lead.ID && strings.Contains(tk.Prompt, "旧挂起正文") {
-			tasks = append(tasks, tk)
-		}
-	}
-	if len(tasks) != 1 {
-		t.Fatalf("首次迁移应只生成 1 条唤醒任务: %+v", tasks)
-	}
-	var body string
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, "state", store.SQLiteDBFileName)+"?mode=ro&_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRow(`SELECT body FROM board_state WHERE board_key=?`, boardKey).Scan(&body); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	if strings.Contains(body, "pending"+"Wake") {
-		t.Fatalf("迁移后旧挂起标记应清空: %s", body)
-	}
-	eng2.Stop()
-	// 连续第二次重启：仍只有 1 条任务且不丢台账
-	raw3 := openStageAStore(t, root)
-	_ = b2StartEngine(t, root, raw3, newStageAEngineRunner(), nil)
-	tasks = nil
-	for _, tk := range raw3.LoadTasks() {
-		if tk.ThreadID == lead.ID && strings.Contains(tk.Prompt, "旧挂起正文") {
-			tasks = append(tasks, tk)
-		}
-	}
-	if len(tasks) != 1 {
-		t.Fatalf("连续重启不得重复生成唤醒任务: %+v", tasks)
-	}
-
 }
 
 // b2SubRunner 最小化子代理/终端命令模拟器，供子代理发送登记与恢复测试。

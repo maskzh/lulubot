@@ -129,13 +129,13 @@ func TestB3RetryOnlyFailedCancelledAndOwnership(t *testing.T) {
 			task.Reply = &protocol.TaskReply{Text: "完成", CreatedAt: protocol.NewTimestamp(now)}
 		}
 		stageAUpsertTask(t, eng, task)
-		before, _ := eng.store.ListDeliveriesForThread(bot.ID)
+		before, _ := b1DeliveriesForThread(eng.store, bot.ID)
 		eng.retryTask(task)
 		got, ok := stageATaskByID(t, eng.store, task.ID)
 		if !ok || got.Status != status {
 			t.Fatalf("%s 任务不得被重试改写: %+v", status, got)
 		}
-		after, _ := eng.store.ListDeliveriesForThread(bot.ID)
+		after, _ := b1DeliveriesForThread(eng.store, bot.ID)
 		if len(after) != len(before) {
 			t.Fatalf("%s 任务被拒重试不得写入投递行", status)
 		}
@@ -223,7 +223,7 @@ func TestB3RetryIsolatesOldRunResetsFieldsAndRejectsOldCaller(t *testing.T) {
 	if err != nil || meta != 2 {
 		t.Fatalf("RetryEpoch 应持久化为 2，实际=%d err=%v", meta, err)
 	}
-	rows, _ := eng.store.ListDeliveriesForThread(bot.ID)
+	rows, _ := b1DeliveriesForThread(eng.store, bot.ID)
 	hasStop := false
 	for _, d := range rows {
 		if d.Kind == deliveryKindDeliver {
@@ -571,4 +571,80 @@ func TestB3HistoricalRunningReplyCancelCompletesOnceAndInterruptsBeforeNext(t *t
 	if base.count("interrupt") != 1 || base.count("send") != 1 {
 		t.Fatalf("重复取消不得追加 interrupt 或发送: interrupts=%d sends=%d", base.count("interrupt"), base.count("send"))
 	}
+}
+
+func TestB3ClaimWritesAttemptGenerationBeforeAck(t *testing.T) {
+	sendEntered := make(chan struct{}, 1)
+	releaseSend := make(chan struct{})
+	runner := &b1Runner{}
+	runner.onSend = func(context.Context, string, string) (string, error) {
+		select {
+		case sendEntered <- struct{}{}:
+		default:
+		}
+		<-releaseSend
+		return `{"turn":2,"status":"idle"}`, nil
+	}
+	eng, _ := newB1Engine(t, runner, nil)
+	bot, err := eng.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	b1InstallRunningThread(t, eng, bot)
+	eng.doSync(func() {
+		if _, _, err := eng.mutateThreadLocked(bot.ID, func(cur *protocol.Thread) bool {
+			cur.Generation = 2
+			cur.Run.Generation = 2
+			cur.Run.TerminalName = protocol.ThreadTerminalName(bot.ID, 2)
+			return true
+		}); err != nil {
+			t.Errorf("提升话题代次失败: %v", err)
+		}
+	})
+	task := b1RunningTask("task-claim-window", bot, bot.ID)
+	payload := deliveryPayload{TaskID: task.ID, ThreadID: bot.ID, Message: "claim 窗口消息", SendToken: "tok-window", RetryEpoch: 1, BotID: bot.ID}
+	b1InsertPendingDelivery(t, eng, task, payload, "1")
+	select {
+	case <-sendEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("消息发送未开始")
+	}
+	var gen int
+	if _, err := eng.store.CommitTasks(func(tx store.TaskTx) error {
+		var gerr error
+		gen, gerr = tx.TaskAttemptGeneration(task.ID)
+		return gerr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if gen != 2 {
+		t.Fatalf("claim 后应立即把 attempt_generation 写为当前代次 2，实际 %d", gen)
+	}
+	oldCaller := mcp.Caller{Bot: bot, ThreadID: bot.ID, Generation: 1}
+	backend := &engineMCPBackend{eng: eng}
+	if _, err := backend.Reply(context.Background(), oldCaller, task.ID, "旧代回执", "", false); err == nil ||
+		!strings.Contains(err.Error(), "旧的执行轮次") {
+		t.Fatalf("claim 后 ack 前旧代 reply 应被拦截，实际: %v", err)
+	}
+	if _, err := backend.Post(context.Background(), oldCaller, task.ID, "旧代过程", ""); err == nil ||
+		!strings.Contains(err.Error(), "旧的执行轮次") {
+		t.Fatalf("claim 后 ack 前旧代 post 应被拦截，实际: %v", err)
+	}
+	got, _ := stageATaskByID(t, eng.store, task.ID)
+	if got.Reply != nil || len(got.PostReplies) != 0 {
+		t.Fatalf("旧代 reply/post 不得写入任务: %+v", got)
+	}
+	close(releaseSend)
+	b1Wait(t, "消息投递完成", func() bool {
+		rows, err := eng.store.ListDeliveriesForTask(task.ID)
+		if err != nil {
+			return false
+		}
+		for _, d := range rows {
+			if d.Kind == deliveryKindDeliver && d.State == deliveryStateDone {
+				return true
+			}
+		}
+		return false
+	})
 }

@@ -283,7 +283,7 @@ var workerAllowedEngineCalls = map[string]bool{
 	"claimAndMarkSending": true, "ensureSessionForJob": true, "failPendingDelivery": true,
 	"executeDeliveryJob": true, "finishDeliveryJob": true, "validateAttemptBeforeIO": true,
 	"supersedeSendingDelivery": true, "workerStartTerminal": true, "workerStopTerminal": true,
-	"ensureThreadSessionForWorker": true,
+	"ensureThreadSessionForWorker": true, "confirmTimedOutMessageOutcome": true,
 }
 
 // allowedSpawnFuncs e.spawn 白名单函数。

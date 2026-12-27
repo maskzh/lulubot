@@ -169,7 +169,7 @@ func (e *Engine) finishBoardLedgerDeliveryTx(s *txSession, d store.Delivery, p d
 	if len(remaining) == 0 {
 		return nil
 	}
-	rec, found, err := s.tx.GetTask(d.TaskID)
+	rec, found, err := s.GetTask(d.TaskID)
 	if err != nil || !found {
 		return err
 	}

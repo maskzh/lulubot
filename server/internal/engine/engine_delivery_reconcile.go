@@ -36,14 +36,7 @@ func (e *Engine) prepareStartupReconcileBootstrap() error {
 	e.startupInterrupts = nil
 	e.startupKickThreads = make(map[string]bool)
 	nowMs := timeNowMs(e)
-	legacyFlags, legacyErr := e.store.ListLegacyWakeFlags()
-	if legacyErr != nil {
-		return legacyErr
-	}
 	return e.commitBootstrap(func(s *txSession) error {
-		if err := e.migrateLegacyBoardWakesTx(s, legacyFlags); err != nil {
-			return err
-		}
 		if err := e.resumePendingBoardDeliveriesTx(s); err != nil {
 			return err
 		}
@@ -62,7 +55,7 @@ func (e *Engine) prepareStartupReconcileBootstrap() error {
 				needReset := d.State == deliveryStateSending || p.NextRetryMs != 0
 				if needReset {
 					p.NextRetryMs = 0
-					if err := s.tx.UpdateDeliveryPayload(d.ID, marshalDeliveryPayload(p), nowMs); err != nil {
+					if err := s.UpdateDeliveryPayload(d.ID, marshalDeliveryPayload(p), nowMs); err != nil {
 						return err
 					}
 				}
@@ -162,14 +155,12 @@ func (e *Engine) confirmDeliveryAttempt(ctx context.Context, c startupConfirm, f
 		e.retryConfirmQuery(ctx, c, failures, nil)
 		return
 	}
-	qctx, cancel := context.WithTimeout(ctx, confirmQueryTimeout)
-	out, ok := e.runtime.ReadTerminalOutputChecked(qctx, termName, confirmReadLines)
-	cancel()
-	if !ok {
+	found, queried := e.queryTerminalToken(ctx, termName, token)
+	if !queried {
 		e.retryConfirmQuery(ctx, c, failures, nil)
 		return
 	}
-	if strings.Contains(out, token) {
+	if found {
 		e.finishConfirmedDelivery(c, deliveryStateDone, "")
 		return
 	}
@@ -272,22 +263,18 @@ func (e *Engine) finishReconcileInterrupt(item startupInterrupt, terminalWorking
 			canReplay = false
 		}
 		if canReplay && item.payload.TaskID != "" {
-			_, found, err := s.tx.GetTask(item.payload.TaskID)
+			_, found, err := s.GetTask(item.payload.TaskID)
 			if err != nil {
 				return err
 			}
 			if !found {
 				canReplay = false
 			} else {
-				rows, err := s.tx.ListDeliveriesForTask(item.payload.TaskID)
+				epoch, err := s.TaskRetryEpoch(item.payload.TaskID)
 				if err != nil {
 					return err
 				}
-				metaEpoch, err := s.TaskRetryEpoch(item.payload.TaskID)
-				if err != nil {
-					return err
-				}
-				if maxInt(taskRetryEpochRows(rows), metaEpoch) != item.payload.RetryEpoch {
+				if taskRetryEpochValue(epoch) != item.payload.RetryEpoch {
 					canReplay = false
 				}
 			}
@@ -298,7 +285,7 @@ func (e *Engine) finishReconcileInterrupt(item startupInterrupt, terminalWorking
 		}
 		p := item.payload
 		p.NextRetryMs = 0
-		if err := s.tx.UpdateDeliveryPayload(cur.ID, marshalDeliveryPayload(p), nowMs); err != nil {
+		if err := s.UpdateDeliveryPayload(cur.ID, marshalDeliveryPayload(p), nowMs); err != nil {
 			return err
 		}
 		if cur.State == deliveryStateSending {
@@ -327,7 +314,7 @@ func (e *Engine) reconcileRunningTasksInvariantTx(s *txSession, nowMs int64) err
 		}
 	}
 	for _, id := range ids {
-		rec, found, err := s.tx.GetTask(id)
+		rec, found, err := s.GetTask(id)
 		if err != nil {
 			return err
 		}
@@ -338,7 +325,7 @@ func (e *Engine) reconcileRunningTasksInvariantTx(s *txSession, nowMs int64) err
 		if tk.Reply != nil || tk.AwaitTurnAfter != nil {
 			continue
 		}
-		rows, err := s.tx.ListDeliveriesForTask(id)
+		rows, err := s.ListDeliveriesForTask(id)
 		if err != nil {
 			return err
 		}

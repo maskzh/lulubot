@@ -16,7 +16,7 @@ func (e *Engine) mutateSurface(surfaceID string, mutate func(sf *protocol.BotSur
 		ok      bool
 	)
 	if runErr := e.commitOnLoop(func(s *txSession) error {
-		surfaces, err := s.tx.LoadSurfaces()
+		surfaces, err := s.LoadSurfaces()
 		if err != nil {
 			return err
 		}
@@ -43,7 +43,7 @@ func (e *Engine) mutateSurface(surfaceID string, mutate func(sf *protocol.BotSur
 func (e *Engine) mutateSurfaceValidated(request protocol.BotSurface, mutate func(sf *protocol.BotSurface)) (updated protocol.BotSurface, thread protocol.Thread, bot protocol.Bot, ok bool, found bool) {
 	if !e.doSync(func() {
 		if txErr := e.commitLocked(func(s *txSession) error {
-			surfaces, loadErr := s.tx.LoadSurfaces()
+			surfaces, loadErr := s.LoadSurfaces()
 			if loadErr != nil {
 				return loadErr
 			}

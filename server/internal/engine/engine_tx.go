@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -10,30 +9,16 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-// errTxAborted 内层写入失败导致事务必然回滚的哨兵错误。
-var errTxAborted = errors.New("事务已中止")
-
 // txSession 一次提交事务的会话：所有写入与副作用延迟到 COMMIT 成功后执行。
 type txSession struct {
+	store.TaskTx
 	e           *Engine
-	tx          store.TaskTx
 	bootstrap   bool
-	aborted     bool
-	abortErr    error
 	broadcasts  []func()
 	afterCommit []func()
 	boardKeys   map[string]bool
-}
-
-// txSnapshot 事务开始前的内存镜像深拷贝快照，用于回滚时零污染恢复。
-type txSnapshot struct {
-	tasks         []protocol.DispatchTask
-	threads       []protocol.Thread
-	surfaces      []protocol.BotSurface
-	bots          []protocol.Bot
-	schedules     []protocol.BotSchedule
-	taskSeqs      map[string]int64
-	lastCommitSeq uint64
+	// undo 内存镜像修改的逆操作栈，回滚/panic 时倒序恢复，避免每笔事务全量深拷贝。
+	undo []func()
 }
 
 func cloneTaskSnapshot(tk protocol.DispatchTask) protocol.DispatchTask {
@@ -64,53 +49,6 @@ func cloneSurfaceSnapshot(sf protocol.BotSurface) protocol.BotSurface {
 		cp.IMSource = &v
 	}
 	return cp
-}
-
-func cloneBotSnapshot(b protocol.Bot) protocol.Bot {
-	cp := b
-	cp.EnabledMCPs = append([]string(nil), b.EnabledMCPs...)
-	cp.EnabledSkills = append([]string(nil), b.EnabledSkills...)
-	cp.DisabledToolGroups = append([]string(nil), b.DisabledToolGroups...)
-	cp.IMChannels = append([]protocol.IMChannelConfig(nil), b.IMChannels...)
-	return cp
-}
-
-func (e *Engine) snapshotTxState() txSnapshot {
-	snap := txSnapshot{
-		tasks:         make([]protocol.DispatchTask, len(e.tasks)),
-		threads:       make([]protocol.Thread, len(e.threads)),
-		surfaces:      make([]protocol.BotSurface, len(e.surfaces)),
-		bots:          make([]protocol.Bot, len(e.bots)),
-		schedules:     append([]protocol.BotSchedule(nil), e.schedules...),
-		taskSeqs:      make(map[string]int64, len(e.taskSeqs)),
-		lastCommitSeq: e.lastCommitSeq,
-	}
-	for i, tk := range e.tasks {
-		snap.tasks[i] = cloneTaskSnapshot(tk)
-	}
-	for i, th := range e.threads {
-		snap.threads[i] = cloneThread(th)
-	}
-	for i, sf := range e.surfaces {
-		snap.surfaces[i] = cloneSurfaceSnapshot(sf)
-	}
-	for i, b := range e.bots {
-		snap.bots[i] = cloneBotSnapshot(b)
-	}
-	for k, v := range e.taskSeqs {
-		snap.taskSeqs[k] = v
-	}
-	return snap
-}
-
-func (e *Engine) restoreTxState(snap txSnapshot) {
-	e.tasks = snap.tasks
-	e.threads = snap.threads
-	e.surfaces = snap.surfaces
-	e.bots = snap.bots
-	e.schedules = snap.schedules
-	e.taskSeqs = snap.taskSeqs
-	e.lastCommitSeq = snap.lastCommitSeq
 }
 
 // commitLocked 唯一写事务入口：仅允许在 runLoop 协程内调用，否则 panic。
@@ -157,7 +95,7 @@ func (e *Engine) commitOffLoop(fn func(*txSession) error) error {
 }
 
 func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
-	snap := e.snapshotTxState()
+	oldCommitSeq := e.lastCommitSeq
 	oldWindow := protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)
 	s := &txSession{e: e, bootstrap: bootstrap}
 	var res store.TaskCommitResult
@@ -170,29 +108,19 @@ func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
 			}
 		}()
 		res, err = e.store.CommitTasks(func(tx store.TaskTx) error {
-			s.tx = tx
+			s.TaskTx = tx
 			e.activeTx = s
 			defer func() { e.activeTx = nil }()
-			fnErr := fn(s)
-			if fnErr != nil {
-				return fnErr
-			}
-			if s.aborted {
-				if s.abortErr != nil {
-					return s.abortErr
-				}
-				return errTxAborted
-			}
-			return nil
+			return fn(s)
 		})
 	}()
 	e.activeTx = nil
 	if panicked != nil {
-		e.restoreTxState(snap)
+		s.rollbackMemory()
 		panic(panicked)
 	}
 	if err != nil {
-		e.restoreTxState(snap)
+		s.rollbackMemory()
 		return err
 	}
 	if e.txApplyFailureHook != nil {
@@ -202,9 +130,9 @@ func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
 		}
 	}
 	if res.CommitSeq != 0 {
-		if res.CommitSeq != snap.lastCommitSeq+1 {
+		if res.CommitSeq != oldCommitSeq+1 {
 			if !e.recoverCommitSeqGapLocked(res.CommitSeq) {
-				applyErr := fmt.Errorf("提交序号缺口无法本地恢复：期望 %d 实际 %d", snap.lastCommitSeq+1, res.CommitSeq)
+				applyErr := fmt.Errorf("提交序号缺口无法本地恢复：期望 %d 实际 %d", oldCommitSeq+1, res.CommitSeq)
 				e.recordFatalErr(applyErr)
 				return applyErr
 			}
@@ -328,12 +256,18 @@ func (e *Engine) FatalErr() error {
 	return e.fatalErr
 }
 
-func (s *txSession) abort(err error) error {
-	if err != nil && !s.aborted {
-		s.aborted = true
-		s.abortErr = err
+// recordUndo 记录一条内存镜像逆操作，事务失败时倒序回放恢复旧值。
+func (s *txSession) recordUndo(fn func()) {
+	if fn != nil {
+		s.undo = append(s.undo, fn)
 	}
-	return err
+}
+
+func (s *txSession) rollbackMemory() {
+	for i := len(s.undo) - 1; i >= 0; i-- {
+		s.undo[i]()
+	}
+	s.undo = nil
 }
 
 // activeTxOnLoop 仅在当前协程正是 runLoop 时返回活动事务，避免跨协程读取。
@@ -358,54 +292,26 @@ func (s *txSession) Broadcast(fn func()) {
 	}
 }
 
-func (s *txSession) PutTask(task protocol.DispatchTask) (store.TaskRecord, error) {
-	rec, err := s.tx.PutTask(task)
-	return rec, s.abort(err)
-}
-
-func (s *txSession) TaskRetryEpoch(taskID string) (int, error) {
-	v, err := s.tx.TaskRetryEpoch(taskID)
-	return v, s.abort(err)
-}
-
-func (s *txSession) SetTaskRetryEpoch(taskID string, epoch int) error {
-	return s.abort(s.tx.SetTaskRetryEpoch(taskID, epoch))
-}
-
-func (s *txSession) TaskAttemptGeneration(taskID string) (int, error) {
-	v, err := s.tx.TaskAttemptGeneration(taskID)
-	return v, s.abort(err)
-}
-
-func (s *txSession) SetTaskAttemptGeneration(taskID string, generation int) error {
-	return s.abort(s.tx.SetTaskAttemptGeneration(taskID, generation))
-}
-
-func (s *txSession) ListDeliveriesForTask(taskID string) ([]store.Delivery, error) {
-	rows, err := s.tx.ListDeliveriesForTask(taskID)
-	return rows, s.abort(err)
-}
-
 func (s *txSession) PutThread(thread protocol.Thread) error {
-	if err := s.tx.UpsertThread(thread); err != nil {
-		return s.abort(err)
+	if err := s.TaskTx.UpsertThread(thread); err != nil {
+		return err
 	}
 	s.applyThreadMemory(thread)
 	return nil
 }
 
 func (s *txSession) PutSurface(surface protocol.BotSurface, archivedTaskID *string) error {
-	if err := s.tx.PutSurface(surface, archivedTaskID); err != nil {
-		return s.abort(err)
+	if err := s.TaskTx.PutSurface(surface, archivedTaskID); err != nil {
+		return err
 	}
 	s.applySurfaceMemory(surface)
 	return nil
 }
 
 func (s *txSession) DismissActiveBlockingSurfaces(predicate func(protocol.BotSurface) bool) (bool, []protocol.BotSurface, error) {
-	surfaces, loadErr := s.tx.LoadSurfaces()
+	surfaces, loadErr := s.TaskTx.LoadSurfaces()
 	if loadErr != nil {
-		return false, nil, s.abort(loadErr)
+		return false, nil, loadErr
 	}
 	var dismissed []protocol.BotSurface
 	for _, sf := range surfaces {
@@ -416,9 +322,9 @@ func (s *txSession) DismissActiveBlockingSurfaces(predicate func(protocol.BotSur
 			dismissed = append(dismissed, cp)
 		}
 	}
-	changed, err := s.tx.DismissActiveBlockingSurfaces(predicate)
+	changed, err := s.TaskTx.DismissActiveBlockingSurfaces(predicate)
 	if err != nil {
-		return false, nil, s.abort(err)
+		return false, nil, err
 	}
 	if !changed {
 		return false, nil, nil
@@ -429,121 +335,37 @@ func (s *txSession) DismissActiveBlockingSurfaces(predicate func(protocol.BotSur
 	return true, dismissed, nil
 }
 
-func (s *txSession) InsertDelivery(d store.Delivery) (store.Delivery, error) {
-	inserted, err := s.tx.InsertDelivery(d)
-	return inserted, s.abort(err)
-}
-
-func (s *txSession) MarkDeliverySending(id string, generation int, turnBefore *int, nowMs int64) (store.Delivery, bool, error) {
-	d, ok, err := s.tx.MarkDeliverySending(id, generation, turnBefore, nowMs)
-	return d, ok, s.abort(err)
-}
-
-func (s *txSession) AckDelivery(id string, attempt int, state, result string, nowMs int64) (bool, error) {
-	ok, err := s.tx.AckDelivery(id, attempt, state, result, nowMs)
-	return ok, s.abort(err)
-}
-
-func (s *txSession) SetDeliveryState(id string, fromStates []string, toState, result string, nowMs int64) (bool, error) {
-	ok, err := s.tx.SetDeliveryState(id, fromStates, toState, result, nowMs)
-	return ok, s.abort(err)
-}
-
-func (s *txSession) ListOpenDeliveries(threadID string) ([]store.Delivery, error) {
-	items, err := s.tx.ListOpenDeliveries(threadID)
-	return items, s.abort(err)
-}
-
-func (s *txSession) GetDelivery(id string) (store.Delivery, bool, error) {
-	d, ok, err := s.tx.GetDelivery(id)
-	return d, ok, s.abort(err)
-}
-
-func (s *txSession) touchBoard(boardKey string) {
-	if s.boardKeys == nil {
-		s.boardKeys = make(map[string]bool)
-	}
-	s.boardKeys[boardKey] = true
-}
-
-func (s *txSession) LoadBoardEntries(boardKey string) ([]store.BoardEntry, error) {
-	entries, err := s.tx.LoadBoardEntries(boardKey)
-	return entries, s.abort(err)
-}
-
-func (s *txSession) LoadBoardState(boardKey string) (store.BoardState, bool, error) {
-	st, exists, err := s.tx.LoadBoardState(boardKey)
-	return st, exists, s.abort(err)
-}
-
-func (s *txSession) AppendBoardEntry(boardKey string, entry store.BoardEntry) (store.BoardEntry, bool, error) {
-	res, inserted, err := s.tx.AppendBoardEntry(boardKey, entry)
-	if err != nil {
-		return store.BoardEntry{}, false, s.abort(err)
-	}
-	if inserted {
-		s.touchBoard(boardKey)
-	}
-	return res, inserted, nil
-}
-
-func (s *txSession) AppendSubagentBoardReport(boardKey string, entry store.BoardEntry, mutate func(*store.BoardState) bool) (store.BoardEntry, bool, bool, error) {
-	res, inserted, updated, err := s.tx.AppendSubagentBoardReport(boardKey, entry, mutate)
-	if err != nil {
-		return store.BoardEntry{}, false, false, s.abort(err)
-	}
-	if inserted || updated {
-		s.touchBoard(boardKey)
-	}
-	return res, inserted, updated, nil
-}
-
-func (s *txSession) UpdateBoardState(boardKey string, mutate func(*store.BoardState) bool) (store.BoardState, bool, error) {
-	st, updated, err := s.tx.UpdateBoardState(boardKey, mutate)
-	if err != nil {
-		return store.BoardState{}, false, s.abort(err)
-	}
-	if updated {
-		s.touchBoard(boardKey)
-	}
-	return st, updated, nil
-}
-
-func (s *txSession) InsertBoardDelivery(d store.BoardDelivery) (bool, error) {
-	inserted, err := s.tx.InsertBoardDelivery(d)
-	return inserted, s.abort(err)
-}
-
-func (s *txSession) ListBoardDeliveries(boardKey, threadID string, states []string) ([]store.BoardDelivery, error) {
-	items, err := s.tx.ListBoardDeliveries(boardKey, threadID, states)
-	return items, s.abort(err)
-}
-
-func (s *txSession) ListAllBoardDeliveries(states []string) ([]store.BoardDelivery, error) {
-	items, err := s.tx.ListAllBoardDeliveries(states)
-	return items, s.abort(err)
-}
-
-func (s *txSession) SetBoardDeliveryState(boardKey string, eventSeq int, targetThreadID string, fromStates []string, toState string, wakeTaskID *string, nowMs int64) (bool, error) {
-	ok, err := s.tx.SetBoardDeliveryState(boardKey, eventSeq, targetThreadID, fromStates, toState, wakeTaskID, nowMs)
-	if err != nil {
-		return false, s.abort(err)
-	}
-	if ok {
-		s.touchBoard(boardKey)
-	}
-	return ok, nil
-}
-
 func (s *txSession) applyThreadMemory(thread protocol.Thread) {
 	next := cloneThread(thread)
 	idx := -1
+	var oldThread protocol.Thread
 	for i := range s.e.threads {
 		if s.e.threads[i].ID == next.ID {
 			idx = i
+			oldThread = cloneThread(s.e.threads[i])
 			break
 		}
 	}
+	threadID := next.ID
+	existed := idx >= 0
+	s.recordUndo(func() {
+		restoreIdx := -1
+		for i := range s.e.threads {
+			if s.e.threads[i].ID == threadID {
+				restoreIdx = i
+				break
+			}
+		}
+		if existed {
+			if restoreIdx >= 0 {
+				s.e.threads[restoreIdx] = oldThread
+			} else {
+				s.e.threads = append(s.e.threads, oldThread)
+			}
+		} else if restoreIdx >= 0 {
+			s.e.threads = append(s.e.threads[:restoreIdx], s.e.threads[restoreIdx+1:]...)
+		}
+	})
 	if idx >= 0 {
 		s.e.threads[idx] = next
 	} else {
@@ -554,12 +376,34 @@ func (s *txSession) applyThreadMemory(thread protocol.Thread) {
 
 func (s *txSession) applySurfaceMemory(surface protocol.BotSurface) {
 	idx := -1
+	var oldSurface protocol.BotSurface
 	for i := range s.e.surfaces {
 		if s.e.surfaces[i].ID == surface.ID {
 			idx = i
+			oldSurface = cloneSurfaceSnapshot(s.e.surfaces[i])
 			break
 		}
 	}
+	surfaceID := surface.ID
+	existed := idx >= 0
+	s.recordUndo(func() {
+		restoreIdx := -1
+		for i := range s.e.surfaces {
+			if s.e.surfaces[i].ID == surfaceID {
+				restoreIdx = i
+				break
+			}
+		}
+		if existed {
+			if restoreIdx >= 0 {
+				s.e.surfaces[restoreIdx] = oldSurface
+			} else {
+				s.e.surfaces = append(s.e.surfaces, oldSurface)
+			}
+		} else if restoreIdx >= 0 {
+			s.e.surfaces = append(s.e.surfaces[:restoreIdx], s.e.surfaces[restoreIdx+1:]...)
+		}
+	})
 	cp := cloneSurfaceSnapshot(surface)
 	if idx >= 0 {
 		s.e.surfaces[idx] = cp
@@ -571,24 +415,55 @@ func (s *txSession) applySurfaceMemory(surface protocol.BotSurface) {
 	})
 }
 
-func (s *txSession) UpsertProject(project protocol.Project) error {
-	return s.abort(s.tx.UpsertProject(project))
-}
-
-func (s *txSession) UpsertSchedule(sc protocol.BotSchedule) error {
-	return s.abort(s.tx.UpsertSchedule(sc))
-}
-
-func (s *txSession) CreateSchedule(sc protocol.BotSchedule) error {
-	return s.abort(s.tx.CreateSchedule(sc))
-}
-
-func (s *txSession) DeleteSchedule(id string) (bool, error) {
-	deleted, err := s.tx.DeleteSchedule(id)
-	if err != nil {
-		return false, s.abort(err)
+func (s *txSession) touchBoard(boardKey string) {
+	if s.boardKeys == nil {
+		s.boardKeys = make(map[string]bool)
 	}
-	return deleted, nil
+	s.boardKeys[boardKey] = true
+}
+
+func (s *txSession) AppendBoardEntry(boardKey string, entry store.BoardEntry) (store.BoardEntry, bool, error) {
+	res, inserted, err := s.TaskTx.AppendBoardEntry(boardKey, entry)
+	if err != nil {
+		return store.BoardEntry{}, false, err
+	}
+	if inserted {
+		s.touchBoard(boardKey)
+	}
+	return res, inserted, nil
+}
+
+func (s *txSession) AppendSubagentBoardReport(boardKey string, entry store.BoardEntry, mutate func(*store.BoardState) bool) (store.BoardEntry, bool, bool, error) {
+	res, inserted, updated, err := s.TaskTx.AppendSubagentBoardReport(boardKey, entry, mutate)
+	if err != nil {
+		return store.BoardEntry{}, false, false, err
+	}
+	if inserted || updated {
+		s.touchBoard(boardKey)
+	}
+	return res, inserted, updated, nil
+}
+
+func (s *txSession) UpdateBoardState(boardKey string, mutate func(*store.BoardState) bool) (store.BoardState, bool, error) {
+	st, updated, err := s.TaskTx.UpdateBoardState(boardKey, mutate)
+	if err != nil {
+		return store.BoardState{}, false, err
+	}
+	if updated {
+		s.touchBoard(boardKey)
+	}
+	return st, updated, nil
+}
+
+func (s *txSession) SetBoardDeliveryState(boardKey string, eventSeq int, targetThreadID string, fromStates []string, toState string, wakeTaskID *string, nowMs int64) (bool, error) {
+	ok, err := s.TaskTx.SetBoardDeliveryState(boardKey, eventSeq, targetThreadID, fromStates, toState, wakeTaskID, nowMs)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		s.touchBoard(boardKey)
+	}
+	return ok, nil
 }
 
 // engineSchedulerStore 将调度器写库路由到引擎 runLoop 事务的存储门面。

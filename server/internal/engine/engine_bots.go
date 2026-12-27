@@ -417,7 +417,7 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 				return err
 			}
 		}
-		res, err := s.tx.DeleteBotWithResult(target.ID)
+		res, err := s.DeleteBotWithResult(target.ID)
 		if err != nil {
 			return err
 		}

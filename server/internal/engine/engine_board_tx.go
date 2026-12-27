@@ -68,6 +68,23 @@ func (e *Engine) appendBoardReplyTx(s *txSession, task protocol.DispatchTask, ca
 	if strings.TrimSpace(trimmed) == "" {
 		return store.BoardEntry{}, false, nil
 	}
+	if project, ok := e.projectForTaskLocked(task); ok {
+		if strings.TrimSpace(ptrValue(task.FromBotID)) == "" {
+			return store.BoardEntry{}, false, nil
+		}
+		callerBot, exists := e.findBotLocked(caller.ID)
+		if project.Status != protocol.ProjectStatusActive || !exists || !isBotProjectMember(project, callerBot) {
+			return store.BoardEntry{}, false, fmt.Errorf("%w：项目已归档或调用方已不是项目成员", ErrRouteUnavailable)
+		}
+	}
+	return e.appendBoardReplyEntryCoreTx(s, task, caller, trimmed, dedupKey)
+}
+
+// appendBoardReplyEntryCoreTx 构造并写入看板回复事件（不做成员校验，供永久不可达兜底保留事件）。
+func (e *Engine) appendBoardReplyEntryCoreTx(s *txSession, task protocol.DispatchTask, caller protocol.Bot, trimmed, dedupKey string) (store.BoardEntry, bool, error) {
+	if strings.TrimSpace(trimmed) == "" {
+		return store.BoardEntry{}, false, nil
+	}
 	entry := store.BoardEntry{
 		Timestamp: protocol.NewTimestamp(e.clock().UTC()), Kind: store.BoardEntryKindReply, TurnID: task.TurnID,
 		TaskID: task.ID, ParentTaskID: ptrValue(task.ParentTaskID), FromBotID: caller.ID, FromName: caller.Name,
@@ -80,10 +97,6 @@ func (e *Engine) appendBoardReplyTx(s *txSession, task protocol.DispatchTask, ca
 	if project, ok := e.projectForTaskLocked(task); ok {
 		if strings.TrimSpace(entry.TargetBotID) == "" {
 			return store.BoardEntry{}, false, nil
-		}
-		callerBot, exists := e.findBotLocked(caller.ID)
-		if project.Status != protocol.ProjectStatusActive || !exists || !isBotProjectMember(project, callerBot) {
-			return store.BoardEntry{}, false, fmt.Errorf("%w：项目已归档或调用方已不是项目成员", ErrRouteUnavailable)
 		}
 		return e.appendBoardEntryTx(s, project.ID, entry)
 	}
@@ -310,7 +323,6 @@ func (e *Engine) enqueueBoardWakeTx(s *txSession, spec boardWakeSpec) (bool, err
 	}
 	if spec.CountWake && !spec.Subagent {
 		if isProject {
-			project, _ := e.findProjectLocked(boardKey)
 			state, _, err := s.LoadBoardState(boardKey)
 			if err != nil {
 				return false, err
@@ -331,7 +343,6 @@ func (e *Engine) enqueueBoardWakeTx(s *txSession, spec boardWakeSpec) (bool, err
 				_, _ = s.SetBoardDeliveryState(boardKey, spec.EventSeq, targetThreadID, []string{"pending"}, "dropped", nil, nowMs)
 				return false, e.triggerBoardCircuitBreakTx(s, boardKey, spec.SenderID, spec.ParentTaskID, turnID, spec.RelayDepth, reason)
 			}
-			_ = project
 		} else {
 			state, _, err := s.LoadBoardState(boardKey)
 			if err != nil {
@@ -529,11 +540,8 @@ func (e *Engine) forwardReplyTx(s *txSession, task protocol.DispatchTask, strict
 	}
 	now := e.clock().UTC()
 	targetThreadID := ptrValue(task.FromThreadID)
-	if task.RootTaskID != nil && strings.TrimSpace(*task.RootTaskID) != "" {
-		// 协作板任务走看板唤醒路径，不在此处直接转发
-	}
-	if targetThreadID == "" {
-		return fmt.Errorf("%w：缺少来源话题 FromThreadID", ErrRouteUnavailable)
+	if strings.TrimSpace(targetThreadID) == "" {
+		return routeUnavailable(strict, "缺少来源话题 FromThreadID")
 	}
 	th, _, exists := e.findThreadLocked(targetThreadID)
 	if !exists {
@@ -581,8 +589,75 @@ func (e *Engine) forwardReplyTx(s *txSession, task protocol.DispatchTask, strict
 	return nil
 }
 
-// routeCompletedTaskTx 事务内完成任务后的协作板/回传路由（失败整体回滚）。
-func (e *Engine) routeCompletedTaskTx(s *txSession, task protocol.DispatchTask, replyEventSeq int) error {
+// routeCompletedTaskTx 事务内完成任务后的协作板/回传路由：永久不可达照常结单并返回可见提示，仅瞬态失败回滚。
+func (e *Engine) routeCompletedTaskTx(s *txSession, task protocol.DispatchTask, replyEventSeq int) (string, error) {
+	if err := e.routeCompletedTaskCoreTx(s, task, replyEventSeq); err != nil {
+		if !errors.Is(err, ErrRouteUnavailable) {
+			return "", err
+		}
+		return e.recordCompletedRouteUnavailableTx(s, task, replyEventSeq, err)
+	}
+	return "", nil
+}
+
+// recordCompletedRouteUnavailableTx 永久不可达时写可见系统记录、把看板台账行标 dropped 并返回清晰提示。
+func (e *Engine) recordCompletedRouteUnavailableTx(s *txSession, task protocol.DispatchTask, replyEventSeq int, routeErr error) (string, error) {
+	nowMs := timeNowMs(e)
+	boardKey := strings.TrimSpace(ptrValue(task.RootTaskID))
+	if project, ok := e.projectForTaskLocked(task); ok {
+		boardKey = project.ID
+	}
+	targetThreadID := strings.TrimSpace(ptrValue(task.FromThreadID))
+	targetName := "上游"
+	if task.FromBotID != nil && strings.TrimSpace(*task.FromBotID) != "" {
+		targetName = strings.TrimSpace(*task.FromBotID)
+		if b, ok := e.findBotLocked(targetName); ok && strings.TrimSpace(b.Name) != "" {
+			targetName = b.Name
+		}
+	} else if targetThreadID != "" {
+		if th, _, ok := e.findThreadLocked(targetThreadID); ok && strings.TrimSpace(th.Title) != "" {
+			targetName = th.Title
+		}
+	}
+	reason := strings.TrimPrefix(routeErr.Error(), ErrRouteUnavailable.Error()+"：")
+	notice := fmt.Sprintf("结论已保存，但「%s」的%s，未回传。", targetName, reason)
+	if replyEventSeq > 0 && boardKey != "" && targetThreadID != "" {
+		if _, _, ok := e.findThreadLocked(targetThreadID); ok {
+			inserted, err := s.InsertBoardDelivery(store.BoardDelivery{
+				BoardKey: boardKey, EventSeq: replyEventSeq, TargetThreadID: targetThreadID,
+				State: "dropped", CreatedMs: nowMs, UpdatedMs: nowMs,
+			})
+			if err != nil {
+				return "", err
+			}
+			if !inserted {
+				if _, err := s.SetBoardDeliveryState(boardKey, replyEventSeq, targetThreadID,
+					[]string{"pending", "enqueued", "delivered"}, "dropped", nil, nowMs); err != nil {
+					return "", err
+				}
+			}
+		}
+	}
+	if boardKey != "" {
+		if _, _, appendErr := e.appendBoardEntryTx(s, boardKey, store.BoardEntry{
+			Timestamp: protocol.NewTimestamp(e.clock().UTC()), Kind: store.BoardEntryKindSystem,
+			TaskID: task.ID, ParentTaskID: ptrValue(task.ParentTaskID),
+			FromBotID: protocol.BoardUserActorID, FromName: boardSystemSenderName, Text: notice,
+			Depth: task.RelayDepth, DedupKey: "route-unavailable:" + task.ID,
+		}); appendErr != nil {
+			log.Printf("[board] 记录回传不可达系统提示失败 %s：%v", task.ID, appendErr)
+		}
+	}
+	threadID := task.ThreadID
+	if strings.TrimSpace(threadID) == "" {
+		threadID = task.BotID
+	}
+	s.AfterCommit(func() { e.toastLocked(notice, threadID) })
+	return notice, nil
+}
+
+// routeCompletedTaskCoreTx 事务内执行完成后的协作板/回传路由主体。
+func (e *Engine) routeCompletedTaskCoreTx(s *txSession, task protocol.DispatchTask, replyEventSeq int) error {
 	now := e.clock().UTC()
 	if project, ok := e.projectForTaskLocked(task); ok {
 		if project.Status != protocol.ProjectStatusActive || task.Reply == nil || task.FromBotID == nil || strings.TrimSpace(*task.FromBotID) == "" {
@@ -743,7 +818,7 @@ func (e *Engine) routeFailedOrCancelledTaskTx(s *txSession, task protocol.Dispat
 		if !hasRequester {
 			return nil
 		}
-		requester, ok := e.findBotLocked(strings.TrimSpace(*task.FromBotID))
+		_, ok := e.findBotLocked(strings.TrimSpace(*task.FromBotID))
 		if !ok {
 			s.AfterCommit(func() { e.toastLocked(notice+"（回传目标不可达：上游 Bot 不存在）", "") })
 			return nil
@@ -757,7 +832,6 @@ func (e *Engine) routeFailedOrCancelledTaskTx(s *txSession, task protocol.Dispat
 			}
 			return err
 		}
-		_ = requester
 		return nil
 	}
 	if !hasRequester {

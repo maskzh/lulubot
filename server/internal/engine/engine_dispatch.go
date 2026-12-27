@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -100,9 +99,9 @@ func (e *Engine) mutateTaskCond(taskID string, mutate func(tk *protocol.Dispatch
 
 // mutateTaskCondTx 在给定事务会话内条件修改任务并更新内存镜像。
 func (e *Engine) mutateTaskCondTx(s *txSession, taskID string, mutate func(tk *protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error) {
-	rec, found, getErr := s.tx.GetTask(taskID)
+	rec, found, getErr := s.GetTask(taskID)
 	if getErr != nil || !found {
-		return protocol.DispatchTask{}, false, s.abort(getErr)
+		return protocol.DispatchTask{}, false, getErr
 	}
 	cand := rec.Task
 	if !mutate(&cand) {
@@ -411,7 +410,7 @@ func resetForRetry(tk *protocol.DispatchTask) {
 
 // resetForRetryTx 同一事务递增任务级 RetryEpoch、清空旧代次归属并重置任务字段。
 func (e *Engine) resetForRetryTx(s *txSession, taskID string) (int, error) {
-	curEpoch, err := taskCurrentRetryEpochTx(s, taskID)
+	curEpoch, err := s.TaskRetryEpoch(taskID)
 	if err != nil {
 		return 0, err
 	}
@@ -444,7 +443,7 @@ func (e *Engine) retryTask(task protocol.DispatchTask) {
 			return
 		}
 		err := e.commitLocked(func(s *txSession) error {
-			rec, found, err := s.tx.GetTask(task.ID)
+			rec, found, err := s.GetTask(task.ID)
 			if err != nil {
 				return err
 			}
@@ -507,7 +506,7 @@ func (e *Engine) cancelTaskLocked(task protocol.DispatchTask) error {
 // cancelTaskInternalLocked 在同一事务完成裁决：已回复中间态以 completed 结单，否则取消并入队 interrupt。
 func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes bool, reason string) error {
 	err := e.withTx(func(s *txSession) error {
-		rec, found, err := s.tx.GetTask(task.ID)
+		rec, found, err := s.GetTask(task.ID)
 		if err != nil {
 			return err
 		}
@@ -535,9 +534,9 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 				if err := e.enqueueInterruptTxLocked(s, threadID, latest.ID, "", "", th.Run.Generation, epoch, reason, nowMs); err != nil {
 					return err
 				}
-				s.AfterCommit(func() { e.cancelActiveAttempt(threadID) })
 			}
-			if _, _, err := e.completeTaskInTx(s, latest.ID, 0); err != nil && !errors.Is(err, ErrRouteUnavailable) {
+			s.AfterCommit(func() { e.cancelActiveAttempt(threadID) })
+			if _, _, _, err := e.completeTaskInTx(s, latest.ID, 0); err != nil {
 				return err
 			}
 			return nil
@@ -573,8 +572,8 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 				if err := e.enqueueInterruptTxLocked(s, threadID, latest.ID, "", "", th.Run.Generation, epoch, reason, nowMs); err != nil {
 					return err
 				}
-				s.AfterCommit(func() { e.cancelActiveAttempt(threadID) })
 			}
+			s.AfterCommit(func() { e.cancelActiveAttempt(threadID) })
 		}
 		if err := e.routeFailedOrCancelledTaskTx(s, updated, true, reason); err != nil {
 			return err

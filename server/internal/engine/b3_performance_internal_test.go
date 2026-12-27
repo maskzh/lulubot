@@ -4,7 +4,10 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"runtime"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,9 +49,43 @@ func TestB3PerformanceGates(t *testing.T) {
 	b1InstallRunningThread(t, eng, bot)
 	now := time.Now().UTC()
 
-	// 1. 单次投递提交增量（claim 合并进 markSending）：从 kick 到发送前只允许 1 次提交。
+	// 真实规模：2000 条任务，每条含多步 Steps，确保提交路径不再全量深拷贝任务镜像。
+	perfSteps := make([]protocol.TaskStep, 8)
+	for i := range perfSteps {
+		perfSteps[i] = protocol.TaskStep{Text: "步骤-" + string(rune('A'+i)) + "-" + strings.Repeat("处理中", 8), CreatedAt: protocol.NewTimestamp(now)}
+	}
 	task := b3Task("perf-claim", bot, bot.ID, protocol.TaskStatusRunning, now)
-	stageAUpsertTask(t, eng, task)
+	task.Steps = append([]protocol.TaskStep(nil), perfSteps...)
+	seedTasks := make([]protocol.DispatchTask, 0, 2000)
+	seedTasks = append(seedTasks, task)
+	for i := 1; i < 2000; i++ {
+		tk := b3Task(fmt.Sprintf("perf-bg-%04d", i), bot, bot.ID, protocol.TaskStatusRunning, now.Add(-time.Duration(i)*time.Millisecond))
+		tk.Steps = append([]protocol.TaskStep(nil), perfSteps...)
+		seedTasks = append(seedTasks, tk)
+	}
+	var seedErr error
+	eng.doSync(func() {
+		seedErr = eng.commitLocked(func(s *txSession) error {
+			for _, tk := range seedTasks {
+				rec, err := s.PutTask(tk)
+				if err != nil {
+					return err
+				}
+				eng.applyTaskUpsertMemoryLocked(tk, rec.Seq)
+			}
+			return nil
+		})
+	})
+	if seedErr != nil {
+		t.Fatalf("写入 2000 条性能测试任务失败: %v", seedErr)
+	}
+	var seeded int
+	eng.doSync(func() { seeded = len(eng.tasks) })
+	if seeded < 2000 {
+		t.Fatalf("内存任务镜像应达到 2000 条真实规模，实际 %d", seeded)
+	}
+
+	// 1. 单次投递提交增量（claim 合并进 markSending）：从 kick 到发送前只允许 1 次提交。
 	token := "perf-token"
 	payload := eng.doSyncPayloadForTest(t, task, bot, token, 1)
 	if err := eng.commitOnLoop(func(s *txSession) error {
@@ -88,6 +125,19 @@ func TestB3PerformanceGates(t *testing.T) {
 	})
 
 	// 2. 单次提交 p50（FULL）：事务内更新任务状态保持 running。
+	for i := 0; i < 5; i++ {
+		eng.doSync(func() {
+			_ = eng.commitLocked(func(s *txSession) error {
+				_, _, txErr := eng.mutateTaskCondTx(s, task.ID, func(tk *protocol.DispatchTask) bool {
+					tk.Label = ptrTo("perf")
+					return true
+				})
+				return txErr
+			})
+		})
+	}
+	var memBefore runtime.MemStats
+	runtime.ReadMemStats(&memBefore)
 	commitDurs := make([]time.Duration, 0, 120)
 	for i := 0; i < 120; i++ {
 		start := time.Now()
@@ -109,9 +159,12 @@ func TestB3PerformanceGates(t *testing.T) {
 		}
 		commitDurs = append(commitDurs, durs)
 	}
+	var memAfter runtime.MemStats
+	runtime.ReadMemStats(&memAfter)
+	allocPerCommit := (memAfter.TotalAlloc - memBefore.TotalAlloc) / uint64(len(commitDurs))
 	sort.Slice(commitDurs, func(i, j int) bool { return commitDurs[i] < commitDurs[j] })
 	p50 := b3Percentile(commitDurs, 0.50)
-	t.Logf("单次提交 p50=%v（阈值 ≤2ms，FULL）", p50)
+	t.Logf("2000 任务真实规模：单次提交 p50=%v（阈值 ≤2ms，FULL），单次提交 alloc=%d B", p50, allocPerCommit)
 	if p50 > 2*time.Millisecond {
 		t.Fatalf("单次提交 p50=%v 超过阈值 2ms", p50)
 	}

@@ -19,6 +19,15 @@ type taskTxImpl struct {
 	upsertIndex   map[string]int
 	touchedThread map[string]struct{}
 	changed       bool
+	// firstErr 记录本事务中首个失败错误，CommitTasks 会拒绝提交并回滚
+	firstErr error
+}
+
+// latch 记住事务中的首个错误，保证被忽略的调用失败也能让整个事务回滚
+func (t *taskTxImpl) latch(err error) {
+	if err != nil && t.firstErr == nil {
+		t.firstErr = err
+	}
 }
 
 func (t *taskTxImpl) recordUpsert(rec TaskRecord) {
@@ -60,7 +69,8 @@ func (t *taskTxImpl) recordDelete(id string) {
 	}
 	t.result.Deleted = append(t.result.Deleted, id)
 }
-func (t *taskTxImpl) GetTask(id string) (TaskRecord, bool, error) {
+func (t *taskTxImpl) GetTask(id string) (r1 TaskRecord, r2 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if strings.TrimSpace(id) == "" {
 		return TaskRecord{}, false, nil
 	}
@@ -79,7 +89,8 @@ func (t *taskTxImpl) GetTask(id string) (TaskRecord, bool, error) {
 	}
 	return TaskRecord{Task: task, Seq: seq}, true, nil
 }
-func (t *taskTxImpl) PutTask(task protocol.DispatchTask) (TaskRecord, error) {
+func (t *taskTxImpl) PutTask(task protocol.DispatchTask) (r1 TaskRecord, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if strings.TrimSpace(task.ID) == "" {
 		return TaskRecord{}, fmt.Errorf("%w: 任务 ID 为空", ErrPreconditionFailed)
 	}
@@ -129,7 +140,8 @@ func (t *taskTxImpl) PutTask(task protocol.DispatchTask) (TaskRecord, error) {
 	t.changed = true
 	return rec, nil
 }
-func (t *taskTxImpl) DeleteTask(id string) error {
+func (t *taskTxImpl) DeleteTask(id string) (retErr error) {
+	defer func() { t.latch(retErr) }()
 	res, err := t.tx.Exec(`DELETE FROM tasks WHERE id=? AND archived=0`, id)
 	if err != nil {
 		return err
@@ -144,7 +156,10 @@ func (t *taskTxImpl) DeleteTask(id string) error {
 	}
 	return nil
 }
-func (t *taskTxImpl) LoadSurfaces() ([]protocol.BotSurface, error) { return loadActiveSurfacesTx(t.tx) }
+func (t *taskTxImpl) LoadSurfaces() (r1 []protocol.BotSurface, retErr error) {
+	defer func() { t.latch(retErr) }()
+	return loadActiveSurfacesTx(t.tx)
+}
 func validateTaskOwnership(tx *sql.Tx, task protocol.DispatchTask) error {
 	return validateBotThreadRefs(tx, task.BotID, task.ThreadID)
 }
@@ -177,7 +192,8 @@ func isLegalTaskTransition(from, to string) bool {
 		return false
 	}
 }
-func (t *taskTxImpl) finalize() error {
+func (t *taskTxImpl) finalize() (retErr error) {
+	defer func() { t.latch(retErr) }()
 	var evictedIDs []string
 	if len(t.touchedThread) > 0 {
 		ids := make([]string, 0, len(t.touchedThread))

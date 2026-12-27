@@ -232,21 +232,14 @@ type Store interface {
 	ListBoardKeys() ([]string, error)
 	PublishBoard(boardKey string) error
 	DeleteBotWithResult(id string) (DeletedBot, error)
-	EnqueueDelivery(d Delivery) (Delivery, error)
 	GetDelivery(id string) (Delivery, bool, error)
 	ListOpenDeliveries(threadID string) ([]Delivery, error)
 	ListDeliveriesForTask(taskID string) ([]Delivery, error)
-	ListDeliveriesForThread(threadID string) ([]Delivery, error)
-	ClaimDelivery(id string, generation int, turnBefore *int) (bool, error)
-	AckDelivery(id string, attempt int, state, result string) (bool, error)
-	SetDeliveryState(id string, fromStates []string, toState, result string) (bool, error)
 	CleanupTerminalDeliveries(nowMs, retentionMs int64) (int64, error)
 	LoadSchedulePauseVersion(scheduleID string) int64
 	BumpSchedulePauseVersion(scheduleID string) (int64, error)
-	InsertBoardDelivery(d BoardDelivery) error
 	ListPendingBoardDeliveries(threadID string) ([]BoardDelivery, error)
 	ListBoardDeliveriesByWakeTask(wakeTaskID string) ([]BoardDelivery, error)
-	ListLegacyWakeFlags() ([]LegacyWakeFlag, error)
 	ArtifactStore() *ArtifactStore
 }
 

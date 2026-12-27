@@ -136,7 +136,8 @@ func (s *SQLStore) DeleteBotWithResult(id string) (DeletedBot, error) {
 	}
 	return result, nil
 }
-func (t *taskTxImpl) DeleteBotWithResult(id string) (DeletedBot, error) {
+func (t *taskTxImpl) DeleteBotWithResult(id string) (r1 DeletedBot, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := t.s.runTxOpHook("delete_bot"); err != nil {
 		return DeletedBot{}, err
 	}

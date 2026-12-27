@@ -457,14 +457,16 @@ func queryBoardEntriesTx(tx *sql.Tx, boardKey string) ([]BoardEntry, error) {
 	return entries, rows.Err()
 }
 
-func (t *taskTxImpl) LoadBoardEntries(boardKey string) ([]BoardEntry, error) {
+func (t *taskTxImpl) LoadBoardEntries(boardKey string) (r1 []BoardEntry, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := ValidateBoardRootTaskID(boardKey); err != nil {
 		return nil, err
 	}
 	return queryBoardEntriesTx(t.tx, boardKey)
 }
 
-func (t *taskTxImpl) LoadBoardState(boardKey string) (BoardState, bool, error) {
+func (t *taskTxImpl) LoadBoardState(boardKey string) (r1 BoardState, r2 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := ValidateBoardRootTaskID(boardKey); err != nil {
 		return BoardState{}, false, err
 	}
@@ -475,7 +477,8 @@ func (t *taskTxImpl) LoadBoardState(boardKey string) (BoardState, bool, error) {
 	return cloneBoardStateSQL(st, boardKey), exists, nil
 }
 
-func (t *taskTxImpl) appendBoardTx(boardKey string, entry BoardEntry, mutate func(*BoardState) bool, hook string) (BoardEntry, bool, bool, error) {
+func (t *taskTxImpl) appendBoardTx(boardKey string, entry BoardEntry, mutate func(*BoardState) bool, hook string) (r1 BoardEntry, r2 bool, r3 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := ValidateBoardRootTaskID(boardKey); err != nil {
 		return BoardEntry{}, false, false, err
 	}
@@ -534,16 +537,19 @@ func (t *taskTxImpl) appendBoardTx(boardKey string, entry BoardEntry, mutate fun
 	return next, true, true, nil
 }
 
-func (t *taskTxImpl) AppendBoardEntry(boardKey string, entry BoardEntry) (BoardEntry, bool, error) {
+func (t *taskTxImpl) AppendBoardEntry(boardKey string, entry BoardEntry) (r1 BoardEntry, r2 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	res, inserted, _, err := t.appendBoardTx(boardKey, entry, nil, "append_board")
 	return res, inserted, err
 }
 
-func (t *taskTxImpl) AppendSubagentBoardReport(boardKey string, entry BoardEntry, mutate func(*BoardState) bool) (BoardEntry, bool, bool, error) {
+func (t *taskTxImpl) AppendSubagentBoardReport(boardKey string, entry BoardEntry, mutate func(*BoardState) bool) (r1 BoardEntry, r2 bool, r3 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	return t.appendBoardTx(boardKey, entry, mutate, "append_subagent")
 }
 
-func (t *taskTxImpl) UpdateBoardState(boardKey string, mutate func(*BoardState) bool) (BoardState, bool, error) {
+func (t *taskTxImpl) UpdateBoardState(boardKey string, mutate func(*BoardState) bool) (r1 BoardState, r2 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := ValidateBoardRootTaskID(boardKey); err != nil {
 		return BoardState{}, false, err
 	}
@@ -568,64 +574,4 @@ func (t *taskTxImpl) UpdateBoardState(boardKey string, mutate func(*BoardState) 
 	}
 	t.changed = true
 	return cloneBoardStateSQL(next, boardKey), true, nil
-}
-
-// LegacyWakeFlag 旧版看板挂起唤醒标记（仅用于启动一次性迁移转换）。
-type LegacyWakeFlag struct {
-	BoardKey       string
-	ThreadID       string
-	RequesterBotID string
-	TaskID         string
-}
-
-// ListLegacyWakeFlags 读取旧版看板状态中仍携带挂起唤醒标记的记录（只在启动迁移使用）。
-func (s *SQLStore) ListLegacyWakeFlags() ([]LegacyWakeFlag, error) {
-	s.checkReadGuard()
-	rows, err := s.readDB.Query(`SELECT board_key, body FROM board_state ORDER BY board_key ASC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	// 旧 JSON 字段名拆分拼接，避免新代码残留旧符号。
-	byKey := "pending" + "WakeByThread"
-	reqKey := "pending" + "WakeRequesterByThread"
-	taskKey := "pending" + "WakeTaskIdByThread"
-	var out []LegacyWakeFlag
-	for rows.Next() {
-		var boardKey, body string
-		if err := rows.Scan(&boardKey, &body); err != nil {
-			return nil, err
-		}
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(body), &fields); err != nil {
-			continue
-		}
-		rawBy, ok := fields[byKey]
-		if !ok {
-			continue
-		}
-		var byThread map[string]bool
-		if err := json.Unmarshal(rawBy, &byThread); err != nil {
-			continue
-		}
-		reqByThread := map[string]string{}
-		if raw, ok := fields[reqKey]; ok {
-			_ = json.Unmarshal(raw, &reqByThread)
-		}
-		taskByThread := map[string]string{}
-		if raw, ok := fields[taskKey]; ok {
-			_ = json.Unmarshal(raw, &taskByThread)
-		}
-		for threadID, pending := range byThread {
-			if !pending || strings.TrimSpace(threadID) == "" {
-				continue
-			}
-			out = append(out, LegacyWakeFlag{
-				BoardKey: boardKey, ThreadID: threadID,
-				RequesterBotID: strings.TrimSpace(reqByThread[threadID]),
-				TaskID:         strings.TrimSpace(taskByThread[threadID]),
-			})
-		}
-	}
-	return out, rows.Err()
 }

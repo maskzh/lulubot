@@ -357,7 +357,7 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 			finalErr = writeErr
 			return
 		}
-		if err := e.commitOnLoop(func(s *txSession) error { return s.tx.UpsertBot(updated) }); err != nil {
+		if err := e.commitOnLoop(func(s *txSession) error { return s.UpsertBot(updated) }); err != nil {
 			finalErr = err
 			return
 		}

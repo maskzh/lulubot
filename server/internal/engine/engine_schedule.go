@@ -206,8 +206,10 @@ func (e *Engine) startScheduleLoop() {
 				return
 			case <-ticker.C:
 				e.doSync(func() {
+					now := e.clock()
 					e.reloadSchedulesLocked(true, true)
-					e.reclaimIdleSessionsIfDueLocked(e.clock())
+					e.reclaimIdleSessionsIfDueLocked(now)
+					e.maybeCleanupTerminalDeliveriesLocked(now.UTC().UnixMilli())
 				})
 				e.scheduler.CheckDue(ctx)
 			}
@@ -435,7 +437,7 @@ func (e *Engine) handleSchedulePauseTransitionsLocked(prev, next []protocol.BotS
 			return err
 		}
 		for _, id := range paused {
-			if _, err := s.tx.BumpSchedulePauseVersion(id, nowMs); err != nil {
+			if _, err := s.BumpSchedulePauseVersion(id, nowMs); err != nil {
 				return err
 			}
 			var cancelledThreads []string

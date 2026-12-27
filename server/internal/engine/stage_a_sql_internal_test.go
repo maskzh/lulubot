@@ -980,8 +980,11 @@ func TestStageADeleteBotRetryWakeCleanupAndLateWrites(t *testing.T) {
 
 		// 双看板同目标的看板消费台账引用（依赖话题外键级联清理）
 		for i, key := range []string{"board-one", "board-two"} {
-			if err := fault.SQLStore.InsertBoardDelivery(store.BoardDelivery{
-				BoardKey: key, EventSeq: i + 1, TargetThreadID: worker.ID, State: "pending",
+			if _, err := fault.SQLStore.CommitTasks(func(tx store.TaskTx) error {
+				_, err := tx.InsertBoardDelivery(store.BoardDelivery{
+					BoardKey: key, EventSeq: i + 1, TargetThreadID: worker.ID, State: "pending",
+				})
+				return err
 			}); err != nil {
 				t.Fatal(err)
 			}

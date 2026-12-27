@@ -155,6 +155,10 @@ func markDeliverySendingTx(tx *sql.Tx, id string, generation int, turnBefore *in
 	if err != nil || affected == 0 {
 		return Delivery{}, false, err
 	}
+	if _, err := tx.Exec(`UPDATE tasks SET attempt_generation=?
+		WHERE id=(SELECT task_id FROM deliveries WHERE id=? AND task_id IS NOT NULL)`, generation, id); err != nil {
+		return Delivery{}, false, err
+	}
 	d, ok, err := getDeliveryQ(tx, id)
 	if err != nil {
 		return Delivery{}, false, err
@@ -191,7 +195,8 @@ func setDeliveryStateTx(tx *sql.Tx, id string, fromStates []string, toState, res
 	return affected > 0, err
 }
 
-func (t *taskTxImpl) InsertDelivery(d Delivery) (Delivery, error) {
+func (t *taskTxImpl) InsertDelivery(d Delivery) (r1 Delivery, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := t.s.runTxOpHook("insert_delivery"); err != nil {
 		return Delivery{}, err
 	}
@@ -203,15 +208,18 @@ func (t *taskTxImpl) InsertDelivery(d Delivery) (Delivery, error) {
 	return inserted, nil
 }
 
-func (t *taskTxImpl) GetDelivery(id string) (Delivery, bool, error) {
+func (t *taskTxImpl) GetDelivery(id string) (r1 Delivery, r2 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	return getDeliveryQ(t.tx, id)
 }
 
-func (t *taskTxImpl) ListOpenDeliveries(threadID string) ([]Delivery, error) {
+func (t *taskTxImpl) ListOpenDeliveries(threadID string) (r1 []Delivery, retErr error) {
+	defer func() { t.latch(retErr) }()
 	return listOpenDeliveriesQ(t.tx, threadID)
 }
 
-func (t *taskTxImpl) MarkDeliverySending(id string, generation int, turnBefore *int, nowMs int64) (Delivery, bool, error) {
+func (t *taskTxImpl) MarkDeliverySending(id string, generation int, turnBefore *int, nowMs int64) (r1 Delivery, r2 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := t.s.runTxOpHook("mark_delivery_sending"); err != nil {
 		return Delivery{}, false, err
 	}
@@ -223,7 +231,8 @@ func (t *taskTxImpl) MarkDeliverySending(id string, generation int, turnBefore *
 	return d, true, nil
 }
 
-func (t *taskTxImpl) AckDelivery(id string, attempt int, state, result string, nowMs int64) (bool, error) {
+func (t *taskTxImpl) AckDelivery(id string, attempt int, state, result string, nowMs int64) (r1 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := t.s.runTxOpHook("ack_delivery"); err != nil {
 		return false, err
 	}
@@ -235,7 +244,8 @@ func (t *taskTxImpl) AckDelivery(id string, attempt int, state, result string, n
 	return true, nil
 }
 
-func (t *taskTxImpl) SetDeliveryState(id string, fromStates []string, toState, result string, nowMs int64) (bool, error) {
+func (t *taskTxImpl) SetDeliveryState(id string, fromStates []string, toState, result string, nowMs int64) (r1 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := t.s.runTxOpHook("set_delivery_state"); err != nil {
 		return false, err
 	}
@@ -247,11 +257,13 @@ func (t *taskTxImpl) SetDeliveryState(id string, fromStates []string, toState, r
 	return true, nil
 }
 
-func (t *taskTxImpl) SchedulePauseVersion(scheduleID string) (int64, error) {
+func (t *taskTxImpl) SchedulePauseVersion(scheduleID string) (r1 int64, retErr error) {
+	defer func() { t.latch(retErr) }()
 	return metaInt64(t.tx, schedulePauseVersionMetaPrefix+scheduleID)
 }
 
-func (t *taskTxImpl) BumpSchedulePauseVersion(scheduleID string, nowMs int64) (int64, error) {
+func (t *taskTxImpl) BumpSchedulePauseVersion(scheduleID string, nowMs int64) (r1 int64, retErr error) {
+	defer func() { t.latch(retErr) }()
 	cur, err := t.SchedulePauseVersion(scheduleID)
 	if err != nil {
 		return 0, err
@@ -281,11 +293,31 @@ func listDeliveriesForTaskQ(q queryer, taskID string) ([]Delivery, error) {
 	return out, rows.Err()
 }
 
-func (t *taskTxImpl) ListDeliveriesForTask(taskID string) ([]Delivery, error) {
+func (t *taskTxImpl) ListDeliveriesForTask(taskID string) (r1 []Delivery, retErr error) {
+	defer func() { t.latch(retErr) }()
 	return listDeliveriesForTaskQ(t.tx, taskID)
 }
 
-func (t *taskTxImpl) UpdateDeliveryPayload(id, payload string, nowMs int64) error {
+func (t *taskTxImpl) ListDeliveriesForThread(threadID string) (r1 []Delivery, retErr error) {
+	defer func() { t.latch(retErr) }()
+	rows, err := t.tx.Query(`SELECT `+deliveryColumns+` FROM deliveries WHERE thread_id=? ORDER BY seq ASC`, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Delivery, 0)
+	for rows.Next() {
+		d, err := scanDelivery(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (t *taskTxImpl) UpdateDeliveryPayload(id, payload string, nowMs int64) (retErr error) {
+	defer func() { t.latch(retErr) }()
 	_, err := t.tx.Exec(`UPDATE deliveries SET payload=?, updated_ms=? WHERE id=?`, payload, nowMs, id)
 	if err != nil {
 		return err
@@ -294,7 +326,8 @@ func (t *taskTxImpl) UpdateDeliveryPayload(id, payload string, nowMs int64) erro
 	return nil
 }
 
-func (t *taskTxImpl) GetSchedule(id string) (protocol.BotSchedule, bool, error) {
+func (t *taskTxImpl) GetSchedule(id string) (r1 protocol.BotSchedule, r2 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	var body string
 	err := t.tx.QueryRow(`SELECT body FROM schedules WHERE id=?`, id).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -308,18 +341,6 @@ func (t *taskTxImpl) GetSchedule(id string) (protocol.BotSchedule, bool, error) 
 		return protocol.BotSchedule{}, false, err
 	}
 	return sc, true, nil
-}
-
-// EnqueueDelivery 直接写入一条发件箱记录（非事务入口，供启动对账与单测使用）。
-func (s *SQLStore) EnqueueDelivery(d Delivery) (Delivery, error) {
-	s.checkReadGuard()
-	var out Delivery
-	err := s.withWriteTx(func(tx *sql.Tx) error {
-		var err error
-		out, err = insertDeliveryTx(tx, d)
-		return err
-	})
-	return out, err
 }
 
 // GetDelivery 按 ID 读取发件箱记录。
@@ -338,64 +359,6 @@ func (s *SQLStore) ListOpenDeliveries(threadID string) ([]Delivery, error) {
 func (s *SQLStore) ListDeliveriesForTask(taskID string) ([]Delivery, error) {
 	s.checkReadGuard()
 	return listDeliveriesForTaskQ(s.readDB, taskID)
-}
-
-// ClaimDelivery 以 CAS 将 pending 行推进为 sending 并递增 attempt。
-func (s *SQLStore) ClaimDelivery(id string, generation int, turnBefore *int) (bool, error) {
-	s.checkReadGuard()
-	ok := false
-	now := TimestampMillis(s.nowTimestamp())
-	err := s.withWriteTx(func(tx *sql.Tx) error {
-		var err error
-		_, ok, err = markDeliverySendingTx(tx, id, generation, turnBefore, now)
-		return err
-	})
-	return ok, err
-}
-
-// AckDelivery 以 (id, attempt) CAS 写入终态。
-func (s *SQLStore) AckDelivery(id string, attempt int, state, result string) (bool, error) {
-	s.checkReadGuard()
-	ok := false
-	now := TimestampMillis(s.nowTimestamp())
-	err := s.withWriteTx(func(tx *sql.Tx) error {
-		var err error
-		ok, err = ackDeliveryTx(tx, id, attempt, state, result, now)
-		return err
-	})
-	return ok, err
-}
-
-// SetDeliveryState 按来源状态集合 CAS 更新状态。
-func (s *SQLStore) SetDeliveryState(id string, fromStates []string, toState, result string) (bool, error) {
-	s.checkReadGuard()
-	ok := false
-	now := TimestampMillis(s.nowTimestamp())
-	err := s.withWriteTx(func(tx *sql.Tx) error {
-		var err error
-		ok, err = setDeliveryStateTx(tx, id, fromStates, toState, result, now)
-		return err
-	})
-	return ok, err
-}
-
-// ListDeliveriesForThread 返回指定话题全部投递行（按 seq 升序）。
-func (s *SQLStore) ListDeliveriesForThread(threadID string) ([]Delivery, error) {
-	s.checkReadGuard()
-	rows, err := s.readDB.Query(`SELECT `+deliveryColumns+` FROM deliveries WHERE thread_id=? ORDER BY seq ASC`, threadID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]Delivery, 0)
-	for rows.Next() {
-		d, err := scanDelivery(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
 }
 
 // CleanupTerminalDeliveries 清理超过保留期的终态发件箱与看板消费台账行。
@@ -544,7 +507,8 @@ func setBoardDeliveryStateTx(tx *sql.Tx, boardKey string, eventSeq int, targetTh
 	return n > 0, err
 }
 
-func (t *taskTxImpl) InsertBoardDelivery(d BoardDelivery) (bool, error) {
+func (t *taskTxImpl) InsertBoardDelivery(d BoardDelivery) (r1 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := t.s.runTxOpHook("insert_board_delivery"); err != nil {
 		return false, err
 	}
@@ -558,15 +522,18 @@ func (t *taskTxImpl) InsertBoardDelivery(d BoardDelivery) (bool, error) {
 	return inserted, nil
 }
 
-func (t *taskTxImpl) ListBoardDeliveries(boardKey, threadID string, states []string) ([]BoardDelivery, error) {
+func (t *taskTxImpl) ListBoardDeliveries(boardKey, threadID string, states []string) (r1 []BoardDelivery, retErr error) {
+	defer func() { t.latch(retErr) }()
 	return listBoardDeliveriesQ(t.tx, boardKey, threadID, states)
 }
 
-func (t *taskTxImpl) ListAllBoardDeliveries(states []string) ([]BoardDelivery, error) {
+func (t *taskTxImpl) ListAllBoardDeliveries(states []string) (r1 []BoardDelivery, retErr error) {
+	defer func() { t.latch(retErr) }()
 	return listBoardDeliveriesQ(t.tx, "", "", states)
 }
 
-func (t *taskTxImpl) SetBoardDeliveryState(boardKey string, eventSeq int, targetThreadID string, fromStates []string, toState string, wakeTaskID *string, nowMs int64) (bool, error) {
+func (t *taskTxImpl) SetBoardDeliveryState(boardKey string, eventSeq int, targetThreadID string, fromStates []string, toState string, wakeTaskID *string, nowMs int64) (r1 bool, retErr error) {
+	defer func() { t.latch(retErr) }()
 	if err := t.s.runTxOpHook("set_board_delivery_state"); err != nil {
 		return false, err
 	}
@@ -578,15 +545,6 @@ func (t *taskTxImpl) SetBoardDeliveryState(boardKey string, eventSeq int, target
 		t.changed = true
 	}
 	return ok, nil
-}
-
-// InsertBoardDelivery 写入一条看板事件消费台账行（同 event_id 幂等去重）。
-func (s *SQLStore) InsertBoardDelivery(d BoardDelivery) error {
-	s.checkReadGuard()
-	return s.withWriteTx(func(tx *sql.Tx) error {
-		_, err := insertBoardDeliveryTx(tx, d)
-		return err
-	})
 }
 
 // ListPendingBoardDeliveries 按 (话题, 看板, seq) 读取未完成消费的看板事件台账。

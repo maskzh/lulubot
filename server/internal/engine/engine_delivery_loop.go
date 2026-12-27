@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +31,13 @@ func (e *Engine) claimAndMarkSending(w *threadWorkerState) claimResult {
 func (e *Engine) claimAndMarkSendingLocked(w *threadWorkerState) claimResult {
 	if e.workers[w.threadID] != w {
 		return claimResult{exit: true}
+	}
+	// 上一轮 needEnsure 成功后在主循环内回收旧 attempt ctx，避免额外 doSync 往返拖延投递
+	if at := e.activeAttempts[w.threadID]; at != nil && at.workerID == w.id {
+		if at.cancel != nil {
+			at.cancel()
+		}
+		delete(e.activeAttempts, w.threadID)
 	}
 	var res claimResult
 	changedOpen := false
@@ -70,7 +76,7 @@ func (e *Engine) claimAndMarkSendingLocked(w *threadWorkerState) claimResult {
 					}
 					continue
 				}
-				decision, err := e.validateDeliveryTx(s, c.d, c.payload, nowMs)
+				decision, err := e.validateDeliveryLocked(txDeliveryValidateReader{s: s}, s, c.d, c.payload, nowMs)
 				if err != nil {
 					return err
 				}
@@ -89,7 +95,7 @@ func (e *Engine) claimAndMarkSendingLocked(w *threadWorkerState) claimResult {
 							if sp.Mode == "force" {
 								continue
 							}
-							dec, err := e.validateDeliveryTx(s, sd, sp, nowMs)
+							dec, err := e.validateDeliveryLocked(txDeliveryValidateReader{s: s}, s, sd, sp, nowMs)
 							if err != nil {
 								return err
 							}
@@ -116,8 +122,17 @@ func (e *Engine) claimAndMarkSendingLocked(w *threadWorkerState) claimResult {
 						continue
 					}
 					if th.Run == nil || th.Run.State != protocol.ThreadRunRunning {
+						timeout := deliveryKindTimeout(c.d.Kind, c.payload)
+						job := &deliveryJob{Delivery: c.d, Payload: c.payload, WorkerID: w.id, timeout: timeout}
+						s.AfterCommit(func() {
+							ctx, cancel := context.WithTimeout(e.ctx, timeout)
+							job.ctx = ctx
+							e.activeAttempts[w.threadID] = &deliveryAttemptState{
+								workerID: w.id, deliveryID: c.d.ID, attempt: c.d.Attempt, generation: th.Generation, cancel: cancel,
+							}
+						})
 						res.needEnsure = true
-						res.job = &deliveryJob{Delivery: c.d, Payload: c.payload, WorkerID: w.id}
+						res.job = job
 						return nil
 					}
 				}
@@ -343,6 +358,16 @@ func (e *Engine) ackDelivery(job *deliveryJob, outcome deliveryOutcome) error {
 	})
 }
 
+// failTaskIfLatestMessageTx 仅当投递是任务最新有效消息类行时才将任务置为失败。
+func (e *Engine) failTaskIfLatestMessageTx(s *txSession, d store.Delivery, reason string, nowMs int64) error {
+	latest, err := e.isLatestMessageDeliveryTx(s, d)
+	if err != nil || !latest {
+		return err
+	}
+	_, _, err = e.failTaskInTx(s, d.TaskID, reason, nowMs)
+	return err
+}
+
 // applyDeliveryOutcomeTx 在 ack 同一事务内处理各类 kind 的任务副作用与后续动作。
 func (e *Engine) applyDeliveryOutcomeTx(s *txSession, d store.Delivery, p deliveryPayload, outcome deliveryOutcome, nowMs int64) error {
 	switch d.Kind {
@@ -364,18 +389,12 @@ func (e *Engine) applyDeliveryOutcomeTx(s *txSession, d store.Delivery, p delive
 				s.AfterCommit(func() { e.markBoardReadAfterDeliveryLocked(p) })
 			}
 		case deliveryStateFailed, deliveryStateIndeterminate:
-			latest, err := e.isLatestMessageDeliveryTx(s, d)
-			if err != nil {
-				return err
+			reason := outcome.Result
+			if outcome.State == deliveryStateIndeterminate && reason == "" {
+				reason = indeterminateDeliveryMessage
 			}
-			if latest {
-				reason := outcome.Result
-				if outcome.State == deliveryStateIndeterminate && reason == "" {
-					reason = indeterminateDeliveryMessage
-				}
-				if _, _, err := e.failTaskInTx(s, d.TaskID, reason, nowMs); err != nil {
-					return err
-				}
+			if err := e.failTaskIfLatestMessageTx(s, d, reason, nowMs); err != nil {
+				return err
 			}
 		}
 	case deliveryKindFollowup:
@@ -388,14 +407,8 @@ func (e *Engine) applyDeliveryOutcomeTx(s *txSession, d store.Delivery, p delive
 				return err
 			}
 		case deliveryStateFailed:
-			latest, err := e.isLatestMessageDeliveryTx(s, d)
-			if err != nil {
+			if err := e.failTaskIfLatestMessageTx(s, d, outcome.Result, nowMs); err != nil {
 				return err
-			}
-			if latest {
-				if _, _, err := e.failTaskInTx(s, d.TaskID, outcome.Result, nowMs); err != nil {
-					return err
-				}
 			}
 		case deliveryStateIndeterminate:
 			latest, err := e.isLatestMessageDeliveryTx(s, d)
@@ -418,14 +431,8 @@ func (e *Engine) applyDeliveryOutcomeTx(s *txSession, d store.Delivery, p delive
 				return err
 			}
 		case deliveryStateFailed:
-			latest, err := e.isLatestMessageDeliveryTx(s, d)
-			if err != nil {
+			if err := e.failTaskIfLatestMessageTx(s, d, outcome.Result, nowMs); err != nil {
 				return err
-			}
-			if latest {
-				if _, _, err := e.failTaskInTx(s, d.TaskID, outcome.Result, nowMs); err != nil {
-					return err
-				}
 			}
 		case deliveryStateIndeterminate:
 			latest, err := e.isLatestMessageDeliveryTx(s, d)
@@ -500,7 +507,7 @@ func (e *Engine) applyDeliveryOutcomeTx(s *txSession, d store.Delivery, p delive
 			// 保留 stopping 屏障，回退 pending 后按退避时间在高优队列独立重试
 			delay := e.stopRetryDelay(d.Attempt)
 			p.NextRetryMs = nowMs + delay.Milliseconds()
-			if err := s.tx.UpdateDeliveryPayload(d.ID, marshalDeliveryPayload(p), nowMs); err != nil {
+			if err := s.UpdateDeliveryPayload(d.ID, marshalDeliveryPayload(p), nowMs); err != nil {
 				return err
 			}
 			if _, err := s.SetDeliveryState(d.ID, []string{deliveryStateFailed}, deliveryStatePending, "", nowMs); err != nil {
@@ -548,7 +555,7 @@ func (e *Engine) stopRetryDelay(attempt int) time.Duration {
 
 // isLatestMessageDeliveryTx 判断该投递是否为任务最新有效消息类行（旧行迟到 ack 不得覆盖新行基线）。
 func (e *Engine) isLatestMessageDeliveryTx(s *txSession, d store.Delivery) (bool, error) {
-	latest, found, err := latestMessageDeliveryRowTx(s.tx, d.TaskID)
+	latest, found, err := latestMessageDeliveryRowTx(s.TaskTx, d.TaskID)
 	if err != nil {
 		return false, err
 	}
@@ -557,7 +564,7 @@ func (e *Engine) isLatestMessageDeliveryTx(s *txSession, d store.Delivery) (bool
 
 // applyAwaitBaselineIfLatestTx 仅在该投递是任务最新有效消息类行时更新 AwaitTurnAfter。
 func (e *Engine) applyAwaitBaselineIfLatestTx(s *txSession, d store.Delivery, p deliveryPayload, outcome deliveryOutcome, nowMs int64) error {
-	latest, found, err := latestMessageDeliveryRowTx(s.tx, d.TaskID)
+	latest, found, err := latestMessageDeliveryRowTx(s.TaskTx, d.TaskID)
 	if err != nil {
 		return err
 	}
@@ -693,90 +700,152 @@ func blockedFingerprint(st protocol.BotRuntimeStatus) string {
 	return fmt.Sprintf("%s|%s|%d|%d", st.Blocked.Kind, msg, turn, since)
 }
 
-// currentTaskRetryEpoch 返回任务最新投递轮次（deliver/reminder/interrupt 的 retry_epoch 最大值）。
-func currentTaskRetryEpoch(rows []store.Delivery, kinds map[string]bool) int {
-	maxEpoch := 0
-	for _, d := range rows {
-		if d.State == deliveryStateSuperseded || !kinds[d.Kind] {
-			continue
-		}
-		parts := strings.Split(d.DedupKey, ":")
-		if len(parts) == 0 {
-			continue
-		}
-		if n, err := strconv.Atoi(parts[len(parts)-1]); err == nil && n > maxEpoch {
-			maxEpoch = n
-		}
+// taskRetryEpochValue 返回任务有效重试轮次：tasks.retry_epoch 唯一真相源，0 视为首次投递轮次 1。
+func taskRetryEpochValue(epoch int) int {
+	if epoch < 1 {
+		return 1
 	}
-	return maxEpoch
+	return epoch
 }
 
-func taskRetryEpochRows(rows []store.Delivery) int {
-	return currentTaskRetryEpoch(rows, map[string]bool{deliveryKindDeliver: true})
-}
-
-// taskCurrentRetryEpochTx 返回任务当前重试轮次（meta 持久值优先于投递行推导值）。
+// taskCurrentRetryEpochTx 返回任务当前重试轮次（来自 tasks.retry_epoch 列）。
 func taskCurrentRetryEpochTx(s *txSession, taskID string) (int, error) {
-	meta, err := s.TaskRetryEpoch(taskID)
+	epoch, err := s.TaskRetryEpoch(taskID)
 	if err != nil {
 		return 0, err
 	}
-	rows, err := s.ListDeliveriesForTask(taskID)
-	if err != nil {
-		return 0, err
-	}
-	epoch := taskRetryEpochRows(rows)
-	if meta > epoch {
-		epoch = meta
-	}
-	return epoch, nil
+	return taskRetryEpochValue(epoch), nil
 }
 
-func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPayload, nowMs int64) (claimDecision, error) {
+// deliveryValidateReader 校验投递时的只读数据源：claim 走事务会话，发送前复验走引擎镜像与只读池。
+type deliveryValidateReader interface {
+	getDelivery(id string) (store.Delivery, bool, error)
+	getTask(id string) (protocol.DispatchTask, bool, error)
+	listDeliveriesForTask(taskID string) ([]store.Delivery, error)
+	taskRetryEpoch(taskID string) (int, error)
+	getSchedule(id string) (protocol.BotSchedule, bool, error)
+	schedulePauseVersion(scheduleID string) (int64, error)
+	listOpenDeliveries(threadID string) ([]store.Delivery, error)
+}
+
+type txDeliveryValidateReader struct{ s *txSession }
+
+func (r txDeliveryValidateReader) getDelivery(id string) (store.Delivery, bool, error) {
+	return r.s.GetDelivery(id)
+}
+func (r txDeliveryValidateReader) getTask(id string) (protocol.DispatchTask, bool, error) {
+	rec, found, err := r.s.GetTask(id)
+	return rec.Task, found, err
+}
+func (r txDeliveryValidateReader) listDeliveriesForTask(taskID string) ([]store.Delivery, error) {
+	return r.s.ListDeliveriesForTask(taskID)
+}
+func (r txDeliveryValidateReader) taskRetryEpoch(taskID string) (int, error) {
+	return r.s.TaskRetryEpoch(taskID)
+}
+func (r txDeliveryValidateReader) getSchedule(id string) (protocol.BotSchedule, bool, error) {
+	return r.s.GetSchedule(id)
+}
+func (r txDeliveryValidateReader) schedulePauseVersion(scheduleID string) (int64, error) {
+	return r.s.SchedulePauseVersion(scheduleID)
+}
+func (r txDeliveryValidateReader) listOpenDeliveries(threadID string) ([]store.Delivery, error) {
+	return r.s.ListOpenDeliveries(threadID)
+}
+
+type mirrorDeliveryValidateReader struct{ e *Engine }
+
+func (r mirrorDeliveryValidateReader) getDelivery(id string) (store.Delivery, bool, error) {
+	return r.e.store.GetDelivery(id)
+}
+func (r mirrorDeliveryValidateReader) getTask(id string) (protocol.DispatchTask, bool, error) {
+	for _, tk := range r.e.tasks {
+		if tk.ID == id {
+			return cloneTaskSnapshot(tk), true, nil
+		}
+	}
+	return protocol.DispatchTask{}, false, nil
+}
+func (r mirrorDeliveryValidateReader) listDeliveriesForTask(taskID string) ([]store.Delivery, error) {
+	return r.e.store.ListDeliveriesForTask(taskID)
+}
+func (r mirrorDeliveryValidateReader) taskRetryEpoch(taskID string) (int, error) {
+	return r.e.store.TaskRetryEpoch(taskID)
+}
+func (r mirrorDeliveryValidateReader) getSchedule(id string) (protocol.BotSchedule, bool, error) {
+	for _, sc := range r.e.schedules {
+		if sc.ID == id {
+			return sc, true, nil
+		}
+	}
+	return protocol.BotSchedule{}, false, nil
+}
+func (r mirrorDeliveryValidateReader) schedulePauseVersion(scheduleID string) (int64, error) {
+	return r.e.store.LoadSchedulePauseVersion(scheduleID), nil
+}
+func (r mirrorDeliveryValidateReader) listOpenDeliveries(threadID string) ([]store.Delivery, error) {
+	return r.e.store.ListOpenDeliveries(threadID)
+}
+
+// validateDeliveryLocked 统一的投递校验口径：claim 与发送前复验共用；s 为 nil 时只做只读判定不改库。
+func (e *Engine) validateDeliveryLocked(r deliveryValidateReader, s *txSession, d store.Delivery, p deliveryPayload, nowMs int64) (claimDecision, error) {
 	supersede := func(reason string) (claimDecision, error) {
-		_, err := s.SetDeliveryState(d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, reason, nowMs)
+		if s == nil {
+			return claimSupersede, nil
+		}
+		_, err := s.SetDeliveryState(d.ID, []string{deliveryStatePending, deliveryStateSending}, deliveryStateSuperseded, reason, nowMs)
 		if err != nil {
 			return claimSupersede, err
 		}
 		return claimSupersede, nil
+	}
+	rejectTask := func(taskID, reason string) (claimDecision, error) {
+		if s != nil && strings.TrimSpace(taskID) != "" {
+			if _, _, err := e.failTaskInTx(s, taskID, reason, nowMs); err != nil {
+				return claimSupersede, err
+			}
+		}
+		return supersede(reason)
+	}
+	validateTaskPartiesEpoch := func(th protocol.Thread, task protocol.DispatchTask) (claimDecision, error, bool) {
+		if err := e.deliveryTaskPartiesErrLocked(th, task); err != nil {
+			dec, rejectErr := rejectTask(task.ID, err.Error())
+			return dec, rejectErr, false
+		}
+		epoch, err := r.taskRetryEpoch(p.TaskID)
+		if err != nil {
+			return claimSupersede, err, false
+		}
+		if taskRetryEpochValue(epoch) != p.RetryEpoch {
+			dec, rejectErr := rejectTask(task.ID, "任务重试轮次已变化")
+			return dec, rejectErr, false
+		}
+		return claimRun, nil, true
 	}
 	th, _, thOK := e.findThreadLocked(d.ThreadID)
 	if isMessageDeliveryKind(d.Kind) {
 		if thOK && th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
 			return claimWait, nil
 		}
+		if err := e.deliveryThreadTargetErrLocked(th, thOK); err != nil {
+			return rejectTask(p.TaskID, err.Error())
+		}
 	}
 	switch d.Kind {
 	case deliveryKindDeliver:
-		if err := e.deliveryThreadTargetErrLocked(th, thOK); err != nil {
-			if _, _, failErr := e.failTaskInTx(s, p.TaskID, err.Error(), nowMs); failErr != nil {
-				return claimSupersede, failErr
-			}
-			return supersede(err.Error())
-		}
-		task, found, err := s.tx.GetTask(p.TaskID)
+		task, found, err := r.getTask(p.TaskID)
 		if err != nil {
 			return claimSupersede, err
 		}
-		if !found || task.Task.Status != protocol.TaskStatusRunning || task.Task.ConversationID() != d.ThreadID {
+		if !found || task.Status != protocol.TaskStatusRunning || task.ConversationID() != d.ThreadID {
 			return supersede("任务已取消或结束")
 		}
-		if err := e.deliveryTaskPartiesErrLocked(th, task.Task); err != nil {
-			if _, _, failErr := e.failTaskInTx(s, p.TaskID, err.Error(), nowMs); failErr != nil {
-				return claimSupersede, failErr
-			}
-			return supersede(err.Error())
+		if dec, err, ok := validateTaskPartiesEpoch(th, task); !ok {
+			return dec, err
 		}
-		rows, err := s.tx.ListDeliveriesForTask(p.TaskID)
+		rows, err := r.listDeliveriesForTask(p.TaskID)
 		if err != nil {
 			return claimSupersede, err
-		}
-		metaEpoch, err := s.TaskRetryEpoch(p.TaskID)
-		if err != nil {
-			return claimSupersede, err
-		}
-		if maxInt(taskRetryEpochRows(rows), metaEpoch) != p.RetryEpoch {
-			return supersede("任务重试轮次已变化")
 		}
 		for _, row := range rows {
 			if row.Kind == deliveryKindDeliver && row.State != deliveryStateSuperseded && row.Seq > d.Seq {
@@ -785,103 +854,74 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 		}
 		return claimRun, nil
 	case deliveryKindFollowup:
-		if err := e.deliveryThreadTargetErrLocked(th, thOK); err != nil {
-			if _, _, failErr := e.failTaskInTx(s, p.TaskID, err.Error(), nowMs); failErr != nil {
-				return claimSupersede, failErr
-			}
-			return supersede(err.Error())
-		}
-		task, found, err := s.tx.GetTask(p.TaskID)
+		task, found, err := r.getTask(p.TaskID)
 		if err != nil {
 			return claimSupersede, err
 		}
 		if !found {
 			return supersede("任务不存在")
 		}
-		if err := e.deliveryTaskPartiesErrLocked(th, task.Task); err != nil {
-			if _, _, failErr := e.failTaskInTx(s, p.TaskID, err.Error(), nowMs); failErr != nil {
-				return claimSupersede, failErr
-			}
-			return supersede(err.Error())
+		if err := e.deliveryTaskPartiesErrLocked(th, task); err != nil {
+			return rejectTask(task.ID, err.Error())
 		}
-		if !taskHasFollowUp(task.Task, p.FollowUpID) {
+		if !taskHasFollowUp(task, p.FollowUpID) {
 			return supersede("追问已被处理")
 		}
 		switch {
-		case task.Task.Status == protocol.TaskStatusCancelled:
-			_, err := s.SetDeliveryState(d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, "原任务已取消", nowMs)
-			if err != nil {
+		case task.Status == protocol.TaskStatusCancelled:
+			if s == nil {
+				return claimSupersede, nil
+			}
+			if _, err := supersede("原任务已取消"); err != nil {
 				return claimSupersede, err
 			}
 			if err := e.handleUnsentFollowupTx(s, d, p, false, "", nowMs); err != nil {
 				return claimSupersede, err
 			}
 			return claimDone, nil
-		case task.Task.Status == protocol.TaskStatusCompleted || task.Task.Reply != nil:
-			_, err := s.SetDeliveryState(d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, "原任务已回复", nowMs)
-			if err != nil {
+		case task.Status == protocol.TaskStatusCompleted || task.Reply != nil:
+			if s == nil {
+				return claimSupersede, nil
+			}
+			if _, err := supersede("原任务已回复"); err != nil {
 				return claimSupersede, err
 			}
 			if err := e.handleUnsentFollowupTx(s, d, p, false, "", nowMs); err != nil {
 				return claimSupersede, err
 			}
 			return claimDone, nil
-		case task.Task.Status != protocol.TaskStatusRunning:
+		case task.Status != protocol.TaskStatusRunning:
 			return supersede("原任务已结束")
 		}
-		metaEpoch, err := s.TaskRetryEpoch(p.TaskID)
+		epoch, err := r.taskRetryEpoch(p.TaskID)
 		if err != nil {
 			return claimSupersede, err
 		}
-		rows, err := s.tx.ListDeliveriesForTask(p.TaskID)
-		if err != nil {
-			return claimSupersede, err
-		}
-		if maxInt(taskRetryEpochRows(rows), metaEpoch) != p.RetryEpoch {
+		if taskRetryEpochValue(epoch) != p.RetryEpoch {
 			return supersede("任务重试轮次已变化")
 		}
 		return claimRun, nil
 	case deliveryKindReminder:
-		if err := e.deliveryThreadTargetErrLocked(th, thOK); err != nil {
-			if _, _, failErr := e.failTaskInTx(s, p.TaskID, err.Error(), nowMs); failErr != nil {
-				return claimSupersede, failErr
-			}
-			return supersede(err.Error())
-		}
-		task, found, err := s.tx.GetTask(p.TaskID)
+		task, found, err := r.getTask(p.TaskID)
 		if err != nil {
 			return claimSupersede, err
 		}
-		if !found || task.Task.Status != protocol.TaskStatusRunning || task.Task.Reply != nil {
+		if !found || task.Status != protocol.TaskStatusRunning || task.Reply != nil {
 			return supersede("任务已结束或已回复")
 		}
-		if err := e.deliveryTaskPartiesErrLocked(th, task.Task); err != nil {
-			if _, _, failErr := e.failTaskInTx(s, p.TaskID, err.Error(), nowMs); failErr != nil {
-				return claimSupersede, failErr
-			}
-			return supersede(err.Error())
-		}
-		metaEpoch, err := s.TaskRetryEpoch(p.TaskID)
-		if err != nil {
-			return claimSupersede, err
-		}
-		rows, err := s.tx.ListDeliveriesForTask(p.TaskID)
-		if err != nil {
-			return claimSupersede, err
-		}
-		if maxInt(taskRetryEpochRows(rows), metaEpoch) != p.RetryEpoch {
-			return supersede("任务重试轮次已变化")
+		if dec, err, ok := validateTaskPartiesEpoch(th, task); !ok {
+			return dec, err
 		}
 		return claimRun, nil
 	case deliveryKindSchedule:
-		sched, found, err := s.tx.GetSchedule(p.ScheduleID)
+		sched, found, err := r.getSchedule(p.ScheduleID)
 		if err != nil {
 			return claimSupersede, err
 		}
 		if !found {
 			return supersede("定时任务已删除")
 		}
-		curPause, err := s.tx.SchedulePauseVersion(p.ScheduleID)
+		curPause, err := r.schedulePauseVersion(p.ScheduleID)
 		if err != nil {
 			return claimSupersede, err
 		}
@@ -903,30 +943,27 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 			return supersede("运行代次已变化")
 		}
 		if p.TaskID != "" {
-			task, found, err := s.tx.GetTask(p.TaskID)
+			_, found, err := r.getTask(p.TaskID)
 			if err != nil {
 				return claimSupersede, err
 			}
 			if !found {
 				return supersede("目标任务不存在")
 			}
-			_ = task
-			metaEpoch, err := s.TaskRetryEpoch(p.TaskID)
+			epoch, err := r.taskRetryEpoch(p.TaskID)
 			if err != nil {
 				return claimSupersede, err
 			}
-			rows, err := s.tx.ListDeliveriesForTask(p.TaskID)
-			if err != nil {
-				return claimSupersede, err
-			}
-			if maxInt(taskRetryEpochRows(rows), metaEpoch) != p.RetryEpoch {
+			if taskRetryEpochValue(epoch) != p.RetryEpoch {
 				return supersede("目标轮次已变化")
 			}
 		}
 		return claimRun, nil
 	case deliveryKindStop:
 		if !thOK || th.Run == nil || th.Run.Generation != p.Generation || d.Generation != p.Generation {
-			s.AfterCommit(func() { e.notifyThreadStoppedLocked(d.ThreadID, p.Generation, nil) })
+			if s != nil {
+				s.AfterCommit(func() { e.notifyThreadStoppedLocked(d.ThreadID, p.Generation, nil) })
+			}
 			return supersede("运行代次已清空")
 		}
 		if p.Mode == "ifIdle" {
@@ -938,7 +975,7 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 				}
 			}
 			if !invalid {
-				open, err := s.ListOpenDeliveries(d.ThreadID)
+				open, err := r.listOpenDeliveries(d.ThreadID)
 				if err != nil {
 					return claimSupersede, err
 				}
@@ -956,21 +993,22 @@ func (e *Engine) validateDeliveryTx(s *txSession, d store.Delivery, p deliveryPa
 				}
 			}
 			if invalid {
-				_, err := s.SetDeliveryState(d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, "ifIdle 条件已失效", nowMs)
-				if err != nil {
+				if _, err := supersede("ifIdle 条件已失效"); err != nil {
 					return claimSupersede, err
 				}
-				_, _, err = e.mutateThreadTxLocked(s, d.ThreadID, func(cur *protocol.Thread) bool {
-					if cur.Run == nil || cur.Run.Generation != p.Generation || cur.Run.State != protocol.ThreadRunStopping {
-						return false
+				if s != nil {
+					_, _, err := e.mutateThreadTxLocked(s, d.ThreadID, func(cur *protocol.Thread) bool {
+						if cur.Run == nil || cur.Run.Generation != p.Generation || cur.Run.State != protocol.ThreadRunStopping {
+							return false
+						}
+						run := *cur.Run
+						run.State = protocol.ThreadRunRunning
+						cur.Run = &run
+						return true
+					})
+					if err != nil {
+						return claimSupersede, err
 					}
-					run := *cur.Run
-					run.State = protocol.ThreadRunRunning
-					cur.Run = &run
-					return true
-				})
-				if err != nil {
-					return claimSupersede, err
 				}
 				return claimDone, nil
 			}
@@ -1127,7 +1165,7 @@ func (e *Engine) createFollowupTaskTx(s *txSession, orig protocol.DispatchTask, 
 
 // handleUnsentFollowupTx 按原任务当前终态处置未发出/结果不明的追问。
 func (e *Engine) handleUnsentFollowupTx(s *txSession, d store.Delivery, p deliveryPayload, indeterminate bool, reason string, nowMs int64) error {
-	rec, found, err := s.tx.GetTask(p.TaskID)
+	rec, found, err := s.GetTask(p.TaskID)
 	if err != nil || !found {
 		return err
 	}
@@ -1236,74 +1274,64 @@ func (e *Engine) ensureSessionForJob(job *deliveryJob) (protocol.Thread, protoco
 	if job == nil {
 		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, errDeliveryInvalid
 	}
-	ctx, cancel := context.WithTimeout(e.ctx, deliveryIOTimeout)
-	defer cancel()
+	ctx := job.ctx
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(e.ctx, deliveryIOTimeout)
+		defer cancel()
+	}
 	validate := func() error { return e.validateAttemptBeforeIO(job) }
-	return e.ensureThreadSessionForWorker(ctx, job.Delivery.ThreadID, validate)
+	thread, bot, agent, res, err := e.ensureThreadSessionForWorker(ctx, job.Delivery.ThreadID, validate)
+	ctxCanceled := errors.Is(ctx.Err(), context.Canceled)
+	if err != nil {
+		e.clearDeliveryAttempt(job)
+		if ctxCanceled {
+			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, context.Canceled
+		}
+	}
+	return thread, bot, agent, res, err
+}
+
+// clearDeliveryAttempt 清理指定 job 注册的在途 attempt 状态（确保冷启动结束或失败后不残留）。
+func (e *Engine) clearDeliveryAttempt(job *deliveryJob) {
+	if job == nil {
+		return
+	}
+	e.doSync(func() {
+		at := e.activeAttempts[job.Delivery.ThreadID]
+		if at == nil || at.workerID != job.WorkerID || at.deliveryID != job.Delivery.ID || at.attempt != job.Delivery.Attempt {
+			return
+		}
+		if at.cancel != nil {
+			at.cancel()
+		}
+		delete(e.activeAttempts, job.Delivery.ThreadID)
+	})
 }
 
 func (e *Engine) validateAttemptBeforeIO(job *deliveryJob) error {
 	if job == nil {
 		return errDeliveryInvalid
 	}
-	var invalidErr error
+	invalid := false
 	if !e.doSync(func() {
-		d, ok, err := e.store.GetDelivery(job.Delivery.ID)
-		if err != nil || !ok || d.State == deliveryStateSuperseded || d.State == deliveryStateDone || d.State == deliveryStateFailed {
-			invalidErr = errDeliveryInvalid
+		reader := mirrorDeliveryValidateReader{e: e}
+		cur, ok, err := reader.getDelivery(job.Delivery.ID)
+		if err != nil || !ok {
+			invalid = true
 			return
 		}
-		p := job.Payload
-		switch d.Kind {
-		case deliveryKindDeliver, deliveryKindFollowup, deliveryKindReminder:
-			found := false
-			for _, tk := range e.tasks {
-				if tk.ID != p.TaskID {
-					continue
-				}
-				found = true
-				if tk.Status != protocol.TaskStatusRunning {
-					invalidErr = errDeliveryInvalid
-				}
-				if d.Kind != deliveryKindDeliver && tk.Reply != nil {
-					invalidErr = errDeliveryInvalid
-				}
-			}
-			if !found {
-				invalidErr = errDeliveryInvalid
-			}
-		case deliveryKindSchedule:
-			found := false
-			for _, sc := range e.schedules {
-				if sc.ID != p.ScheduleID {
-					continue
-				}
-				found = true
-				if !p.ScheduleManual && !sc.Enabled && !p.AutoDisabledEnd {
-					invalidErr = errDeliveryInvalid
-				}
-			}
-			if !found {
-				invalidErr = errDeliveryInvalid
-			}
-			if e.store.LoadSchedulePauseVersion(p.ScheduleID) != p.PauseVersion {
-				invalidErr = errDeliveryInvalid
-			}
-		case deliveryKindKeys:
-			th, _, ok := e.findThreadLocked(d.ThreadID)
-			if !ok || th.Run == nil || th.Run.Generation != p.Generation || blockedFingerprint(e.threadStatuses[d.ThreadID]) != p.BlockedPrint {
-				invalidErr = errDeliveryInvalid
-			}
-		case deliveryKindInterrupt, deliveryKindStop:
-			th, _, ok := e.findThreadLocked(d.ThreadID)
-			if !ok || th.Run == nil || th.Run.Generation != p.Generation {
-				invalidErr = errDeliveryInvalid
-			}
+		dec, err := e.validateDeliveryLocked(reader, nil, cur, job.Payload, timeNowMs(e))
+		if err != nil || dec != claimRun {
+			invalid = true
 		}
 	}) {
 		return errDeliveryInvalid
 	}
-	return invalidErr
+	if invalid {
+		return errDeliveryInvalid
+	}
+	return nil
 }
 
 func (e *Engine) supersedeSendingDelivery(job *deliveryJob, reason string) {
@@ -1516,10 +1544,69 @@ func (e *Engine) ensureThreadSessionForWorker(ctx context.Context, threadID stri
 	return startedThread, bot, agent, ensureSessionResult{DidStart: true, ColdStart: coldStart}, nil
 }
 
-// maxInt 返回两个整数中的较大值。
-func maxInt(a, b int) int {
-	if a > b {
-		return a
+// cleanupTerminalDeliveries 清理超过保留期的终态 deliveries 与 board_deliveries 行。
+func (e *Engine) cleanupTerminalDeliveries(nowMs int64) {
+	removed, err := e.store.CleanupTerminalDeliveries(nowMs, int64(deliveryRetention/time.Millisecond))
+	if err != nil {
+		log.Printf("[delivery] 清理过期终态投递失败：%v", err)
+		return
 	}
-	return b
+	e.lastDeliveryCleanupMs = nowMs
+	if removed > 0 {
+		log.Printf("[delivery] 已清理过期终态发件箱/看板台账行 %d 条", removed)
+	}
+}
+
+// maybeCleanupTerminalDeliveriesLocked 在周期维护循环中按最小间隔触发终态发件箱清理。
+func (e *Engine) maybeCleanupTerminalDeliveriesLocked(nowMs int64) {
+	intervalMs := int64(deliveryCleanupInterval / time.Millisecond)
+	if e.lastDeliveryCleanupMs > 0 && nowMs-e.lastDeliveryCleanupMs < intervalMs {
+		return
+	}
+	e.cleanupTerminalDeliveries(nowMs)
+}
+
+// confirmTimedOutMessageOutcome 消息类 IO 超时后按 send_token 核对终端输出：已送达判 done，否则判 indeterminate。
+func (e *Engine) confirmTimedOutMessageOutcome(job *deliveryJob, termName string) deliveryOutcome {
+	indeterminate := deliveryOutcome{State: deliveryStateIndeterminate, Result: deliveryTimeoutIndeterminateMessage}
+	if job == nil {
+		return indeterminate
+	}
+	token := strings.TrimSpace(job.Payload.SendToken)
+	if token == "" {
+		return indeterminate
+	}
+	if strings.TrimSpace(termName) == "" {
+		termName = e.reconcileDeliveryTerminalName(job.Delivery, job.Payload)
+	}
+	if strings.TrimSpace(termName) == "" {
+		return indeterminate
+	}
+	found, queried := e.queryTerminalToken(e.ctx, termName, token)
+	if !queried || !found {
+		return indeterminate
+	}
+	baseline := (*int)(nil)
+	qctx, cancel := context.WithTimeout(e.ctx, confirmQueryTimeout)
+	st := e.runtime.QueryTerminalStatus(qctx, termName)
+	cancel()
+	if st.Turn != nil {
+		b := *st.Turn
+		baseline = &b
+	}
+	return deliveryOutcome{State: deliveryStateDone, Baseline: baseline, TerminalName: termName}
+}
+
+// queryTerminalToken 读取终端末尾输出确认 send_token 是否已出现；queried=false 表示查询失败或运行时不可用。
+func (e *Engine) queryTerminalToken(parent context.Context, termName, token string) (found, queried bool) {
+	if e.runtime == nil || !e.runtime.IsAvailable() || strings.TrimSpace(termName) == "" || strings.TrimSpace(token) == "" {
+		return false, false
+	}
+	qctx, cancel := context.WithTimeout(parent, confirmQueryTimeout)
+	defer cancel()
+	out, ok := e.runtime.ReadTerminalOutputChecked(qctx, termName, confirmReadLines)
+	if !ok {
+		return false, false
+	}
+	return strings.Contains(out, token), true
 }

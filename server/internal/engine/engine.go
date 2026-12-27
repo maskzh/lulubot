@@ -168,6 +168,8 @@ type Engine struct {
 	activeAttempts map[string]*deliveryAttemptState
 	workerSeq      int64
 	stopWaiters    map[string][]*threadStopWaiter
+	// lastDeliveryCleanupMs 最近一次终态发件箱清理时间（毫秒，仅 runLoop/启动期读写）。
+	lastDeliveryCleanupMs int64
 	// confirmRetryDelay 确认查询失败后的独立重查间隔（测试可调小）
 	confirmRetryDelay time.Duration
 	// stopRetryBaseDelay stop 投递失败退避基准（测试可调小）
@@ -566,7 +568,7 @@ func (e *Engine) persistPendingTaskStepsOnStop() {
 		}
 		steps := append([]protocol.TaskStep(nil), tk.Steps...)
 		err := e.commitOffLoop(func(s *txSession) error {
-			rec, ok, err := s.tx.GetTask(tk.ID)
+			rec, ok, err := s.GetTask(tk.ID)
 			if err != nil || !ok {
 				return err
 			}
@@ -781,6 +783,7 @@ func (e *Engine) bootstrapLocked() error {
 	if err := e.prepareStartupReconcileBootstrap(); err != nil {
 		return err
 	}
+	e.cleanupTerminalDeliveries(e.clock().UTC().UnixMilli())
 	e.threadActivities = make(map[string]protocol.BotActivity)
 	e.initializeReadCursorsIfNeededLocked(e.clock().UTC())
 	for _, sf := range e.surfaces {
