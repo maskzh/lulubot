@@ -56,6 +56,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private let onOpenGeneratedContent: () -> Void
     /// 推入项目信息页（由导航宿主统一压栈，与 Bot 详情页一致）
     private let onOpenProjectInfo: (String) -> Void
+    /// 推入项目进展页（由导航宿主压栈，形成 [根页, 聊天页, 进展页]）
+    private let onOpenProjectProgress: (String) -> Void
     /// 切到指定话题（由导航宿主推入新话题的聊天页）
     private let onSelectThread: (String) -> Void
 
@@ -116,6 +118,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         onOpenDetail: @escaping () -> Void,
         onOpenGeneratedContent: @escaping () -> Void,
         onOpenProjectInfo: @escaping (String) -> Void,
+        onOpenProjectProgress: @escaping (String) -> Void,
         onSelectThread: @escaping (String) -> Void
     ) {
         self.session = session
@@ -126,6 +129,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         self.onOpenDetail = onOpenDetail
         self.onOpenGeneratedContent = onOpenGeneratedContent
         self.onOpenProjectInfo = onOpenProjectInfo
+        self.onOpenProjectProgress = onOpenProjectProgress
         self.onSelectThread = onSelectThread
         self.transcriptController = ChatTranscriptCollectionController(
             session: session,
@@ -192,7 +196,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             case "info":
                 self.onOpenProjectInfo(liveProject.id)
             case "progress":
-                self.popToProjectProgress()
+                self.onOpenProjectProgress(liveProject.id)
             case "members":
                 self.presentProjectMembersSheet(target: target, project: liveProject)
             default:
@@ -842,7 +846,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     private static let progressSymbolName = "chart.bar.doc.horizontal"
 
-    /// 项目话题顶栏右侧仅保留单个「更多」按钮（有受阻卡片时带微橙点）
+    /// 项目话题顶栏右侧：活跃项目为「新话题」+「更多」，归档项目仅保留「更多」
     private func refreshProjectBarItems(target: ChatTarget, project: Project) {
         let counts = mirror.projectProgressCounts(projectId: project.id)
         let isArchived = project.status != .active
@@ -868,8 +872,25 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             ? L("更多，\(counts.blocked) 项受阻", "More, \(counts.blocked) blocked")
             : L("更多", "More")
         more.accessibilityLabel = status == .connected ? baseLabel : "\(baseLabel)，\(status.title)"
-        navigationItem.rightBarButtonItems = nil
-        navigationItem.rightBarButtonItem = more
+        navigationItem.rightBarButtonItem = nil
+        if isArchived {
+            navigationItem.rightBarButtonItems = [more]
+        } else {
+            // 数组首位显示在最右侧：屏幕上从左到右为 [新话题] [更多]
+            let newTopic = UIBarButtonItem(
+                image: UIImage(systemName: "plus.bubble"),
+                style: .plain,
+                target: self,
+                action: #selector(handleNewTopicTap)
+            )
+            newTopic.accessibilityLabel = L("新话题", "New Topic")
+            navigationItem.rightBarButtonItems = [more, newTopic]
+        }
+    }
+
+    /// 顶栏「新话题」按钮：为当前项目成员一键开启新话题
+    @objc private func handleNewTopicTap() {
+        startNewTopic()
     }
 
     /// 项目会话「更多」菜单每次展开时按最新镜像与连接状态现拼，避免 Rex 开关、进展计数与归档状态过期
@@ -891,7 +912,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         ])
     }
 
-    /// 项目会话「更多」菜单：项目进展（含数量摘要）、查看生成内容、用 Rex 打开（成员与话题仍可长按顶栏胶囊打开）
+    /// 项目会话「更多」菜单：项目进展（push 进入独立纯看板页，含数量摘要）、查看生成内容、用 Rex 打开
     private func projectMoreMenuModel(target: ChatTarget, project: Project) -> MenuModel {
         let counts = mirror.projectProgressCounts(projectId: project.id)
         let status = ServerConnectionStatus(session: session)
@@ -901,9 +922,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 subtitle: ProjectProgressMenuText.subtitle(for: counts),
                 icon: .systemImage(Self.progressSymbolName)
             ) { [weak self] in
-                DispatchQueue.main.async { [weak self] in
-                    self?.popToProjectProgress()
-                }
+                guard let self else { return }
+                self.onOpenProjectProgress(project.id)
             },
             .action(
                 title: L("查看生成内容", "View Generated Content"),
@@ -947,7 +967,11 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 dotColor.setFill()
                 UIBezierPath(ovalIn: dotRect).fill()
             }.withRenderingMode(.alwaysOriginal)
-            asset.register(rendered, with: traits)
+            // 注册时带上渲染倍率，避免 UIImageAsset 取回时按 1x 解释导致图标被放大
+            asset.register(rendered, with: UITraitCollection(traitsFrom: [
+                traits,
+                UITraitCollection(displayScale: rendered.scale),
+            ]))
         }
         return asset.image(with: .current)
     }
@@ -991,12 +1015,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         ))
     }
 
-    /// 「项目进展」菜单：固定 pop 回上一级进展页（项目聊天页下层恒为该项目进展页）
-    private func popToProjectProgress() {
-        guard let nav = navigationController, nav.viewControllers.count >= 2 else { return }
-        nav.popViewController(animated: true)
-    }
-
+    /// 「成员与话题」Sheet 里为指定成员新建话题并切过去
     private func createProjectTopicFromSheet(_ bot: Bot, in project: Project) {
         Task { [weak self] in
             guard let self, let thread = await self.session.createProjectThread(botId: bot.id, projectId: project.id) else { return }

@@ -101,16 +101,16 @@ public struct ProjectHeaderCapsule: View {
         self.openTopicCount = openTopicCount; self.hasOtherTopicActivity = hasOtherTopicActivity
     }
     public var body: some View {
-        HStack(spacing: DS.Spacing.md) {
+        HStack(spacing: DS.Spacing.sm) {
             ProjectIcon(size: DS.Avatar.md)
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: DS.Spacing.sm) {
+                HStack(spacing: DS.Spacing.xs) {
                     Text(project.name).font(.body.weight(.semibold)).lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
                         .fixedSize(horizontal: true, vertical: false)
                     BotTopicBadge(openCount: openTopicCount, hasOtherActivity: hasOtherTopicActivity)
                 }
-                Text("\(bot.name) · \(thread.title)").font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                Text(bot.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
                     .fixedSize(horizontal: true, vertical: false)
             }

@@ -13,7 +13,7 @@ enum HomeSection {
 }
 
 /// 会话列表根页：对话分区只展示长期 Bot 跨服务器扁平混排（沿用「信息」风格，按最近更新时间倒序，支持多服务器筛选）；
-/// 项目分区只展示活跃项目与已归档只读入口，点击项目进入项目进展页（长按菜单可继续对话直达聊天页）
+/// 项目分区只展示活跃项目与已归档只读入口，点击项目直接进入该项目的续聊聊天页
 struct BotListView: View {
     @Bindable var state: MobileState
     let section: HomeSection
@@ -21,7 +21,6 @@ struct BotListView: View {
     let onSelectConversation: (ConversationRef) -> Void
     let onOpenConversationFromRoot: (ConversationRef) -> Void
     let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
-    let onOpenProjectProgress: (String, String) -> Void
     let onOpenSettings: () -> Void
     @State private var didOpenDebugInitialBot = false
     @State private var didOpenDebugProject = false
@@ -173,7 +172,7 @@ struct BotListView: View {
                 serverName: { state.serverTitle(for: $0.connection.id) },
                 onSelect: { item in
                     isArchivedSheetPresented = false
-                    onOpenProjectProgress(item.connection.id, item.project.id)
+                    openProjectResume(item.project.id, on: item.connection)
                 }
             )
         }
@@ -200,7 +199,7 @@ struct BotListView: View {
     /// 项目行与 Bot 会话行完全同构：48pt 项目图标、同样的行距、两行副标题、右侧最近时间与未读角标
     private func projectRow(_ item: ServerProjectItem<ConversationModels>, isFirst: Bool) -> some View {
         Button {
-            onOpenProjectProgress(item.connection.id, item.project.id)
+            openProjectResume(item.project.id, on: item.connection)
         } label: {
             ConversationRow(
                 title: item.project.name,
@@ -218,16 +217,6 @@ struct BotListView: View {
         .tint(.primary)
         .listRowInsets(Self.rowInsets)
         .listRowSeparator(.hidden, edges: isFirst ? .top : [])
-        .nativeContextActions {
-            MenuModel(elements: [
-                .action(
-                    title: L("继续对话", "Continue"),
-                    icon: .systemImage("bubble.left.and.bubble.right")
-                ) {
-                    openProjectResume(item.project.id, on: item.connection)
-                }
-            ])
-        }
     }
 
     /// 项目最近活跃时间：取项目内开放话题的最新活跃时间
@@ -235,7 +224,7 @@ struct BotListView: View {
         item.connection.session.mirror.projectThreads(projectId: item.project.id).map(\.lastActiveAt).max()
     }
 
-    /// 继续对话：解析项目续聊目标并直接进入聊天页（导航宿主负责补齐下层进展页）
+    /// 打开项目续聊话题：活跃项目优先最近访问话题并回退 Lead 落点，归档项目回退任一可读话题
     private func openProjectResume(_ projectId: String, on connection: ServerConnection<ConversationModels>) {
         Task { @MainActor in
             guard let threadId = await connection.session.resumeProjectThread(for: projectId) else { return }
@@ -469,7 +458,7 @@ struct BotListView: View {
         guard !didOpenDebugProject, Self.debugOpensProject, section == .projects else { return }
         guard let first = filteredProjectItems().first else { return }
         didOpenDebugProject = true
-        onOpenProjectProgress(first.connection.id, first.project.id)
+        openProjectResume(first.project.id, on: first.connection)
     }
 
     private func presentDebugCreateProjectIfNeeded() {

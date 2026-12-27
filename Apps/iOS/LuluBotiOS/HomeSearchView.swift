@@ -30,7 +30,6 @@ struct HomeSearchView: View {
     @Bindable var filter: HomeFilterState
     let onSelectConversation: (ConversationRef) -> Void
     let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
-    let onOpenProjectProgress: (String, String) -> Void
 
     @State private var messageSearch = ConversationSearchModel<ConversationModels>()
 
@@ -118,7 +117,7 @@ struct HomeSearchView: View {
 
     private func projectRow(_ item: ServerProjectItem<ConversationModels>) -> some View {
         Button {
-            onOpenProjectProgress(item.connection.id, item.project.id)
+            openProjectChat(item)
         } label: {
             ProjectListRow(
                 project: item.project,
@@ -130,6 +129,14 @@ struct HomeSearchView: View {
         }
         .buttonStyle(.plain)
         .tint(.primary)
+    }
+
+    /// 搜索命中项目：解析续聊话题并直接进入该项目聊天页
+    private func openProjectChat(_ item: ServerProjectItem<ConversationModels>) {
+        Task { @MainActor in
+            guard let threadId = await item.connection.session.resumeProjectThread(for: item.project.id) else { return }
+            onSelectConversation(ConversationRef(serverId: item.connection.id, conversationId: threadId))
+        }
     }
 
     private func hitRow(_ group: MessageSearchGroup, _ hit: SearchMessageHit, query: String) -> some View {

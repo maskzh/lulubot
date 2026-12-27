@@ -5,7 +5,7 @@ import Testing
 @testable import LuluBotKit
 
 @MainActor
-@Suite("Project Progress 卡片摘要、续聊目标、未读与导航栈")
+@Suite("Project Progress 卡片摘要、续聊目标与未读")
 struct ProjectProgressTests {
     private let baseDate = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -147,43 +147,5 @@ struct ProjectProgressTests {
         #expect(mirror.hasUnread(for: unreadCard, projectId: "prj-1"))
         #expect(!mirror.hasUnread(for: readCard, projectId: "prj-1"))
         #expect(!mirror.hasUnread(for: userCard, projectId: "prj-1"))
-    }
-
-    @Test("项目导航栈不变量：项目聊天页紧邻下层恒为进展页，replaceTop 保留三层栈")
-    func projectNavigationStackInvariant() {
-        let root = "root"
-        let progressA = "progress-prj-a"
-        let progressB = "progress-prj-b"
-        let chatA = "chat-a"
-        let chatB = "chat-b"
-        let matchesA: (String) -> Bool = { $0 == progressA }
-
-        // 从根页（项目列表 / 搜索 Tab / 深链 / 新建项目）进入项目聊天页：补齐进展页
-        #expect(ProjectNavigationStack.stackForProjectConversation(
-            chatA, current: [root], root: root, newProgress: progressA, matchesProgress: matchesA
-        ) == [root, progressA, chatA])
-        // 从项目进展页点卡片或继续对话：直接追加聊天页
-        #expect(ProjectNavigationStack.stackForProjectConversation(
-            chatA, current: [root, progressA], root: root, newProgress: progressA, matchesProgress: matchesA
-        ) == [root, progressA, chatA])
-        // 栈中已有同项目进展页时复用并替换其上的旧会话
-        #expect(ProjectNavigationStack.stackForProjectConversation(
-            chatB, current: [root, progressA, chatA], root: root, newProgress: progressA, matchesProgress: matchesA
-        ) == [root, progressA, chatB])
-        // 其他项目的进展页不会被复用
-        #expect(ProjectNavigationStack.stackForProjectConversation(
-            chatA, current: [root, progressB], root: root, newProgress: progressA, matchesProgress: matchesA
-        ) == [root, progressA, chatA])
-
-        // 搜索 Tab 栈同样保持三层结构
-        let searchRoot = "search-root"
-        #expect(ProjectNavigationStack.stackForProjectConversation(
-            chatA, current: [searchRoot], root: searchRoot, newProgress: progressA, matchesProgress: matchesA
-        ) == [searchRoot, progressA, chatA])
-
-        // 切换话题仅替换栈顶，进展页保留
-        #expect(ProjectNavigationStack.replacingTop(in: [root, progressA, chatA], with: chatB) == [root, progressA, chatB])
-        #expect(ProjectNavigationStack.replacingTop(in: [root, progressA], with: chatB) == [root, chatB])
-        #expect(ProjectNavigationStack.replacingTop(in: [], with: chatB) == [chatB])
     }
 }
