@@ -253,6 +253,7 @@ func RenderProjectInstructions(project ProjectContext) string {
 		"## 项目上下文",
 		"- 项目：" + project.Name + "（" + project.ID + "）",
 		"- Lead：" + project.LeadName,
+		"- 记忆归属：本项目决策、架构拍板与踩坑写入项目记忆（namespace=\"project\"），供全体成员共享；个人习惯写自己的（\"bot\"）；跨项目通用事实由总管写入 \"shared\"。",
 		"- 开工前请先阅读以下项目约定（如存在；这里只提供指针，不复制内容，避免过期副本）：",
 		"  - " + filepath.Join(baseDir, DefaultInstructionsFileName),
 		"  - " + filepath.Join(baseDir, "CONTEXT.md"),

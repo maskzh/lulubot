@@ -160,13 +160,22 @@ func (b *stubBackend) InvokeMac(_ context.Context, req protocol.SystemActionRequ
 }
 
 type stubMemory struct {
-	records []MemoryRecord
+	records           []MemoryRecord
+	lastSearchNS      string
+	lastListNS        string
+	lastSaveNamespace string
 }
 
-func (m *stubMemory) Search(_ context.Context, _ protocol.Bot, _ string, _ *string, _ int) ([]MemoryRecord, error) {
+func (m *stubMemory) Search(_ context.Context, _ protocol.Bot, _ string, ns *string, _ int) ([]MemoryRecord, error) {
+	if ns != nil {
+		m.lastSearchNS = *ns
+	}
 	return m.records, nil
 }
-func (m *stubMemory) List(_ context.Context, _ protocol.Bot, _ *string, _ int) ([]MemoryRecord, error) {
+func (m *stubMemory) List(_ context.Context, _ protocol.Bot, ns *string, _ int) ([]MemoryRecord, error) {
+	if ns != nil {
+		m.lastListNS = *ns
+	}
 	return m.records, nil
 }
 func (m *stubMemory) Save(_ context.Context, caller protocol.Bot, title, content string, tags []string, ns *string) (MemoryRecord, error) {
@@ -174,6 +183,7 @@ func (m *stubMemory) Save(_ context.Context, caller protocol.Bot, title, content
 	if ns != nil && *ns != "" {
 		scope = *ns
 	}
+	m.lastSaveNamespace = scope
 	rec := MemoryRecord{ID: "mem-1", Namespace: scope, Title: title, Content: content, Tags: tags}
 	m.records = append(m.records, rec)
 	return rec, nil
@@ -676,5 +686,89 @@ func TestToolbox_ReplyAcceptsOptionalTitle(t *testing.T) {
 	}
 	if !backend.lastReplyClose {
 		t.Fatalf("close=true 应透传给后端")
+	}
+}
+
+func TestToolbox_ProjectMemoryAliases(t *testing.T) {
+	ctx := context.Background()
+	projectNS := "project-prj-1"
+	toolProps := func(tb *Toolbox, name string) map[string]map[string]any {
+		for _, tool := range tb.Tools() {
+			if tool.Name == name {
+				return tool.Properties
+			}
+		}
+		t.Fatalf("缺少工具 %s", name)
+		return nil
+	}
+
+	// 普通项目成员：可搜/列项目记忆，但 bot_memory_save 不暴露 namespace 参数
+	memberMem := &stubMemory{}
+	memberTB := NewToolbox(ToolboxConfig{
+		Caller:                 sampleBot(false),
+		Backend:                &stubBackend{},
+		Memory:                 memberMem,
+		ProjectMemoryNamespace: projectNS,
+		CanWriteProjectMemory:  false,
+	})
+	if _, ok := toolProps(memberTB, "bot_memory_search")["namespace"]; !ok {
+		t.Fatal("项目话题下普通成员的 bot_memory_search 应暴露 namespace 参数")
+	}
+	if _, ok := toolProps(memberTB, "bot_memory_save")["namespace"]; ok {
+		t.Fatal("无项目写权限时 bot_memory_save 不应暴露 namespace 参数")
+	}
+	if _, err := memberTB.Call(ctx, "bot_memory_search", `{"query":"架构","namespace":"project"}`); err != nil {
+		t.Fatalf("成员按 project 别名搜索失败: %v", err)
+	}
+	if memberMem.lastSearchNS != projectNS {
+		t.Fatalf("project 别名应映射到项目命名空间 %s，实际 %q", projectNS, memberMem.lastSearchNS)
+	}
+	if _, err := memberTB.Call(ctx, "bot_memory_list", `{"namespace":"project"}`); err != nil {
+		t.Fatalf("成员按 project 别名列出项目记忆失败: %v", err)
+	}
+	if memberMem.lastListNS != projectNS {
+		t.Fatalf("list 的 project 别名应映射到 %s，实际 %q", projectNS, memberMem.lastListNS)
+	}
+	if _, err := memberTB.Call(ctx, "bot_memory_save", `{"title":"个人习惯","content":"写中文注释"}`); err != nil {
+		t.Fatalf("成员默认保存失败: %v", err)
+	}
+	if memberMem.lastSaveNamespace != "bot-1" {
+		t.Fatalf("省略 namespace 应默认存到自己的 bot-1，实际 %q", memberMem.lastSaveNamespace)
+	}
+
+	// 项目负责人（非全局 Lead）：可 expose namespace，并把 project 别名写入项目空间
+	leadMem := &stubMemory{}
+	leadTB := NewToolbox(ToolboxConfig{
+		Caller:                 sampleBot(false),
+		Backend:                &stubBackend{},
+		Memory:                 leadMem,
+		ProjectMemoryNamespace: projectNS,
+		CanWriteProjectMemory:  true,
+	})
+	if _, ok := toolProps(leadTB, "bot_memory_save")["namespace"]; !ok {
+		t.Fatal("项目负责人应暴露 bot_memory_save 的 namespace 参数")
+	}
+	saved, err := leadTB.Call(ctx, "bot_memory_save", `{"title":"拍板","content":"采用方案 A","namespace":"project"}`)
+	if err != nil || !strings.Contains(saved, "（"+projectNS+"）") {
+		t.Fatalf("项目负责人写 project 记忆失败: saved=%q err=%v", saved, err)
+	}
+	if leadMem.lastSaveNamespace != projectNS {
+		t.Fatalf("project 别名应写入 %s，实际 %q", projectNS, leadMem.lastSaveNamespace)
+	}
+	if _, err := leadTB.Call(ctx, "bot_memory_save", `{"title":"习惯","content":"内容","namespace":"bot"}`); err != nil || leadMem.lastSaveNamespace != "bot-1" {
+		t.Fatalf("bot 别名应映射到自身命名空间: ns=%q err=%v", leadMem.lastSaveNamespace, err)
+	}
+	if _, err := leadTB.Call(ctx, "bot_memory_save", `{"title":"通用","content":"内容","namespace":"shared"}`); err != nil || leadMem.lastSaveNamespace != SharedMemoryNamespace {
+		t.Fatalf("shared 别名应映射到共享命名空间: ns=%q err=%v", leadMem.lastSaveNamespace, err)
+	}
+
+	// 非项目话题不接受 project 别名
+	plainMem := &stubMemory{}
+	plainTB := NewToolbox(ToolboxConfig{Caller: sampleBot(false), Backend: &stubBackend{}, Memory: plainMem})
+	if _, ok := toolProps(plainTB, "bot_memory_search")["namespace"]; ok {
+		t.Fatal("非项目话题下普通 Bot 的 bot_memory_search 不应暴露 namespace 参数")
+	}
+	if _, err := plainTB.Call(ctx, "bot_memory_search", `{"query":"架构","namespace":"project"}`); err == nil || !strings.Contains(err.Error(), "当前话题不属于项目") {
+		t.Fatalf("非项目话题使用 project 别名应报错: %v", err)
 	}
 }

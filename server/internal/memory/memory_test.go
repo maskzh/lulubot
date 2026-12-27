@@ -370,3 +370,93 @@ func TestClearNamespaceOnlyDeletesTargetBotNamespace(t *testing.T) {
 		t.Fatal("shared 的记忆不应被删除")
 	}
 }
+
+func TestClientProjectMemoryScopes(t *testing.T) {
+	backend := &fakeMemoryBackend{
+		records: map[string]Record{
+			"m-p1": {ID: "m-p1", Namespace: "project-prj-1", Title: "项目一架构拍板", Content: "统一走项目级记忆"},
+			"m-p2": {ID: "m-p2", Namespace: "project-prj-2", Title: "项目二机密", Content: "不得越权读取"},
+			"m-w":  {ID: "m-w", Namespace: "bot-worker", Title: "个人习惯", Content: "使用中文注释"},
+			"m-s":  {ID: "m-s", Namespace: SharedNamespace, Title: "共享事实", Content: "长期有效"},
+		},
+	}
+	client := NewClientWithBackend(backend, Location{})
+	ctx := context.Background()
+
+	worker := protocol.Bot{ID: "w1", Name: "Worker", MemoryNamespace: "bot-worker"}
+	projectLead := protocol.Bot{ID: "l1", Name: "ProjectLead", MemoryNamespace: "bot-lead"}
+	readOnlyScope := AccessScope{ProjectNamespace: "project-prj-1"}
+	writeScope := AccessScope{ProjectNamespace: "project-prj-1", CanWriteProject: true}
+
+	// 非项目会话默认搜索不包含项目记忆
+	found, err := client.Search(ctx, worker, "架构拍板", "", 10)
+	if err != nil || len(found) != 0 {
+		t.Fatalf("非项目会话不应搜到项目记忆: found=%+v err=%v", found, err)
+	}
+
+	// 项目成员默认搜索应包含本项目记忆
+	found, err = client.SearchIn(ctx, worker, readOnlyScope, "架构拍板", "", 10)
+	if err != nil || len(found) != 1 || found[0].ID != "m-p1" {
+		t.Fatalf("项目成员默认搜索应命中项目记忆: found=%+v err=%v", found, err)
+	}
+	// 项目成员可读、不可写本项目记忆
+	if items, err := client.ListIn(ctx, worker, readOnlyScope, "project-prj-1", 10); err != nil || len(items) != 1 {
+		t.Fatalf("项目成员应可读取本项目记忆: items=%+v err=%v", items, err)
+	}
+	if _, err := client.SaveIn(ctx, worker, readOnlyScope, "标题", "内容", nil, "project-prj-1"); err == nil || !strings.Contains(err.Error(), "项目记忆只有项目负责人或 lead 能写") {
+		t.Fatalf("普通成员写项目记忆应被拒绝: %v", err)
+	}
+	title := "改写"
+	if _, err := client.UpdateIn(ctx, worker, readOnlyScope, "m-p1", &title, nil, nil); err == nil {
+		t.Fatal("普通成员更新项目记忆应被拒绝")
+	}
+	if err := client.DeleteIn(ctx, worker, readOnlyScope, "m-p1"); err == nil {
+		t.Fatal("普通成员删除项目记忆应被拒绝")
+	}
+	// 跨项目越权读写必须拒绝
+	if _, err := client.ListIn(ctx, worker, readOnlyScope, "project-prj-2", 10); err == nil {
+		t.Fatal("跨项目读取其他项目记忆应被拒绝")
+	}
+	if _, err := client.SearchIn(ctx, worker, readOnlyScope, "机密", "project-prj-2", 10); err == nil {
+		t.Fatal("跨项目搜索其他项目记忆应被拒绝")
+	}
+	if _, err := client.SaveIn(ctx, worker, readOnlyScope, "标题", "内容", nil, "project-prj-2"); err == nil {
+		t.Fatal("跨项目写入其他项目记忆应被拒绝")
+	}
+	if err := client.DeleteIn(ctx, worker, readOnlyScope, "m-p2"); err == nil {
+		t.Fatal("跨项目删除其他项目记忆应被拒绝")
+	}
+
+	// 项目负责人（非全局 Lead）可写本项目记忆，但不能写 shared 或其他项目
+	rec, err := client.SaveIn(ctx, projectLead, writeScope, "决策", "采用方案 A", []string{"架构"}, "project-prj-1")
+	if err != nil || rec.Namespace != "project-prj-1" {
+		t.Fatalf("项目负责人写本项目记忆应成功: rec=%+v err=%v", rec, err)
+	}
+	if _, err := client.UpdateIn(ctx, projectLead, writeScope, "m-p1", &title, nil, nil); err != nil {
+		t.Fatalf("项目负责人更新本项目记忆应成功: %v", err)
+	}
+	if err := client.DeleteIn(ctx, projectLead, writeScope, "m-p1"); err != nil {
+		t.Fatalf("项目负责人删除本项目记忆应成功: %v", err)
+	}
+	if _, err := client.SaveIn(ctx, projectLead, writeScope, "标题", "内容", nil, SharedNamespace); err == nil || !strings.Contains(err.Error(), "共享记忆只有 lead 能写") {
+		t.Fatalf("项目负责人写 shared 应被拒绝: %v", err)
+	}
+	if _, err := client.SaveIn(ctx, projectLead, writeScope, "标题", "内容", nil, "project-prj-2"); err == nil {
+		t.Fatal("项目负责人写其他项目记忆应被拒绝")
+	}
+
+	// 归档项目只读：即使角色是项目负责人也不可写
+	archivedScope := AccessScope{ProjectNamespace: "project-prj-1", CanWriteProject: false}
+	if items, err := client.ListIn(ctx, projectLead, archivedScope, "project-prj-1", 10); err != nil || len(items) == 0 {
+		t.Fatalf("归档项目记忆应可读: items=%+v err=%v", items, err)
+	}
+	if _, err := client.SaveIn(ctx, projectLead, archivedScope, "标题", "内容", nil, "project-prj-1"); err == nil {
+		t.Fatal("归档项目记忆应只读，禁止写入")
+	}
+
+	// 默认搜索范围去重：自己的命名空间就是项目命名空间时不重复扫描
+	dupCaller := protocol.Bot{ID: "dup", Name: "Dup", MemoryNamespace: "project-prj-1"}
+	if _, err := client.SearchIn(ctx, dupCaller, readOnlyScope, "架构拍板", "", 10); err != nil {
+		t.Fatalf("同命名空间默认搜索失败: %v", err)
+	}
+}

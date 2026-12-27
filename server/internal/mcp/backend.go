@@ -243,6 +243,8 @@ type ToolboxConfig struct {
 	ThreadKind                 string
 	ProjectID                  string
 	IsProjectLead              bool
+	ProjectMemoryNamespace     string
+	CanWriteProjectMemory      bool
 	Agents                     []AgentOption
 	Backend                    Backend
 	GeneratedContents          *store.GeneratedContentStore

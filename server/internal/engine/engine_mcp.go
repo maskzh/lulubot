@@ -7,6 +7,7 @@ import (
 
 	"github.com/maskzh/lulubot/server/internal/magpie"
 	"github.com/maskzh/lulubot/server/internal/mcp"
+	"github.com/maskzh/lulubot/server/internal/memory"
 	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/secrets"
 )
@@ -101,8 +102,27 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, thread protocol.Thread)
 		})
 	}
 	var memBackend mcp.MemoryBackend
+	terminalName := ""
+	if thread.Run != nil {
+		terminalName = thread.Run.TerminalName
+	}
+	projectID := ""
+	projectMemoryNamespace := ""
+	canWriteProjectMemory := false
+	if project, ok := e.projectOfThreadLocked(thread); ok {
+		projectID = project.ID
+		// 项目记忆命名空间仅对项目成员或全局 Lead 有效，避免跨项目越权读写
+		if caller.IsLead || isBotProjectMember(project, caller) {
+			projectMemoryNamespace = project.MemoryNamespace()
+		}
+		// 归档/归档中项目记忆只读，且只有全局 Lead 或本项目负责人可写
+		canWriteProjectMemory = project.Status == protocol.ProjectStatusActive && (caller.IsLead || project.LeadBotID == caller.ID)
+	}
 	if e.memoryClient != nil && e.memoryClient.Available() {
-		memBackend = &memoryBackendAdapter{client: e.memoryClient}
+		memBackend = &memoryBackendAdapter{
+			client: e.memoryClient,
+			scope:  memory.AccessScope{ProjectNamespace: projectMemoryNamespace, CanWriteProject: canWriteProjectMemory},
+		}
 	}
 	var providers *mcp.ProviderRegistry
 	if e.serverSettings.MagpieEnabled {
@@ -121,14 +141,6 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, thread protocol.Thread)
 		providers.RegisterGeneration(mcp.NewMagpieGenerationProvider(magpieCfg))
 		providers.RegisterSearch(mcp.NewMagpieSearchProvider(magpieCfg))
 	}
-	terminalName := ""
-	if thread.Run != nil {
-		terminalName = thread.Run.TerminalName
-	}
-	projectID := ""
-	if project, ok := e.projectOfThreadLocked(thread); ok {
-		projectID = project.ID
-	}
 	isProjectLead := e.isProjectLeadBotLocked(caller.ID)
 	return mcp.NewToolbox(mcp.ToolboxConfig{
 		Caller:                     caller,
@@ -138,6 +150,8 @@ func (e *Engine) buildToolboxLocked(caller protocol.Bot, thread protocol.Thread)
 		ThreadKind:                 thread.Kind,
 		ProjectID:                  projectID,
 		IsProjectLead:              isProjectLead,
+		ProjectMemoryNamespace:     projectMemoryNamespace,
+		CanWriteProjectMemory:      canWriteProjectMemory,
 		Agents:                     agentOpts,
 		Backend:                    &engineMCPBackend{eng: e},
 		GeneratedContents:          e.store.GeneratedContentStore(),
