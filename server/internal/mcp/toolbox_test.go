@@ -28,6 +28,11 @@ type stubBackend struct {
 	lastSchedule       ScheduleCreateParams
 	lastDeletedBot     string
 	lastDeletedPurge   bool
+	lastProjectCreate  ProjectCreateParams
+	lastProjectUpdate  ProjectUpdateParams
+	lastProjectMember  ProjectMemberParams
+	lastProjectRemove  ProjectMemberParams
+	lastProjectArchive ProjectArchiveParams
 }
 
 func (b *stubBackend) Reply(_ context.Context, _ Caller, taskID, text string) (string, error) {
@@ -85,6 +90,29 @@ func (b *stubBackend) DeleteBot(_ context.Context, _ Caller, name string, purgeD
 	b.lastDeletedBot = name
 	b.lastDeletedPurge = purgeData
 	return "bot-deleted:" + name, nil
+}
+func (b *stubBackend) ListProjects(_ context.Context, _ Caller) (string, error) {
+	return "project-list", nil
+}
+func (b *stubBackend) CreateProject(_ context.Context, _ Caller, p ProjectCreateParams) (string, error) {
+	b.lastProjectCreate = p
+	return "project-created:" + p.Name, nil
+}
+func (b *stubBackend) UpdateProject(_ context.Context, _ Caller, p ProjectUpdateParams) (string, error) {
+	b.lastProjectUpdate = p
+	return "project-updated:" + p.Project, nil
+}
+func (b *stubBackend) InviteProjectMember(_ context.Context, _ Caller, p ProjectMemberParams) (string, error) {
+	b.lastProjectMember = p
+	return "project-invited:" + p.Bot, nil
+}
+func (b *stubBackend) RemoveProjectMember(_ context.Context, _ Caller, p ProjectMemberParams) (string, error) {
+	b.lastProjectRemove = p
+	return "project-removed:" + p.Bot, nil
+}
+func (b *stubBackend) ArchiveProject(_ context.Context, _ Caller, p ProjectArchiveParams) (string, error) {
+	b.lastProjectArchive = p
+	return "project-archive:" + p.Project, nil
 }
 func (b *stubBackend) ScheduleCreate(_ context.Context, _ Caller, p ScheduleCreateParams) (string, error) {
 	b.lastSchedule = p
@@ -238,7 +266,7 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 		{ID: "pi", Name: "Pi", IsInstalled: false},
 	}
 
-	// Lead 开启全量工具（含记忆、subagent_models 与 3 个 Lead 专属 Bot 管理工具，共 43 个）
+	// Lead 开启全量工具（含记忆、subagent_models、3 个 Lead 专属 Bot 管理工具与 6 个项目工具，共 49 个）
 	leadTB := NewToolbox(ToolboxConfig{
 		Caller:            sampleBot(true),
 		Agents:            agents,
@@ -246,8 +274,8 @@ func TestToolbox_SchemaFilteringAndScheduleWhitelist(t *testing.T) {
 		GeneratedContents: artStore,
 		Memory:            mem,
 	})
-	if len(leadTB.Tools()) != 43 {
-		t.Fatalf("Lead 全量工具数量预期 43，实际 %d", len(leadTB.Tools()))
+	if len(leadTB.Tools()) != 49 {
+		t.Fatalf("Lead 全量工具数量预期 49，实际 %d", len(leadTB.Tools()))
 	}
 
 	// 检查 subagent_start 包含可选 model 与 effort，且 subagent_models 必传 agent
@@ -503,5 +531,99 @@ func TestSubagentStartAsyncAndTaskIDParams(t *testing.T) {
 	}
 	if !stub.lastSubagentStart.Async || stub.lastSubagentStart.TaskID == nil || *stub.lastSubagentStart.TaskID != "t-root-9" {
 		t.Fatalf("subagent_start 未透传 async / task_id: %+v", stub.lastSubagentStart)
+	}
+}
+
+func TestToolbox_ProjectToolsExposureAndArgs(t *testing.T) {
+	ctx := context.Background()
+	backend := &stubBackend{}
+	names := func(tb *Toolbox) map[string]bool {
+		out := map[string]bool{}
+		for _, tool := range tb.Tools() {
+			out[tool.Name] = true
+		}
+		return out
+	}
+
+	// 全局 Lead 暴露全部 6 个项目工具
+	leadTB := NewToolbox(ToolboxConfig{Caller: sampleBot(true), Backend: backend})
+	leadNames := names(leadTB)
+	for _, tool := range []string{"project_list", "project_create", "project_update", "project_invite_member", "project_remove_member", "project_archive"} {
+		if !leadNames[tool] {
+			t.Fatalf("全局 Lead 应暴露 %s", tool)
+		}
+	}
+	if _, err := leadTB.Call(ctx, "project_list", `{}`); err != nil {
+		t.Fatalf("project_list 调用失败：%v", err)
+	}
+	if _, err := leadTB.Call(ctx, "project_create", `{"name":"项目A","dir":"/tmp/a","lead":"Ops"}`); err != nil {
+		t.Fatalf("project_create 调用失败：%v", err)
+	}
+	if backend.lastProjectCreate.Name != "项目A" || backend.lastProjectCreate.Dir == nil || *backend.lastProjectCreate.Dir != "/tmp/a" ||
+		backend.lastProjectCreate.Lead == nil || *backend.lastProjectCreate.Lead != "Ops" {
+		t.Fatalf("project_create 参数透传不符：%+v", backend.lastProjectCreate)
+	}
+	if _, err := leadTB.Call(ctx, "project_create", `{}`); err == nil || !strings.Contains(err.Error(), "缺少参数 name") {
+		t.Fatalf("project_create 缺少 name 应报错：%v", err)
+	}
+	if _, err := leadTB.Call(ctx, "project_update", `{}`); err == nil || !strings.Contains(err.Error(), "缺少参数 project") {
+		t.Fatalf("project_update 缺少 project 应报错：%v", err)
+	}
+	if _, err := leadTB.Call(ctx, "project_update", `{"project":"p-1","name":"新名","dir":"/tmp/b","clear_dir":true,"lead":"Ops"}`); err != nil {
+		t.Fatalf("project_update 调用失败：%v", err)
+	}
+	if p := backend.lastProjectUpdate; p.Project != "p-1" || p.Name == nil || *p.Name != "新名" || p.Dir == nil || *p.Dir != "/tmp/b" ||
+		p.ClearDir == nil || !*p.ClearDir || p.Lead == nil || *p.Lead != "Ops" {
+		t.Fatalf("project_update 参数透传不符：%+v", p)
+	}
+	if _, err := leadTB.Call(ctx, "project_invite_member", `{"project":"p-1"}`); err == nil || !strings.Contains(err.Error(), "缺少参数 bot") {
+		t.Fatalf("project_invite_member 缺少 bot 应报错：%v", err)
+	}
+	if _, err := leadTB.Call(ctx, "project_invite_member", `{"project":"p-1","bot":"Ops"}`); err != nil {
+		t.Fatalf("project_invite_member 调用失败：%v", err)
+	}
+	if p := backend.lastProjectMember; p.Project != "p-1" || p.Bot != "Ops" {
+		t.Fatalf("project_invite_member 参数透传不符：%+v", p)
+	}
+	if _, err := leadTB.Call(ctx, "project_remove_member", `{"project":"p-1","bot":"Ops"}`); err != nil {
+		t.Fatalf("project_remove_member 调用失败：%v", err)
+	}
+	if p := backend.lastProjectRemove; p.Project != "p-1" || p.Bot != "Ops" {
+		t.Fatalf("project_remove_member 参数透传不符：%+v", p)
+	}
+	// 两阶段归档：默认 confirm=false
+	if _, err := leadTB.Call(ctx, "project_archive", `{"project":"p-1"}`); err != nil {
+		t.Fatalf("project_archive 预检调用失败：%v", err)
+	}
+	if p := backend.lastProjectArchive; p.Project != "p-1" || p.Confirm {
+		t.Fatalf("project_archive 默认应为预检：%+v", p)
+	}
+	if _, err := leadTB.Call(ctx, "project_archive", `{"project":"p-1","confirm":true}`); err != nil {
+		t.Fatalf("project_archive 确认调用失败：%v", err)
+	}
+	if p := backend.lastProjectArchive; !p.Confirm {
+		t.Fatalf("project_archive 应透传 confirm=true：%+v", p)
+	}
+
+	// 项目 Lead（非全局 Lead）暴露 5 个工具，不暴露 project_create
+	projectLeadTB := NewToolbox(ToolboxConfig{Caller: sampleBot(false), IsProjectLead: true, Backend: backend})
+	projectLeadNames := names(projectLeadTB)
+	if projectLeadNames["project_create"] {
+		t.Fatalf("项目 Lead 不应暴露 project_create")
+	}
+	for _, tool := range []string{"project_list", "project_update", "project_invite_member", "project_remove_member", "project_archive"} {
+		if !projectLeadNames[tool] {
+			t.Fatalf("项目 Lead 应暴露 %s", tool)
+		}
+	}
+	// 普通 Bot 不暴露且直接调用被拒绝
+	workerTB := NewToolbox(ToolboxConfig{Caller: sampleBot(false), Backend: backend})
+	for _, tool := range []string{"project_list", "project_create", "project_update", "project_invite_member", "project_remove_member", "project_archive"} {
+		if names(workerTB)[tool] {
+			t.Fatalf("普通 Bot 不应暴露 %s", tool)
+		}
+		if _, err := workerTB.Call(ctx, tool, `{}`); err == nil {
+			t.Fatalf("普通 Bot 直接调用 %s 应被拒绝", tool)
+		}
 	}
 }

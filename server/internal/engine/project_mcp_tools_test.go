@@ -1,0 +1,260 @@
+package engine_test
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/maskzh/lulubot/server/internal/protocol"
+)
+
+func findProjectByName(t *testing.T, h *testHarness, name string) protocol.Project {
+	t.Helper()
+	for _, p := range loadProjectsFatal(t, h) {
+		if p.Name == name {
+			return p
+		}
+	}
+	t.Fatalf("未找到项目「%s」", name)
+	return protocol.Project{}
+}
+
+func mcpCallJSONFast(c *unixRPCClient, botID, tool string, args map[string]any) protocol.EngineReply {
+	raw, _ := json.Marshal(args)
+	return c.call(protocol.MethodMCPCall, map[string]any{"botId": botID, "sessionKey": "", "tool": tool, "arguments": string(raw)})
+}
+
+func mcpCallText(t *testing.T, c *unixRPCClient, botID, tool string, args map[string]any) string {
+	t.Helper()
+	r := mcpCallJSONFast(c, botID, tool, args)
+	if r.Error != nil {
+		t.Fatalf("调用 %s 失败: %+v", tool, r.Error)
+	}
+	if r.Text == nil {
+		t.Fatalf("调用 %s 未返回文本: %+v", tool, r)
+	}
+	return *r.Text
+}
+
+func mcpCallError(t *testing.T, c *unixRPCClient, botID, tool string, args map[string]any) string {
+	t.Helper()
+	r := mcpCallJSONFast(c, botID, tool, args)
+	if r.Error == nil {
+		t.Fatalf("调用 %s 应被拒绝，实际成功: %+v", tool, r)
+	}
+	return r.Error.Message
+}
+
+func TestProjectMCPToolsLeadChainAndArchive(t *testing.T) {
+	h := newShortTestHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	worker := createNamedBot(t, h, c, lead, "WorkerLong")
+	removed := createNamedBot(t, h, c, lead, "RemovedLong")
+
+	extDir := t.TempDir()
+	createdText := mcpCallText(t, c, lead.ID, "project_create", map[string]any{"name": "MCP项目", "dir": extDir})
+	if !strings.Contains(createdText, "已创建项目「MCP项目」") {
+		t.Fatalf("project_create 输出不符: %q", createdText)
+	}
+	project := findProjectByName(t, h, "MCP项目")
+	if project.LeadBotID != lead.ID || project.Dir == nil || project.Status != protocol.ProjectStatusActive {
+		t.Fatalf("project_create 落盘不符: %+v", project)
+	}
+
+	// 参数错误
+	if msg := mcpCallError(t, c, lead.ID, "project_create", map[string]any{}); !strings.Contains(msg, "缺少参数 name") {
+		t.Fatalf("project_create 缺少 name 应报参数错误: %q", msg)
+	}
+	missingDir := filepath.Join(t.TempDir(), "not-exist")
+	msg := mcpCallError(t, c, lead.ID, "project_create", map[string]any{"name": "坏目录", "dir": missingDir})
+	if !strings.Contains(msg, "项目目录不存在") {
+		t.Fatalf("project_create 非法目录应报错: %q", msg)
+	}
+	if msg := mcpCallError(t, c, lead.ID, "project_update", map[string]any{}); !strings.Contains(msg, "缺少参数 project") {
+		t.Fatalf("project_update 缺少 project 应报参数错误: %q", msg)
+	}
+	if msg := mcpCallError(t, c, lead.ID, "project_invite_member", map[string]any{"project": project.ID}); !strings.Contains(msg, "缺少参数 bot") {
+		t.Fatalf("project_invite_member 缺少 bot 应报参数错误: %q", msg)
+	}
+
+	// 邀请与移除成员
+	inviteText := mcpCallText(t, c, lead.ID, "project_invite_member", map[string]any{"project": "MCP项目", "bot": "WorkerLong"})
+	if !strings.Contains(inviteText, "WorkerLong") {
+		t.Fatalf("project_invite_member 输出不符: %q", inviteText)
+	}
+	project = findProjectInStore(t, h, project.ID)
+	if len(project.MemberBotIDs) != 1 || project.MemberBotIDs[0] != worker.ID {
+		t.Fatalf("project_invite_member 未写入成员: %+v", project.MemberBotIDs)
+	}
+	mcpCallText(t, c, lead.ID, "project_invite_member", map[string]any{"project": project.ID, "bot": "RemovedLong"})
+	removeText := mcpCallText(t, c, lead.ID, "project_remove_member", map[string]any{"project": project.ID, "bot": "RemovedLong"})
+	if !strings.Contains(removeText, "RemovedLong") {
+		t.Fatalf("project_remove_member 输出不符: %q", removeText)
+	}
+	project = findProjectInStore(t, h, project.ID)
+	if len(project.MemberBotIDs) != 1 || project.MemberBotIDs[0] != worker.ID {
+		t.Fatalf("project_remove_member 后成员不符: %+v", project.MemberBotIDs)
+	}
+	if removed.ID == worker.ID {
+		t.Fatalf("测试 Bot 冲突")
+	}
+
+	// project_list 返回完整统计字段
+	listText := mcpCallText(t, c, lead.ID, "project_list", map[string]any{})
+	for _, want := range []string{
+		project.ID, "MCP项目", "状态=active", "Lead=Lulu", "成员=WorkerLong", "目录=",
+		"开放话题=0", "看板=待办0/进行中0/阻塞0/完成0",
+	} {
+		if !strings.Contains(listText, want) {
+			t.Fatalf("project_list 缺少 %q:\n%s", want, listText)
+		}
+	}
+
+	// project_update：改名、清目录、设目录
+	mcpCallText(t, c, lead.ID, "project_update", map[string]any{"project": project.ID, "name": "MCP项目改", "clear_dir": true})
+	project = findProjectInStore(t, h, project.ID)
+	if project.Name != "MCP项目改" || project.Dir != nil {
+		t.Fatalf("project_update 改名/清目录未生效: %+v", project)
+	}
+	dir2 := t.TempDir()
+	mcpCallText(t, c, lead.ID, "project_update", map[string]any{"project": "MCP项目改", "dir": dir2})
+	project = findProjectInStore(t, h, project.ID)
+	if project.Dir == nil || *project.Dir == "" {
+		t.Fatalf("project_update 设置目录未生效: %+v", project)
+	}
+
+	// 创建项目话题后列表统计开放话题数
+	thread := createProjectThread(t, c, worker.ID, "项目执行", &project.ID, nil)
+	listText = mcpCallText(t, c, lead.ID, "project_list", map[string]any{})
+	if !strings.Contains(listText, "开放话题=1") {
+		t.Fatalf("project_list 开放话题数不符:\n%s", listText)
+	}
+
+	// 修改 Lead 为项目成员
+	mcpCallText(t, c, lead.ID, "project_update", map[string]any{"project": project.ID, "lead": "WorkerLong"})
+	project = findProjectInStore(t, h, project.ID)
+	if project.LeadBotID != worker.ID {
+		t.Fatalf("project_update 修改 Lead 未生效: %+v", project)
+	}
+
+	// 两阶段归档：先预检返回阻塞项且不改状态，确认后才归档
+	startThreadTask(t, h, c, thread.ID, "干活")
+	preText := mcpCallText(t, c, lead.ID, "project_archive", map[string]any{"project": project.ID})
+	if !strings.Contains(preText, "预检完成") || !strings.Contains(preText, "confirm=true") || !strings.Contains(preText, "阻塞项") {
+		t.Fatalf("project_archive 预检输出不符: %q", preText)
+	}
+	if got := findProjectInStore(t, h, project.ID); got.Status != protocol.ProjectStatusActive {
+		t.Fatalf("预检不应改变项目状态: %+v", got)
+	}
+	archiveText := mcpCallText(t, c, lead.ID, "project_archive", map[string]any{"project": project.ID, "confirm": true})
+	if !strings.Contains(archiveText, "已归档项目「MCP项目改」") {
+		t.Fatalf("project_archive 确认归档输出不符: %q", archiveText)
+	}
+	if got := findProjectInStore(t, h, project.ID); got.Status != protocol.ProjectStatusArchived {
+		t.Fatalf("项目应已归档: %+v", got)
+	}
+}
+
+func TestProjectMCPToolsPermissions(t *testing.T) {
+	h := newShortTestHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	worker := createNamedBot(t, h, c, lead, "普通成员")
+	projectLead := createNamedBot(t, h, c, lead, "项目LeadBot")
+
+	// 全局 Lead 创建项目 A（lead 指定项目 Lead Bot）与项目 B（默认自己）
+	mcpCallText(t, c, lead.ID, "project_create", map[string]any{"name": "项目A", "lead": "项目LeadBot"})
+	projectA := findProjectByName(t, h, "项目A")
+	if projectA.LeadBotID != projectLead.ID {
+		t.Fatalf("项目 A 的 Lead 不符: %+v", projectA)
+	}
+	mcpCallText(t, c, lead.ID, "project_create", map[string]any{"name": "项目B"})
+	projectB := findProjectByName(t, h, "项目B")
+	if projectB.LeadBotID != lead.ID {
+		t.Fatalf("项目 B 的 Lead 不符: %+v", projectB)
+	}
+
+	// 项目 Lead 的 project_list 只见自己任 Lead 的项目
+	listText := mcpCallText(t, c, projectLead.ID, "project_list", map[string]any{})
+	if !strings.Contains(listText, projectA.ID) || strings.Contains(listText, projectB.ID) {
+		t.Fatalf("项目 Lead 应只看自己任 Lead 的项目:\n%s", listText)
+	}
+	// 项目 Lead 可管理自己的项目，但不能创建新项目
+	mcpCallText(t, c, projectLead.ID, "project_update", map[string]any{"project": "项目A", "name": "项目A改"})
+	if got := findProjectInner(t, h, projectA.ID); got.Name != "项目A改" {
+		t.Fatalf("项目 Lead 更新自己项目失败: %+v", got)
+	}
+	if msg := mcpCallError(t, c, projectLead.ID, "project_create", map[string]any{"name": "越权项目"}); !strings.Contains(msg, "project_create") && !strings.Contains(msg, "全局 Lead") {
+		t.Fatalf("项目 Lead 不应能 project_create: %q", msg)
+	}
+	// 项目 Lead 越权操作其他项目全部拒绝
+	otherOps := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"project_update", map[string]any{"project": projectB.ID, "name": "篡改"}},
+		{"project_invite_member", map[string]any{"project": projectB.ID, "bot": "普通成员"}},
+		{"project_remove_member", map[string]any{"project": projectB.ID, "bot": "普通成员"}},
+		{"project_archive", map[string]any{"project": projectB.ID, "confirm": true}},
+	}
+	for _, op := range otherOps {
+		msg := mcpCallError(t, c, projectLead.ID, op.tool, op.args)
+		if !strings.Contains(msg, "只有全局 Lead 或项目") {
+			t.Fatalf("项目 Lead 越权调用 %s 应被拒绝: %q", op.tool, msg)
+		}
+	}
+	if got := findProjectInner(t, h, projectB.ID); got.Name != "项目B" || got.Status != protocol.ProjectStatusActive {
+		t.Fatalf("越权调用不应修改项目 B: %+v", got)
+	}
+
+	// 普通非 Lead Bot：工具列表不暴露全部 6 个 project_* 工具，直接调用也被拒绝
+	workerSession := c.call(protocol.MethodMCPSession, map[string]any{"botId": worker.ID, "cwds": []string{}})
+	if workerSession.MCPSession == nil || strings.Contains(workerSession.MCPSession.Tools, "project_") {
+		t.Fatalf("普通 Bot 不应暴露 project_* 工具: %+v", workerSession.MCPSession)
+	}
+	allTools := []string{"project_list", "project_create", "project_update", "project_invite_member", "project_remove_member", "project_archive"}
+	workerActions := []map[string]any{
+		{},
+		{"name": "不应该"},
+		{"project": projectA.ID, "name": "不应该"},
+		{"project": projectA.ID, "bot": worker.ID},
+		{"project": projectA.ID, "bot": worker.ID},
+		{"project": projectA.ID, "confirm": true},
+	}
+	for i, tool := range allTools {
+		if msg := mcpCallError(t, c, worker.ID, tool, workerActions[i]); msg == "" {
+			t.Fatalf("普通 Bot 调用 %s 应被拒绝", tool)
+		}
+	}
+	// 全局 Lead 暴露全部 6 个；项目 Lead 暴露 5 个但不暴露 project_create
+	leadSession := c.call(protocol.MethodMCPSession, map[string]any{"botId": lead.ID, "cwds": []string{}})
+	leadTools := leadSession.MCPSession.Tools
+	for _, tool := range allTools {
+		if !strings.Contains(leadTools, `"`+tool+`"`) {
+			t.Fatalf("全局 Lead 应暴露 %s: %s", tool, leadTools)
+		}
+	}
+	projectLeadSession := c.call(protocol.MethodMCPSession, map[string]any{"botId": projectLead.ID, "cwds": []string{}})
+	projectLeadTools := projectLeadSession.MCPSession.Tools
+	for _, tool := range allTools[2:] {
+		if !strings.Contains(projectLeadTools, `"`+tool+`"`) {
+			t.Fatalf("项目 Lead 应暴露 %s: %s", tool, projectLeadTools)
+		}
+	}
+	if strings.Contains(projectLeadTools, `"project_create"`) {
+		t.Fatalf("项目 Lead 不应暴露 project_create: %s", projectLeadTools)
+	}
+}
+
+func findProjectInner(t *testing.T, h *testHarness, id string) protocol.Project {
+	t.Helper()
+	for _, p := range loadProjectsFatal(t, h) {
+		if p.ID == id {
+			return p
+		}
+	}
+	t.Fatalf("未找到项目 %s", id)
+	return protocol.Project{}
+}

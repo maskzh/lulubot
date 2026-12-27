@@ -85,6 +85,34 @@ type UpdateBotParams struct {
 	Instructions *string
 }
 
+// ProjectCreateParams project_create 工具参数（仅全局 Lead）。
+type ProjectCreateParams struct {
+	Name string
+	Dir  *string
+	Lead *string
+}
+
+// ProjectUpdateParams project_update 工具参数。
+type ProjectUpdateParams struct {
+	Project  string
+	Name     *string
+	Dir      *string
+	ClearDir *bool
+	Lead     *string
+}
+
+// ProjectMemberParams project_invite_member / project_remove_member 工具参数。
+type ProjectMemberParams struct {
+	Project string
+	Bot     string
+}
+
+// ProjectArchiveParams project_archive 工具参数。
+type ProjectArchiveParams struct {
+	Project string
+	Confirm bool
+}
+
 // ScheduleCreateParams schedule_create 工具参数。
 type ScheduleCreateParams struct {
 	Name              string
@@ -170,6 +198,13 @@ type Backend interface {
 	CreateBot(ctx context.Context, caller Caller, params CreateBotParams) (string, error)
 	UpdateBot(ctx context.Context, caller Caller, params UpdateBotParams) (string, error)
 	DeleteBot(ctx context.Context, caller Caller, botName string, purgeData bool) (string, error)
+
+	ListProjects(ctx context.Context, caller Caller) (string, error)
+	CreateProject(ctx context.Context, caller Caller, params ProjectCreateParams) (string, error)
+	UpdateProject(ctx context.Context, caller Caller, params ProjectUpdateParams) (string, error)
+	InviteProjectMember(ctx context.Context, caller Caller, params ProjectMemberParams) (string, error)
+	RemoveProjectMember(ctx context.Context, caller Caller, params ProjectMemberParams) (string, error)
+	ArchiveProject(ctx context.Context, caller Caller, params ProjectArchiveParams) (string, error)
 
 	ScheduleCreate(ctx context.Context, caller Caller, params ScheduleCreateParams) (string, error)
 	ScheduleList(ctx context.Context, caller Caller, params ScheduleListParams) (string, error)

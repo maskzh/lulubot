@@ -109,7 +109,7 @@ func resolveProjectForCLI(target string, stderr io.Writer) (protocol.Project, pr
 	return protocol.Project{}, snap, false
 }
 
-func runProjectView(target string, stdout, stderr io.Writer, _ bool) int {
+func runProjectView(target string, stdout, stderr io.Writer, showDetail bool) int {
 	var p protocol.Project
 	var snap protocol.EngineSnapshot
 	var ok bool
@@ -133,8 +133,48 @@ func runProjectView(target string, stdout, stderr io.Writer, _ bool) int {
 		for _, card := range snap.ProjectBoards[item.ID].Cards {
 			_, _ = fmt.Fprintf(stdout, "  - %s [%s] %s (owner=%s) rev=%d\n", card.ID, card.Status, card.Title, card.OwnerBotID, card.Rev)
 		}
+		if showDetail {
+			printProjectMembers(stdout, snap, item)
+			printProjectOpenThreads(stdout, snap, item)
+		}
 	}
 	return exitCodeOK
+}
+
+func printProjectMembers(w io.Writer, snap protocol.EngineSnapshot, p protocol.Project) {
+	_, _ = fmt.Fprintln(w, "成员：")
+	if p.LeadBotID != "" {
+		_, _ = fmt.Fprintf(w, "  - [Lead] %s（%s）\n", scheduleBotName(snap, p.LeadBotID), p.LeadBotID)
+	}
+	for _, b := range snap.Bots {
+		if b.ProjectID != nil && *b.ProjectID == p.ID && b.ID != p.LeadBotID {
+			_, _ = fmt.Fprintf(w, "  - [项目角色] %s（%s）\n", b.Name, b.ID)
+		}
+	}
+	for _, id := range p.MemberBotIDs {
+		if id == p.LeadBotID {
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "  - [受邀成员] %s（%s）\n", scheduleBotName(snap, id), id)
+	}
+}
+
+func printProjectOpenThreads(w io.Writer, snap protocol.EngineSnapshot, p protocol.Project) {
+	count := 0
+	for _, th := range snap.Threads {
+		if th.ProjectID == nil || *th.ProjectID != p.ID || !th.IsOpen() {
+			continue
+		}
+		if count == 0 {
+			_, _ = fmt.Fprintln(w, "开放话题：")
+		}
+		count++
+		_, _ = fmt.Fprintf(w, "  - %s [%s] %s（Bot=%s，运行态=%s）\n",
+			th.ID, th.Kind, th.Title, scheduleBotName(snap, th.BotID), threadRuntimeState(snap, th.ID))
+	}
+	if count == 0 {
+		_, _ = fmt.Fprintln(w, "开放话题：无")
+	}
 }
 
 func resolveProjectBotArg(snap protocol.EngineSnapshot, raw string, stderr io.Writer) string {

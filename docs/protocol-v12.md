@@ -148,6 +148,7 @@
   - 派单结果默认回传到发起话题（`fromThreadId`），无发起话题时回默认话题。
 - 新增 `bot_message_cancel`：`{ "task_id": string, "reason"?: string }`。在主循环内按任务记录校验只有派单发起话题可以取消；排队与运行取消共用统一结束与回流入口，保留 `reason` 写入协作板系统条目并按发起话题（`FromThreadID`，含同 Bot 不同话题的自派）回传；运行取消先完成终端中断再放行下一任务。
 - `reply`、`post`、`render`、`schedule_create` 等工具按调用方话题生效；`schedule_create` 新建独立会话时创建 `kind = "schedule"` 话题。
+- Lead 专属项目工具（core 工具组）：`project_list` / `project_create` / `project_update` / `project_invite_member` / `project_remove_member` / `project_archive`；普通非 Lead Bot 不暴露且后端拒绝，项目 Lead 仅能操作自己担任 Lead 的项目且不能 `project_create`，详见 §9.5。
 
 ---
 
@@ -285,6 +286,14 @@ Protocol 版本保持 `12`，以下为 P2-Step 1 在 v12 上补充的项目协�
 
 - `bot_create` 参数 `name`, `summary?`, `persona?`（等价 instructions）, `agent?`, `instructions?`, `project?`, `template_bot?`：
   - 带 `project` 时创建项目角色，仅该项目 lead 可调用；`template_bot` 只复制人设与默认引擎配置快照（Agent / Model / Effort），不复制记忆、历史、IM、凭据与 Lead 权限。
+- 原生项目工具（归属 core 工具组，复用引擎项目逻辑）：
+  - `project_list`：`{}`，全局 Lead 看全部项目；仅项目 Lead 只看自己任 Lead 的项目。返回项目 ID、名称、状态、Lead、成员、绑定目录、开放话题数与看板卡片统计。
+  - `project_create`：`{name, dir?, lead?}`，仅全局 Lead 可注册与调用（后端二次校验 `IsLead`）；`lead` 为 Bot 名称或 ID，默认调用方自己。
+  - `project_update`：`{project, name?, dir?, clear_dir?, lead?}`，全局 Lead 或该项目 Lead 可调用。
+  - `project_invite_member`：`{project, bot}`，邀请长期 Bot 加入项目；全局 Lead 或该项目 Lead 可调用。
+  - `project_remove_member`：`{project, bot}`，移除受邀成员；全局 Lead 或该项目 Lead 可调用。
+  - `project_archive`：`{project, confirm?}`，默认 `confirm=false` 仅返回预检结果与阻塞项并提示先征得用户确认，`confirm=true` 才执行归档；全局 Lead 或该项目 Lead 可调用。
+  - 权限边界：普通非 Lead Bot 不暴露且后端拒绝全部 6 个工具；项目 Lead（非全局 Lead）只能操作自己担任 Lead 的项目，不能创建新项目。
 - `board_post`：`{text, card?}`，项目共享看板唯一写工具，带 `card` 即按 §9.2 校验创建/更新卡片，不带 `card` 写 `note`。
 - `board_snapshot`：`{}`，项目看板唯一读工具，按调用者裁剪（成员只得自己的卡与相关未读；lead 得所有未完成卡一行摘要与未读），并推进调用话题的已读水位。
 - 项目层指令：话题/Bot 工作区 `AGENTS.md` 只注入项目元数据（名称、lead、成员、目录、看板与 files 路径）及指向项目目录 `AGENTS.md` / `CONTEXT.md` 的引用，绝不复制其内容。

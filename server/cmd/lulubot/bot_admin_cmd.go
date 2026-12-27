@@ -22,6 +22,8 @@ const (
   lulubot bot reset-context <Bot>                                                                  重置 Bot 会话上下文
   lulubot bot answer <Bot> <文本>                                                                  回答 Bot 的阻塞提问
   lulubot bot permission <Bot> allow|deny                                                          响应 Bot 的权限确认
+  lulubot bot im <show|set|remove|test> <Bot> ...                                                  IM 渠道查看、配置、移除与连通性测试
+  lulubot bot refresh-usage <Bot>                                                                 主动刷新 Bot 配额用量
 `
 )
 

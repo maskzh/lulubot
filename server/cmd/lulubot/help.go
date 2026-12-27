@@ -14,7 +14,8 @@ const (
   lulubot tasks [Bot 名] [-n 条数]    查看最近任务与回复
 `
 	sendCmdUsage = `用法：
-  lulubot send <Bot 名> <消息>    给指定 Bot 发送用户消息
+  lulubot send <Bot 名> <消息>                      给指定 Bot 发送用户消息
+  lulubot send --thread <话题> <消息>               发送到指定开放话题（也可写成 send <Bot> --thread <话题> <消息>）
 `
 	mcpCmdUsage = `用法：
   lulubot mcp [serve] [--home <dir>]                               stdio MCP 代理入口
@@ -46,8 +47,8 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 
 ### 整份提交类写命令一览（CLI 会自动读快照合并，调用方传完整参数即可）
 - 配置：settings set <设置项> <值>（整份 ServerSettings 覆盖，未传字段保留快照值）
-- Bot：bot create / update / delete / make-lead / switch-agent / reset-context / answer / permission
-  （均提交完整 Bot/Agent 对象，CLI 从快照读取后修改）
+- Bot：bot create / update / delete / make-lead / switch-agent / reset-context / answer / permission / im set / im remove
+  （Bot/Agent 对象与 IM 渠道配置从快照读取后修改整份提交）
 - Agent：agent update / remove（整份 ExternalAgent 覆盖）
 - 卡片：surface submit / dismiss（提交完整 BotSurface 对象）
 - 任务：task retry / cancel（提交完整 DispatchTask 对象）
@@ -60,6 +61,7 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 - lulubot settings [show]
 - lulubot settings secret list
 - lulubot bot list | bot show <Bot>
+- lulubot bot im show <Bot>
 - lulubot agent list
 - lulubot chat history <Bot|会话ID> [--before <任务ID>] [-n 条数]
 - lulubot chat search <关键词> [--conversation <Bot|会话ID>] [-n 条数]
@@ -68,6 +70,8 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 - lulubot schedule list [Bot]
 - lulubot tailnet status | tailnet peers
 - lulubot content list [--bot <Bot>] [--kind web|image|video]
+- lulubot project list | project show <项目>
+- lulubot thread list [Bot] [--project <项目>]
 
 ## 写命令
 ### 设置与密钥
@@ -91,19 +95,37 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 - lulubot bot permission <Bot> allow|deny         响应权限确认
 - lulubot bot export <Bot> [-o <文件>] ...        离线导出归档（本地数据目录）
 - lulubot bot import <归档> [--mode restore|overwrite|clone] ...  离线导入归档
+- lulubot bot im set <Bot> [--id <渠道ID>] [--platform feishu] [--app-id <id>] [--app-secret <secret>] [--domain feishu|lark]
+                           [--enable | --disable] [--chat-scope <scope>] [--show-in-desktop | --hide-in-desktop]
+                           [--receive-images | --ignore-images]
+  整份 IMChannelConfig 提交：CLI 先读取快照中已有渠道，未传字段保留原值。
+- lulubot bot im remove <Bot> [--id <渠道ID>]
+- lulubot bot im test <Bot> [--id <渠道ID>]       测试 IM 渠道凭据连通性
+- lulubot bot refresh-usage <Bot>                 刷新 Bot 配额用量
 - lulubot agent update <Agent ID> [--name <名>] [--command "cmd args"] [--resume-command "..."] [--integration claudeCode|codex|agy|pi]
 - lulubot agent remove <Agent ID>                 内置 Agent 不可移除
 
 ### 会话 / 任务 / 卡片 / 子代理
 - lulubot send <Bot 名> <消息>
+- lulubot send --thread <话题> <消息> | send <Bot> --thread <话题> <消息>
 - lulubot task retry <任务ID> | task cancel <任务ID>
 - lulubot chat stop <会话ID>
 - lulubot chat read <Bot|会话ID> [--at <RFC3339时间>]
 - lulubot chat unread <Bot|会话ID>
 - lulubot chat pin <会话ID> | chat unpin <会话ID>
+- lulubot chat open-rex <Bot|话题>
 - lulubot surface submit <卡片ID> <动作名> [--data JSON] [--context JSON]
 - lulubot surface dismiss <卡片ID>
 - lulubot subagent stop <子代理名称>
+
+### 项目与话题
+- lulubot project create --name <名> [--dir <目录>] [--lead <Bot>]
+- lulubot project update <项目> [--name <名>] [--dir <目录>] [--clear-dir] [--lead <Bot>]
+- lulubot project invite <项目> <Bot> | remove-member <项目> <Bot>
+- lulubot project archive <项目> [--yes]          不带 --yes 只做预检并返回阻塞项
+- lulubot thread create <Bot> [--title <标题>] [--project <项目>] [--target-dir <目录>]
+- lulubot thread rename <话题> <新标题>
+- lulubot thread close <话题>
 
 ### 定时任务
 - lulubot schedule create <Bot> --name <名> --prompt <内容> (--cron <expr> | --in <秒> | --at <时间>)
@@ -197,6 +219,10 @@ func cliUsageFor(cmd string) string {
 		return tailnetCmdUsage
 	case "content":
 		return contentCmdUsage
+	case "project":
+		return projectCmdUsage
+	case "thread":
+		return threadCmdUsage
 	case "reload", "refresh", "stop", "transcribe":
 		return serviceCmdUsage
 	case "mcp":

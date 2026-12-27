@@ -64,6 +64,10 @@ func runBot(args []string, stdout, stderr io.Writer) int {
 		return runBotExport(rest, stdout, stderr)
 	case "import":
 		return runBotImport(rest, stdout, stderr)
+	case "im":
+		return runBotIM(rest, stdout, stderr)
+	case "refresh-usage":
+		return runBotRefreshUsage(rest, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "未知 bot 子命令：%s\n%s", sub, botCmdUsage)
 		return exitCodeErr
