@@ -87,7 +87,7 @@ type ServerConfig struct {
 	MCPHandlerOptions     []mcp.HTTPHandlerOption
 	MacInvokeTimeout      time.Duration
 	Logf                  func(format string, args ...any)
-	// InstanceLock 预先获取的单实例锁文件（由 AcquireInstanceLock 返回）；非空时 Server 接管并在退出时释放。
+	// InstanceLock 调用方预获取的单实例锁文件；Start 成功后才由 Server 接管，失败时仍由调用方释放。
 	InstanceLock *os.File
 }
 
@@ -149,36 +149,37 @@ func (s *Server) Start() error {
 	if s.cfg.SocketPath == "" {
 		return fmt.Errorf("SocketPath 不能为空")
 	}
-	if s.cfg.InstanceLock != nil {
-		s.lockFile = s.cfg.InstanceLock
-		s.cfg.InstanceLock = nil
-		if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), runDirPerm); err != nil {
-			s.releaseLock()
-			return err
-		}
-	} else {
+	if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), runDirPerm); err != nil {
+		return err
+	}
+	preLock := s.cfg.InstanceLock
+	var ownedLock *os.File
+	if preLock == nil {
 		if isUnixServing(s.cfg.SocketPath) {
 			return fmt.Errorf("%w：%s", ErrAlreadyRunning, s.cfg.SocketPath)
-		}
-		if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), runDirPerm); err != nil {
-			return err
 		}
 		lockFile, err := AcquireInstanceLock(s.cfg.SocketPath)
 		if err != nil {
 			return err
 		}
-		s.lockFile = lockFile
+		ownedLock = lockFile
+	}
+	releaseOwned := func() {
+		if ownedLock != nil {
+			releaseLockFile(ownedLock)
+			ownedLock = nil
+		}
 	}
 
 	_ = os.Remove(s.cfg.SocketPath)
 	unixLn, err := net.Listen("unix", s.cfg.SocketPath)
 	if err != nil {
-		s.releaseLock()
+		releaseOwned()
 		return err
 	}
 	if err := os.Chmod(s.cfg.SocketPath, socketPerm); err != nil {
 		_ = unixLn.Close()
-		s.releaseLock()
+		releaseOwned()
 		return err
 	}
 	s.unixLn = unixLn
@@ -188,7 +189,7 @@ func (s *Server) Start() error {
 		if err != nil {
 			_ = unixLn.Close()
 			_ = os.Remove(s.cfg.SocketPath)
-			s.releaseLock()
+			releaseOwned()
 			return err
 		}
 		s.httpLn = httpLn
@@ -210,11 +211,17 @@ func (s *Server) Start() error {
 			}
 			_ = unixLn.Close()
 			_ = os.Remove(s.cfg.SocketPath)
-			s.releaseLock()
+			releaseOwned()
 			return err
 		}
 	}
 
+	if preLock != nil {
+		s.lockFile = preLock
+	} else {
+		s.lockFile = ownedLock
+	}
+	s.cfg.InstanceLock = nil
 	go s.acceptUnixLoop()
 	return nil
 }
@@ -347,10 +354,16 @@ func (s *Server) stopWithReason(reason StopReason) {
 	})
 }
 
+func releaseLockFile(f *os.File) {
+	if f != nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}
+}
+
 func (s *Server) releaseLock() {
 	if s.lockFile != nil {
-		_ = syscall.Flock(int(s.lockFile.Fd()), syscall.LOCK_UN)
-		_ = s.lockFile.Close()
+		releaseLockFile(s.lockFile)
 		s.lockFile = nil
 	}
 }

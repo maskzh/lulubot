@@ -45,6 +45,7 @@ func (e *Engine) applyTaskCommitLocked(res store.TaskCommitResult, broadcast boo
 	}
 	if res.CommitSeq != e.lastCommitSeq+1 {
 		e.reloadTasksLocked(broadcast)
+		e.reloadSurfacesLocked(broadcast)
 		return
 	}
 	e.lastCommitSeq = res.CommitSeq

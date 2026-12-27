@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -47,38 +48,20 @@ type GeneratedContentStore struct {
 }
 
 func NewGeneratedContentStore(rootDir string) *GeneratedContentStore {
-	return &GeneratedContentStore{
-		generatedContentDir: filepath.Join(rootDir, GeneratedContentDirName),
-	}
+	return &GeneratedContentStore{generatedContentDir: filepath.Join(rootDir, GeneratedContentDirName)}
 }
-func (c *GeneratedContentStore) Dir() string {
-	return c.generatedContentDir
-}
+func (c *GeneratedContentStore) Dir() string { return c.generatedContentDir }
+
+var generatedContentIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
 func IsValidGeneratedContentID(id string) bool {
-	if len(id) == 0 || len(id) > GeneratedContentMaxIDLength {
-		return false
-	}
-	first := id[0]
-	if !((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')) {
-		return false
-	}
-	for i := 0; i < len(id); i++ {
-		ch := id[i]
-		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-') {
-			return false
-		}
-	}
-	return true
+	return len(id) > 0 && len(id) <= GeneratedContentMaxIDLength && generatedContentIDPattern.MatchString(id)
 }
 func IsSafeRelativePath(rel string) bool {
 	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\\") || strings.ContainsRune(rel, '\x00') {
 		return false
 	}
-	segments := strings.Split(rel, "/")
-	if len(segments) == 0 {
-		return false
-	}
-	for _, seg := range segments {
+	for _, seg := range strings.Split(rel, "/") {
 		if seg == "" || seg == "." || seg == ".." {
 			return false
 		}
@@ -180,15 +163,11 @@ func (c *GeneratedContentStore) CreateSingleFile(kind string, params GeneratedCo
 		ext = extensionForMIME(params.MimeType)
 	}
 	fileName := "content" + ext
-	var mimePtr *string
-	mimeType := strings.TrimSpace(params.MimeType)
-	if mimeType == "" {
-		mimeType = GeneratedContentMIMEType(fileName)
+	mime := strings.TrimSpace(params.MimeType)
+	if mime == "" {
+		mime = GeneratedContentMIMEType(fileName)
 	}
-	if mimeType != "" {
-		mime := mimeType
-		mimePtr = &mime
-	}
+	mimePtr := &mime
 	return c.CreateGeneratedContent(GeneratedContentCreateParams{
 		Kind: normalizedKind, Title: params.Title, Description: params.Description,
 		BotID: params.BotID, BotName: params.BotName, Source: params.Source,
@@ -531,26 +510,19 @@ func (c *GeneratedContentStore) DeleteByBot(botID string) int {
 	}
 	deleted := 0
 	for _, meta := range c.List(botID) {
-		if meta.BotID == nil || *meta.BotID != botID {
-			continue
-		}
 		if err := c.Delete(meta.ID); err == nil {
 			deleted++
 		}
 	}
 	return deleted
 }
+
+var generatedContentExtPattern = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
+
 func normalizeExtension(ext string) string {
-	ext = strings.ToLower(strings.TrimSpace(ext))
-	ext = strings.TrimPrefix(ext, ".")
-	if ext == "" || len(ext) > 8 {
+	ext = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ext)), ".")
+	if !generatedContentExtPattern.MatchString(ext) {
 		return ""
-	}
-	for i := 0; i < len(ext); i++ {
-		ch := ext[i]
-		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
-			return ""
-		}
 	}
 	return "." + ext
 }

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
@@ -116,15 +117,34 @@ func openSQLiteWriteDB(dbPath string) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("连接 SQLite 写连接失败: %w", err)
 	}
-	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+	if err := enableSQLiteWriteWAL(db); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("启用 SQLite WAL 失败: %w", err)
+		return nil, err
 	}
 	if err := migrateSQLiteSchema(db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return db, nil
+}
+func enableSQLiteWriteWAL(db *sql.DB) error {
+	deadline := time.Now().Add(time.Duration(sqliteBusyTimeoutMs) * time.Millisecond)
+	for {
+		var mode string
+		err := db.QueryRow("PRAGMA journal_mode=WAL").Scan(&mode)
+		if err == nil {
+			if !strings.EqualFold(strings.TrimSpace(mode), "wal") {
+				return fmt.Errorf("启用 SQLite WAL 失败：返回模式 %q", mode)
+			}
+			return nil
+		}
+		msg := strings.ToLower(err.Error())
+		busy := strings.Contains(msg, "locked") || strings.Contains(msg, "busy")
+		if !busy || time.Now().After(deadline) {
+			return fmt.Errorf("启用 SQLite WAL 失败: %w", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 func openSQLiteReadDB(dbPath string) (*sql.DB, error) {
 	db, err := sql.Open(sqliteDriverName, sqliteReadDSN(dbPath))
@@ -175,6 +195,10 @@ func migrateSQLiteSchema(db *sql.DB) error {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("读取 user_version 失败: %w", err)
+	}
+	if version < 0 {
+		_ = tx.Rollback()
+		return fmt.Errorf("数据库 schema 版本 %d 非法", version)
 	}
 	if version > currentSQLiteSchemaVersion {
 		_ = tx.Rollback()
@@ -290,20 +314,20 @@ func (s *SQLStore) Close() error {
 	}
 	s.closed = true
 	var firstErr error
-	if s.readDB != nil {
-		if err := s.readDB.Close(); err != nil {
+	takeErr := func(err error) {
+		if err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
+	if s.readDB != nil {
+		takeErr(s.readDB.Close())
+	}
 	if s.writeDB != nil {
 		if s.checkpointOnClose {
-			if _, err := s.WALCheckpointTruncate(); err != nil && firstErr == nil {
-				firstErr = err
-			}
+			_, err := s.WALCheckpointTruncate()
+			takeErr(err)
 		}
-		if err := s.writeDB.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		takeErr(s.writeDB.Close())
 	}
 	return firstErr
 }

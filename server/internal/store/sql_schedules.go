@@ -8,11 +8,7 @@ import (
 )
 
 func (s *SQLStore) LoadSchedules() []protocol.BotSchedule {
-	items, err := queryBodies[protocol.BotSchedule](s.readDB, `SELECT body FROM schedules ORDER BY created_ms ASC, ord ASC`)
-	if err != nil {
-		return []protocol.BotSchedule{}
-	}
-	return items
+	return orEmpty(queryBodies[protocol.BotSchedule](s.readDB, `SELECT body FROM schedules ORDER BY created_ms ASC, ord ASC`))
 }
 func validateScheduleOwnershipTx(tx *sql.Tx, schedule protocol.BotSchedule) error {
 	return validateBotThreadRefs(tx, schedule.BotID, schedule.ThreadID)
@@ -52,22 +48,23 @@ func (s *SQLStore) UpdateSchedule(schedule protocol.BotSchedule) error {
 		return nil
 	})
 }
-func (s *SQLStore) UpsertSchedule(schedule protocol.BotSchedule) error {
-	return s.withWriteTx(func(tx *sql.Tx) error {
-		if err := validateScheduleOwnershipTx(tx, schedule); err != nil {
-			return err
-		}
-		id, botID, body, threadID, createdMS, err := scheduleRowOf(schedule)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(`INSERT INTO schedules(id, bot_id, thread_id, created_ms, ord, body)
-			VALUES(?,?,?,?, COALESCE((SELECT ord FROM schedules WHERE id=?), (SELECT IFNULL(MAX(ord)+1, 0) FROM schedules)), ?)
-			ON CONFLICT(id) DO UPDATE SET bot_id=excluded.bot_id, thread_id=excluded.thread_id,
-				created_ms=excluded.created_ms, body=excluded.body`,
-			id, botID, threadID, createdMS, id, body)
+func upsertScheduleRowTx(tx *sql.Tx, schedule protocol.BotSchedule) error {
+	if err := validateScheduleOwnershipTx(tx, schedule); err != nil {
 		return err
-	})
+	}
+	id, botID, body, threadID, createdMS, err := scheduleRowOf(schedule)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO schedules(id, bot_id, thread_id, created_ms, ord, body)
+		VALUES(?,?,?,?, COALESCE((SELECT ord FROM schedules WHERE id=?), (SELECT IFNULL(MAX(ord)+1, 0) FROM schedules)), ?)
+		ON CONFLICT(id) DO UPDATE SET bot_id=excluded.bot_id, thread_id=excluded.thread_id,
+			created_ms=excluded.created_ms, body=excluded.body`,
+		id, botID, threadID, createdMS, id, body)
+	return err
+}
+func (s *SQLStore) UpsertSchedule(schedule protocol.BotSchedule) error {
+	return s.withWriteTx(func(tx *sql.Tx) error { return upsertScheduleRowTx(tx, schedule) })
 }
 func (s *SQLStore) DeleteSchedule(id string) (bool, error) {
 	deleted := false

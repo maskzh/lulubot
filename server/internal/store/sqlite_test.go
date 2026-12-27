@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -199,6 +200,52 @@ func TestOpenInitializesEmptyZeroVersionDBAndRejectsUnknownTables(t *testing.T) 
 	_ = badDB.Close()
 	if _, err := Open(badRoot); err == nil || !strings.Contains(err.Error(), "user_version=0") {
 		t.Fatalf("user_version=0 且已存在表应拒绝启动: %v", err)
+	}
+}
+
+func TestOpenRejectsEmptyZeroVersionDBWithLegacyStateAndNegativeVersion(t *testing.T) {
+	makeEmptyDB := func(t *testing.T, root string, version int) string {
+		t.Helper()
+		stateDir := filepath.Join(root, "state")
+		if err := os.MkdirAll(stateDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(stateDir, SQLiteDBFileName)
+		db, err := sql.Open(sqliteDriverName, "file:"+path+"?mode=rwc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("PRAGMA user_version = " + strconv.Itoa(version)); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		return path
+	}
+	for _, name := range []string{"projects.json", "surfaces.json", "schedules.json", "read-cursors.json"} {
+		root := t.TempDir()
+		makeEmptyDB(t, root, 0)
+		if err := os.WriteFile(filepath.Join(root, "state", name), []byte("[]"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(root); err == nil || !errors.Is(err, ErrLegacyDataNeedsMigration) {
+			t.Fatalf("空库与旧状态 %s 共存应拒绝: %v", name, err)
+		}
+	}
+	root := t.TempDir()
+	makeEmptyDB(t, root, 0)
+	if err := os.WriteFile(filepath.Join(root, "state", schemaFileName), []byte(`{"version":2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(root); err == nil || !errors.Is(err, ErrLegacyDataNeedsMigration) {
+		t.Fatalf("空库与 schema v2 共存应拒绝: %v", err)
+	}
+	negRoot := t.TempDir()
+	negPath := makeEmptyDB(t, negRoot, -1)
+	if _, err := Open(negRoot); err == nil || !strings.Contains(err.Error(), "负数") {
+		t.Fatalf("负 user_version 应拒绝打开: %v", err)
+	}
+	if _, err := openSQLiteWriteDB(negPath); err == nil || !strings.Contains(err.Error(), "非法") {
+		t.Fatalf("负 user_version 应拒绝迁移: %v", err)
 	}
 }
 

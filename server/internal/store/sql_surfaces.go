@@ -9,11 +9,7 @@ func loadActiveSurfacesTx(q queryer) ([]protocol.BotSurface, error) {
 	return queryBodies[protocol.BotSurface](q, `SELECT body FROM surfaces WHERE archived=0 ORDER BY ord ASC`)
 }
 func (s *SQLStore) LoadSurfaces() []protocol.BotSurface {
-	surfaces, err := loadActiveSurfacesTx(s.readDB)
-	if err != nil {
-		return []protocol.BotSurface{}
-	}
-	return surfaces
+	return orEmpty(loadActiveSurfacesTx(s.readDB))
 }
 func surfaceArgs(sf protocol.BotSurface) (body string, threadID, taskID any, updatedMS int64, err error) {
 	body, err = encodeBody(sf)
@@ -22,26 +18,22 @@ func surfaceArgs(sf protocol.BotSurface) (body string, threadID, taskID any, upd
 	}
 	return body, nullableText(sf.ThreadID), nullableTextPtr(sf.TaskID), timestampMillis(sf.UpdatedAt), nil
 }
-func upsertSurfaceOrdTx(tx *sql.Tx, sf protocol.BotSurface, ord *int) error {
+func upsertSurfaceOrdTx(tx *sql.Tx, sf protocol.BotSurface, archivedTaskID *string) error {
 	body, threadID, taskID, updatedMS, err := surfaceArgs(sf)
 	if err != nil {
 		return err
 	}
-	if ord != nil {
-		_, err = tx.Exec(`INSERT INTO surfaces(id, bot_id, thread_id, task_id, archived_task_id, status, mode, updated_ms, archived, ord, body)
-			VALUES(?,?,?,?,NULL,?,?,?,0,?,?)
-			ON CONFLICT(id) DO UPDATE SET bot_id=excluded.bot_id, thread_id=excluded.thread_id, task_id=excluded.task_id,
-				archived_task_id=NULL, status=excluded.status, mode=excluded.mode, updated_ms=excluded.updated_ms,
-				archived=0, ord=excluded.ord, body=excluded.body`,
-			sf.ID, sf.BotID, threadID, taskID, sf.Status, sf.Mode, updatedMS, *ord, body)
-		return err
+	var owner any
+	archived := 0
+	if archivedTaskID != nil {
+		owner, archived = *archivedTaskID, 1
 	}
 	_, err = tx.Exec(`INSERT INTO surfaces(id, bot_id, thread_id, task_id, archived_task_id, status, mode, updated_ms, archived, ord, body)
-		VALUES(?,?,?,?,NULL,?,?,?,0, COALESCE((SELECT ord FROM surfaces WHERE id=?), (SELECT IFNULL(MAX(ord)+1, 0) FROM surfaces)), ?)
+		VALUES(?,?,?,?,?,?,?,?,?, COALESCE((SELECT ord FROM surfaces WHERE id=?), (SELECT IFNULL(MAX(ord)+1, 0) FROM surfaces)), ?)
 		ON CONFLICT(id) DO UPDATE SET bot_id=excluded.bot_id, thread_id=excluded.thread_id, task_id=excluded.task_id,
-			archived_task_id=NULL, status=excluded.status, mode=excluded.mode, updated_ms=excluded.updated_ms,
-			archived=0, body=excluded.body`,
-		sf.ID, sf.BotID, threadID, taskID, sf.Status, sf.Mode, updatedMS, sf.ID, body)
+			archived_task_id=excluded.archived_task_id, status=excluded.status, mode=excluded.mode, updated_ms=excluded.updated_ms,
+			archived=excluded.archived, body=excluded.body`,
+		sf.ID, sf.BotID, threadID, taskID, owner, sf.Status, sf.Mode, updatedMS, archived, sf.ID, body)
 	return err
 }
 func pruneActiveSurfacesTx(tx *sql.Tx) error {

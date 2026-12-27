@@ -1158,3 +1158,76 @@ func containsString(list []string, target string) bool {
 	}
 	return false
 }
+
+func TestStageAP1GapReloadRefreshesArchivedSurfacesBroadcast(t *testing.T) {
+	e, fault, _, _ := newStageAEnv(t)
+	lead := stageACreateLead(t, e)
+	sameTime := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	taskOneID := "task-gap-001"
+	if err := fault.SQLStore.UpsertSurface(protocol.BotSurface{
+		ID: "sf-gap", BotID: lead.ID, ThreadID: lead.ID, TaskID: &taskOneID,
+		Mode: protocol.SurfaceModeInteractive, Status: protocol.SurfaceStatusActive,
+		CreatedAt: protocol.NewTimestamp(sameTime), UpdatedAt: protocol.NewTimestamp(sameTime),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eng := e
+	eng.doSync(func() { eng.reloadSurfacesLocked(false) })
+	for i := 1; i <= 200; i++ {
+		task := protocol.DispatchTask{
+			ID: fmt.Sprintf("task-gap-%03d", i), BotID: lead.ID, BotName: lead.Name, Prompt: "任务", ThreadID: lead.ID,
+			CreatedAt: protocol.NewTimestamp(sameTime), Status: protocol.TaskStatusCompleted,
+			FollowUps: []protocol.TaskFollowUp{}, PostReplies: []protocol.TaskReply{}, Steps: []protocol.TaskStep{},
+		}
+		if i == 1 {
+			task.Reply = &protocol.TaskReply{Text: "旧", CreatedAt: protocol.NewTimestamp(sameTime), SurfaceIDs: []string{"sf-gap"}}
+		}
+		stageAUpsertTask(t, eng, task)
+	}
+	// 引擎外提交制造 CommitSeq 缺口，但引擎尚未应用对应镜像变化
+	if _, err := fault.SQLStore.CommitTasks(func(tx store.TaskTx) error {
+		rec, ok, err := tx.GetTask("task-gap-200")
+		if err != nil || !ok {
+			return err
+		}
+		cand := rec.Task
+		cand.Prompt = "外部提交"
+		_, err = tx.PutTask(cand)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var cursor protocol.EventCursor
+	eng.doSync(func() { cursor = eng.eventLog.Cursor() })
+	stageAUpsertTask(t, eng, protocol.DispatchTask{
+		ID: "task-gap-201", BotID: lead.ID, BotName: lead.Name, Prompt: "第 201 条", ThreadID: lead.ID,
+		CreatedAt: protocol.NewTimestamp(sameTime), Status: protocol.TaskStatusCompleted,
+		FollowUps: []protocol.TaskFollowUp{}, PostReplies: []protocol.TaskReply{}, Steps: []protocol.TaskStep{},
+	})
+	if surfaces := fault.SQLStore.LoadSurfaces(); len(surfaces) != 0 {
+		t.Fatalf("第 201 条触发归档后库内活跃卡片应为 0: %+v", surfaces)
+	}
+	var memSurfaces []protocol.BotSurface
+	eng.doSync(func() { memSurfaces = append([]protocol.BotSurface(nil), eng.surfaces...) })
+	if len(memSurfaces) != 0 {
+		t.Fatalf("缺口重载后内存活跃卡片应为 0: %+v", memSurfaces)
+	}
+	var replayed string
+	eng.doSync(func() {
+		if missed, ok := eng.eventLog.EventsAfter(cursor); ok {
+			for _, raw := range missed {
+				replayed += string(raw) + "\n"
+			}
+		}
+	})
+	if !strings.Contains(replayed, `"event":"surfaces"`) || !strings.Contains(replayed, `"surfaces":[]`) {
+		t.Fatalf("缺口重载应广播空活跃卡片事件: %s", replayed)
+	}
+	if _, _, err := fault.SQLStore.LoadArchivedTasksForThread(lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	archived, cards, err := fault.SQLStore.LoadArchivedTasksForThread(lead.ID)
+	if err != nil || len(archived) != 1 || len(cards) != 1 || cards[0].ID != "sf-gap" {
+		t.Fatalf("归档历史应保留卡片关联: tasks=%d cards=%+v err=%v", len(archived), cards, err)
+	}
+}

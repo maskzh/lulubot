@@ -10,48 +10,48 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
 
-func (s *SQLStore) LoadBots() []protocol.Bot {
-	bots, err := loadBotsFromQuery(s.readDB)
-	if err != nil {
-		return []protocol.Bot{}
-	}
-	return bots
-}
+func (s *SQLStore) LoadBots() []protocol.Bot { return orEmpty(loadBotsFromQuery(s.readDB)) }
 func loadBotsFromQuery(q queryer) ([]protocol.Bot, error) {
 	return queryBodies[protocol.Bot](q, `SELECT body FROM bots ORDER BY ord ASC`)
 }
+func upsertBotRowTx(tx *sql.Tx, bot protocol.Bot) (*string, error) {
+	var oldAvatar *string
+	var existingBody string
+	err := tx.QueryRow(`SELECT body FROM bots WHERE id=?`, bot.ID).Scan(&existingBody)
+	if err == nil {
+		var oldBot protocol.Bot
+		if decodeJSONBody(existingBody, &oldBot) == nil && !equalStrPtr(oldBot.Avatar, bot.Avatar) {
+			oldAvatar = oldBot.Avatar
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	body, err := encodeBody(bot)
+	if err != nil {
+		return nil, err
+	}
+	isLead := 0
+	if bot.IsLead {
+		isLead = 1
+	}
+	_, err = tx.Exec(`INSERT INTO bots(id, is_lead, created_ms, ord, body)
+		VALUES(?,?,?, COALESCE((SELECT ord FROM bots WHERE id=?), (SELECT IFNULL(MAX(ord)+1, 0) FROM bots)), ?)
+		ON CONFLICT(id) DO UPDATE SET is_lead=excluded.is_lead, created_ms=excluded.created_ms, body=excluded.body`,
+		bot.ID, isLead, timestampMillis(bot.CreatedAt), bot.ID, body)
+	return oldAvatar, err
+}
 func (s *SQLStore) UpsertBot(bot protocol.Bot) error {
 	var oldAvatar *string
-	err := s.withWriteTx(func(tx *sql.Tx) error {
-		var existingBody string
-		err := tx.QueryRow(`SELECT body FROM bots WHERE id=?`, bot.ID).Scan(&existingBody)
-		if err == nil {
-			var oldBot protocol.Bot
-			if decodeJSONBody(existingBody, &oldBot) == nil && !equalStrPtr(oldBot.Avatar, bot.Avatar) {
-				oldAvatar = oldBot.Avatar
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		body, err := encodeBody(bot)
-		if err != nil {
-			return err
-		}
-		isLead := 0
-		if bot.IsLead {
-			isLead = 1
-		}
-		_, err = tx.Exec(`INSERT INTO bots(id, is_lead, created_ms, ord, body)
-			VALUES(?,?,?, COALESCE((SELECT ord FROM bots WHERE id=?), (SELECT IFNULL(MAX(ord)+1, 0) FROM bots)), ?)
-			ON CONFLICT(id) DO UPDATE SET is_lead=excluded.is_lead, created_ms=excluded.created_ms, body=excluded.body`,
-			bot.ID, isLead, timestampMillis(bot.CreatedAt), bot.ID, body)
+	if err := s.withWriteTx(func(tx *sql.Tx) error {
+		var err error
+		oldAvatar, err = upsertBotRowTx(tx, bot)
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
 	if oldAvatar != nil && *oldAvatar != "" {
@@ -77,23 +77,11 @@ func (s *SQLStore) DeleteBotWithResult(id string) (DeletedBot, error) {
 		if err != nil {
 			return err
 		}
-		taskQuery, taskArgs := `SELECT id FROM tasks WHERE bot_id=?`, []any{id}
-		if len(threadIDs) > 0 {
-			ph, args := inClauseArgs(threadIDs)
-			taskQuery += ` OR thread_id IN (` + ph + `)`
-			taskArgs = append(taskArgs, args...)
-		}
-		taskIDs, err := queryStrings(tx, taskQuery+` ORDER BY seq ASC`, taskArgs...)
+		taskIDs, err := queryStrings(tx, `SELECT id FROM tasks WHERE bot_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?) ORDER BY seq ASC`, id, id)
 		if err != nil {
 			return err
 		}
-		surfaceQuery, surfaceArgs := `SELECT id FROM surfaces WHERE bot_id=?`, []any{id}
-		if len(taskIDs) > 0 {
-			ph, args := inClauseArgs(taskIDs)
-			surfaceQuery += ` OR archived_task_id IN (` + ph + `)`
-			surfaceArgs = append(surfaceArgs, args...)
-		}
-		surfaceIDs, err := queryStrings(tx, surfaceQuery+` ORDER BY ord ASC`, surfaceArgs...)
+		surfaceIDs, err := queryStrings(tx, `SELECT id FROM surfaces WHERE bot_id=? OR archived_task_id IN (SELECT id FROM tasks WHERE bot_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?)) ORDER BY ord ASC`, id, id, id)
 		if err != nil {
 			return err
 		}
@@ -107,11 +95,8 @@ func (s *SQLStore) DeleteBotWithResult(id string) (DeletedBot, error) {
 		if err := deleteByIDSet(tx, "tasks", "id", taskIDs); err != nil {
 			return err
 		}
-		if len(threadIDs) > 0 {
-			ph, args := inClauseArgs(threadIDs)
-			if _, err := tx.Exec(`DELETE FROM read_cursors WHERE thread_id IN (`+ph+`)`, args...); err != nil {
-				return err
-			}
+		if _, err := tx.Exec(`DELETE FROM read_cursors WHERE thread_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?)`, id, id); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM schedules WHERE bot_id=?`, id); err != nil {
 			return err
@@ -225,13 +210,7 @@ func (s *SQLStore) SetLead(botID string) error {
 		return nil
 	})
 }
-func (s *SQLStore) LoadThreads() []protocol.Thread {
-	threads, err := loadThreadsFromQuery(s.readDB)
-	if err != nil {
-		return []protocol.Thread{}
-	}
-	return threads
-}
+func (s *SQLStore) LoadThreads() []protocol.Thread { return orEmpty(loadThreadsFromQuery(s.readDB)) }
 func (s *SQLStore) LoadThreadsChecked() ([]protocol.Thread, error) {
 	return loadThreadsFromQuery(s.readDB)
 }
@@ -245,22 +224,23 @@ func loadThreadsFromQuery(q queryer) ([]protocol.Thread, error) {
 	}
 	return threads, nil
 }
-func (s *SQLStore) UpsertThread(thread protocol.Thread) error {
-	return s.withWriteTx(func(tx *sql.Tx) error {
-		if err := validateBotThreadRefs(tx, thread.BotID, ""); err != nil {
-			return err
-		}
-		body, err := encodeBody(thread)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(`INSERT INTO threads(id, bot_id, project_id, kind, status, ord, body)
-			VALUES(?,?,?,?,?, COALESCE((SELECT ord FROM threads WHERE id=?), (SELECT IFNULL(MAX(ord)+1, 0) FROM threads)), ?)
-			ON CONFLICT(id) DO UPDATE SET bot_id=excluded.bot_id, project_id=excluded.project_id, kind=excluded.kind,
-				status=excluded.status, body=excluded.body`,
-			thread.ID, thread.BotID, nullableTextPtr(thread.ProjectID), thread.Kind, thread.Status, thread.ID, body)
+func upsertThreadRowTx(tx *sql.Tx, thread protocol.Thread) error {
+	if err := validateBotThreadRefs(tx, thread.BotID, ""); err != nil {
 		return err
-	})
+	}
+	body, err := encodeBody(thread)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO threads(id, bot_id, project_id, kind, status, ord, body)
+		VALUES(?,?,?,?,?, COALESCE((SELECT ord FROM threads WHERE id=?), (SELECT IFNULL(MAX(ord)+1, 0) FROM threads)), ?)
+		ON CONFLICT(id) DO UPDATE SET bot_id=excluded.bot_id, project_id=excluded.project_id, kind=excluded.kind,
+			status=excluded.status, body=excluded.body`,
+		thread.ID, thread.BotID, nullableTextPtr(thread.ProjectID), thread.Kind, thread.Status, thread.ID, body)
+	return err
+}
+func (s *SQLStore) UpsertThread(thread protocol.Thread) error {
+	return s.withWriteTx(func(tx *sql.Tx) error { return upsertThreadRowTx(tx, thread) })
 }
 func (s *SQLStore) LoadProjects() ([]protocol.Project, error) {
 	projects, err := queryBodies[protocol.Project](s.readDB, `SELECT body FROM projects ORDER BY ord ASC`)
@@ -375,14 +355,7 @@ func (s *SQLStore) SaveAgents(agents []protocol.ExternalAgent) error {
 	builtins := protocol.BuiltinAgents()
 	changed := make([]protocol.ExternalAgent, 0)
 	for _, a := range agents {
-		matched := false
-		for _, b := range builtins {
-			if a.Equal(b) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+		if !slices.ContainsFunc(builtins, a.Equal) {
 			changed = append(changed, a)
 		}
 	}

@@ -15,6 +15,12 @@ type queryer interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 }
 
+func orEmpty[T any](items []T, err error) []T {
+	if err != nil {
+		return []T{}
+	}
+	return items
+}
 func queryBodies[T any](q queryer, query string, args ...any) ([]T, error) {
 	rows, err := q.Query(query, args...)
 	if err != nil {
@@ -148,18 +154,17 @@ func scheduleRowOf(sc protocol.BotSchedule) (id, botID, body string, threadID an
 }
 
 func validateBotThreadRefs(tx *sql.Tx, botID, threadID string) error {
-	var one int
-	if err := tx.QueryRow(`SELECT 1 FROM bots WHERE id=?`, botID).Scan(&one); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: Bot %s 不存在", ErrNotFound, botID)
+	checks := []struct{ table, id, label string }{{"bots", botID, "Bot"}, {"threads", threadID, "话题"}}
+	for _, c := range checks {
+		if c.table == "threads" && c.id == "" {
+			continue
 		}
-		return err
-	}
-	if threadID != "" {
-		if err := tx.QueryRow(`SELECT 1 FROM threads WHERE id=?`, threadID).Scan(&one); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("%w: 话题 %s 不存在", ErrNotFound, threadID)
-			}
+		var one int
+		err := tx.QueryRow(`SELECT 1 FROM `+c.table+` WHERE id=?`, c.id).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %s %s 不存在", ErrNotFound, c.label, c.id)
+		}
+		if err != nil {
 			return err
 		}
 	}

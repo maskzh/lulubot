@@ -140,9 +140,7 @@ func (t *taskTxImpl) DeleteTask(id string) error {
 	}
 	return nil
 }
-func (t *taskTxImpl) LoadSurfaces() ([]protocol.BotSurface, error) {
-	return loadActiveSurfacesTx(t.tx)
-}
+func (t *taskTxImpl) LoadSurfaces() ([]protocol.BotSurface, error) { return loadActiveSurfacesTx(t.tx) }
 func validateTaskOwnership(tx *sql.Tx, task protocol.DispatchTask) error {
 	return validateBotThreadRefs(tx, task.BotID, task.ThreadID)
 }
@@ -297,10 +295,7 @@ func referencedSurfaceIDsSQL(task protocol.DispatchTask) map[string]struct{} {
 	return ids
 }
 func (s *SQLStore) UpsertTask(task protocol.DispatchTask) error {
-	_, err := s.CommitTasks(func(tx TaskTx) error {
-		_, err := tx.PutTask(task)
-		return err
-	})
+	_, err := s.CommitTasks(func(tx TaskTx) error { _, err := tx.PutTask(task); return err })
 	return err
 }
 func (s *SQLStore) LoadTasksWithSeq() ([]TaskRecord, uint64, error) {
@@ -382,11 +377,7 @@ func decodeTaskRecordsParallel(bodies []string, records []TaskRecord) error {
 	return nil
 }
 func (s *SQLStore) LoadTasks() []protocol.DispatchTask {
-	tasks, err := queryBodies[protocol.DispatchTask](s.readDB, `SELECT body FROM tasks WHERE archived=0 ORDER BY created_ms DESC, seq DESC`)
-	if err != nil {
-		return []protocol.DispatchTask{}
-	}
-	return tasks
+	return orEmpty(queryBodies[protocol.DispatchTask](s.readDB, `SELECT body FROM tasks WHERE archived=0 ORDER BY created_ms DESC, seq DESC`))
 }
 func (s *SQLStore) FindTaskByID(conversationID, taskID string) (protocol.DispatchTask, bool) {
 	if taskID == "" {
@@ -483,7 +474,7 @@ func (s *SQLStore) LoadTaskHistory(conversationID string, beforeTaskID *string, 
 	}
 	return protocol.TaskHistoryPage{Tasks: tasks, Surfaces: surfaces, HasMore: hasMore}
 }
-func (s *SQLStore) LoadArchivedTasksForThread(threadID string) ([]protocol.DispatchTask, []protocol.BotSurface, error) {
+func (s *SQLStore) LoadArchivedTaskRecordsForThread(threadID string) ([]TaskRecord, []protocol.BotSurface, error) {
 	if strings.TrimSpace(threadID) == "" {
 		return nil, nil, nil
 	}
@@ -492,74 +483,68 @@ func (s *SQLStore) LoadArchivedTasksForThread(threadID string) ([]protocol.Dispa
 		return nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	tasks, err := queryBodies[protocol.DispatchTask](tx, `SELECT body FROM tasks WHERE archived=1 AND thread_id=? ORDER BY created_ms ASC, seq ASC`, threadID)
+	rows, err := tx.Query(`SELECT seq, body FROM tasks WHERE archived=1 AND thread_id=? ORDER BY created_ms ASC, seq ASC`, threadID)
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(tasks) == 0 {
-		return tasks, []protocol.BotSurface{}, nil
-	}
-	taskIDs := make([]string, len(tasks))
-	for i, tk := range tasks {
-		taskIDs[i] = tk.ID
-	}
-	ph, args := inClauseArgs(taskIDs)
-	rows, err := tx.Query(`SELECT body, archived_task_id FROM surfaces WHERE archived=1 AND (archived_task_id IN (`+ph+`) OR task_id IN (`+ph+`)) ORDER BY ord ASC`, append(args, args...)...)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-	surfaces := make([]protocol.BotSurface, 0)
+	records := make([]TaskRecord, 0)
 	for rows.Next() {
 		var body string
-		var archivedTaskID sql.NullString
-		if err := rows.Scan(&body, &archivedTaskID); err != nil {
+		var rec TaskRecord
+		if err := rows.Scan(&rec.Seq, &body); err != nil {
+			rows.Close()
 			return nil, nil, err
 		}
-		var sf protocol.BotSurface
-		if err := decodeJSONBody(body, &sf); err != nil {
+		if err := decodeJSONBody(body, &rec.Task); err != nil {
+			rows.Close()
 			return nil, nil, err
 		}
-		surfaces = append(surfaces, sf)
+		records = append(records, rec)
 	}
-	return tasks, surfaces, rows.Err()
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(records) == 0 {
+		return records, []protocol.BotSurface{}, nil
+	}
+	taskIDs := make([]string, len(records))
+	for i := range records {
+		taskIDs[i] = records[i].Task.ID
+	}
+	ph, args := inClauseArgs(taskIDs)
+	surfaces, err := queryBodies[protocol.BotSurface](tx, `SELECT body FROM surfaces WHERE archived=1 AND (archived_task_id IN (`+ph+`) OR task_id IN (`+ph+`)) ORDER BY ord ASC`, append(args, args...)...)
+	return records, surfaces, err
+}
+func (s *SQLStore) LoadArchivedTasksForThread(threadID string) ([]protocol.DispatchTask, []protocol.BotSurface, error) {
+	records, surfaces, err := s.LoadArchivedTaskRecordsForThread(threadID)
+	tasks := make([]protocol.DispatchTask, len(records))
+	for i := range records {
+		tasks[i] = records[i].Task
+	}
+	return tasks, surfaces, err
+}
+func purgeBotStateForOverwriteTx(tx *sql.Tx, botID string) error {
+	stmts := []struct {
+		query string
+		args  []any
+	}{
+		{`DELETE FROM surfaces WHERE archived=0 AND bot_id=?`, []any{botID}},
+		{`DELETE FROM surfaces WHERE archived=1 AND archived_task_id IN (SELECT id FROM tasks WHERE bot_id=? AND (archived=0 OR thread_id=?))`, []any{botID, botID}},
+		{`DELETE FROM tasks WHERE bot_id=? AND (archived=0 OR thread_id=?)`, []any{botID, botID}},
+		{`DELETE FROM schedules WHERE bot_id=?`, []any{botID}},
+		{`DELETE FROM read_cursors WHERE thread_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?)`, []any{botID, botID}},
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt.query, stmt.args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 func (s *SQLStore) PurgeBotStateForOverwrite(botID string) error {
-	return s.withWriteTx(func(tx *sql.Tx) error {
-		threadIDs, err := queryStrings(tx, `SELECT id FROM threads WHERE bot_id=? ORDER BY ord ASC`, botID)
-		if err != nil {
-			return err
-		}
-		taskIDs, err := queryStrings(tx, `SELECT id FROM tasks WHERE bot_id=? AND (archived=0 OR thread_id=?) ORDER BY seq ASC`, botID, botID)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM surfaces WHERE archived=0 AND bot_id=?`, botID); err != nil {
-			return err
-		}
-		if len(taskIDs) > 0 {
-			ph, args := inClauseArgs(taskIDs)
-			if _, err := tx.Exec(`DELETE FROM surfaces WHERE archived=1 AND archived_task_id IN (`+ph+`)`, args...); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`DELETE FROM tasks WHERE bot_id=? AND (archived=0 OR thread_id=?)`, botID, botID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM schedules WHERE bot_id=?`, botID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM read_cursors WHERE thread_id=?`, botID); err != nil {
-			return err
-		}
-		if len(threadIDs) > 0 {
-			ph, args := inClauseArgs(threadIDs)
-			if _, err := tx.Exec(`DELETE FROM read_cursors WHERE thread_id IN (`+ph+`)`, args...); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return s.withWriteTx(func(tx *sql.Tx) error { return purgeBotStateForOverwriteTx(tx, botID) })
 }
 func (s *SQLStore) ListBoardKeys() ([]string, error) {
 	return queryStrings(s.readDB, `SELECT board_key FROM board_state ORDER BY board_key ASC`)

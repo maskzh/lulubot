@@ -74,6 +74,7 @@ const cliUsage = `用法：
   lulubot mcp [serve] [--home <dir>] | mcp call <Bot> <工具名> [--args <JSON>]                                          stdio MCP 代理入口或调用内置 MCP 工具
   lulubot hook [--bot-id <id>] [--home <dir>]                                                                          Agent 生命周期钩子上报
   lulubot statusline [--bot-id <id>] [--home <dir>]                                                                    Claude Code 状态栏用量上报
+  lulubot store-check --db <sqlite路径>                                                                                只读校验 SQLite 全表可被 Go 模型与 SQLStore 解码加载
   lulubot --skill                                                                                                      输出面向 Agent 的完整命令说明（含写操作全量提交约定）
 `
 
@@ -161,6 +162,8 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runHook(rest, stdin)
 	case "statusline":
 		return runStatusLine(rest, stdin)
+	case "store-check":
+		return runStoreCheck(rest, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "未知子命令：%s\n%s", cmd, cliUsage)
 		return exitCodeErr
@@ -237,8 +240,8 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	case secretsStoreModeFile:
 		secFacade = secrets.NewLive(secrets.NewFileSecretStore(filepath.Join(st.RootDir(), store.ConfigDirName, secrets.DefaultSecretsFileName)))
 	default:
-		_ = instanceLock.Close()
 		_ = st.Close()
+		_ = instanceLock.Close()
 		_, _ = fmt.Fprintf(stderr, "不支持的 --secrets-store 模式：%s（可选 memory / file）\n", *secretsStoreMode)
 		return exitCodeErr
 	}
@@ -276,8 +279,8 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		InstanceLock:          instanceLock,
 	})
 	if err := srv.Start(); err != nil {
-		_ = instanceLock.Close()
 		_ = st.Close()
+		_ = instanceLock.Close()
 		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：%v\n", err)
 		return exitCodeErr
 	}

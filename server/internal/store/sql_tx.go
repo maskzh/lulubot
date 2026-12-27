@@ -10,6 +10,11 @@ type TaskTx interface {
 	PutTask(task protocol.DispatchTask) (TaskRecord, error)
 	DeleteTask(id string) error
 	LoadSurfaces() ([]protocol.BotSurface, error)
+	UpsertBot(bot protocol.Bot) error
+	UpsertThread(thread protocol.Thread) error
+	PurgeBotStateForOverwrite(botID string) error
+	PutSurface(surface protocol.BotSurface, archivedTaskID *string) error
+	UpsertSchedule(schedule protocol.BotSchedule) error
 }
 
 type TaskRecord struct {
@@ -33,6 +38,41 @@ type DeletedBot struct {
 	ScheduleIDs []string
 }
 
+func (t *taskTxImpl) markChanged(err error) error {
+	if err != nil {
+		return err
+	}
+	t.changed = true
+	return nil
+}
+func (t *taskTxImpl) UpsertBot(bot protocol.Bot) error {
+	_, err := upsertBotRowTx(t.tx, bot)
+	return t.markChanged(err)
+}
+func (t *taskTxImpl) UpsertThread(thread protocol.Thread) error {
+	return t.markChanged(upsertThreadRowTx(t.tx, thread))
+}
+func (t *taskTxImpl) UpsertSchedule(schedule protocol.BotSchedule) error {
+	return t.markChanged(upsertScheduleRowTx(t.tx, schedule))
+}
+func (t *taskTxImpl) PurgeBotStateForOverwrite(botID string) error {
+	return t.markChanged(purgeBotStateForOverwriteTx(t.tx, botID))
+}
+func (t *taskTxImpl) PutSurface(surface protocol.BotSurface, archivedTaskID *string) error {
+	if err := validateSurfaceOwnershipTx(t.tx, surface); err != nil {
+		return err
+	}
+	if err := upsertSurfaceOrdTx(t.tx, surface, archivedTaskID); err != nil {
+		return err
+	}
+	if archivedTaskID == nil {
+		if err := pruneActiveSurfacesTx(t.tx); err != nil {
+			return err
+		}
+	}
+	t.changed = true
+	return nil
+}
 func (s *SQLStore) CommitTasks(fn func(tx TaskTx) error) (TaskCommitResult, error) {
 	var result TaskCommitResult
 	err := s.withWriteTx(func(tx *sql.Tx) error {

@@ -261,24 +261,21 @@ func sanitizeBotForExport(bot protocol.Bot, includeSecrets bool) protocol.Bot {
 	return out
 }
 
-// collectBotArchiveTasksAndSurfaces 汇总单聊活跃任务/卡片及默认话题归档历史，统一写入旧版 tasks.json 与 surfaces.json。
+// collectBotArchiveTasksAndSurfaces 汇总单聊活跃任务/卡片及默认话题归档历史，按 (created_ms DESC, seq DESC) 输出。
 func collectBotArchiveTasksAndSurfaces(st store.Store, botID string) ([]protocol.DispatchTask, []protocol.BotSurface, error) {
-	activeTasks := filterBotSingleChatTasks(st.LoadTasks(), botID)
-	tasks := append([]protocol.DispatchTask(nil), activeTasks...)
-	surfaces := append([]protocol.BotSurface(nil), filterBotSurfaces(st.LoadSurfaces(), botID)...)
-	seenTasks := make(map[string]struct{}, len(tasks))
-	for _, tk := range tasks {
-		seenTasks[tk.ID] = struct{}{}
+	type orderedTask struct {
+		rec       store.TaskRecord
+		createdMS int64
+		seq       int64
 	}
-	seenSurfaces := make(map[string]struct{}, len(surfaces))
-	for _, sf := range surfaces {
-		seenSurfaces[sf.ID] = struct{}{}
-	}
-	archivedTasks, archivedSurfaces, err := st.LoadArchivedTasksForThread(botID)
+	activeRecords, _, err := st.LoadTasksWithSeq()
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, tk := range archivedTasks {
+	entries := make([]orderedTask, 0, len(activeRecords))
+	seenTasks := make(map[string]struct{}, len(activeRecords))
+	for _, rec := range activeRecords {
+		tk := rec.Task
 		if tk.BotID != botID || (tk.ThreadID != "" && tk.ThreadID != botID) {
 			continue
 		}
@@ -286,7 +283,27 @@ func collectBotArchiveTasksAndSurfaces(st store.Store, botID string) ([]protocol
 			continue
 		}
 		seenTasks[tk.ID] = struct{}{}
-		tasks = append(tasks, tk)
+		entries = append(entries, orderedTask{rec: rec, createdMS: tk.CreatedAt.Time.UnixMilli(), seq: rec.Seq})
+	}
+	surfaces := append([]protocol.BotSurface(nil), filterBotSurfaces(st.LoadSurfaces(), botID)...)
+	seenSurfaces := make(map[string]struct{}, len(surfaces))
+	for _, sf := range surfaces {
+		seenSurfaces[sf.ID] = struct{}{}
+	}
+	archivedRecords, archivedSurfaces, err := st.LoadArchivedTaskRecordsForThread(botID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, rec := range archivedRecords {
+		tk := rec.Task
+		if tk.BotID != botID || (tk.ThreadID != "" && tk.ThreadID != botID) {
+			continue
+		}
+		if _, exists := seenTasks[tk.ID]; exists {
+			continue
+		}
+		seenTasks[tk.ID] = struct{}{}
+		entries = append(entries, orderedTask{rec: rec, createdMS: tk.CreatedAt.Time.UnixMilli(), seq: rec.Seq})
 	}
 	for _, sf := range archivedSurfaces {
 		if sf.BotID != botID {
@@ -298,10 +315,16 @@ func collectBotArchiveTasksAndSurfaces(st store.Store, botID string) ([]protocol
 		seenSurfaces[sf.ID] = struct{}{}
 		surfaces = append(surfaces, sf)
 	}
-	// 合并后保持最新在前，旧版导入按顺序写入时仍能由归档上限自然沉淀历史
-	sort.SliceStable(tasks, func(i, j int) bool {
-		return tasks[i].CreatedAt.After(tasks[j].CreatedAt.Time)
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].createdMS != entries[j].createdMS {
+			return entries[i].createdMS > entries[j].createdMS
+		}
+		return entries[i].seq > entries[j].seq
 	})
+	tasks := make([]protocol.DispatchTask, len(entries))
+	for i := range entries {
+		tasks[i] = entries[i].rec.Task
+	}
 	return tasks, surfaces, nil
 }
 

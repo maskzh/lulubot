@@ -79,11 +79,14 @@ journalctl -u lulubot-server -f
 ```sh
 systemctl stop lulubot-server
 # 要求 state/schema.json 的 version=2、state/lulubot.db 不存在、run/server.sock.lock 未被占用
-# 自动备份到 <home>.pre-sqlite-<时间戳>，写临时库校验后原子切换并改写 schema.json 为 v3
-python3 scripts/oneoff/migrate_json_to_sqlite.py --home "${LULUBOT_HOME:-$HOME/.lulubot}" --cleanup
+# 自动备份到 <home>.pre-sqlite-<时间戳>，写临时库并校验后原子切换并改写 schema.json 为 v3
+# --verify-bin 指向新构建的 lulubot 二进制，切换前执行 `lulubot store-check --db <tmp>` 全表 Go 解码核验
+python3 scripts/oneoff/migrate_json_to_sqlite.py --home "${LULUBOT_HOME:-$HOME/.lulubot}" --verify-bin /opt/lulubot/bin/lulubot
 ```
 
-脚本会打印实体计数对照表、`integrity_check=ok`、`foreign_key_check=ok` 与备份路径；孤儿/非法记录默认跳过并记入报告，`--strict` 时直接报错中止；重复执行会因 `schema.json` 已为 v3 或目标库已存在而拒绝。`--cleanup` 会删除旧 7 个 `state/*.json`、`state/agent-sessions.json`、所有 `history.jsonl` 与 `board-state.json`（保留 `board.jsonl` 派生副本）。
+脚本会打印实体计数对照表（`source` 为原始输入总行数，坏 JSON 行计入 `source` 与 `skipped`）、`integrity_check=ok`、`foreign_key_check=ok` 与备份路径；任何会导致 Go 反序列化失败的坏字段（如坏 `completedAt`、坏定时任务时间）直接报错中止；孤儿/非法/坏历史行默认跳过并记入报告，`--strict` 时任一非无损规范化异常（坏历史行、非法时间戳、孤儿、非法记录、冲突）直接非 0 退出且不切换不清理；`--verify-bin` 核验失败也会中止切换；重复执行会因 `schema.json` 已为 v3 或目标库已存在而拒绝。
+
+**默认不要先加 `--cleanup`**：先在未清理旧文件的情况下迁移并启动新服，确认数据与业务正常后再决定是否清理旧源文件。`--cleanup` 仅在显式传入时生效，且只删除本次迁移实际读取、核验成功且无冲突/跳过/损坏的精确托管文件清单（`state/` 旧状态文件与 `agent-sessions.json`、按话题/看板路径精确对应的 `history.jsonl` 与 `board-state.json`；清理时再次校验文件 mtime/size 未变），绝不递归扫描同名文件；跳过/冲突/损坏来源与 `bots/*/work/history.jsonl`、`projects/*/files/board-state.json` 等工作区同名文件一律保留，`board.jsonl` 派生副本不清理。
 
 迁移后如需回退旧版二进制，使用迁移前生成的克隆备份还原整个数据目录，再换回旧版可执行文件启动：
 

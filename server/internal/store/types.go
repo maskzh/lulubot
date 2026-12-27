@@ -11,32 +11,29 @@ import (
 )
 
 const (
-	HomeEnvName                      = "LULUBOT_HOME"  // HomeEnvName 自定义数据根目录的环境变量名。
-	DefaultRootFolderName            = ".lulubot"      // DefaultRootFolderName 默认数据目录名（位于用户主目录下）。
-	RetiredInboxSkillName            = "lulubot-inbox" // RetiredInboxSkillName 已停用的旧内置收件箱技能目录名（启动时自动清理）。
-	BotsSharedDirName                = "shared"        // BotsSharedDirName Bot 间共享协作子目录名。
-	ConfigDirName                    = "config"        // ConfigDirName 低频配置子目录名（server.json / agents.json / mcps.json / secrets.json）。
-	ThreadsDirName                   = "threads"       // ThreadsDirName 非默认话题托管运行目录在数据根目录下的子目录名。
-	MaxPersistedTasksPerConversation = 200             // MaxPersistedTasksPerConversation 每个会话保留的最近终态任务条数上限。
-	MaxPersistedSurfaces             = 200             // MaxPersistedSurfaces 已结束卡片保留上限（活跃卡片始终保留）。
-	HistoryFileName                  = "history.jsonl" // HistoryFileName 被淘汰任务归档文件名。
-)
-
-const (
-	BoardEntriesFileName          = "board.jsonl"      // BoardEntriesFileName 看板 append-only 消息日志文件名。
-	BoardStateFileName            = "board-state.json" // BoardStateFileName 看板状态缓存/元数据文件名（项目看板派生字段可由日志完整重建）。
-	BoardEntryKindRoot            = "root"             // BoardEntryKindRoot 根任务原始请求条目类型。
-	BoardEntryKindDispatch        = "dispatch"         // BoardEntryKindDispatch Bot 间派单消息条目类型。
-	BoardEntryKindReply           = "reply"            // BoardEntryKindReply Bot 任务回复或补充回复条目类型。
-	BoardEntryKindNote            = "note"             // BoardEntryKindNote 普通说明或拒绝记录条目类型。
-	BoardEntryKindCard            = "card"             // BoardEntryKindCard 历史卡片条目类型（只读兼容：重放时忽略投影，新写入拒绝）。
-	BoardEntryKindFeedback        = "feedback"         // BoardEntryKindFeedback 用户通过引用历史消息追加的反馈条目类型。
-	BoardEntryKindSubagent        = "subagent"         // BoardEntryKindSubagent 异步编码子代理汇报（完成/阻塞/退出）条目类型。
-	BoardEntryKindRead            = "read"             // BoardEntryKindRead 话题已读水位推进条目类型。
-	BoardEntryKindWake            = "wake"             // BoardEntryKindWake 自动唤醒扣次条目类型。
-	BoardEntryKindSystem          = "system"           // BoardEntryKindSystem 引擎写入的系统状态/熔断条目类型。
-	subagentDeliverableFilePrefix = "subagent-"        // subagentDeliverableFilePrefix 异步子代理可选交付文件名前缀。
-	subagentDeliverableFileSuffix = ".md"              // subagentDeliverableFileSuffix 异步子代理可选交付文件名后缀。
+	HomeEnvName                      = "LULUBOT_HOME"     // HomeEnvName 自定义数据根目录的环境变量名。
+	DefaultRootFolderName            = ".lulubot"         // DefaultRootFolderName 默认数据目录名（位于用户主目录下）。
+	RetiredInboxSkillName            = "lulubot-inbox"    // RetiredInboxSkillName 已停用的旧内置收件箱技能目录名（启动时自动清理）。
+	BotsSharedDirName                = "shared"           // BotsSharedDirName Bot 间共享协作子目录名。
+	ConfigDirName                    = "config"           // ConfigDirName 低频配置子目录名（server.json / agents.json / mcps.json / secrets.json）。
+	ThreadsDirName                   = "threads"          // ThreadsDirName 非默认话题托管运行目录在数据根目录下的子目录名。
+	MaxPersistedTasksPerConversation = 200                // MaxPersistedTasksPerConversation 每个会话保留的最近终态任务条数上限。
+	MaxPersistedSurfaces             = 200                // MaxPersistedSurfaces 已结束卡片保留上限（活跃卡片始终保留）。
+	HistoryFileName                  = "history.jsonl"    // HistoryFileName 被淘汰任务归档文件名。
+	BoardEntriesFileName             = "board.jsonl"      // BoardEntriesFileName 看板 append-only 消息日志文件名。
+	BoardStateFileName               = "board-state.json" // BoardStateFileName 看板状态缓存/元数据文件名（项目看板派生字段可由日志完整重建）。
+	BoardEntryKindRoot               = "root"             // BoardEntryKindRoot 根任务原始请求条目类型。
+	BoardEntryKindDispatch           = "dispatch"         // BoardEntryKindDispatch Bot 间派单消息条目类型。
+	BoardEntryKindReply              = "reply"            // BoardEntryKindReply Bot 任务回复或补充回复条目类型。
+	BoardEntryKindNote               = "note"             // BoardEntryKindNote 普通说明或拒绝记录条目类型。
+	BoardEntryKindCard               = "card"             // BoardEntryKindCard 历史卡片条目类型（只读兼容：重放时忽略投影，新写入拒绝）。
+	BoardEntryKindFeedback           = "feedback"         // BoardEntryKindFeedback 用户通过引用历史消息追加的反馈条目类型。
+	BoardEntryKindSubagent           = "subagent"         // BoardEntryKindSubagent 异步编码子代理汇报（完成/阻塞/退出）条目类型。
+	BoardEntryKindRead               = "read"             // BoardEntryKindRead 话题已读水位推进条目类型。
+	BoardEntryKindWake               = "wake"             // BoardEntryKindWake 自动唤醒扣次条目类型。
+	BoardEntryKindSystem             = "system"           // BoardEntryKindSystem 引擎写入的系统状态/熔断条目类型。
+	subagentDeliverableFilePrefix    = "subagent-"        // subagentDeliverableFilePrefix 异步子代理可选交付文件名前缀。
+	subagentDeliverableFileSuffix    = ".md"              // subagentDeliverableFileSuffix 异步子代理可选交付文件名后缀。
 )
 
 var ErrInvalidBoardRootTaskID = errors.New("非法的协作板根任务 ID")
@@ -123,12 +120,7 @@ const (
 	ProjectFilesDirName = "files"    // ProjectFilesDirName 项目共享产物目录名（严禁写入状态或进度文件）。
 )
 
-func ValidateProjectID(projectID string) error {
-	if projectID == "" || projectID == "." || projectID == ".." || !isSafeBoardName(projectID) {
-		return fmt.Errorf("%w: %q", ErrInvalidBoardRootTaskID, projectID)
-	}
-	return nil
-}
+func ValidateProjectID(projectID string) error { return ValidateBoardRootTaskID(projectID) }
 func ResolveHomeDir() string {
 	if env := strings.TrimSpace(os.Getenv(HomeEnvName)); env != "" {
 		return env
@@ -196,6 +188,7 @@ type Store interface {
 	CommitTasks(fn func(tx TaskTx) error) (TaskCommitResult, error)
 	LoadTasksWithSeq() ([]TaskRecord, uint64, error)
 	LoadArchivedTasksForThread(threadID string) ([]protocol.DispatchTask, []protocol.BotSurface, error)
+	LoadArchivedTaskRecordsForThread(threadID string) ([]TaskRecord, []protocol.BotSurface, error)
 	PurgeBotStateForOverwrite(botID string) error
 	LoadSurfaces() []protocol.BotSurface
 	UpsertSurface(surface protocol.BotSurface) error
