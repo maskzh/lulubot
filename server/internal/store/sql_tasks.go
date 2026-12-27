@@ -281,6 +281,9 @@ func (t *taskTxImpl) finalize() error {
 	for _, id := range t.order {
 		t.result.Upserted = append(t.result.Upserted, t.upserted[id])
 	}
+	if err := pruneActiveSurfacesTx(t.tx); err != nil {
+		return err
+	}
 	return nil
 }
 

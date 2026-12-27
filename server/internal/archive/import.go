@@ -193,30 +193,31 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		_ = os.RemoveAll(stageWorkspaceDir)
 		return ImportResult{}, err
 	}
-	rollbackBeforeCommit := func() {
-		restoreWorkspaceBackup(backupWorkspaceDir, newBot.WorkspacePath)
-		avatar.rollback()
-		_ = os.RemoveAll(stageWorkspaceDir)
+	if importBeforeFileSwitchHook != nil {
+		importBeforeFileSwitchHook()
 	}
 
-	// 8. 覆盖清理与 Bot/话题/任务/卡片/定时任务恢复放进同一事务提交
-	disabledSchedules, err := restoreBotStateTx(deps.Store, newBot, mode == ImportModeOverwrite && existsOnTarget, decoded, mode == ImportModeClone, opts.EnableSchedules)
+	// 8. 先切换暂存工作区与头像到目标位置（保留旧备份），切换失败在 SQL 提交前恢复
+	workspaceInfo, err := switchWorkspace(stageWorkspaceDir, newBot.WorkspacePath, backupWorkspaceDir)
 	if err != nil {
-		rollbackBeforeCommit()
-		return ImportResult{}, err
-	}
-	if disabledSchedules > 0 {
-		warnings = append(warnings, fmt.Sprintf("已将 %d 条定时任务默认暂停，请在确认无双服重复执行后手动开启", disabledSchedules))
-	}
-
-	// 9. SQL 提交成功后再原子切换暂存到目标位置，切换失败则恢复旧备份
-	if err := switchWorkspace(stageWorkspaceDir, newBot.WorkspacePath, backupWorkspaceDir); err != nil {
 		avatar.rollback()
 		return ImportResult{}, err
 	}
 	if err := avatar.switchIn(); err != nil {
-		rollbackSwitchedWorkspace(newBot.WorkspacePath, backupWorkspaceDir)
+		rollbackSwitchedWorkspace(newBot.WorkspacePath, backupWorkspaceDir, workspaceInfo)
+		avatar.rollback()
 		return ImportResult{}, err
+	}
+
+	// 9. 单笔 SQL 事务提交；失败时回滚已切换的工作区、头像与旧备份
+	disabledSchedules, err := restoreBotStateTx(deps.Store, newBot, mode == ImportModeOverwrite && existsOnTarget, decoded, mode == ImportModeClone, opts.EnableSchedules)
+	if err != nil {
+		rollbackSwitchedWorkspace(newBot.WorkspacePath, backupWorkspaceDir, workspaceInfo)
+		avatar.rollback()
+		return ImportResult{}, err
+	}
+	if disabledSchedules > 0 {
+		warnings = append(warnings, fmt.Sprintf("已将 %d 条定时任务默认暂停，请在确认无双服重复执行后手动开启", disabledSchedules))
 	}
 	avatar.finish()
 	if backupWorkspaceDir != "" {
@@ -669,12 +670,16 @@ type artifactBackup struct {
 	backup string
 }
 
+// importBeforeFileSwitchHook 测试注入点：暂存与旧备份完成后、切换文件前执行。
+var importBeforeFileSwitchHook func()
+
 type importedAvatar struct {
 	dstPath   string
 	oldPath   string
 	stagePath string
 	backups   []artifactBackup
 	switched  bool
+	placed    os.FileInfo
 }
 
 func stageImportedAvatar(stageDir, avatarsDir string, bot *protocol.Bot, oldAvatar *string) (*importedAvatar, error) {
@@ -688,8 +693,7 @@ func stageImportedAvatar(stageDir, avatarsDir string, bot *protocol.Bot, oldAvat
 	}
 	data, err := os.ReadFile(filepath.Join(stageDir, avatarDirPrefix, name))
 	if err != nil {
-		bot.Avatar = nil
-		return nil, nil
+		return nil, fmt.Errorf("%w：归档缺少 bot.json 声明的头像文件 %s：%v", ErrInvalidArchive, name, err)
 	}
 	if err := os.MkdirAll(avatarsDir, dirPerm); err != nil {
 		return nil, fmt.Errorf("创建头像目录失败：%w", err)
@@ -761,12 +765,20 @@ func (a *importedAvatar) switchIn() error {
 	if a == nil {
 		return nil
 	}
-	if err := os.Rename(a.stagePath, a.dstPath); err != nil {
-		a.rollback()
+	info, err := os.Stat(a.stagePath)
+	if err != nil {
 		return fmt.Errorf("切换头像失败：%w", err)
+	}
+	if err := os.Link(a.stagePath, a.dstPath); err != nil {
+		return fmt.Errorf("切换头像失败：%w", err)
+	}
+	if err := os.Remove(a.stagePath); err != nil && !os.IsNotExist(err) {
+		_ = os.Remove(a.dstPath)
+		return fmt.Errorf("清理头像暂存文件失败：%w", err)
 	}
 	a.stagePath = ""
 	a.switched = true
+	a.placed = info
 	return nil
 }
 
@@ -789,14 +801,18 @@ func (a *importedAvatar) rollback() {
 		a.stagePath = ""
 	}
 	if a.switched {
-		_ = os.Remove(a.dstPath)
+		if cur, err := os.Lstat(a.dstPath); err == nil && a.placed != nil && os.SameFile(a.placed, cur) {
+			_ = os.Remove(a.dstPath)
+		}
 		a.switched = false
+		a.placed = nil
 	}
 	for i := len(a.backups) - 1; i >= 0; i-- {
 		b := a.backups[i]
 		if _, err := os.Lstat(b.backup); err == nil {
-			_ = os.Remove(b.orig)
-			_ = os.Rename(b.backup, b.orig)
+			if _, err := os.Lstat(b.orig); os.IsNotExist(err) {
+				_ = os.Rename(b.backup, b.orig)
+			}
 		}
 	}
 	a.backups = nil
@@ -943,21 +959,39 @@ func backupWorkspace(stagePath, dstWorkspace string) (string, error) {
 }
 
 func restoreWorkspaceBackup(backup, dstWorkspace string) {
-	if backup != "" {
-		_ = os.RemoveAll(dstWorkspace)
-		_ = os.Rename(backup, dstWorkspace)
+	if backup == "" {
+		return
 	}
+	if _, err := os.Lstat(dstWorkspace); err == nil || !os.IsNotExist(err) {
+		return
+	}
+	_ = os.Rename(backup, dstWorkspace)
 }
 
-func switchWorkspace(stagePath, dstWorkspace, backup string) error {
+func switchWorkspace(stagePath, dstWorkspace, backup string) (os.FileInfo, error) {
+	info, err := os.Stat(stagePath)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(dstWorkspace); err == nil {
+		restoreWorkspaceBackup(backup, dstWorkspace)
+		return nil, fmt.Errorf("切换工作区失败：目标路径已存在 %s", dstWorkspace)
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
 	if err := os.Rename(stagePath, dstWorkspace); err != nil {
 		restoreWorkspaceBackup(backup, dstWorkspace)
-		return fmt.Errorf("切换工作区失败：%w", err)
+		return nil, fmt.Errorf("切换工作区失败：%w", err)
 	}
-	return nil
+	return info, nil
 }
 
-func rollbackSwitchedWorkspace(dstWorkspace, backup string) {
+func rollbackSwitchedWorkspace(dstWorkspace, backup string, placed os.FileInfo) {
+	if placed != nil {
+		if cur, err := os.Lstat(dstWorkspace); err == nil && os.SameFile(placed, cur) {
+			_ = os.RemoveAll(dstWorkspace)
+		}
+	}
 	restoreWorkspaceBackup(backup, dstWorkspace)
 }
 

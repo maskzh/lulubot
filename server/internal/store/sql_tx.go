@@ -65,11 +65,6 @@ func (t *taskTxImpl) PutSurface(surface protocol.BotSurface, archivedTaskID *str
 	if err := upsertSurfaceOrdTx(t.tx, surface, archivedTaskID); err != nil {
 		return err
 	}
-	if archivedTaskID == nil {
-		if err := pruneActiveSurfacesTx(t.tx); err != nil {
-			return err
-		}
-	}
 	t.changed = true
 	return nil
 }

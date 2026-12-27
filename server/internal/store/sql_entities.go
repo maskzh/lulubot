@@ -228,6 +228,9 @@ func upsertThreadRowTx(tx *sql.Tx, thread protocol.Thread) error {
 	if err := validateBotThreadRefs(tx, thread.BotID, ""); err != nil {
 		return err
 	}
+	if err := ensureRowOwnerTx(tx, "threads", thread.ID, thread.BotID); err != nil {
+		return err
+	}
 	body, err := encodeBody(thread)
 	if err != nil {
 		return err

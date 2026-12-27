@@ -458,3 +458,440 @@ func TestImportFinalEvictionBindsCardsAcrossSameSecondSubMillisecondTasks(t *tes
 		t.Fatalf("历史页应能读到 task-200 与 sf-200: %+v", history)
 	}
 }
+
+type commitFailStore struct {
+	store.Store
+	err error
+}
+
+func (s commitFailStore) CommitTasks(func(store.TaskTx) error) (store.TaskCommitResult, error) {
+	return store.TaskCommitResult{}, s.err
+}
+
+func TestImportOverwriteSurfaceConflictDetectedBeforePruning(t *testing.T) {
+	root := t.TempDir()
+	dst := mustOpenTestStore(t, root)
+	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
+		t.Fatal(err)
+	}
+	botB, wsB, base := seedTestBotAndThread(t, dst, root, "bot-b", "B")
+	if err := os.WriteFile(filepath.Join(wsB, "old.txt"), []byte("B-OLD"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.UpsertTask(protocol.DispatchTask{ID: "old-b-task", BotID: botB.ID, BotName: botB.Name, Prompt: "old-b", ThreadID: botB.ID, CreatedAt: protocol.NewTimestamp(base), Status: protocol.TaskStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	botX, _, _ := seedTestBotAndThread(t, dst, root, "bot-x", "X")
+	for i := 1; i <= 200; i++ {
+		ts := protocol.NewTimestamp(base.Add(time.Duration(1000+i) * time.Second))
+		sf := protocol.BotSurface{
+			ID: fmt.Sprintf("x-card-%03d", i), BotID: botX.ID, ThreadID: botX.ID,
+			Mode: protocol.SurfaceModeInteractive, Status: protocol.SurfaceStatusDismissed,
+			CreatedAt: ts, UpdatedAt: ts,
+		}
+		if err := dst.UpsertSurface(sf); err != nil {
+			t.Fatalf("写入 bot X 卡片 %d 失败: %v", i, err)
+		}
+	}
+	ts := protocol.NewTimestamp(base.Add(time.Hour))
+	surfacesJSON, err := json.Marshal([]protocol.BotSurface{
+		{ID: "b-new-active", BotID: botB.ID, ThreadID: botB.ID, Mode: protocol.SurfaceModeInteractive, Status: protocol.SurfaceStatusActive, CreatedAt: ts, UpdatedAt: ts},
+		{ID: "x-card-001", BotID: botB.ID, ThreadID: botB.ID, Mode: protocol.SurfaceModeInteractive, Status: protocol.SurfaceStatusDismissed, CreatedAt: ts, UpdatedAt: ts},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := Manifest{FormatVersion: FormatVersion, BotID: botB.ID, BotName: botB.Name, Counts: ManifestCounts{Surfaces: 2}}
+	data := buildRawTestArchive(t, manifest, archiveTestBot(botB.ID, botB.Name), map[string][]byte{
+		memoriesEntryName: []byte("[]"), tasksEntryName: []byte("[]"), surfacesEntryName: surfacesJSON, schedulesEntryName: []byte("[]"),
+	})
+	_, err = Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
+	if !errors.Is(err, store.ErrPreconditionFailed) {
+		t.Fatalf("第二张同 ID 卡片应在裁剪前触发归属冲突，实际: %v", err)
+	}
+	xCount := 0
+	hasOldest := false
+	for _, sf := range dst.LoadSurfaces() {
+		if sf.ID == "b-new-active" {
+			t.Fatalf("冲突失败后不应写入新卡片")
+		}
+		if sf.BotID == botX.ID {
+			xCount++
+			if sf.ID == "x-card-001" {
+				hasOldest = true
+			}
+		}
+	}
+	if xCount != 200 || !hasOldest {
+		t.Fatalf("bot X 应保留全部 200 张卡片，实际 count=%d hasOldest=%v", xCount, hasOldest)
+	}
+	if rec, ok, err := taskByIDForTest(dst, "old-b-task"); err != nil || !ok || rec.ID != "old-b-task" {
+		t.Fatalf("bot B 旧任务应回滚完好: ok=%v task=%+v err=%v", ok, rec, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(wsB, "old.txt")); err != nil || string(data) != "B-OLD" {
+		t.Fatalf("bot B 旧工作区应回滚完好: err=%v data=%q", err, string(data))
+	}
+}
+
+func TestImportRoundtrip201CompletedTasksWithDismissedCardsKeepsArchivedCard(t *testing.T) {
+	srcRoot := t.TempDir()
+	src := mustOpenTestStore(t, srcRoot)
+	if err := src.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
+		t.Fatal(err)
+	}
+	bot, _, base := seedTestBotAndThread(t, src, srcRoot, "bot-rt", "RoundTrip")
+	if _, err := src.CommitTasks(func(tx store.TaskTx) error {
+		for i := 1; i <= 201; i++ {
+			ts := protocol.NewTimestamp(base.Add(time.Duration(i) * time.Second))
+			taskID := fmt.Sprintf("rt-task-%03d", i)
+			if _, err := tx.PutTask(protocol.DispatchTask{
+				ID: taskID, BotID: bot.ID, BotName: bot.Name, Prompt: fmt.Sprintf("task-%03d", i),
+				ThreadID: bot.ID, CreatedAt: ts, Status: protocol.TaskStatusCompleted,
+			}); err != nil {
+				return err
+			}
+			if err := tx.PutSurface(protocol.BotSurface{
+				ID: fmt.Sprintf("rt-sf-%03d", i), BotID: bot.ID, ThreadID: bot.ID, TaskID: strPtr(taskID),
+				Mode: protocol.SurfaceModeInteractive, Status: protocol.SurfaceStatusDismissed,
+				CreatedAt: ts, UpdatedAt: ts,
+			}, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	manifest, err := Export(context.Background(), Dependencies{Store: src, GeneratedContentStore: src.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+		bot.ID, &buf, ExportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Counts.Tasks != 201 || manifest.Counts.Surfaces != 201 {
+		t.Fatalf("源导出计数异常: tasks=%d surfaces=%d", manifest.Counts.Tasks, manifest.Counts.Surfaces)
+	}
+	dstRoot := t.TempDir()
+	dst := mustOpenTestStore(t, dstRoot)
+	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+		bytes.NewReader(buf.Bytes()), ImportOptions{Mode: ImportModeRestore, InstalledAgentIDs: []string{"pi"}}); err != nil {
+		t.Fatal(err)
+	}
+	activeTasks, _, err := dst.LoadTasksWithSeq()
+	if err != nil || len(activeTasks) != 200 {
+		t.Fatalf("应保留 200 个活跃任务: len=%d err=%v", len(activeTasks), err)
+	}
+	archivedTasks, archivedSurfaces, err := dst.LoadArchivedTasksForThread(bot.ID)
+	if err != nil || len(archivedTasks) != 1 || len(archivedSurfaces) != 1 {
+		t.Fatalf("应保留 1 个归档任务与 1 张归档卡: tasks=%d surfaces=%d err=%v", len(archivedTasks), len(archivedSurfaces), err)
+	}
+	if archivedSurfaces[0].TaskID == nil || *archivedSurfaces[0].TaskID != archivedTasks[0].ID {
+		t.Fatalf("归档卡应绑定归档任务: surface=%+v task=%s", archivedSurfaces[0], archivedTasks[0].ID)
+	}
+	activeSurfaces := dst.LoadSurfaces()
+	if len(activeSurfaces) != 200 {
+		t.Fatalf("应保留 200 张未归档卡，实际 %d", len(activeSurfaces))
+	}
+}
+
+func TestImportOverwriteDefaultThreadOwnershipConflictRollsBack(t *testing.T) {
+	root := t.TempDir()
+	dst := mustOpenTestStore(t, root)
+	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	wsB := filepath.Join(root, "bots", "bot-b")
+	if err := os.MkdirAll(wsB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wsB, "old.txt"), []byte("B-OLD"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	botB := protocol.Bot{ID: "bot-b", Name: "OldB", AgentID: "pi", WorkspacePath: wsB, MemoryNamespace: "bot-bot-b", CreatedAt: protocol.NewTimestamp(base)}
+	botC := protocol.Bot{ID: "bot-c", Name: "C", AgentID: "pi", WorkspacePath: filepath.Join(root, "bots", "bot-c"), MemoryNamespace: "bot-bot-c", CreatedAt: protocol.NewTimestamp(base)}
+	if err := dst.UpsertBot(botB); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.UpsertBot(botC); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.UpsertThread(protocol.Thread{
+		ID: "bot-b", BotID: botC.ID, Title: "C-owned", Kind: protocol.ThreadKindDefault, Status: protocol.ThreadStatusOpen,
+		CreatedAt: protocol.NewTimestamp(base), UpdatedAt: protocol.NewTimestamp(base), LastActiveAt: protocol.NewTimestamp(base),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manifest := Manifest{FormatVersion: FormatVersion, BotID: botB.ID, BotName: "NewB"}
+	data := buildRawTestArchive(t, manifest, archiveTestBot(botB.ID, "NewB"), map[string][]byte{
+		memoriesEntryName: []byte("[]"), tasksEntryName: []byte("[]"), surfacesEntryName: []byte("[]"), schedulesEntryName: []byte("[]"),
+	})
+	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
+	if !errors.Is(err, store.ErrPreconditionFailed) {
+		t.Fatalf("默认话题被其他 Bot 占用时应报错回滚，实际: %v", err)
+	}
+	owner := ""
+	for _, th := range dst.LoadThreads() {
+		if th.ID == "bot-b" {
+			owner = th.BotID
+		}
+	}
+	if owner != botC.ID {
+		t.Fatalf("默认话题归属应保持 bot-c，实际 %q", owner)
+	}
+	if bots := dst.LoadBots(); len(bots) != 2 || botNameByID(bots, "bot-b") != "OldB" {
+		t.Fatalf("旧 Bot 配置应回滚完好: %+v", bots)
+	}
+	if data, err := os.ReadFile(filepath.Join(wsB, "old.txt")); err != nil || string(data) != "B-OLD" {
+		t.Fatalf("旧工作区应回滚完好: err=%v data=%q", err, string(data))
+	}
+}
+
+func botNameByID(bots []protocol.Bot, id string) string {
+	for _, b := range bots {
+		if b.ID == id {
+			return b.Name
+		}
+	}
+	return ""
+}
+
+func TestImportRejectsDeclaredAvatarMissingFromArchive(t *testing.T) {
+	root := t.TempDir()
+	dst := mustOpenTestStore(t, root)
+	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
+		t.Fatal(err)
+	}
+	bot, ws, base := seedTestBotAndThread(t, dst, root, "bot-old", "OldName")
+	if err := os.MkdirAll(dst.AvatarsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldAvatarPath := filepath.Join(dst.AvatarsDir(), "bot-old.png")
+	if err := os.WriteFile(oldAvatarPath, []byte("OLD-AVATAR"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bot.Avatar = &oldAvatarPath
+	if err := dst.UpsertBot(bot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "old.txt"), []byte("OLD-FILE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.UpsertTask(protocol.DispatchTask{ID: "old-task", BotID: bot.ID, BotName: bot.Name, Prompt: "old", ThreadID: bot.ID, CreatedAt: protocol.NewTimestamp(base), Status: protocol.TaskStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	archiveBot := archiveTestBot(bot.ID, "NewName")
+	archiveBot.Avatar = strPtr(avatarPlaceholderPrefix + "missing.png")
+	manifest := Manifest{FormatVersion: FormatVersion, BotID: bot.ID, BotName: "NewName", Counts: ManifestCounts{Tasks: 1}}
+	data := buildRawTestArchive(t, manifest, archiveBot, map[string][]byte{
+		memoriesEntryName: []byte("[]"),
+		tasksEntryName:    []byte(`[{"id":"new-task","botId":"bot-old","botName":"NewName","prompt":"new","threadId":"bot-old","createdAt":"2026-12-24T09:00:00Z","status":"completed"}]`),
+		surfacesEntryName: []byte("[]"), schedulesEntryName: []byte("[]"),
+	})
+	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
+	if !errors.Is(err, ErrInvalidArchive) {
+		t.Fatalf("声明头像缺失应返回 ErrInvalidArchive，实际: %v", err)
+	}
+	if tasks := dst.LoadTasks(); len(tasks) != 1 || tasks[0].ID != "old-task" {
+		t.Fatalf("旧任务应完好: %+v", tasks)
+	}
+	if bots := dst.LoadBots(); len(bots) != 1 || bots[0].Name != "OldName" || bots[0].Avatar == nil || *bots[0].Avatar != oldAvatarPath {
+		t.Fatalf("旧 Bot 与头像配置应完好: %+v", bots)
+	}
+	if data, err := os.ReadFile(oldAvatarPath); err != nil || string(data) != "OLD-AVATAR" {
+		t.Fatalf("旧头像文件应完好: err=%v data=%q", err, string(data))
+	}
+	if data, err := os.ReadFile(filepath.Join(ws, "old.txt")); err != nil || string(data) != "OLD-FILE" {
+		t.Fatalf("旧工作区应完好: err=%v data=%q", err, string(data))
+	}
+}
+
+func TestImportWorkspaceSwitchConcurrentRecreatePreservesNewFile(t *testing.T) {
+	root := t.TempDir()
+	dst := mustOpenTestStore(t, root)
+	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
+		t.Fatal(err)
+	}
+	bot, ws, base := seedTestBotAndThread(t, dst, root, "bot-old", "OldName")
+	if err := os.WriteFile(filepath.Join(ws, "old.txt"), []byte("OLD-FILE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.UpsertTask(protocol.DispatchTask{ID: "old-task", BotID: bot.ID, BotName: bot.Name, Prompt: "old", ThreadID: bot.ID, CreatedAt: protocol.NewTimestamp(base), Status: protocol.TaskStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	archiveBot := archiveTestBot(bot.ID, "NewName")
+	manifest := Manifest{FormatVersion: FormatVersion, BotID: bot.ID, BotName: "NewName", Counts: ManifestCounts{Tasks: 1, WorkspaceFiles: 1}}
+	data := buildRawTestArchive(t, manifest, archiveBot, map[string][]byte{
+		memoriesEntryName: []byte("[]"),
+		tasksEntryName:    []byte(`[{"id":"new-task","botId":"bot-old","botName":"NewName","prompt":"new","threadId":"bot-old","createdAt":"2026-12-24T09:00:00Z","status":"completed"}]`),
+		surfacesEntryName: []byte("[]"), schedulesEntryName: []byte("[]"),
+		workspaceDirPrefix + "new.txt": []byte("NEW-FILE"),
+	})
+	origHook := importBeforeFileSwitchHook
+	t.Cleanup(func() { importBeforeFileSwitchHook = origHook })
+	var hookErr error
+	importBeforeFileSwitchHook = func() {
+		if err := os.MkdirAll(ws, 0o755); err != nil {
+			hookErr = err
+			return
+		}
+		hookErr = os.WriteFile(filepath.Join(ws, "concurrent.txt"), []byte("CONCURRENT"), 0o644)
+	}
+	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
+	if hookErr != nil {
+		t.Fatalf("并发注入失败: %v", hookErr)
+	}
+	if err == nil {
+		t.Fatal("工作区目标被并发重建时切换应失败")
+	}
+	if data, readErr := os.ReadFile(filepath.Join(ws, "concurrent.txt")); readErr != nil || string(data) != "CONCURRENT" {
+		t.Fatalf("并发新建文件不应被删除: err=%v data=%q", readErr, string(data))
+	}
+	if tasks := dst.LoadTasks(); len(tasks) != 1 || tasks[0].ID != "old-task" {
+		t.Fatalf("SQL 应保持旧 Bot 状态: %+v", tasks)
+	}
+	if bots := dst.LoadBots(); len(bots) != 1 || bots[0].Name != "OldName" {
+		t.Fatalf("旧 Bot 配置应完好: %+v", bots)
+	}
+}
+
+func TestImportSQLCommitFailureRollsBackWorkspaceAndAvatar(t *testing.T) {
+	root := t.TempDir()
+	dst := mustOpenTestStore(t, root)
+	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
+		t.Fatal(err)
+	}
+	bot, ws, base := seedTestBotAndThread(t, dst, root, "bot-old", "OldName")
+	if err := os.MkdirAll(dst.AvatarsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldAvatarPath := filepath.Join(dst.AvatarsDir(), "bot-old.png")
+	if err := os.WriteFile(oldAvatarPath, []byte("OLD-AVATAR"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bot.Avatar = &oldAvatarPath
+	if err := dst.UpsertBot(bot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "old.txt"), []byte("OLD-FILE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.UpsertTask(protocol.DispatchTask{ID: "old-task", BotID: bot.ID, BotName: bot.Name, Prompt: "old", ThreadID: bot.ID, CreatedAt: protocol.NewTimestamp(base), Status: protocol.TaskStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	archiveBot := archiveTestBot(bot.ID, "NewName")
+	archiveBot.Avatar = strPtr(avatarPlaceholderPrefix + "new.jpg")
+	manifest := Manifest{FormatVersion: FormatVersion, BotID: bot.ID, BotName: "NewName", Counts: ManifestCounts{Tasks: 1, WorkspaceFiles: 1}}
+	data := buildRawTestArchive(t, manifest, archiveBot, map[string][]byte{
+		memoriesEntryName: []byte("[]"),
+		tasksEntryName:    []byte(`[{"id":"new-task","botId":"bot-old","botName":"NewName","prompt":"new","threadId":"bot-old","createdAt":"2026-12-24T09:00:00Z","status":"completed"}]`),
+		surfacesEntryName: []byte("[]"), schedulesEntryName: []byte("[]"),
+		workspaceDirPrefix + "new.txt": []byte("NEW-FILE"),
+		avatarDirPrefix + "new.jpg":    []byte("NEW-AVATAR"),
+	})
+	commitErr := errors.New("injected sql commit failure")
+	wrapped := commitFailStore{Store: dst, err: commitErr}
+	_, err := Import(context.Background(), Dependencies{Store: wrapped, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
+	if !errors.Is(err, commitErr) {
+		t.Fatalf("应返回 SQL 提交失败错误，实际: %v", err)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(ws, "old.txt")); readErr != nil || string(data) != "OLD-FILE" {
+		t.Fatalf("旧工作区应恢复: err=%v data=%q", readErr, string(data))
+	}
+	if _, statErr := os.Stat(filepath.Join(ws, "new.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("本次切换的新工作区应被清理: err=%v", statErr)
+	}
+	if data, readErr := os.ReadFile(oldAvatarPath); readErr != nil || string(data) != "OLD-AVATAR" {
+		t.Fatalf("旧头像应恢复: err=%v data=%q", readErr, string(data))
+	}
+	if _, statErr := os.Stat(filepath.Join(dst.AvatarsDir(), "bot-old.jpg")); !os.IsNotExist(statErr) {
+		t.Fatalf("本次切换的新头像应被清理: err=%v", statErr)
+	}
+	if tasks := dst.LoadTasks(); len(tasks) != 1 || tasks[0].ID != "old-task" {
+		t.Fatalf("SQL 应保持旧任务: %+v", tasks)
+	}
+	if bots := dst.LoadBots(); len(bots) != 1 || bots[0].Name != "OldName" {
+		t.Fatalf("旧 Bot 配置应完好: %+v", bots)
+	}
+}
+
+func TestImportAvatarSwitchFailureRollsBackWorkspaceAndSkipsSQL(t *testing.T) {
+	root := t.TempDir()
+	dst := mustOpenTestStore(t, root)
+	if err := dst.SaveAgents([]protocol.ExternalAgent{{ID: "pi", Name: "Pi", Command: []string{"pi"}, Integration: protocol.IntegrationPi}}); err != nil {
+		t.Fatal(err)
+	}
+	bot, ws, base := seedTestBotAndThread(t, dst, root, "bot-old", "OldName")
+	if err := os.MkdirAll(dst.AvatarsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldAvatarPath := filepath.Join(dst.AvatarsDir(), "bot-old.png")
+	if err := os.WriteFile(oldAvatarPath, []byte("OLD-AVATAR"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bot.Avatar = &oldAvatarPath
+	if err := dst.UpsertBot(bot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "old.txt"), []byte("OLD-FILE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.UpsertTask(protocol.DispatchTask{ID: "old-task", BotID: bot.ID, BotName: bot.Name, Prompt: "old", ThreadID: bot.ID, CreatedAt: protocol.NewTimestamp(base), Status: protocol.TaskStatusCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	archiveBot := archiveTestBot(bot.ID, "NewName")
+	archiveBot.Avatar = strPtr(avatarPlaceholderPrefix + "new.jpg")
+	manifest := Manifest{FormatVersion: FormatVersion, BotID: bot.ID, BotName: "NewName", Counts: ManifestCounts{Tasks: 1, WorkspaceFiles: 1}}
+	data := buildRawTestArchive(t, manifest, archiveBot, map[string][]byte{
+		memoriesEntryName: []byte("[]"),
+		tasksEntryName:    []byte(`[{"id":"new-task","botId":"bot-old","botName":"NewName","prompt":"new","threadId":"bot-old","createdAt":"2026-12-24T09:00:00Z","status":"completed"}]`),
+		surfacesEntryName: []byte("[]"), schedulesEntryName: []byte("[]"),
+		workspaceDirPrefix + "new.txt": []byte("NEW-FILE"),
+		avatarDirPrefix + "new.jpg":    []byte("NEW-AVATAR"),
+	})
+	origHook := importBeforeFileSwitchHook
+	t.Cleanup(func() { importBeforeFileSwitchHook = origHook })
+	concurrentAvatarDir := filepath.Join(dst.AvatarsDir(), "bot-old.jpg")
+	var hookErr error
+	importBeforeFileSwitchHook = func() {
+		if err := os.MkdirAll(concurrentAvatarDir, 0o755); err != nil {
+			hookErr = err
+			return
+		}
+		hookErr = os.WriteFile(filepath.Join(concurrentAvatarDir, "marker.txt"), []byte("CONCURRENT"), 0o644)
+	}
+	_, err := Import(context.Background(), Dependencies{Store: dst, GeneratedContentStore: dst.GeneratedContentStore(), Memory: &fakeMemoryBackend{}},
+		bytes.NewReader(data), ImportOptions{Mode: ImportModeOverwrite, InstalledAgentIDs: []string{"pi"}})
+	if hookErr != nil {
+		t.Fatalf("并发注入失败: %v", hookErr)
+	}
+	if err == nil {
+		t.Fatal("头像目标路径不可切换时应失败")
+	}
+	if data, readErr := os.ReadFile(filepath.Join(ws, "old.txt")); readErr != nil || string(data) != "OLD-FILE" {
+		t.Fatalf("旧工作区应恢复: err=%v data=%q", readErr, string(data))
+	}
+	if _, statErr := os.Stat(filepath.Join(ws, "new.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("新工作区应被清理: err=%v", statErr)
+	}
+	if data, readErr := os.ReadFile(oldAvatarPath); readErr != nil || string(data) != "OLD-AVATAR" {
+		t.Fatalf("旧头像应恢复: err=%v data=%q", readErr, string(data))
+	}
+	if data, readErr := os.ReadFile(filepath.Join(concurrentAvatarDir, "marker.txt")); readErr != nil || string(data) != "CONCURRENT" {
+		t.Fatalf("并发新建头像目录不应被删除: err=%v data=%q", readErr, string(data))
+	}
+	if tasks := dst.LoadTasks(); len(tasks) != 1 || tasks[0].ID != "old-task" {
+		t.Fatalf("SQL 未提交应保持旧任务: %+v", tasks)
+	}
+	if bots := dst.LoadBots(); len(bots) != 1 || bots[0].Name != "OldName" {
+		t.Fatalf("旧 Bot 配置应完好: %+v", bots)
+	}
+}
