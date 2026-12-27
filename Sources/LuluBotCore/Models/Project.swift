@@ -69,6 +69,41 @@ public struct Project: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+extension Project {
+    /// 新建项目时默认目录的根路径
+    public static let defaultDirectoryRoot = "~/Documents/LuluBot"
+
+    /// 根据项目名称生成默认项目目录：清洗非法字符与路径穿越片段后拼接到默认根路径下
+    public static func defaultDirectory(forName name: String) -> String {
+        var cleaned = ""
+        var lastWasSpace = false
+        var lastWasHyphen = false
+        for ch in name.trimmingCharacters(in: .whitespacesAndNewlines) {
+            let isIllegal = ch == "/" || ch == "\\" || ch == ":" || ch.isNewline
+                || ch.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+            if isIllegal {
+                if !lastWasHyphen { cleaned.append("-") }
+                lastWasHyphen = true
+                lastWasSpace = false
+            } else if ch.isWhitespace {
+                if !lastWasSpace { cleaned.append(" ") }
+                lastWasSpace = true
+                lastWasHyphen = false
+            } else {
+                cleaned.append(ch)
+                lastWasSpace = false
+                lastWasHyphen = false
+            }
+        }
+        // 去掉首尾的点、空白和连字符，避免生成 `.` / `..` 等路径穿越片段
+        let trimSet = CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: ".-"))
+        let sanitized = cleaned.trimmingCharacters(in: trimSet)
+        guard !sanitized.isEmpty else { return "" }
+        return "\(defaultDirectoryRoot)/\(sanitized)"
+    }
+}
+
 /// 看板卡片状态
 public enum BoardCardStatus: String, Codable, Equatable, Sendable, CaseIterable {
     case todo

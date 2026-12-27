@@ -25,6 +25,15 @@ const (
 	projectBoardRootEventMaxRunes = 2000
 )
 
+// defaultProjectRootDir 新建项目默认目录的根路径（测试中可替换为临时目录）
+var defaultProjectRootDir = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, "Documents", "LuluBot")
+}
+
 var errEngineStopped = errors.New("引擎正在停止")
 
 // projectAuthFunc 项目写入闭包内的鉴权回调（exists=false 表示新建项目）。
@@ -220,6 +229,14 @@ func (e *Engine) projectContextForThread(thread protocol.Thread, bot protocol.Bo
 }
 
 func (e *Engine) validateProjectDir(raw *string) (*string, error) {
+	return e.validateProjectDirWithAutoCreate(raw, false)
+}
+
+func (e *Engine) validateProjectDirForCreate(raw *string) (*string, error) {
+	return e.validateProjectDirWithAutoCreate(raw, true)
+}
+
+func (e *Engine) validateProjectDirWithAutoCreate(raw *string, autoCreate bool) (*string, error) {
 	if ptrValue(raw) == "" {
 		return nil, nil
 	}
@@ -233,20 +250,80 @@ func (e *Engine) validateProjectDir(raw *string) (*string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("项目目录不合法：%w", err)
 	}
-	real, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return nil, fmt.Errorf("项目目录不存在：%s", trimmed)
+	real, evalErr := filepath.EvalSymlinks(abs)
+	if evalErr != nil {
+		if !autoCreate || !isUnderDefaultProjectRoot(abs) {
+			return nil, fmt.Errorf("项目目录不存在：%s", trimmed)
+		}
+		// 默认项目根目录下尚不存在的子目录：先解析最近已存在祖先做边界检查，确认安全后再创建
+		resolved, err := evalSymlinksWithMissingTail(abs)
+		if err != nil {
+			return nil, fmt.Errorf("项目目录不存在：%s", trimmed)
+		}
+		if e.isInsideManagedRoot(resolved) {
+			return nil, fmt.Errorf("项目目录不能位于 LuluBot 托管数据目录内：%s", trimmed)
+		}
+		if err := os.MkdirAll(abs, 0o755); err != nil {
+			return nil, fmt.Errorf("项目目录不合法：%w", err)
+		}
+		if real, err = filepath.EvalSymlinks(abs); err != nil {
+			return nil, fmt.Errorf("项目目录不存在：%s", trimmed)
+		}
 	}
 	if info, statErr := os.Stat(real); statErr != nil || !info.IsDir() {
 		return nil, fmt.Errorf("项目目录不是有效目录：%s", trimmed)
 	}
-	if rootReal, err := filepath.EvalSymlinks(e.store.RootDir()); err == nil {
-		if rel, relErr := filepath.Rel(rootReal, real); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-			return nil, fmt.Errorf("项目目录不能位于 LuluBot 托管数据目录内：%s", trimmed)
-		}
+	if e.isInsideManagedRoot(real) {
+		return nil, fmt.Errorf("项目目录不能位于 LuluBot 托管数据目录内：%s", trimmed)
 	}
 	return &real, nil
 }
+
+// isUnderDefaultProjectRoot 判断绝对路径是否位于默认项目根目录下的子目录（不含根目录本身，大小写不敏感）
+func isUnderDefaultProjectRoot(abs string) bool {
+	root := defaultProjectRootDir()
+	if root == "" {
+		return false
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	rootPrefix := strings.ToLower(filepath.Clean(rootAbs)) + string(os.PathSeparator)
+	target := strings.ToLower(filepath.Clean(abs))
+	return len(target) > len(rootPrefix) && strings.HasPrefix(target, rootPrefix)
+}
+
+// evalSymlinksWithMissingTail 对最近已存在的祖先目录解析软链，再拼回尚不存在的路径尾部
+func evalSymlinksWithMissingTail(abs string) (string, error) {
+	real, err := filepath.EvalSymlinks(abs)
+	if err == nil {
+		return real, nil
+	}
+	parent := filepath.Dir(abs)
+	if parent == abs {
+		return "", err
+	}
+	realParent, err := evalSymlinksWithMissingTail(parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(realParent, filepath.Base(abs)), nil
+}
+
+// isInsideManagedRoot 判断路径是否位于 LuluBot 托管数据目录内
+func (e *Engine) isInsideManagedRoot(path string) bool {
+	rootReal, err := filepath.EvalSymlinks(e.store.RootDir())
+	if err != nil {
+		return false
+	}
+	rel, relErr := filepath.Rel(rootReal, path)
+	if relErr != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
 func newProjectID() string {
 	return protocol.ProjectIDPrefix + strings.ReplaceAll(util.NewUUID(), "-", "")[:projectIDShortLength]
 }
@@ -283,7 +360,7 @@ func (e *Engine) createProject(params createProjectParams) (result protocol.Proj
 	if name == "" {
 		return result, fmt.Errorf("项目名称不能为空")
 	}
-	dir, err := e.validateProjectDir(params.Dir)
+	dir, err := e.validateProjectDirForCreate(params.Dir)
 	if err != nil {
 		return result, err
 	}

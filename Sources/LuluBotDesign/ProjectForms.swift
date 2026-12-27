@@ -2,13 +2,15 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 新建项目表单（共享）：名称、可选目录与 Lead 选择，Lead 候选与默认项取自镜像
+/// 新建项目表单（共享）：名称、目录与 Lead 选择，Lead 候选与默认项取自镜像
 public struct ProjectCreateForm: View {
     let session: EngineSession
     let onSubmit: (String, String?, String?) async -> Bool
     let onCancel: () -> Void
     @State private var name = ""
     @State private var dir = ""
+    /// 最近一次按名称自动填充的目录，用于区分用户手动修改
+    @State private var lastAutoDir = ""
     @State private var selectedLeadId: String?
     @State private var isSubmitting = false
 
@@ -21,14 +23,26 @@ public struct ProjectCreateForm: View {
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var canSubmit: Bool { !trimmedName.isEmpty && selectedLeadId != nil && !isSubmitting }
+    private var trimmedDir: String { dir.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var canSubmit: Bool {
+        !trimmedName.isEmpty && !trimmedDir.isEmpty && selectedLeadId != nil && !isSubmitting
+    }
 
     public var body: some View {
-        #if os(iOS)
-        iOSForm
-        #else
-        macOSForm
-        #endif
+        Group {
+            #if os(iOS)
+            iOSForm
+            #else
+            macOSForm
+            #endif
+        }
+        .onChange(of: name) { _, newName in
+            guard dir.isEmpty || dir == lastAutoDir else { return }
+            let autoDir = Project.defaultDirectory(forName: newName)
+            dir = autoDir
+            lastAutoDir = autoDir
+        }
     }
 
     #if os(iOS)
@@ -36,11 +50,11 @@ public struct ProjectCreateForm: View {
     private var iOSForm: some View {
         Form {
             Section {
-                TextField(L("项目名称", "Project Name"), text: $name)
+                TextField(L("名称", "Name"), text: $name)
                     .submitLabel(.done)
                     .onSubmit { submit() }
             } header: {
-                Text(L("项目名称", "Project Name"))
+                Text(L("名称", "Name"))
             }
             directorySection
             leadSection
@@ -64,8 +78,8 @@ public struct ProjectCreateForm: View {
     private var macOSForm: some View {
         VStack(spacing: 0) {
             Form {
-                Section(L("项目名称", "Project Name")) {
-                    TextField(L("项目名称", "Project Name"), text: $name)
+                Section(L("名称", "Name")) {
+                    TextField(L("名称", "Name"), text: $name)
                         .onSubmit { submit() }
                 }
                 directorySection
@@ -91,15 +105,15 @@ public struct ProjectCreateForm: View {
 
     private var directorySection: some View {
         Section {
-            TextField(L("如 ~/Workspaces/project", "e.g. ~/Workspaces/project"), text: $dir)
+            TextField(L("如 ~/Documents/LuluBot/my-project", "e.g. ~/Documents/LuluBot/my-project"), text: $dir)
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 #endif
                 .autocorrectionDisabled()
         } header: {
-            Text(L("项目目录（可选）", "Directory (Optional)"))
+            Text(L("目录", "Directory"))
         } footer: {
-            Text(L("仅作为项目目录引用，不会写入或删除其中的文件。", "Referenced only; files inside are never written or deleted."))
+            Text(L("默认目录不存在时会自动创建；归档不会删除其中的文件。", "Default directory is created automatically; archiving never deletes files inside."))
         }
     }
 
@@ -138,11 +152,11 @@ public struct ProjectCreateForm: View {
     }
 
     private func submit() {
-        guard !trimmedName.isEmpty, let leadId = selectedLeadId, !isSubmitting else { return }
+        guard !trimmedName.isEmpty, !trimmedDir.isEmpty, let leadId = selectedLeadId, !isSubmitting else { return }
         isSubmitting = true
-        let projectName = trimmedName, projectDir = dir
+        let projectName = trimmedName, projectDir = trimmedDir
         Task { @MainActor in
-            _ = await onSubmit(projectName, projectDir.isEmpty ? nil : projectDir, leadId)
+            _ = await onSubmit(projectName, projectDir, leadId)
             isSubmitting = false
         }
     }

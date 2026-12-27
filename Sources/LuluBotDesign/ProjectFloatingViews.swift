@@ -121,16 +121,6 @@ public struct ProjectInfoView: View {
                         .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
                 }
-                if let lead = mirror.bots.first(where: { $0.id == project.leadBotId }) {
-                    HStack(spacing: DS.Spacing.sm) {
-                        Text("Lead")
-                        Spacer(minLength: DS.Spacing.sm)
-                        BotAvatar(bot: lead, size: DS.Avatar.xs)
-                        Text(lead.name)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
             }
             membersSection(project)
             if project.status == .active {
