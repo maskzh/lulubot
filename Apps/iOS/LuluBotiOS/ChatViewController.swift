@@ -58,6 +58,10 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var dockHost: UIHostingController<AnyView>!
     private var dockHeightConstraint: NSLayoutConstraint!
     private var titleHost: UIHostingController<AnyView>!
+    /// 顶栏标题长按手势：项目/系统后台话题禁用，仅私聊可打开话题列表
+    private var titleLongPress: UILongPressGestureRecognizer?
+    /// 上一次同步的标题长按可用性（仅在翻转时重建标题视图，避免无谓刷新）
+    private var lastAllowsTopicSwitching: Bool?
     /// 顶栏标题可用最大宽度（导航栏宽度扣除左右按钮安全区）
     private var titleMaxWidth: CGFloat = 0
     private var jumpButtonHost: UIHostingController<AnyView>!
@@ -245,12 +249,24 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleTitleLongPress(_:)))
         longPress.minimumPressDuration = SessionHeaderGestureMetrics.longPressDuration
         longPress.delegate = self
+        self.titleLongPress = longPress
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTitleTap))
         tap.require(toFail: longPress)
         tap.delegate = self
         titleHost.view.addGestureRecognizer(longPress)
         titleHost.view.addGestureRecognizer(tap)
+        syncTitleLongPressAvailability()
         refreshTrailingMenu()
+    }
+
+    /// 同步标题长按可用性：项目话题与系统后台话题不提供话题切换入口；可用性翻转时重建标题视图以同步辅助功能动作
+    private func syncTitleLongPressAvailability() {
+        let allowed = mirror.allowsTopicSwitching(threadId: conversationId)
+        titleLongPress?.isEnabled = allowed
+        defer { lastAllowsTopicSwitching = allowed }
+        guard let lastAllowed = lastAllowsTopicSwitching, lastAllowed != allowed,
+              isViewLoaded, titleHost != nil else { return }
+        titleHost.rootView = makeTitleRootView()
     }
 
     /// 顶栏标题短按：与单聊一致打开 Bot 详情
@@ -258,9 +274,9 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         onOpenDetail()
     }
 
-    /// 顶栏标题长按：与单聊一致弹出话题列表，并给出轻触感反馈
+    /// 顶栏标题长按：仅私聊话题弹出话题列表，并给出轻触感反馈
     @objc private func handleTitleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began else { return }
+        guard recognizer.state == .began, mirror.allowsTopicSwitching(threadId: conversationId) else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         presentThreadSwitcher()
     }
@@ -399,15 +415,16 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         let pageWidth = view.bounds.width > 0 ? view.bounds.width : (navigationController?.view.bounds.width ?? 0)
         let fallbackWidth = max(0, pageWidth - DS.Control.sessionHeaderNavSideClearance * 2)
         let maxWidth = titleMaxWidth > 0 ? titleMaxWidth : fallbackWidth
+        let onOpenTopics: (() -> Void)? = mirror.allowsTopicSwitching(threadId: conversationId) ? { [weak self] in
+            DispatchQueue.main.async { self?.presentThreadSwitcher() }
+        } : nil
         return AnyView(
             ChatHeaderTitleView(
                 mirror: mirror,
                 conversationId: conversationId,
                 maxWidth: maxWidth,
                 onOpenDetail: { [weak self] in self?.onOpenDetail() },
-                onOpenTopics: { [weak self] in
-                    DispatchQueue.main.async { self?.presentThreadSwitcher() }
-                }
+                onOpenTopics: onOpenTopics
             )
             .dynamicTypeSize(dynamicTypeSize)
             .environment(\.remoteFiles, session.remoteFiles)
@@ -532,6 +549,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     private func observeTargetChange() {
         guard isObservingTarget else { return }
+        syncTitleLongPressAvailability()
         withObservationTracking {
             _ = mirror.bots
             _ = mirror.threads
@@ -629,8 +647,9 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         session.perform(.resetBotContext(target.bot))
     }
 
-    /// 弹出共享话题切换列表：选择、新建、重命名与关闭话题
+    /// 弹出共享话题切换列表：选择、新建、重命名与关闭话题（仅私聊话题提供）
     private func presentThreadSwitcher() {
+        guard mirror.allowsTopicSwitching(threadId: conversationId) else { return }
         guard let bot = mirror.target(for: conversationId)?.bot else { return }
         let root = ThreadSwitcherSheet(
             mirror: mirror,

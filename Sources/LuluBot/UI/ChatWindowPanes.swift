@@ -395,7 +395,7 @@ struct ChatTopBarPane: View {
         return Button { isBotInfoPresented.toggle() } label: {
             if let connection {
                 let mirror = connection.session.mirror
-                let topicItems = mirror.switchItems(for: target.bot)
+                let topicItems = TopicSwitcherPresentation(mirror: mirror, bot: target.bot, threadId: target.thread.id).items
                 BotSessionHeader(
                     bot: target.bot,
                     status: mirror.status(of: target.thread, bot: target.bot),
@@ -466,9 +466,10 @@ struct ChatTopBarPane: View {
         return MenuModel(elements: elements)
     }
 
-    /// 在话题切换按钮处弹出当前 Bot 的开放话题菜单
+    /// 在话题切换按钮处弹出当前 Bot 的开放话题菜单（仅私聊话题提供）
     private func presentThreadMenu(for target: ChatTarget, connection: MacConnection, anchor: NativeMenuAnchorBox? = nil) {
         let mirror = connection.session.mirror
+        guard mirror.allowsTopicSwitching(threadId: target.thread.id) else { return }
         let model = ThreadSwitcherMenu.model(
             items: mirror.switchItems(for: target.bot),
             currentThreadId: target.thread.id,
@@ -560,7 +561,8 @@ struct ChatTopBarPane: View {
                     .accessibilityLabel(isPinned ? L("取消置顶", "Unpin Window") : L("置于最前", "Pin on Top"))
                     .help(isPinned ? L("取消置顶 (⌥⌘P)", "Unpin Window (⌥⌘P)") : L("置于最前 (⌥⌘P)", "Pin on Top (⌥⌘P)"))
 
-                    if let target = context.target, let connection = context.connection {
+                    if let target = context.target, let connection = context.connection,
+                       TopicSwitcherPresentation(mirror: connection.session.mirror, bot: target.bot, threadId: target.thread.id).allowsTopicSwitching {
                         topicButton(for: target, connection: connection)
                     }
                     sessionMoreButton()
@@ -571,7 +573,8 @@ struct ChatTopBarPane: View {
             }
         } else {
             HStack(spacing: DS.Spacing.xxs) {
-                if let target = context.target, let connection = context.connection {
+                if let target = context.target, let connection = context.connection,
+                   TopicSwitcherPresentation(mirror: connection.session.mirror, bot: target.bot, threadId: target.thread.id).allowsTopicSwitching {
                     topicButton(for: target, connection: connection)
                 }
                 sessionMoreButton()

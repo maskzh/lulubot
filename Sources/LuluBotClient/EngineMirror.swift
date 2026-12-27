@@ -670,6 +670,12 @@ extension EngineMirror {
         threads.filter { $0.botId == botId && $0.isOpen && $0.projectId == nil && !$0.isSystemBackground }
     }
 
+    /// 话题切换入口只服务私聊：项目话题与系统后台话题一律不提供（项目话题统一在项目主页管理）
+    public func allowsTopicSwitching(threadId: String) -> Bool {
+        guard let thread = thread(id: threadId) else { return false }
+        return thread.projectId == nil && !thread.isSystemBackground
+    }
+
     /// 对话搜索归属：已知系统后台话题或项目话题 / 项目角色默认话题不算私聊，未知历史会话保留
     public func isPrivateConversation(_ conversationId: String) -> Bool {
         if let thread = thread(id: conversationId), thread.isSystemBackground || thread.projectId != nil { return false }

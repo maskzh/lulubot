@@ -603,15 +603,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appState.sessionTerminalAction(forThreadId: targetRef.conversationId, owner: targetBot, connection: connection).action()
             return true
         case .newTopic:
-            if standaloneRef == nil, appState.isMainProjectHomeActive, let home = appState.mainProjectHome,
-               let connection = appState.pool.connection(for: home.serverId) {
-                appState.startProjectDraft(projectId: home.projectId, botId: nil, on: connection)
+            let targetRef = standaloneRef ?? appState.selectedConversationRef
+            let connection = appState.connection(for: targetRef)
+            let isOnProjectHome = standaloneRef == nil && appState.isMainProjectHomeActive
+            let decision = connection?.session.mirror.newTopicShortcutDecision(
+                threadId: targetRef?.conversationId,
+                isOnProjectHome: isOnProjectHome
+            ) ?? .denied
+            switch decision {
+            case .startProjectDraft:
+                guard let home = appState.mainProjectHome,
+                      let homeConnection = appState.pool.connection(for: home.serverId) else { return false }
+                appState.startProjectDraft(projectId: home.projectId, botId: nil, on: homeConnection)
                 return true
+            case .startPrivateTopic:
+                guard let targetRef, let targetBot = appState.bot(for: targetRef) else { return false }
+                appState.startNewTopic(for: targetBot, from: targetRef.conversationId, on: connection)
+                return true
+            case .denied:
+                return false
             }
-            guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
-                  let targetBot = appState.bot(for: targetRef) else { return false }
-            appState.startNewTopic(for: targetBot, from: targetRef.conversationId, on: appState.connection(for: targetRef))
-            return true
         case .toggleWindowPin:
             guard let standaloneRef else { return false }
             toggleStandalonePin(for: standaloneRef)

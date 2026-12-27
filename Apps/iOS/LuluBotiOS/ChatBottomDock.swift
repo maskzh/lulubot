@@ -30,34 +30,45 @@ enum SessionHeaderGestureMetrics {
     static let longPressDuration: TimeInterval = 0.45
 }
 
-/// 顶栏会话标题胶囊（独立子视图，只订阅顶栏所需的状态）；短按打开 Bot 详情，长按弹出话题列表
+/// 顶栏会话标题胶囊（独立子视图，只订阅顶栏所需的状态）；短按打开 Bot 详情，私聊长按弹出话题列表
 struct ChatHeaderTitleView: View {
     let mirror: EngineMirror
     let conversationId: String
     /// 标题可用最大宽度（由导航栏宽度扣除左右按钮安全区得出）
     let maxWidth: CGFloat
     let onOpenDetail: () -> Void
-    let onOpenTopics: () -> Void
+    /// 话题列表入口仅私聊提供，项目/系统后台话题传 nil
+    let onOpenTopics: (() -> Void)?
 
     var body: some View {
         if let target = mirror.target(for: conversationId) {
             // 玻璃直接包住内容与同心边距，外层固定宽度居中：无论短标题还是标点处截断的长标题，胶囊都严格贴合内容
-            content(for: target)
-                .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
-                .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
-                .frame(height: DS.Control.capsuleHeight)
-                .contentShape(.capsule)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .frame(width: maxWidth > 0 ? maxWidth : nil, alignment: .center)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction(.default) { onOpenDetail() }
-                .accessibilityAction(named: Text(L("话题列表", "Topics"))) { onOpenTopics() }
+            applyTopicAction(
+                content(for: target)
+                    .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
+                    .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
+                    .frame(height: DS.Control.capsuleHeight)
+                    .contentShape(.capsule)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .frame(width: maxWidth > 0 ? maxWidth : nil, alignment: .center)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction(.default) { onOpenDetail() }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func applyTopicAction<Content: View>(_ content: Content) -> some View {
+        if let onOpenTopics {
+            content.accessibilityAction(named: Text(L("话题列表", "Topics"))) { onOpenTopics() }
+        } else {
+            content
         }
     }
 
     private func content(for target: ChatTarget) -> some View {
-        let topicItems = mirror.switchItems(for: target.bot)
+        let topicItems = TopicSwitcherPresentation(mirror: mirror, bot: target.bot, threadId: conversationId).items
         return BotSessionHeader(
             bot: target.bot,
             status: mirror.status(of: target.thread, bot: target.bot),
