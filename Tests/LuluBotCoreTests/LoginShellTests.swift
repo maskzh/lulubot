@@ -19,11 +19,18 @@ struct LoginShellTests {
             shell: "/bin/zsh"
         )
         #expect(wrapped == [
-            "/bin/zsh", "-ilc",
+            "/bin/zsh", "+m", "-ilc",
             #"unset CLAUDE_CONFIG_DIR; export GIT_EDITOR=true MCP_TOOL_TIMEOUT=1800000; claude2 --settings '{"a": "it'\''s"}'"#
         ])
         // 没有 env 前缀的命令直接交给 shell
-        #expect(LoginShell.wrap(["~/bin/agy", "--mode", "auto"], shell: "/bin/zsh") == ["/bin/zsh", "-ilc", "~/bin/agy --mode auto"])
+        #expect(LoginShell.wrap(["~/bin/agy", "--mode", "auto"], shell: "/bin/zsh") == ["/bin/zsh", "+m", "-ilc", "~/bin/agy --mode auto"])
+    }
+
+    @Test("run 使用包装后的完整参数执行命令并返回标准输出")
+    func runExecutesWrappedCommandAndReturnsOutput() throws {
+        // 直接走 LoginShell.run：若 wrap 与 run 的参数下标错位，这里会执行失败或拿不到输出
+        let output = try LoginShell.run(["/bin/echo", "login-shell-run-ok"], timeout: 10)
+        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "login-shell-run-ok")
     }
 
     @Test(".zshrc 里的函数与 alias 可以作为 Agent 命令运行，并带上 LuluBot 设置的环境变量")

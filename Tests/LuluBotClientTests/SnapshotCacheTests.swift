@@ -74,7 +74,8 @@ struct SnapshotCacheTests {
 
         // 再存盘时主目录不能丢，否则下次冷启动又退回本机主目录
         session.saveCache()
-        let deadline = ContinuousClock.now + .seconds(2)
+        // 并行全量测试时主线程会先排队执行其他 UI 布局测试，等待上限留足余量
+        let deadline = ContinuousClock.now + .seconds(10)
         while cache.load(for: endpoint)?.snapshot.homeDirectory == nil || cache.load(for: endpoint)?.snapshot.botModels == nil, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(25))
         }

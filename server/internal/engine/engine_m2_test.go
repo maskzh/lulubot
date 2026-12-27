@@ -120,13 +120,13 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 		m.sentMessages = append(m.sentMessages, sentMessageRecord{Terminal: term, Message: msg})
 		return fmt.Sprintf(`{"turn":%d,"status":"idle"}`, m.turns[term]), nil
 	case "read":
-		term := ""
+		// 只返回目标终端自身最近一条消息，避免并发投递时串读其他终端的回显。
 		if len(spec.Args) > 1 {
-			term = spec.Args[1]
-		}
-		for i := len(m.sentMessages) - 1; i >= 0; i-- {
-			if m.sentMessages[i].Terminal == term {
-				return m.sentMessages[i].Message, nil
+			term := spec.Args[1]
+			for i := len(m.sentMessages) - 1; i >= 0; i-- {
+				if m.sentMessages[i].Terminal == term {
+					return m.sentMessages[i].Message, nil
+				}
 			}
 		}
 		return "ready", nil
@@ -373,6 +373,34 @@ func (c *unixRPCClient) withMCPThreadSession(params any) any {
 		}
 	}
 	botID, _ := src["botId"].(string)
+	// 仅当匹配话题仍开放且存在未结束任务（可能异步拉起终端）时才等待；否则无需白等轮询超时。
+	waitable := false
+	threads := c.h.store.LoadThreads()
+	tasks := c.h.store.LoadTasks()
+	for _, th := range threads {
+		if targetThreadID != "" && th.ID != targetThreadID {
+			continue
+		}
+		if targetThreadID == "" && (botID == "" || th.BotID != botID || th.ID != botID) {
+			continue
+		}
+		if th.Run != nil && th.Run.TerminalName != "" {
+			cp["sessionKey"] = th.Run.TerminalName
+			return cp
+		}
+		if !th.IsOpen() {
+			continue
+		}
+		for _, tk := range tasks {
+			if tk.ThreadID == th.ID && protocol.IsPendingTaskStatus(tk.Status) {
+				waitable = true
+				break
+			}
+		}
+	}
+	if !waitable {
+		return cp
+	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		for _, th := range c.h.store.LoadThreads() {

@@ -872,7 +872,7 @@ func newPostReplyGraceTestEnv(t *testing.T, grace time.Duration) (*testHarness, 
 
 func TestReplyGraceTimeout(t *testing.T) {
 	// 验证 reply 结单后立即隐藏 loading，静默窗口内忽略 reply 的 PostToolUse，满窗口仍在工作时重新显示
-	h, c, runner, _ := newPostReplyGraceTestEnv(t, time.Second)
+	h, c, runner, _ := newPostReplyGraceTestEnv(t, 300*time.Millisecond)
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
 
 	_ = c.call(protocol.MethodDispatchUserMessage, map[string]any{

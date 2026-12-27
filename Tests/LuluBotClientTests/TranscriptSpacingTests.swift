@@ -258,8 +258,8 @@ struct TranscriptPlaceholderRowTests {
 @MainActor
 @Suite("会话内容提前预编译")
 struct ConversationPrewarmTests {
-    /// 后台预编译完成等待上限（避免全量并发测试占满主线程时固定 sleep 偶发超时）
-    private static let prewarmWaitLimit: Duration = .seconds(2)
+    /// 后台预编译完成等待上限（避免全量并发测试时主线程排队导致轮询超时）
+    private static let prewarmWaitLimit: Duration = .seconds(10)
     /// 轮询间隔
     private static let prewarmPollInterval: Duration = .milliseconds(20)
 

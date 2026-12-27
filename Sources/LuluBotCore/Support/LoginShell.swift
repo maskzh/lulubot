@@ -20,9 +20,9 @@ public enum LoginShell {
     /// 命令可用性缓存（按命令名）：探测要加载 .zshrc，不能每次界面刷新都跑一遍
     private static let cache = AvailabilityCache()
 
-    /// `[/usr/bin/env [-u 名]… [名=值]…] 命令 参数…` → `[shell, -ilc, 脚本]`。
+    /// `[/usr/bin/env [-u 名]… [名=值]…] 命令 参数…` → `[shell, +m, -ilc, 脚本]`。
     /// /usr/bin/env 只能执行真实文件、调不到 shell 函数，所以环境设置改为脚本里的 unset / export，并在 .zshrc 之后生效；
-    /// 命令名不加引号，alias 才能展开
+    /// 命令名不加引号，alias 才能展开；+m 关闭作业控制，避免带控制终端时交互 zsh 因进程组原因被 SIGTTIN 挂起
     public static func wrap(_ command: [String], shell: String = path) -> [String] {
         var rest = command[...]
         var unsets: [String] = []
@@ -48,7 +48,7 @@ public enum LoginShell {
             let words = [name.contains("=") ? quote(name, force: true) : quote(name)] + rest.dropFirst().map { quote($0) }
             parts.append(words.joined(separator: " "))
         }
-        return [shell, "-ilc", parts.joined(separator: "; ")]
+        return [shell] + probeArguments(parts.joined(separator: "; "))
     }
 
     /// 命令在登录 shell 中是否可用（可执行文件、alias 或函数），结果缓存
@@ -75,7 +75,7 @@ public enum LoginShell {
     /// 在登录 shell 中执行命令并返回输出（如查询 --version）
     public static func run(_ command: [String], timeout: TimeInterval) throws -> String {
         let wrapped = wrap(command)
-        return try ProcessRunner.run(executable: wrapped[0], arguments: probeArguments(wrapped[2]), timeout: timeout)
+        return try ProcessRunner.run(executable: wrapped[0], arguments: Array(wrapped.dropFirst()), timeout: timeout)
     }
 
     /// 探测与一次性查询用的 shell 参数：关闭作业控制（+m）。

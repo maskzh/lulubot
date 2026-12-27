@@ -29,7 +29,8 @@ struct EngineSessionTests {
         defer { client.stop() }
         session.reconnect()
         #expect(session.remoteConnected == nil)
-        let deadline = ContinuousClock.now + .seconds(2)
+        // 并行全量测试时主线程会先排队执行其他 UI 布局测试，等待上限留足余量
+        let deadline = ContinuousClock.now + .seconds(10)
         while session.remoteConnected != false, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(25))
         }

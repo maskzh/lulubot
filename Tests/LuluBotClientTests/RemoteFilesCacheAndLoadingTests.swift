@@ -3,11 +3,60 @@ import Foundation
 import LuluBotCore
 import Testing
 
+/// 测试用同步闸门：先 release 后 wait 立即返回，绝不丢信号或挂起
+@MainActor
+private final class TestDownloadGate {
+    private var released = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var started = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// 标记下载已进入 fetcher
+    func markStarted() {
+        started = true
+        for waiter in startWaiters { waiter.resume() }
+        startWaiters.removeAll()
+    }
+
+    /// 等待 fetcher 被调用
+    func waitStarted() async {
+        if started { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+
+    /// 等待放行；已放行时立即返回
+    func wait() async {
+        if released { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    /// 放行所有等待中的下载
+    func release() {
+        released = true
+        for waiter in waiters { waiter.resume() }
+        waiters.removeAll()
+    }
+}
+
 @MainActor
 @Suite("远程文件上传复用缓存与统一加载交互")
 struct RemoteFilesCacheAndLoadingTests {
     /// 测试用宽限时长（短于真实 150ms，让慢速与快速分支都能稳定快速验证）
     private static let testRevealDelay: Duration = .milliseconds(30)
+    /// 等待异步状态变化的超时上限（并行全量测试时主线程可能被其他 UI 测试短暂占用）
+    private static let waitTimeout: Duration = .seconds(5)
+    /// 轮询等待的间隔
+    private static let pollInterval: Duration = .milliseconds(10)
+
+    /// 在主线程上轮询等待条件成立，超时返回 false
+    private func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + Self.waitTimeout
+        while !condition() {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: Self.pollInterval)
+        }
+        return true
+    }
 
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
@@ -132,7 +181,7 @@ struct RemoteFilesCacheAndLoadingTests {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let payload = Data("remote-file-body".utf8)
-        var releaseDownload: CheckedContinuation<Void, Never>?
+        let gate = TestDownloadGate()
         var reportProgress: (@MainActor (Double) -> Void)?
         let files = RemoteFiles(
             cacheRootOverride: root.appendingPathComponent("cache", isDirectory: true),
@@ -140,29 +189,30 @@ struct RemoteFilesCacheAndLoadingTests {
             revealDelay: Self.testRevealDelay
         ) { _, onProgress in
             reportProgress = onProgress
-            await withCheckedContinuation { continuation in
-                releaseDownload = continuation
-            }
+            gate.markStarted()
+            await gate.wait()
             onProgress(1.0)
             return payload
         }
+        // 无论如何都放行下载，防止断言提前返回时把测试任务永久挂起
+        defer { gate.release() }
 
         let remoteURL = URL(fileURLWithPath: "/Users/server/docs/manual.pdf")
         let fetchTask = Task { @MainActor in
             await files.fetchForPresentation(remoteURL, displayName: "manual.pdf")
         }
 
-        let deadline = ContinuousClock.now + .seconds(2)
-        while (files.activeDownload == nil || releaseDownload == nil), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        // 先等真正进入 fetcher，避免主线程排队把前置等待算进宽限期断言
+        await gate.waitStarted()
         reportProgress?(0.5)
+        let activeShown = await waitUntil { files.activeDownload != nil }
+        #expect(activeShown, "宽限期后应展示顶部加载胶囊并开始下载")
 
         #expect(files.activeDownload?.displayName == "manual.pdf")
         #expect(files.activeDownload?.path == remoteURL.path)
         #expect((files.activeDownload?.progress ?? 0) >= 0.5)
 
-        releaseDownload?.resume()
+        gate.release()
         let result = await fetchTask.value
         guard case .ready(let localURL) = result else {
             Issue.record("下载完成后应返回 .ready")
@@ -212,10 +262,8 @@ struct RemoteFilesCacheAndLoadingTests {
         let fetchTask = Task { @MainActor in
             await slowFiles.fetchForPresentation(remoteURL)
         }
-        let deadline = ContinuousClock.now + .seconds(2)
-        while slowFiles.activeDownload == nil, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        let activeShown = await waitUntil { slowFiles.activeDownload != nil }
+        #expect(activeShown, "慢速下载超过宽限期后应展示加载胶囊")
         #expect(slowFiles.activeDownload?.displayName == "big.zip")
 
         slowFiles.cancelActiveDownload()
@@ -233,5 +281,32 @@ struct RemoteFilesCacheAndLoadingTests {
         let failResult = await failingFiles.fetchForPresentation(URL(fileURLWithPath: "/Users/server/missing.pdf"))
         #expect(failResult == .failed)
         #expect(failingFiles.activeDownload == nil)
+    }
+
+    @Test("下载闸门先释放后等待不丢信号，下载流程不会因释放时机而挂起")
+    func downloadGateReleaseBeforeWaitStillCompletes() async throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let payload = Data("gate-body".utf8)
+        let gate = TestDownloadGate()
+        let files = RemoteFiles(
+            cacheRootOverride: root.appendingPathComponent("cache", isDirectory: true),
+            forceRemote: true,
+            revealDelay: Self.testRevealDelay
+        ) { _, onProgress in
+            onProgress(0.5)
+            await gate.wait()
+            onProgress(1.0)
+            return payload
+        }
+        // 模拟 release 先于 fetcher 进入 wait：之后等待必须立即返回而不是永久挂起
+        gate.release()
+        let result = await files.fetchForPresentation(URL(fileURLWithPath: "/Users/server/gate.pdf"))
+        guard case .ready(let localURL) = result else {
+            Issue.record("先释放的闸门不应让下载挂起")
+            return
+        }
+        #expect(try Data(contentsOf: localURL) == payload)
     }
 }

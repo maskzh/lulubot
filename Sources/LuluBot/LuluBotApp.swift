@@ -605,7 +605,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .newTopic:
             let targetRef = standaloneRef ?? appState.selectedConversationRef
             let connection = appState.connection(for: targetRef)
-            let isOnProjectHome = standaloneRef == nil && appState.isMainProjectHomeActive
+            let isOnProjectHome = standaloneRef == nil && appState.mainDestination.projectHome != nil
             let decision = connection?.session.mirror.newTopicShortcutDecision(
                 threadId: targetRef?.conversationId,
                 isOnProjectHome: isOnProjectHome

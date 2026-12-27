@@ -40,6 +40,8 @@ private final class TestArtifactToolbarDelegate: NSObject, NSToolbarDelegate {
 struct ArtifactAppearanceTests {
     private let lightPageTheme = ArtifactPageTheme(red: 1, green: 1, blue: 1, isDark: false)
     private let darkPageTheme = ArtifactPageTheme(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, isDark: true)
+    /// WebKit 回调等待上限（并行全量测试时主线程会先排队执行其他 UI 布局测试）
+    private static let waitTimeout: Duration = .seconds(10)
 
     @Test("纯透明无标题栏窗口配置：全尺寸内容、隐藏标题与分隔线、工具栏仅保留刷新且不含 Safari")
     func configuresTransparentTitlelessChromeWithoutSafari() throws {
@@ -231,7 +233,7 @@ struct ArtifactAppearanceTests {
         """
         webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1/generated-content/theme-test/"))
 
-        let initialMatched = await waitUntil(timeout: .seconds(5)) {
+        let initialMatched = await waitUntil(timeout: Self.waitTimeout) {
             observedThemes.last??.isDark == false
         }
         #expect(initialMatched, "浅色外观下应探测出浅色背景，当前记录：\(observedThemes)")
@@ -241,7 +243,7 @@ struct ArtifactAppearanceTests {
         // 2. 动态切换到深色外观 -> 网页 @media (prefers-color-scheme: dark) 应实时响应并同步更新窗口与底色
         currentAppAppearance = dark
         applyCurrentAppearance()
-        let darkMatched = await waitUntil(timeout: .seconds(5)) {
+        let darkMatched = await waitUntil(timeout: Self.waitTimeout) {
             observedThemes.last??.isDark == true
         }
         #expect(darkMatched, "切换到深色外观后应重测出深色背景，当前记录：\(observedThemes)")
@@ -252,7 +254,7 @@ struct ArtifactAppearanceTests {
         // 3. 再次动态切回浅色外观 -> 窗口与网页应同步切回浅色
         currentAppAppearance = light
         applyCurrentAppearance()
-        let backToLightMatched = await waitUntil(timeout: .seconds(5)) {
+        let backToLightMatched = await waitUntil(timeout: Self.waitTimeout) {
             observedThemes.last??.isDark == false
         }
         #expect(backToLightMatched, "切回浅色外观后应重测出浅色背景，当前记录：\(observedThemes)")
@@ -310,7 +312,7 @@ struct ArtifactAppearanceTests {
         """
         webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1/generated-content/toggle-test/"))
 
-        let loadedLight = await waitUntil(timeout: .seconds(5)) {
+        let loadedLight = await waitUntil(timeout: Self.waitTimeout) {
             currentPageTheme?.isDark == false
         }
         #expect(loadedLight)
@@ -318,7 +320,7 @@ struct ArtifactAppearanceTests {
         // 模拟用户在网页内点击「暗色模式」按钮
         _ = try await webView.evaluateJavaScript("document.body.style.backgroundColor = 'rgb(15, 23, 42)';")
 
-        let switchedDark = await waitUntil(timeout: .seconds(5)) {
+        let switchedDark = await waitUntil(timeout: Self.waitTimeout) {
             currentPageTheme?.isDark == true
         }
         #expect(switchedDark, "网页通过 JS 切换为深色后应自动更新标题栏主题")
