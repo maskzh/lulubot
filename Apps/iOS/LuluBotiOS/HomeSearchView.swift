@@ -123,6 +123,7 @@ struct HomeSearchView: View {
             ProjectListRow(
                 project: item.project,
                 subtitle: ProjectSubtitle.forOverview(item.overview),
+                secondarySubtitle: ProjectSubtitle.secondaryForOverview(item.overview),
                 unreadCount: item.overview.unreadCount,
                 isBusy: item.overview.isBusy
             )

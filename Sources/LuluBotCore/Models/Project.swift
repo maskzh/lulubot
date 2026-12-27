@@ -120,6 +120,16 @@ public enum BoardCardStatus: String, Codable, Equatable, Sendable, CaseIterable 
         case .done: return 3
         }
     }
+
+    /// 状态展示文案（看板与项目列表摘要共用）
+    public var title: String {
+        switch self {
+        case .blocked: return L("受阻", "Blocked")
+        case .doing: return L("进行中", "Doing")
+        case .todo: return L("待办", "Todo")
+        case .done: return L("已完成", "Done")
+        }
+    }
 }
 
 /// 项目共享看板卡片（`ProjectBoardSummary` 中的派生投影）

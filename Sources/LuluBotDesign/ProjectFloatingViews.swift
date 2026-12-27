@@ -365,6 +365,7 @@ public struct ArchivedProjectsView<Models: ServerConversationModels>: View {
         ProjectListRow(
             project: item.project,
             subtitle: ProjectSubtitle.forArchived(overview: item.overview, serverName: serverName(item)),
+            secondarySubtitle: ProjectSubtitle.secondaryForArchived(item.overview),
             date: item.project.archivedAt,
             isArchived: true
         )

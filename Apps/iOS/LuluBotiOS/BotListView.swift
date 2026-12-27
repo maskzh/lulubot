@@ -205,6 +205,7 @@ struct BotListView: View {
             ConversationRow(
                 title: item.project.name,
                 subtitle: ProjectSubtitle.forOverview(item.overview),
+                secondarySubtitle: ProjectSubtitle.secondaryForOverview(item.overview),
                 date: latestActivity(for: item),
                 isPinned: false,
                 unreadCount: item.overview.unreadCount
@@ -545,6 +546,8 @@ enum BotListRowMetrics {
 private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
     let title: String
     let subtitle: String
+    /// 结构化第二行摘要；为空时副标题按固定两行占位展示
+    var secondarySubtitle: String? = nil
     let date: Date?
     let isPinned: Bool
     let unreadCount: Int
@@ -584,13 +587,22 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
                     }
                 }
                 HStack(alignment: .center, spacing: BotListRowMetrics.trailingMetaSpacing) {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineSpacing(BotListRowMetrics.subtitleLineSpacing)
-                        .lineLimit(BotListRowMetrics.previewLineLimit, reservesSpace: true)
-                        .multilineTextAlignment(.leading)
+                    if let secondarySubtitle {
+                        VStack(alignment: .leading, spacing: BotListRowMetrics.subtitleLineSpacing) {
+                            Text(subtitle).lineLimit(1)
+                            Text(secondarySubtitle).lineLimit(1)
+                        }
+                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(BotListRowMetrics.subtitleLineSpacing)
+                            .lineLimit(BotListRowMetrics.previewLineLimit, reservesSpace: true)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if unreadCount > 0 {
                         UnreadCountBadge(count: unreadCount)
                     }
