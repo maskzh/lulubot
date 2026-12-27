@@ -380,10 +380,6 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 
 // Post 发送不结束任务的过程消息（带 task_id）或主动推送（不带 task_id）。
 func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, text, label string) (string, error) {
-	if err := b.validateCaller(caller); err != nil {
-		return "", err
-	}
-
 	body := strings.TrimSpace(text)
 	if body == "" {
 		return "", mcp.ToolError{Message: "内容不能为空"}
@@ -392,6 +388,9 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 	if strings.TrimSpace(taskID) == "" {
 		var postErr error
 		if !b.eng.doSync(func() {
+			if postErr = b.validateCallerLocked(caller); postErr != nil {
+				return
+			}
 			threadID := b.eng.proactiveDeliveryThreadIDLocked(caller)
 			proactive := newProactiveTask(caller.Bot, threadID, body, label, now)
 			if err := b.eng.store.UpsertTask(proactive); err != nil {
@@ -422,6 +421,9 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 			return "", postErr
 		}
 		return "已发给用户。", nil
+	}
+	if err := b.validateCaller(caller); err != nil {
+		return "", err
 	}
 
 	var task *protocol.DispatchTask
@@ -462,36 +464,57 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 	return "已显示给用户。最终 reply 中不要重复已说过的内容。", nil
 }
 
-// proactiveDeliveryThreadIDLocked 解析主动 post 的唯一投递目标：定时任务与系统后台话题回退到 Bot 默认话题（定时任务优先用有效的 deliveryThreadId）。
+// deliveryTargetErrLocked 校验投递目标话题（空表示默认话题），返回 nil 表示可投递。
+func (e *Engine) deliveryTargetErrLocked(botID, target string) error {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return nil
+	}
+	th, _, ok := e.findThreadLocked(target)
+	switch {
+	case !ok:
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」不存在", target)}
+	case th.BotID != botID:
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」不属于当前 Bot", target)}
+	case !th.IsOpen():
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」已关闭", target)}
+	case th.IsSystemBackground():
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」是系统后台话题，不能作为投递目标", target)}
+	case !e.projectThreadActiveLocked(th):
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」所属项目已归档", target)}
+	}
+	return nil
+}
+
+// proactiveDeliveryThreadIDLocked 解析主动 post 的唯一投递目标：定时任务优先用有效的 deliveryThreadId，系统后台话题回退默认话题。
 func (e *Engine) proactiveDeliveryThreadIDLocked(caller mcp.Caller) string {
 	if caller.ThreadID == "" {
 		return caller.Bot.ID
+	}
+	if e.deliveryTargetErrLocked(caller.Bot.ID, caller.ThreadID) == nil {
+		return caller.ThreadID
 	}
 	th, _, ok := e.findThreadLocked(caller.ThreadID)
 	if !ok {
 		return caller.ThreadID
 	}
-	if th.Kind == protocol.ThreadKindSchedule {
-		if sid := ptrValue(th.ScheduleID); sid != "" {
-			for _, sc := range e.schedules {
-				if sc.ID != sid {
-					continue
-				}
-				if target := strings.TrimSpace(sc.DeliveryThreadID); target != "" {
-					if targetTh, _, found := e.findThreadLocked(target); found && targetTh.BotID == caller.Bot.ID &&
-						targetTh.IsOpen() && !targetTh.IsSystemBackground() && e.projectThreadActiveLocked(targetTh) {
-						return target
-					}
-				}
-				break
-			}
+	if th.Kind != protocol.ThreadKindSchedule {
+		return caller.Bot.ID
+	}
+	sid := ptrValue(th.ScheduleID)
+	if sid == "" {
+		return caller.Bot.ID
+	}
+	for _, sc := range e.schedules {
+		if sc.ID != sid {
+			continue
 		}
-		return caller.Bot.ID
+		if target := strings.TrimSpace(sc.DeliveryThreadID); target != "" && e.deliveryTargetErrLocked(caller.Bot.ID, target) == nil {
+			return target
+		}
+		break
 	}
-	if th.IsSystemBackground() {
-		return caller.Bot.ID
-	}
-	return caller.ThreadID
+	return caller.Bot.ID
 }
 
 // InvokeMac 将 Apple / macOS 系统工具调用转发给在线 Mac App。

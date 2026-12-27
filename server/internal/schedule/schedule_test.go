@@ -664,6 +664,39 @@ func TestSchedulerDeliveryFailureDedupAndReconcile(t *testing.T) {
 	}
 }
 
+func TestDeliveryThreadRequiresIsolatedSessionMode(t *testing.T) {
+	shanghai := loadLocation(t, "Asia/Shanghai")
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, shanghai)
+	delay := 600
+	if _, err := BuildNewSchedule(CreateParams{
+		BotID: "bot-a", Name: "一次性", Prompt: "test", DelaySeconds: &delay, DeliveryThreadID: "t-1",
+	}, now, shanghai); !errors.Is(err, ErrInvalidSchedule) || !strings.Contains(err.Error(), "仅独立后台会话") {
+		t.Fatalf("once 默认 main 传 delivery_thread 应被拒，实际 err=%v", err)
+	}
+	cronExpr := "0 9 * * *"
+	isolated, err := BuildNewSchedule(CreateParams{
+		BotID: "bot-a", Name: "周期", Prompt: "test", Cron: &cronExpr, DeliveryThreadID: "t-1",
+	}, now, shanghai)
+	if err != nil || isolated.DeliveryThreadID != "t-1" {
+		t.Fatalf("isolated 应支持 delivery_thread: sched=%+v err=%v", isolated, err)
+	}
+	mainMode := protocol.ScheduleSessionMain
+	onceMain, err := BuildNewSchedule(CreateParams{
+		BotID: "bot-a", Name: "主会话", Prompt: "test", DelaySeconds: &delay, SessionMode: &mainMode,
+	}, now, shanghai)
+	if err != nil {
+		t.Fatalf("创建 main 任务失败: %v", err)
+	}
+	target := "t-1"
+	if _, err := ApplyUpdate(onceMain, UpdateParams{DeliveryThreadID: &target}, now, shanghai); !errors.Is(err, ErrInvalidSchedule) || !strings.Contains(err.Error(), "仅独立后台会话") {
+		t.Fatalf("main 任务 update 设置 delivery_thread 应被拒，实际 err=%v", err)
+	}
+	empty := ""
+	if updated, err := ApplyUpdate(onceMain, UpdateParams{DeliveryThreadID: &empty}, now, shanghai); err != nil || updated.DeliveryThreadID != "" {
+		t.Fatalf("main 任务应允许清空 delivery_thread: updated=%+v err=%v", updated, err)
+	}
+}
+
 func TestBuildAndUpdateScheduleValidationAndMissingBotAutoDisable(t *testing.T) {
 	shanghai := loadLocation(t, "Asia/Shanghai")
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, shanghai)

@@ -41,9 +41,15 @@ func TestCLIScheduleDeliveryThreadAndThreadListVisibility(t *testing.T) {
 		t.Fatalf("--clear-delivery-thread 应清空 deliveryThreadId: %+v", got)
 	}
 	mustThreadCLI(t, "schedule", "update", sched.ID, "--delivery-thread", "发布讨论")
-	mustThreadCLI(t, "schedule", "update", sched.ID, "--delivery-thread", "")
+	if code, _, _ := runThreadCLI(t, "schedule", "update", sched.ID, "--delivery-thread", ""); code == exitCodeOK {
+		t.Fatalf("--delivery-thread 空值应报错，清空请用 --clear-delivery-thread")
+	}
+	if got := loadSchedule(t, sched.ID); got.DeliveryThreadID != userThread.ID {
+		t.Fatalf("空值失败后原投递目标应保持不变: %+v", got)
+	}
+	mustThreadCLI(t, "schedule", "update", sched.ID, "--clear-delivery-thread")
 	if got := loadSchedule(t, sched.ID); got.DeliveryThreadID != "" {
-		t.Fatalf("--delivery-thread \"\" 应清空 deliveryThreadId: %+v", got)
+		t.Fatalf("--clear-delivery-thread 应清空 deliveryThreadId: %+v", got)
 	}
 
 	// 3. thread list 默认隐藏 schedule / 非项目 dispatch，--all 可见

@@ -296,12 +296,11 @@ struct EngineMirrorTests {
         let schedule = BotThread(id: "a-sched", botId: "a", title: "sched", kind: .schedule)
         let privateDispatch = BotThread(id: "a-dispatch", botId: "a", title: "dispatch", kind: .dispatch)
         let projectDispatch = BotThread(id: "a-proj-dispatch", botId: "a", projectId: "p1", title: "proj", kind: .dispatch)
-        let projectSchedule = BotThread(id: "a-proj-sched", botId: "a", projectId: "p1", title: "proj-sched", kind: .schedule)
         let project = Project(id: "p1", name: "P", leadBotId: "a")
         mirror.apply(.bots([bot]))
         mirror.apply(.projects([project], projectBoards: [:]))
         mirror.apply(.threads(ThreadDelta(
-            upserted: [def, user, schedule, privateDispatch, projectDispatch, projectSchedule],
+            upserted: [def, user, schedule, privateDispatch, projectDispatch],
             removedIds: []
         )))
 
@@ -310,6 +309,9 @@ struct EngineMirrorTests {
         #expect(mirror.runnableThreads.map(\.id) == ["a", "a-user", "a-proj-dispatch"])
         #expect(mirror.projectThreads(projectId: "p1").map(\.id) == ["a-proj-dispatch"])
         #expect(mirror.isThreadWritable(projectDispatch))
+        #expect(!mirror.isPrivateConversation("a-sched"))
+        #expect(!mirror.isPrivateConversation("a-dispatch"))
+        #expect(mirror.isPrivateConversation("a-user"))
 
         mirror.apply(.readCursors([
             "a": Date(timeIntervalSince1970: 100),

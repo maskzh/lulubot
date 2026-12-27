@@ -8,16 +8,14 @@ struct ThreadSystemBackgroundTests {
     func isSystemBackground() {
         let schedule = BotThread(id: "t-sched", botId: "a", title: "定时", kind: .schedule)
         let privateDispatch = BotThread(id: "t-dispatch", botId: "a", title: "派单", kind: .dispatch)
-        let emptyProjectDispatch = BotThread(id: "t-dispatch-empty", botId: "a", projectId: " ", title: "派单", kind: .dispatch)
+        let emptyProjectDispatch = BotThread(id: "t-dispatch-empty", botId: "a", projectId: "", title: "派单", kind: .dispatch)
         let projectDispatch = BotThread(id: "t-project-dispatch", botId: "a", projectId: "p1", title: "项目派单", kind: .dispatch)
-        let projectSchedule = BotThread(id: "t-project-sched", botId: "a", projectId: "p1", title: "项目定时", kind: .schedule)
         let user = BotThread(id: "t-user", botId: "a", title: "用户", kind: .user)
         let def = BotThread(id: "a", botId: "a", title: "默认", kind: .default)
 
         #expect(schedule.isSystemBackground)
         #expect(privateDispatch.isSystemBackground)
         #expect(emptyProjectDispatch.isSystemBackground)
-        #expect(projectSchedule.isSystemBackground)
         #expect(!projectDispatch.isSystemBackground)
         #expect(!user.isSystemBackground)
         #expect(!def.isSystemBackground)

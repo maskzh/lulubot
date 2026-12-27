@@ -130,11 +130,11 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 ### 定时任务
 - lulubot schedule create <Bot> --name <名> --prompt <内容> (--cron <expr> | --in <秒> | --at <时间>)
                                 [--session-mode isolated|main] [--max-runs N] [--rotate-runs N] [--delivery-thread <话题>]
-  经 MCP schedule_create 创建，属于字段级增量语义（只传本次字段）；--delivery-thread 指定主动 post 的投递目标话题。
+  经 MCP schedule_create 创建，属于字段级增量语义（只传本次字段）；--delivery-thread 指定主动 post 的投递目标话题，仅 --session-mode isolated 支持。
 - lulubot schedule update <任务ID或名称> [--name <名>] [--prompt <内容>] [--cron <expr>] [--at <时间>]
                                 [--enable | --disable] [--max-runs N] [--rotate-runs N]
                                 [--delivery-thread <话题> | --clear-delivery-thread]
-  经 MCP schedule_update 修改，只更新传入字段；--clear-delivery-thread 恢复默认投递到 Bot 默认话题。
+  经 MCP schedule_update 修改，只更新传入字段；--delivery-thread 仅 isolated 任务支持，--clear-delivery-thread 恢复默认投递到 Bot 默认话题。
 - lulubot schedule run <任务ID或名称>
 - lulubot schedule enable <任务ID或名称> | schedule disable <任务ID或名称>
 - lulubot schedule delete <任务ID或名称>

@@ -26,11 +26,8 @@ func (e *Engine) handleSearchMessages(params protocol.SearchMessagesParams) prot
 			}
 		}
 		for _, th := range e.threads {
-			if ptrValue(th.ProjectID) != "" {
-				excluded[th.ID] = struct{}{}
-			}
-			// 系统后台话题（定时任务、非项目 dispatch）不进入单聊搜索，避免调度噪声
-			if th.IsSystemBackground() {
+			// 项目话题与系统后台话题（定时任务、非项目 dispatch）不进入单聊搜索
+			if ptrValue(th.ProjectID) != "" || th.IsSystemBackground() {
 				excluded[th.ID] = struct{}{}
 			}
 			if th.Kind == protocol.ThreadKindDefault {
