@@ -77,11 +77,50 @@ func (e *Engine) mutateTask(taskID string, mutate func(tk *protocol.DispatchTask
 	return updated, true
 }
 
-// mutateTaskCond 在任务写锁与文件锁下条件修改并持久化任务；mutate 返回 false 时放弃写入，落盘失败显式返回错误。
+// mutateTaskCond 在单事务内条件修改并持久化任务，提交后按 CommitSeq 局部应用镜像；写盘失败显式返回错误。
 func (e *Engine) mutateTaskCond(taskID string, mutate func(tk *protocol.DispatchTask) bool) (protocol.DispatchTask, bool, error) {
-	e.taskStoreMu.Lock()
-	defer e.taskStoreMu.Unlock()
-	return e.store.UpdateTask(taskID, mutate)
+	var updated protocol.DispatchTask
+	var ok bool
+	var err error
+	if runErr := e.runOnLoop(func() {
+		e.taskStoreMu.Lock()
+		defer e.taskStoreMu.Unlock()
+		if e.taskStore == nil {
+			updated, ok, err = e.store.UpdateTask(taskID, mutate)
+			if err == nil && ok {
+				e.reloadTasksLocked(true)
+			}
+			return
+		}
+		var res store.TaskCommitResult
+		res, err = e.taskStore.CommitTasks(func(tx store.TaskTx) error {
+			rec, found, getErr := tx.GetTask(taskID)
+			if getErr != nil || !found {
+				return getErr
+			}
+			cand := rec.Task
+			if !mutate(&cand) {
+				return nil
+			}
+			if _, putErr := tx.PutTask(cand); putErr != nil {
+				return putErr
+			}
+			updated = cand
+			ok = true
+			return nil
+		})
+		if err != nil {
+			updated = protocol.DispatchTask{}
+			ok = false
+			return
+		}
+		if ok && res.CommitSeq != 0 {
+			e.applyTaskCommitLocked(res, true)
+		}
+	}); runErr != nil {
+		return protocol.DispatchTask{}, false, runErr
+	}
+	return updated, ok, err
 }
 
 // --- 话题任务投递 ---
@@ -138,7 +177,9 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 		if imSource == nil {
 			e.markConversationReadToLatestLocked(targetThread.ID)
 		}
-		e.reloadTasksLocked(true)
+		if e.taskStore == nil {
+			e.reloadTasksLocked(true)
+		}
 		e.completeRepliedTasksLocked()
 		for i := range e.tasks {
 			tk := e.tasks[i]
@@ -202,7 +243,7 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			CreatedAt:     protocol.NewTimestamp(now),
 			SendNow:       sendNow,
 		}
-		updated, merged, _ := e.mutateTaskCond(runningTask.ID, func(tk *protocol.DispatchTask) bool {
+		updated, merged, mergeErr := e.mutateTaskCond(runningTask.ID, func(tk *protocol.DispatchTask) bool {
 			canMerge := tk.Status == protocol.TaskStatusRunning && tk.Reply == nil
 			if !canMerge {
 				return false
@@ -212,13 +253,16 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 			tk.TurnID = turnID
 			return true
 		})
+		if mergeErr != nil {
+			_ = os.RemoveAll(filepath.Join(targetBot.WorkspacePath, "inbox", fuID))
+			return mergeErr
+		}
 		if merged {
 			if quotedRootID != "" {
 				e.recordUserBoardFeedback(quotedRootID, fuID, quotedParentID, displayPrompt, now)
 			}
 			e.doSync(func() {
 				e.turnState.cancelSettle(runningTask.ID)
-				e.reloadTasksLocked(true)
 				e.deliverFollowUpLocked(fu, updated, targetBot)
 			})
 			return nil
@@ -291,7 +335,7 @@ func (e *Engine) submitNewTask(task protocol.DispatchTask, bot protocol.Bot, aft
 			submitErr = svcErr
 			return
 		}
-		if err := e.store.UpsertTask(task); err != nil {
+		if err := e.upsertTaskLocked(task); err != nil {
 			submitErr = err
 			return
 		}
@@ -316,7 +360,6 @@ func (e *Engine) submitNewTask(task protocol.DispatchTask, bot protocol.Bot, aft
 		if afterStore != nil {
 			afterStore()
 		}
-		e.reloadTasksLocked(true)
 		e.enqueueOrDeliverTaskLocked(task, bot)
 	}) {
 		return fmt.Errorf("引擎正在停止")
@@ -376,7 +419,7 @@ func (e *Engine) flushThreadQueueLocked(threadID string) {
 		if tk.ThreadID != threadID || tk.Status != protocol.TaskStatusQueued {
 			continue
 		}
-		if next == nil || tk.CreatedAt.Before(next.CreatedAt.Time) {
+		if next == nil || e.taskLessForDequeueLocked(tk, *next) {
 			cp := tk
 			next = &cp
 		}
@@ -407,7 +450,9 @@ func (e *Engine) retryTask(task protocol.DispatchTask) {
 		if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
 			return
 		}
-		e.reloadTasksLocked(true)
+		if e.taskStore == nil {
+			e.reloadTasksLocked(true)
+		}
 		var latest *protocol.DispatchTask
 		for _, tk := range e.tasks {
 			if tk.ID == task.ID {
@@ -421,40 +466,49 @@ func (e *Engine) retryTask(task protocol.DispatchTask) {
 		}
 		latest.ThreadID = threadID
 		if e.hasRunningTaskOnThreadLocked(threadID) || e.hasQueuedTaskOnThreadLocked(threadID, latest.ID) {
-			_, _ = e.mutateTask(latest.ID, func(tk *protocol.DispatchTask) {
+			if _, _, err := e.mutateTaskCond(latest.ID, func(tk *protocol.DispatchTask) bool {
 				tk.Status = protocol.TaskStatusQueued
 				tk.CompletedAt = nil
 				tk.ErrorMessage = nil
-			})
-			e.reloadTasksLocked(true)
+				return true
+			}); err != nil {
+				log.Printf("[engine] 重试排队任务 %s 失败：%v", latest.ID, err)
+			}
 			return
 		}
 		e.deliverTaskLocked(*latest, bot)
 	})
 }
 
-func (e *Engine) cancelTask(task protocol.DispatchTask) {
-	e.doSync(func() {
-		e.cancelTaskLocked(task)
-	})
+func (e *Engine) cancelTask(task protocol.DispatchTask) error {
+	var cancelErr error
+	if !e.doSync(func() {
+		cancelErr = e.cancelTaskLocked(task)
+	}) {
+		return errEngineStopped
+	}
+	return cancelErr
 }
 
-func (e *Engine) cancelTaskLocked(task protocol.DispatchTask) {
-	e.cancelTaskInternalLocked(task, true, "")
+func (e *Engine) cancelTaskLocked(task protocol.DispatchTask) error {
+	return e.cancelTaskInternalLocked(task, true, "")
 }
 
 // cancelTaskInternalLocked 结束任务并统一走取消回流；运行中任务先完成中断再放行同话题下一条。
-func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes bool, reason string) {
+func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes bool, reason string) error {
 	now := protocol.NewTimestamp(e.clock().UTC())
 	threadID := task.ThreadID
 	if threadID == "" {
 		threadID = task.BotID
 	}
 	wasRunning := task.Status == protocol.TaskStatusRunning
-	updated, ok := e.finishTaskLocked(task.ID, func(tk *protocol.DispatchTask) {
+	updated, ok, err := e.finishTaskLocked(task.ID, func(tk *protocol.DispatchTask) {
 		tk.Status = protocol.TaskStatusCancelled
 		tk.CompletedAt = &now
 	})
+	if err != nil {
+		return err
+	}
 	ended := task
 	if ok {
 		ended = updated
@@ -476,13 +530,14 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 					}
 				})
 			})
-			return
+			return nil
 		}
 	}
 	e.flushThreadQueueLocked(threadID)
 	if flushWakes {
 		e.flushPendingBoardWakesLocked(threadID)
 	}
+	return nil
 }
 
 func (e *Engine) stopConversation(threadID string) {
@@ -494,7 +549,7 @@ func (e *Engine) stopConversation(threadID string) {
 			}
 		}
 		for i, tk := range pending {
-			e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
+			_ = e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
 		}
 	})
 }
@@ -551,7 +606,6 @@ func (e *Engine) deliverFollowUpLocked(fu protocol.TaskFollowUp, task protocol.D
 }
 
 func (e *Engine) markWorkingLocked(threadID string, bot protocol.Bot) {
-	e.reloadTasksLocked(true)
 	st, ok := e.threadStatuses[threadID]
 	if !ok {
 		st = protocol.BotRuntimeStatus{State: protocol.BotStateOffline}
@@ -582,7 +636,7 @@ func (e *Engine) sendInBackground(taskID, threadID string, sendFn func(ctx conte
 			e.doSync(func() {
 				e.failTaskLocked(taskID, err.Error())
 			})
-		} else {
+		} else if e.taskStore == nil {
 			e.doSync(func() {
 				e.reloadTasksLocked(true)
 			})

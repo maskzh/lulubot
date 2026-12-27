@@ -177,6 +177,14 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 		}
 	}
 
+	// 8.1 先落盘 Bot 与默认话题，确保 SQLStore 弱外键归属校验下任务/卡片/定时任务可正常写入
+	if err := deps.Store.UpsertBot(newBot); err != nil {
+		return ImportResult{}, fmt.Errorf("保存导入的 Bot 失败：%w", err)
+	}
+	if err := upsertImportedDefaultThread(deps.Store, newBot, time.Now().UTC()); err != nil {
+		return ImportResult{}, fmt.Errorf("保存导入 Bot 的默认话题失败：%w", err)
+	}
+
 	// 9. 恢复单聊任务、卡片与定时任务
 	taskCount, taskIDMap, err := restoreTasks(stageDir, deps.Store, newBot, mode == ImportModeClone)
 	if err != nil {
@@ -207,14 +215,6 @@ func Import(ctx context.Context, deps Dependencies, r io.Reader, opts ImportOpti
 	generatedContentCount, generatedContentMapping, err := restoreGeneratedContents(stageDir, deps.GeneratedContentStore, newBot, mode)
 	if err != nil {
 		return ImportResult{}, err
-	}
-
-	// 12. 落盘 Bot 配置与默认话题
-	if err := deps.Store.UpsertBot(newBot); err != nil {
-		return ImportResult{}, fmt.Errorf("保存导入的 Bot 失败：%w", err)
-	}
-	if err := upsertImportedDefaultThread(deps.Store, newBot, time.Now().UTC()); err != nil {
-		return ImportResult{}, fmt.Errorf("保存导入 Bot 的默认话题失败：%w", err)
 	}
 
 	return ImportResult{
@@ -576,7 +576,16 @@ func restoreWorkspace(stageDir, dstWorkspace string, cleanExisting bool) (int, e
 	return count, err
 }
 
+// overwriteStatePurger 可选接口：覆盖导入专用单事务清理（SQLStore 实现，保留 Bot 与话题行）。
+type overwriteStatePurger interface {
+	PurgeBotStateForOverwrite(botID string) error
+}
+
 func purgeBotStateForOverwrite(st store.Store, botID string) error {
+	if purger, ok := st.(overwriteStatePurger); ok {
+		return purger.PurgeBotStateForOverwrite(botID)
+	}
+	// 旧 JSON 布局回退：逐文件清理原有覆盖范围，保留 Bot 与话题行
 	for _, tk := range st.LoadTasks() {
 		if tk.BotID == botID {
 			if err := st.DeleteTask(tk.ID); err != nil {
@@ -604,6 +613,14 @@ func purgeBotStateForOverwrite(st store.Store, botID string) error {
 	if changed {
 		if err := st.SaveSurfaces(kept); err != nil {
 			return err
+		}
+	}
+	if cursors, exists := st.LoadReadCursors(); exists {
+		if _, ok := cursors[botID]; ok {
+			delete(cursors, botID)
+			if err := st.SaveReadCursors(cursors); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -656,6 +673,7 @@ func restoreSurfaces(stageDir string, st store.Store, bot protocol.Bot, isClone 
 	}
 	for _, sf := range surfaces {
 		sf.BotID = bot.ID
+		sf.ThreadID = bot.ID
 		if isClone {
 			sf.ID = util.NewUUID()
 			if sf.TaskID != nil {

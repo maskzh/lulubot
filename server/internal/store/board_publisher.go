@@ -25,6 +25,19 @@ func NewBoardPublisher(s *SQLStore) *BoardPublisher {
 	return &BoardPublisher{s: s, locks: make(map[string]*sync.Mutex)}
 }
 
+// ensureBoardPublisher 返回该 Store 绑定的唯一发布器，供 server 启动对账与引擎写入共用同一组 per-board 锁。
+func (s *SQLStore) ensureBoardPublisher() *BoardPublisher {
+	s.publisherOnce.Do(func() {
+		s.publisher = NewBoardPublisher(s)
+	})
+	return s.publisher
+}
+
+// PublishBoard 串行把指定看板的最新事件同步到派生副本 board.jsonl（仅常驻 server 进程调用）。
+func (s *SQLStore) PublishBoard(boardKey string) error {
+	return s.ensureBoardPublisher().Publish(boardKey)
+}
+
 func (p *BoardPublisher) lockFor(boardKey string) *sync.Mutex {
 	p.mu.Lock()
 	defer p.mu.Unlock()

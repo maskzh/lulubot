@@ -374,7 +374,7 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 		e.turnState.cancelSettle(thread.ID)
 
 		marker := newContextResetTask(updated, now)
-		_ = e.store.UpsertTask(marker)
+		_ = e.upsertTaskLocked(marker)
 
 		delete(e.sessionTitles, thread.ID)
 		e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})

@@ -224,6 +224,8 @@ func cliUsageFor(cmd string) string {
 		return projectCmdUsage
 	case "thread":
 		return threadCmdUsage
+	case "store":
+		return storeCmdUsage
 	case "reload", "refresh", "stop", "transcribe":
 		return serviceCmdUsage
 	case "mcp":

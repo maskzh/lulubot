@@ -181,7 +181,7 @@ func (e *Engine) recordAsyncSubagentDispatch(
 	parentIDStr string,
 ) error {
 	now := protocol.NewTimestamp(e.clock().UTC())
-	_, _, err := e.store.AppendBoardEntry(rootID, store.BoardEntry{
+	_, _, err := e.appendBoardEntryRawLocked(rootID, store.BoardEntry{
 		Timestamp:    now,
 		Kind:         store.BoardEntryKindDispatch,
 		TaskID:       termName,
@@ -464,6 +464,9 @@ func (e *Engine) submitSubagentBoardReport(rootID string, entry store.BoardEntry
 			}
 		}
 		inserted, updated, err = e.store.AppendSubagentBoardReport(rootID, entry, mutate)
+		if err == nil && inserted {
+			e.publishBoardLocked(rootID)
+		}
 	})
 	if !submitted {
 		return false, false, fmt.Errorf("引擎正在停止")

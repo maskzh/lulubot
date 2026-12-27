@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
@@ -153,6 +154,13 @@ type Engine struct {
 	// 串行化对 tasks.json 与 surfaces.json 的读改写，防止后台并发写入丢更新
 	taskStoreMu    sync.Mutex
 	surfaceStoreMu sync.Mutex
+
+	// SQLStore 任务事务扩展与提交序镜像（legacyjson 下 taskStore 为 nil，回退全量重载）
+	taskStore       engineTaskStore
+	commitSeq       *store.CommitSequencer
+	commitBroadcast map[uint64]bool
+	taskSeqs        map[string]int64
+	loopGID         atomic.Int64
 
 	// herdr 终端状态刷新的按终端去重与合并调度器（不同终端并发刷新，同终端突发事件合并）
 	refreshMu       sync.Mutex
@@ -348,8 +356,10 @@ func New(st store.Store, opts Options) *Engine {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	taskStoreExt, _ := st.(engineTaskStore)
 	e := &Engine{
 		store:                      st,
+		taskStore:                  taskStoreExt,
 		build:                      build,
 		homeDirectory:              home,
 		runtime:                    herdr,
@@ -394,6 +404,7 @@ func New(st store.Store, opts Options) *Engine {
 		threads:                    []protocol.Thread{},
 		projects:                   []protocol.Project{},
 		tasks:                      []protocol.DispatchTask{},
+		taskSeqs:                   map[string]int64{},
 		surfaces:                   []protocol.BotSurface{},
 		schedules:                  []protocol.BotSchedule{},
 		threadStatuses:             map[string]protocol.BotRuntimeStatus{},
@@ -446,7 +457,11 @@ func (e *Engine) Start() error {
 		})
 		return initErr
 	}
-	go e.runLoop()
+	go func() {
+		e.loopGID.Store(currentGoroutineID())
+		defer e.loopGID.Store(0)
+		e.runLoop()
+	}()
 	if e.mcpPortOpt != nil && *e.mcpPortOpt >= 0 {
 		if err := e.startManagedMCPHTTP(*e.mcpPortOpt); err != nil {
 			// MCP HTTP 启动失败时允许回退为 stdio 进程模式，不阻断引擎启动

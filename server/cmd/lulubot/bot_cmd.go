@@ -108,6 +108,7 @@ func runBotExport(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "打开本地数据目录失败：%v\n", err)
 		return exitCodeErr
 	}
+	defer st.Close()
 	bot, ok := resolveLocalBot(st.LoadBots(), target)
 	if !ok {
 		_, _ = fmt.Fprintf(stderr, "未找到 Bot「%s」\n", target)
@@ -197,6 +198,7 @@ func runBotImport(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "打开本地数据目录失败：%v\n", err)
 		return exitCodeErr
 	}
+	defer st.Close()
 	f, err := os.Open(srcPath)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "打开归档文件失败：%v\n", err)
@@ -352,15 +354,12 @@ func runRemoteBotImport(baseURL, token, srcPath string, opts archive.ImportOptio
 	return exitCodeOK
 }
 
-func openCLIStore(homeOverride string) (*store.FileStore, error) {
-	st := store.NewFileStore(strings.TrimSpace(homeOverride))
-	if err := st.Bootstrap(); err != nil {
-		return nil, err
-	}
-	return st, nil
+// openCLIStore 以 CLI 模式打开 SQLite 单库（绝不触发 board.jsonl 重建）。
+func openCLIStore(homeOverride string) (*store.SQLStore, error) {
+	return store.Open(strings.TrimSpace(homeOverride), store.OpenOptions{Mode: store.OpenModeCLI})
 }
 
-func localArchiveDeps(st *store.FileStore, isExport bool) archive.Dependencies {
+func localArchiveDeps(st store.Store, isExport bool) archive.Dependencies {
 	var mem memory.Backend
 	loc := memory.DefaultLocation(st.RootDir())
 	// 导出时若目标数据目录尚无 memory.db，无需额外拉起 ai-memory 子进程

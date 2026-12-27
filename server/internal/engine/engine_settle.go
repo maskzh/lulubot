@@ -116,11 +116,14 @@ func (e *Engine) settlePendingTasksLocked(threadID string, status protocol.BotRu
 
 func (e *Engine) remindReplyLocked(task protocol.DispatchTask, bot protocol.Bot) {
 	e.turnState.cancelSettle(task.ID)
-	_, _ = e.mutateTask(task.ID, func(tk *protocol.DispatchTask) {
+	_, ok, err := e.mutateTaskCond(task.ID, func(tk *protocol.DispatchTask) bool {
 		tk.ReplyReminded = true
 		tk.AwaitTurnAfter = nil
+		return true
 	})
-	e.reloadTasksLocked(true)
+	if err != nil || !ok {
+		return
+	}
 	threadID := task.ThreadID
 	if threadID == "" {
 		threadID = bot.ID
@@ -132,7 +135,7 @@ func (e *Engine) remindReplyLocked(task protocol.DispatchTask, bot protocol.Bot)
 
 func (e *Engine) completeTaskLocked(task protocol.DispatchTask) {
 	now := protocol.NewTimestamp(e.clock().UTC())
-	updated, ok := e.finishTaskLocked(task.ID, func(tk *protocol.DispatchTask) {
+	updated, ok, _ := e.finishTaskLocked(task.ID, func(tk *protocol.DispatchTask) {
 		tk.Status = protocol.TaskStatusCompleted
 		tk.CompletedAt = &now
 	})
@@ -198,7 +201,7 @@ func (e *Engine) forwardReplyIfNeededLocked(task protocol.DispatchTask) {
 		PostReplies:   []protocol.TaskReply{},
 		Steps:         []protocol.TaskStep{},
 	}
-	if err := e.store.UpsertTask(forwarded); err != nil {
+	if err := e.upsertTaskLocked(forwarded); err != nil {
 		e.toastLocked(fmt.Sprintf("转交「%s」的回复失败：%v", task.BotName, err), targetThreadID)
 		return
 	}
@@ -208,7 +211,7 @@ func (e *Engine) forwardReplyIfNeededLocked(task protocol.DispatchTask) {
 func (e *Engine) failTaskLocked(taskID, reason string) {
 	now := protocol.NewTimestamp(e.clock().UTC())
 	r := reason
-	updated, ok := e.finishTaskLocked(taskID, func(tk *protocol.DispatchTask) {
+	updated, ok, _ := e.finishTaskLocked(taskID, func(tk *protocol.DispatchTask) {
 		tk.Status = protocol.TaskStatusFailed
 		tk.CompletedAt = &now
 		tk.ErrorMessage = &r
@@ -234,26 +237,28 @@ func (e *Engine) failTaskLocked(taskID, reason string) {
 	e.flushPendingBoardWakesLocked(updated.ThreadID)
 }
 
-func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool) {
+func (e *Engine) finishTaskLocked(taskID string, mutate func(tk *protocol.DispatchTask)) (protocol.DispatchTask, bool, error) {
 	e.turnState.cancelSettle(taskID)
 	memSteps := e.taskStepsLocked(taskID)
 	updated, ok, err := e.mutateTaskCond(taskID, func(tk *protocol.DispatchTask) bool {
 		if !protocol.IsPendingTaskStatus(tk.Status) {
 			return false
 		}
-		if len(memSteps) > 0 {
+		if memSteps != nil && len(memSteps) > 0 {
 			tk.Steps = append([]protocol.TaskStep(nil), memSteps...)
 		}
 		mutate(tk)
 		return true
 	})
-	e.reloadTasksLocked(true)
-	if err == nil && ok {
+	if err != nil {
+		return protocol.DispatchTask{}, false, err
+	}
+	if ok {
 		e.archiveTopicTaskLocked(updated)
 		e.clearWorkingBadgeIfIdleLocked(updated)
-		return updated, true
+		return updated, true, nil
 	}
-	return protocol.DispatchTask{}, false
+	return protocol.DispatchTask{}, false, nil
 }
 
 func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {

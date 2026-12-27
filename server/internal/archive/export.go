@@ -79,9 +79,11 @@ func Export(ctx context.Context, deps Dependencies, botID string, w io.Writer, o
 		memories = []memory.Record{}
 	}
 
-	// 3. 过滤该 Bot 关联的单聊任务、卡片与定时任务
-	tasks := filterBotSingleChatTasks(deps.Store.LoadTasks(), bot.ID)
-	surfaces := filterBotSurfaces(deps.Store.LoadSurfaces(), bot.ID)
+	// 3. 过滤该 Bot 关联的单聊任务、卡片与定时任务（含默认话题归档历史，兼容旧版 Bot 包结构）
+	tasks, surfaces, err := collectBotArchiveTasksAndSurfaces(deps.Store, bot.ID)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("收集 Bot 任务与卡片失败：%w", err)
+	}
 	schedules := filterBotSchedules(deps.Store.LoadSchedules(), bot.ID)
 
 	// 4. 扫描工作区文件（排除运行期托管目录与符号链接）
@@ -257,6 +259,57 @@ func sanitizeBotForExport(bot protocol.Bot, includeSecrets bool) protocol.Bot {
 		out.IMChannels = channels
 	}
 	return out
+}
+
+// botArchivedHistoryLoader 可选接口：按默认话题读取归档历史任务与关联卡片（SQLStore 与 legacyjson 均实现）。
+type botArchivedHistoryLoader interface {
+	LoadArchivedTasksForThread(threadID string) ([]protocol.DispatchTask, []protocol.BotSurface, error)
+}
+
+// collectBotArchiveTasksAndSurfaces 汇总单聊活跃任务/卡片及默认话题归档历史，统一写入旧版 tasks.json 与 surfaces.json。
+func collectBotArchiveTasksAndSurfaces(st store.Store, botID string) ([]protocol.DispatchTask, []protocol.BotSurface, error) {
+	activeTasks := filterBotSingleChatTasks(st.LoadTasks(), botID)
+	tasks := append([]protocol.DispatchTask(nil), activeTasks...)
+	surfaces := append([]protocol.BotSurface(nil), filterBotSurfaces(st.LoadSurfaces(), botID)...)
+	seenTasks := make(map[string]struct{}, len(tasks))
+	for _, tk := range tasks {
+		seenTasks[tk.ID] = struct{}{}
+	}
+	seenSurfaces := make(map[string]struct{}, len(surfaces))
+	for _, sf := range surfaces {
+		seenSurfaces[sf.ID] = struct{}{}
+	}
+	if loader, ok := st.(botArchivedHistoryLoader); ok {
+		archivedTasks, archivedSurfaces, err := loader.LoadArchivedTasksForThread(botID)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, tk := range archivedTasks {
+			if tk.BotID != botID || (tk.ThreadID != "" && tk.ThreadID != botID) {
+				continue
+			}
+			if _, exists := seenTasks[tk.ID]; exists {
+				continue
+			}
+			seenTasks[tk.ID] = struct{}{}
+			tasks = append(tasks, tk)
+		}
+		for _, sf := range archivedSurfaces {
+			if sf.BotID != botID {
+				continue
+			}
+			if _, exists := seenSurfaces[sf.ID]; exists {
+				continue
+			}
+			seenSurfaces[sf.ID] = struct{}{}
+			surfaces = append(surfaces, sf)
+		}
+	}
+	// 合并后保持最新在前，旧版导入按顺序写入时仍能由归档上限自然沉淀历史
+	sort.SliceStable(tasks, func(i, j int) bool {
+		return tasks[i].CreatedAt.After(tasks[j].CreatedAt.Time)
+	})
+	return tasks, surfaces, nil
 }
 
 func filterBotSingleChatTasks(tasks []protocol.DispatchTask, botID string) []protocol.DispatchTask {

@@ -1209,7 +1209,8 @@ func validateImportedDatasetTx(tx *sql.Tx, ds *importDataset) error {
 		schedules = append(schedules, sc)
 	}
 	srows.Close()
-	wantSchedules := append([]protocol.BotSchedule(nil), ds.schedules...)
+	wantSchedules := make([]protocol.BotSchedule, len(ds.schedules))
+	copy(wantSchedules, ds.schedules)
 	sort.SliceStable(wantSchedules, func(i, j int) bool {
 		return timestampMillis(wantSchedules[i].CreatedAt) < timestampMillis(wantSchedules[j].CreatedAt)
 	})
@@ -1217,7 +1218,8 @@ func validateImportedDatasetTx(tx *sql.Tx, ds *importDataset) error {
 		return err
 	}
 	// active tasks 顺序与语义
-	wantActive := append([]importTaskEntry(nil), ds.activeTasks...)
+	wantActive := make([]importTaskEntry, len(ds.activeTasks))
+	copy(wantActive, ds.activeTasks)
 	sort.SliceStable(wantActive, func(i, j int) bool {
 		mi := timestampMillis(wantActive[i].task.CreatedAt)
 		mj := timestampMillis(wantActive[j].task.CreatedAt)

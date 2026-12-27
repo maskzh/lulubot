@@ -69,6 +69,7 @@ const cliUsage = `用法：
   lulubot content <list|delete> ...                                                                                    生成内容管理
   lulubot project <list|show|create|update|invite|remove-member|archive> ...                                            项目与共享看板管理
   lulubot thread <list|create|rename|close> ...                                                                        话题管理
+  lulubot store export --to <dir> [--home <dir>]                                                                       单只读事务导出旧 JSON 布局（回退用）
   lulubot reload | refresh | stop [--shutdown]                                                                         重载状态、刷新运行状态或停止服务
   lulubot transcribe <音频文件>                                                                                        语音转文字
   lulubot mcp [serve] [--home <dir>] | mcp call <Bot> <工具名> [--args <JSON>]                                          stdio MCP 代理入口或调用内置 MCP 工具
@@ -144,6 +145,8 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runProject(rest, stdout, stderr)
 	case "thread":
 		return runThread(rest, stdout, stderr)
+	case "store":
+		return runStore(rest, stdout, stderr)
 	case "reload":
 		return runReload(stdout, stderr)
 	case "refresh":
@@ -196,7 +199,18 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		listenAddr = normalized
 	}
 
-	st := store.NewFileStore("")
+	homeSocketPath := socketPathForHome("")
+	instanceLock, err := transport.AcquireInstanceLock(homeSocketPath)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：%v\n", err)
+		return exitCodeErr
+	}
+	st, err := store.Open("", store.OpenOptions{Mode: store.OpenModeServer})
+	if err != nil {
+		_ = instanceLock.Close()
+		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：%v\n", err)
+		return exitCodeErr
+	}
 	var secFacade *secrets.Secrets
 	switch strings.TrimSpace(*secretsStoreMode) {
 	case "":
@@ -206,6 +220,8 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	case secretsStoreModeFile:
 		secFacade = secrets.NewLive(secrets.NewFileSecretStore(filepath.Join(st.RootDir(), store.ConfigDirName, secrets.DefaultSecretsFileName)))
 	default:
+		_ = instanceLock.Close()
+		_ = st.Close()
 		_, _ = fmt.Fprintf(stderr, "不支持的 --secrets-store 模式：%s（可选 memory / file）\n", *secretsStoreMode)
 		return exitCodeErr
 	}
@@ -246,8 +262,11 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 				eng.Stop()
 			}
 		},
+		InstanceLock: instanceLock,
 	})
 	if err := srv.Start(); err != nil {
+		_ = instanceLock.Close()
+		_ = st.Close()
 		_, _ = fmt.Fprintf(stderr, "lulubot server 启动失败：%v\n", err)
 		return exitCodeErr
 	}
@@ -291,6 +310,9 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 
 	if err := eng.Start(); err != nil {
 		srv.Close()
+		if closeErr := st.Close(); closeErr != nil {
+			logErr("关闭存储失败：%v", closeErr)
+		}
 		logErr("lulubot server 初始化失败：%v", err)
 		return exitCodeErr
 	}
@@ -309,6 +331,9 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		srv.Close()
 	case <-srv.Done():
 		logOut("lulubot server 已退出")
+	}
+	if err := st.Close(); err != nil {
+		logErr("关闭存储失败：%v", err)
 	}
 	return exitCodeOK
 }
@@ -502,9 +527,13 @@ func findBotByName(name string, bots []protocol.Bot) (protocol.Bot, error) {
 	return protocol.Bot{}, fmt.Errorf("找不到 Bot「%s」，可用：%s", name, strings.Join(names, "、"))
 }
 
+// socketPathForHome 纯路径推导 server socket 位置，不打开数据库也不创建任何目录。
 func socketPathForHome(homeDir string) string {
-	st := store.NewFileStore(homeDir)
-	return filepath.Join(st.RunDir(), socketFileName)
+	root := strings.TrimSpace(homeDir)
+	if root == "" {
+		root = store.ResolveHomeDir()
+	}
+	return filepath.Join(root, "run", socketFileName)
 }
 
 func callUnixRPC(homeDir string, timeout time.Duration, method string, params any) (protocol.EngineReply, error) {

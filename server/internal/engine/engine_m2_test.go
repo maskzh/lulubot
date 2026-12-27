@@ -120,8 +120,14 @@ func (m *mockHerdrRunner) Run(_ context.Context, spec rt.CommandSpec) (string, e
 		m.sentMessages = append(m.sentMessages, sentMessageRecord{Terminal: term, Message: msg})
 		return fmt.Sprintf(`{"turn":%d,"status":"idle"}`, m.turns[term]), nil
 	case "read":
-		if len(m.sentMessages) > 0 {
-			return m.sentMessages[len(m.sentMessages)-1].Message, nil
+		term := ""
+		if len(spec.Args) > 1 {
+			term = spec.Args[1]
+		}
+		for i := len(m.sentMessages) - 1; i >= 0; i-- {
+			if m.sentMessages[i].Terminal == term {
+				return m.sentMessages[i].Message, nil
+			}
 		}
 		return "ready", nil
 	case "kill":

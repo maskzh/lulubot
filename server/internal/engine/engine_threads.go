@@ -570,7 +570,7 @@ func (e *Engine) cancelThreadTasksLocked(threadID string) {
 		}
 	}
 	for i, tk := range pending {
-		e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
+		_ = e.cancelTaskInternalLocked(tk, i == len(pending)-1, "")
 	}
 }
 

@@ -1196,3 +1196,137 @@ func (s *SQLStore) SaveReadCursors(cursors map[string]time.Time) error {
 		return metaSetTx(tx, metaKeyReadCursorsInitialized, "1")
 	})
 }
+
+// LoadArchivedTasksForThread 读取指定话题已归档任务（archived=1）及其关联归档卡片，供 Bot 归档包兼容导出。
+func (s *SQLStore) LoadArchivedTasksForThread(threadID string) ([]protocol.DispatchTask, []protocol.BotSurface, error) {
+	if err := s.checkTxReentry(); err != nil {
+		return nil, nil, err
+	}
+	if strings.TrimSpace(threadID) == "" {
+		return nil, nil, nil
+	}
+	tx, err := s.readDB.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.Query(`SELECT body FROM tasks WHERE archived=1 AND thread_id=? ORDER BY created_ms ASC, seq ASC`, threadID)
+	if err != nil {
+		return nil, nil, err
+	}
+	tasks := make([]protocol.DispatchTask, 0)
+	taskIDs := make(map[string]struct{})
+	for rows.Next() {
+		var body string
+		if err := rows.Scan(&body); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		var task protocol.DispatchTask
+		if err := decodeJSONBody(body, &task); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		tasks = append(tasks, task)
+		taskIDs[task.ID] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, err
+	}
+	rows.Close()
+	surfaces := make([]protocol.BotSurface, 0)
+	if len(taskIDs) == 0 {
+		return tasks, surfaces, nil
+	}
+	srows, err := tx.Query(`SELECT body, archived_task_id FROM surfaces WHERE archived=1 ORDER BY ord ASC`)
+	if err != nil {
+		return nil, nil, err
+	}
+	for srows.Next() {
+		var body string
+		var archivedTaskID sql.NullString
+		if err := srows.Scan(&body, &archivedTaskID); err != nil {
+			srows.Close()
+			return nil, nil, err
+		}
+		var sf protocol.BotSurface
+		if err := decodeJSONBody(body, &sf); err != nil {
+			srows.Close()
+			return nil, nil, err
+		}
+		linked := false
+		if sf.TaskID != nil {
+			_, linked = taskIDs[*sf.TaskID]
+		}
+		if !linked && archivedTaskID.Valid {
+			_, linked = taskIDs[archivedTaskID.String]
+		}
+		if linked {
+			surfaces = append(surfaces, sf)
+		}
+	}
+	if err := srows.Err(); err != nil {
+		srows.Close()
+		return nil, nil, err
+	}
+	srows.Close()
+	return tasks, surfaces, nil
+}
+
+// PurgeBotStateForOverwrite 覆盖导入专用单事务清理：仅清除该 Bot 原有任务、卡片、定时任务与已读游标，保留 Bot 与话题行。
+func (s *SQLStore) PurgeBotStateForOverwrite(botID string) error {
+	return s.withWriteTx(func(tx *sql.Tx) error {
+		threadIDs, err := queryIDsTx(tx, `SELECT id FROM threads WHERE bot_id=? ORDER BY ord ASC`, botID)
+		if err != nil {
+			return err
+		}
+		taskIDs, err := queryIDsTx(tx, `SELECT id FROM tasks WHERE bot_id=? ORDER BY seq ASC`, botID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM surfaces WHERE bot_id=?`, botID); err != nil {
+			return err
+		}
+		if err := deleteByIDSet(tx, "surfaces", "archived_task_id", taskIDs); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM tasks WHERE bot_id=?`, botID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM schedules WHERE bot_id=?`, botID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM read_cursors WHERE thread_id=?`, botID); err != nil {
+			return err
+		}
+		if len(threadIDs) > 0 {
+			placeholders, args := inClauseArgs(threadIDs)
+			if _, err := tx.Exec(`DELETE FROM read_cursors WHERE thread_id IN (`+placeholders+`)`, args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ListBoardKeys 返回全部已有看板 key（供引擎删除 Bot 时清理关联 PendingWake 引用）。
+func (s *SQLStore) ListBoardKeys() ([]string, error) {
+	if err := s.checkTxReentry(); err != nil {
+		return nil, err
+	}
+	rows, err := s.readDB.Query(`SELECT board_key FROM board_state ORDER BY board_key ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := make([]string, 0)
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}

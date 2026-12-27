@@ -212,7 +212,9 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 	var resultTaskID, resultThreadID string
 	var actionErr error
 	b.eng.doSync(func() {
-		b.eng.reloadTasksLocked(false)
+		if b.eng.taskStore == nil {
+			b.eng.reloadTasksLocked(false)
+		}
 		callerBot, ok := b.eng.findBotLocked(caller.Bot.ID)
 		if !ok {
 			actionErr = mcp.ToolError{Message: fmt.Sprintf("找不到 Bot：%s", caller.Bot.Name)}
@@ -335,21 +337,27 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 				}
 			}
 			if existing.Status == protocol.TaskStatusQueued {
-				_, _ = b.eng.mutateTask(existing.ID, func(tk *protocol.DispatchTask) {
+				if _, _, mergeErr := b.eng.mutateTaskCond(existing.ID, func(tk *protocol.DispatchTask) bool {
 					tk.Prompt = strings.TrimSpace(tk.Prompt) + "\n\n" + body
 					if tk.DisplayPrompt != nil {
 						combined := strings.TrimSpace(*tk.DisplayPrompt) + "\n\n" + body
 						tk.DisplayPrompt = &combined
 					}
 					tk.TurnID = turnID
-				})
-				_ = dispatchEntry(key, existing.ID, ptrValue(existing.ParentTaskID), existing.RelayDepth, fmt.Sprintf("dispatch-merge:%s:%d", existing.ID, now.UnixNano()), nil)
-				b.eng.reloadTasksLocked(true)
+					return true
+				}); mergeErr != nil {
+					actionErr = mergeErr
+					return
+				}
+				if err := dispatchEntry(key, existing.ID, ptrValue(existing.ParentTaskID), existing.RelayDepth, fmt.Sprintf("dispatch-merge:%s:%d", existing.ID, now.UnixNano()), nil); err != nil {
+					actionErr = mcp.ToolError{Message: fmt.Sprintf("写入协作看板失败：%v", err)}
+					return
+				}
 				return
 			}
 			fuID := makeTaskID(now)
 			fu := protocol.TaskFollowUp{ID: fuID, Prompt: body, DisplayPrompt: &body, CreatedAt: nowTS}
-			updated, merged, _ := b.eng.mutateTaskCond(existing.ID, func(tk *protocol.DispatchTask) bool {
+			updated, merged, mergeErr := b.eng.mutateTaskCond(existing.ID, func(tk *protocol.DispatchTask) bool {
 				if tk.Status != protocol.TaskStatusRunning || tk.Reply != nil {
 					return false
 				}
@@ -358,10 +366,16 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 				tk.TurnID = turnID
 				return true
 			})
+			if mergeErr != nil {
+				actionErr = mergeErr
+				return
+			}
 			if merged {
-				_ = dispatchEntry(key, existing.ID, ptrValue(existing.ParentTaskID), existing.RelayDepth, "dispatch-followup:"+fuID, nil)
+				if err := dispatchEntry(key, existing.ID, ptrValue(existing.ParentTaskID), existing.RelayDepth, "dispatch-followup:"+fuID, nil); err != nil {
+					actionErr = mcp.ToolError{Message: fmt.Sprintf("写入协作看板失败：%v", err)}
+					return
+				}
 				b.eng.turnState.cancelSettle(existing.ID)
-				b.eng.reloadTasksLocked(true)
 				b.eng.deliverFollowUpLocked(fu, updated, target)
 				return
 			}
@@ -382,12 +396,17 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 				rootID = ptrValue(parent.RootTaskID)
 				if rootID == "" {
 					rootID = parent.ID
-					_, _ = b.eng.mutateTask(parent.ID, func(tk *protocol.DispatchTask) {
-						if ptrValue(tk.RootTaskID) == "" {
-							r := rootID
-							tk.RootTaskID = &r
+					if _, _, rootErr := b.eng.mutateTaskCond(parent.ID, func(tk *protocol.DispatchTask) bool {
+						if ptrValue(tk.RootTaskID) != "" {
+							return false
 						}
-					})
+						r := rootID
+						tk.RootTaskID = &r
+						return true
+					}); rootErr != nil {
+						actionErr = rootErr
+						return
+					}
 				}
 				seedParent = parent
 			}
@@ -408,12 +427,11 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 		if !isProjectBoardKey(boardKey) {
 			b.eng.ensureBoardCoordinator(boardKey, callerBot.ID)
 		}
-		if err := b.eng.store.UpsertTask(task); err != nil {
+		if err := b.eng.upsertTaskLocked(task); err != nil {
 			actionErr = err
 			return
 		}
 		resultTaskID = task.ID
-		b.eng.reloadTasksLocked(true)
 		b.eng.enqueueOrDeliverTaskLocked(task, target)
 	})
 	if actionErr != nil {
@@ -426,7 +444,9 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 func (e *Engine) guardProjectDispatchLocked(project protocol.Project, turnID, senderID, parentTaskID string, relayDepth int, targetName string) error {
 	if relayDepth > e.maxBoardRelayDepth {
 		reason := fmt.Sprintf("协作接力深度已达上限（%d），已停止继续唤醒「%s」，请 lead 收口处理。", e.maxBoardRelayDepth, targetName)
-		e.triggerBoardCircuitBreakLocked(project.ID, senderID, parentTaskID, turnID, relayDepth, reason)
+		if err := e.triggerBoardCircuitBreakLocked(project.ID, senderID, parentTaskID, turnID, relayDepth, reason); err != nil {
+			return fmt.Errorf("触发看板熔断失败：%w", err)
+		}
 		return mcp.ToolError{Message: reason}
 	}
 	state, err := e.store.LoadBoardState(project.ID)
@@ -457,7 +477,7 @@ func (e *Engine) appendDispatchEntryLocked(
 			return store.BoardEntry{}, false, err
 		}
 	}
-	return e.store.AppendBoardEntry(boardKey, entry)
+	return e.appendBoardEntryRawLocked(boardKey, entry)
 }
 
 // CancelBotMessage 取消自己发起的一条派单：整段在主循环内基于 e.tasks 校验发起话题，排队/运行取消共用结束与回流入口。
@@ -471,7 +491,9 @@ func (b *engineMCPBackend) CancelBotMessage(_ context.Context, caller mcp.Caller
 		actionErr error
 	)
 	if !b.eng.doSync(func() {
-		b.eng.reloadTasksLocked(false)
+		if b.eng.taskStore == nil {
+			b.eng.reloadTasksLocked(false)
+		}
 		var task *protocol.DispatchTask
 		for _, tk := range b.eng.tasks {
 			if tk.ID == taskID {
@@ -506,7 +528,10 @@ func (b *engineMCPBackend) CancelBotMessage(_ context.Context, caller mcp.Caller
 		if th, _, ok := b.eng.findThreadLocked(targetThreadID); ok && th.Run != nil && th.Run.TerminalName != "" {
 			hasRun = true
 		}
-		b.eng.cancelTaskInternalLocked(*task, true, reasonTrim)
+		if cancelErr := b.eng.cancelTaskInternalLocked(*task, true, reasonTrim); cancelErr != nil {
+			actionErr = cancelErr
+			return
+		}
 		if wasRunning && hasRun {
 			if reasonTrim != "" {
 				result = fmt.Sprintf("已中断目标话题并取消派单（原因：%s）。", reasonTrim)
@@ -743,7 +768,7 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 		Steps:         []protocol.TaskStep{},
 	}
 	if rootTaskID != nil {
-		_, _, _ = b.eng.store.AppendBoardEntry(*rootTaskID, store.BoardEntry{
+		if _, _, err := b.eng.appendBoardEntryRawLocked(*rootTaskID, store.BoardEntry{
 			Timestamp:    protocol.NewTimestamp(now),
 			Kind:         store.BoardEntryKindReply,
 			TaskID:       task.ID,
@@ -755,13 +780,14 @@ func (b *engineMCPBackend) forwardBotSupplement(caller, requester protocol.Bot, 
 			Text:         body,
 			Depth:        origTask.RelayDepth,
 			DedupKey:     "supplement:" + task.ID,
-		})
+		}); err != nil {
+			return err
+		}
 	}
-	if err := b.eng.store.UpsertTask(task); err != nil {
+	if err := b.eng.upsertTaskLocked(task); err != nil {
 		return err
 	}
 	b.eng.doSync(func() {
-		b.eng.reloadTasksLocked(true)
 		b.eng.enqueueOrDeliverTaskLocked(task, requester)
 	})
 	return nil

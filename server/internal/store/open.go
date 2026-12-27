@@ -135,7 +135,13 @@ func Open(home string, opts OpenOptions) (*SQLStore, error) {
 	defer func() { _ = lock.Unlock() }()
 
 	if fileExistsSQL(paths.dbPath) {
+		if opts.ReadOnly {
+			return openReadOnlyExistingSQLStore(paths, nowFn)
+		}
 		return openExistingSQLStore(paths, opts, nowFn)
+	}
+	if opts.ReadOnly {
+		return nil, fmt.Errorf("数据库不存在，无法只读打开: %s", paths.dbPath)
 	}
 
 	schemaPath := filepath.Join(paths.stateDir, schemaFileName)
@@ -271,8 +277,7 @@ func createFreshSQLStore(paths sqlStorePaths, opts OpenOptions, nowFn func() pro
 		return nil, err
 	}
 	if opts.Mode == OpenModeServer {
-		pub := NewBoardPublisher(st)
-		if err := pub.ReconcileAll(); err != nil {
+		if err := st.ensureBoardPublisher().ReconcileAll(); err != nil {
 			_ = st.Close()
 			return nil, err
 		}
@@ -281,8 +286,15 @@ func createFreshSQLStore(paths sqlStorePaths, opts OpenOptions, nowFn func() pro
 }
 
 // validateSQLiteDatabaseFile 在打开写连接前只读校验已有库：可打开、quick_check 正常、user_version 合法。
-func validateSQLiteDatabaseFile(dbPath string) (int, error) {
-	dsn := "file:" + dbPath + "?mode=rw&_pragma=busy_timeout(5000)"
+func validateSQLiteDatabaseFile(dbPath string, readOnly bool) (int, error) {
+	mode := "rw"
+	if readOnly {
+		mode = "ro"
+	}
+	dsn := "file:" + dbPath + "?mode=" + mode + "&_pragma=busy_timeout(5000)"
+	if readOnly && !sqliteHasPendingWAL(dbPath) {
+		dsn = sqliteImmutableReadDSN(dbPath)
+	}
 	db, err := sql.Open(sqliteDriverName, dsn)
 	if err != nil {
 		return 0, fmt.Errorf("打开数据库失败: %w", err)
@@ -332,7 +344,7 @@ func validateSQLiteDatabaseFile(dbPath string) (int, error) {
 
 // openExistingSQLStore 打开已存在的库：校验 → 升级 → 幂等清理 → 读池校验 → server 模式对账看板。
 func openExistingSQLStore(paths sqlStorePaths, opts OpenOptions, nowFn func() protocol.Timestamp) (*SQLStore, error) {
-	if _, err := validateSQLiteDatabaseFile(paths.dbPath); err != nil {
+	if _, err := validateSQLiteDatabaseFile(paths.dbPath, false); err != nil {
 		return nil, fmt.Errorf("数据库校验失败，拒绝启动: %w", err)
 	}
 	writeDB, err := openSQLiteWriteDB(paths.dbPath)
@@ -377,12 +389,38 @@ func openExistingSQLStore(paths sqlStorePaths, opts OpenOptions, nowFn func() pr
 	st.writeDB = writeDB
 	st.readDB = readDB
 	if opts.Mode == OpenModeServer {
-		pub := NewBoardPublisher(st)
-		if err := pub.ReconcileAll(); err != nil {
+		if err := st.ensureBoardPublisher().ReconcileAll(); err != nil {
 			_ = st.Close()
 			return nil, fmt.Errorf("看板派生副本对账失败: %w", err)
 		}
 	}
+	return st, nil
+}
+
+// openReadOnlyExistingSQLStore 只读打开已有库（单只读连接池，不写库、不清理、不重建 board.jsonl）。
+func openReadOnlyExistingSQLStore(paths sqlStorePaths, nowFn func() protocol.Timestamp) (*SQLStore, error) {
+	if _, err := validateSQLiteDatabaseFile(paths.dbPath, true); err != nil {
+		return nil, fmt.Errorf("数据库校验失败，拒绝打开: %w", err)
+	}
+	readDB, err := openSQLiteReadOnlyDB(paths.dbPath)
+	if err != nil {
+		return nil, err
+	}
+	stage, ok, err := stringMetaDB(readDB, metaKeyCleanupStage)
+	if err != nil {
+		_ = readDB.Close()
+		return nil, err
+	}
+	if ok && stage == cleanupStagePending {
+		_ = readDB.Close()
+		return nil, errors.New("旧文件清理未完成，只读模式不能继续清理，拒绝打开")
+	}
+	if ok && stage != cleanupStageDone && stage != "" {
+		_ = readDB.Close()
+		return nil, fmt.Errorf("未知的 cleanup_stage=%q", stage)
+	}
+	st := newSQLStoreFromPaths(paths, nowFn)
+	st.readDB = readDB
 	return st, nil
 }
 

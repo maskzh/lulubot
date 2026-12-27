@@ -118,6 +118,10 @@ type SQLStore struct {
 	configMu sync.Mutex
 	closeMu  sync.Mutex
 	closed   bool
+
+	// publisherOnce/publisher 保证同一 Store 仅持有一个 board.jsonl 派生副本发布器（per-board 串行锁）。
+	publisherOnce sync.Once
+	publisher     *BoardPublisher
 }
 
 // sqlStorePaths 纯路径推导结果（不创建目录、不打开任何文件）。
@@ -239,23 +243,55 @@ func openSQLiteWriteDB(dbPath string) (*sql.DB, error) {
 	return db, nil
 }
 
-// openSQLiteReadDB 在写端启用 WAL 后打开只读连接池，并校验 journal_mode 确为 wal。
-func openSQLiteReadDB(dbPath string) (*sql.DB, error) {
-	db, err := sql.Open(sqliteDriverName, sqliteReadDSN(dbPath))
+// sqliteHasPendingWAL 判断数据库旁是否存在非空 -wal 文件（存在时只读打开需走 WAL 快照）。
+func sqliteHasPendingWAL(dbPath string) bool {
+	info, err := os.Stat(dbPath + "-wal")
+	return err == nil && info.Size() > 0
+}
+
+// sqliteImmutableReadDSN 构造无 WAL 时的只读 DSN：immutable=1 避免 SQLite 创建 -wal/-shm 副文件。
+func sqliteImmutableReadDSN(dbPath string) string {
+	q := url.Values{}
+	q.Set("mode", "ro")
+	q.Set("immutable", "1")
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", sqliteBusyTimeoutMs))
+	q.Add("_pragma", "foreign_keys(ON)")
+	q.Add("_pragma", "temp_store(MEMORY)")
+	return "file:" + dbPath + "?" + q.Encode()
+}
+
+// openSQLiteReadDBWithDSN 按给定 DSN 打开只读连接池；requireWAL 为真时校验 journal_mode 确为 wal。
+func openSQLiteReadDBWithDSN(dbPath, dsn string, requireWAL bool) (*sql.DB, error) {
+	db, err := sql.Open(sqliteDriverName, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("打开读连接失败: %w", err)
 	}
 	db.SetMaxOpenConns(sqliteReadPoolMaxConns)
-	var mode string
-	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("校验读连接 journal_mode 失败: %w", err)
-	}
-	if !strings.EqualFold(strings.TrimSpace(mode), "wal") {
-		_ = db.Close()
-		return nil, fmt.Errorf("读连接 journal_mode 必须为 wal，实际为 %q", mode)
+	if requireWAL {
+		var mode string
+		if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("校验读连接 journal_mode 失败: %w", err)
+		}
+		if !strings.EqualFold(strings.TrimSpace(mode), "wal") {
+			_ = db.Close()
+			return nil, fmt.Errorf("读连接 journal_mode 必须为 wal，实际为 %q", mode)
+		}
 	}
 	return db, nil
+}
+
+// openSQLiteReadDB 在写端启用 WAL 后打开只读连接池，并校验 journal_mode 确为 wal。
+func openSQLiteReadDB(dbPath string) (*sql.DB, error) {
+	return openSQLiteReadDBWithDSN(dbPath, sqliteReadDSN(dbPath), true)
+}
+
+// openSQLiteReadOnlyDB 打开离线只读连接池：无 WAL 时走 immutable 避免写侧文件；有 WAL 时只读快照读取。
+func openSQLiteReadOnlyDB(dbPath string) (*sql.DB, error) {
+	if !sqliteHasPendingWAL(dbPath) {
+		return openSQLiteReadDBWithDSN(dbPath, sqliteImmutableReadDSN(dbPath), false)
+	}
+	return openSQLiteReadDBWithDSN(dbPath, sqliteReadDSN(dbPath), true)
 }
 
 // ensureSQLiteFile 确保数据库文件存在且权限为 0600（仅新建时设置权限）。

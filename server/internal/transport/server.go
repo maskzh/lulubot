@@ -87,6 +87,8 @@ type ServerConfig struct {
 	MCPHandlerOptions     []mcp.HTTPHandlerOption
 	MacInvokeTimeout      time.Duration
 	Logf                  func(format string, args ...any)
+	// InstanceLock 预先获取的单实例锁文件（由 AcquireInstanceLock 返回）；非空时 Server 接管并在退出时释放。
+	InstanceLock *os.File
 }
 
 // Server 同时托管本机 Unix Domain Socket、可选远程 WebSocket + 生成内容 HTTP 与本机 MCP HTTP 服务。
@@ -124,27 +126,49 @@ func NewServer(cfg ServerConfig) *Server {
 }
 
 // Start 抢占单实例锁并启动 Unix Socket 及可选远程 WebSocket/HTTP 监听。
+// AcquireInstanceLock 获取指定 socket 对应的 server 单实例进程锁（须在打开 SQLite 存储前调用）。
+func AcquireInstanceLock(socketPath string) (*os.File, error) {
+	if strings.TrimSpace(socketPath) == "" {
+		return nil, fmt.Errorf("SocketPath 不能为空")
+	}
+	if err := os.MkdirAll(filepath.Dir(socketPath), runDirPerm); err != nil {
+		return nil, err
+	}
+	lockFile, err := os.OpenFile(socketPath+".lock", os.O_CREATE|os.O_RDWR, lockPerm)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lockFile.Close()
+		return nil, fmt.Errorf("%w：%s", ErrAlreadyRunning, socketPath)
+	}
+	return lockFile, nil
+}
+
 func (s *Server) Start() error {
 	if s.cfg.SocketPath == "" {
 		return fmt.Errorf("SocketPath 不能为空")
 	}
-	if isUnixServing(s.cfg.SocketPath) {
-		return fmt.Errorf("%w：%s", ErrAlreadyRunning, s.cfg.SocketPath)
+	if s.cfg.InstanceLock != nil {
+		s.lockFile = s.cfg.InstanceLock
+		s.cfg.InstanceLock = nil
+		if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), runDirPerm); err != nil {
+			s.releaseLock()
+			return err
+		}
+	} else {
+		if isUnixServing(s.cfg.SocketPath) {
+			return fmt.Errorf("%w：%s", ErrAlreadyRunning, s.cfg.SocketPath)
+		}
+		if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), runDirPerm); err != nil {
+			return err
+		}
+		lockFile, err := AcquireInstanceLock(s.cfg.SocketPath)
+		if err != nil {
+			return err
+		}
+		s.lockFile = lockFile
 	}
-	if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), runDirPerm); err != nil {
-		return err
-	}
-
-	lockPath := s.cfg.SocketPath + ".lock"
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, lockPerm)
-	if err != nil {
-		return err
-	}
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = lockFile.Close()
-		return fmt.Errorf("%w：%s", ErrAlreadyRunning, s.cfg.SocketPath)
-	}
-	s.lockFile = lockFile
 
 	_ = os.Remove(s.cfg.SocketPath)
 	unixLn, err := net.Listen("unix", s.cfg.SocketPath)

@@ -342,7 +342,9 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if err := frame.DecodeParams(&params); err != nil || params.Task.ID == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "cancelTask 缺少有效 task")), transport.StopReasonNone
 		}
-		e.cancelTask(params.Task)
+		if err := e.cancelTask(params.Task); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodStopConversation:

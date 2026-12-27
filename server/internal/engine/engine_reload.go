@@ -315,10 +315,28 @@ func (e *Engine) reloadStateLocked(broadcast bool, reloadThreads bool) {
 }
 
 func (e *Engine) reloadTasksLocked(broadcast bool) {
-	nextTasks, err := e.store.LoadTasksChecked()
-	if err != nil {
-		log.Printf("[engine] 读取任务列表失败，保留内存现状：%v", err)
-		return
+	var nextTasks []protocol.DispatchTask
+	var err error
+	if e.taskStore != nil {
+		records, commitSeq, loadErr := e.taskStore.LoadTasksWithSeq()
+		if loadErr != nil {
+			log.Printf("[engine] 读取任务列表失败，保留内存现状：%v", loadErr)
+			return
+		}
+		nextTasks = make([]protocol.DispatchTask, len(records))
+		e.taskSeqs = make(map[string]int64, len(records))
+		for i, rec := range records {
+			nextTasks[i] = rec.Task
+			e.taskSeqs[rec.Task.ID] = rec.Seq
+		}
+		e.resetTaskSequencerLocked(commitSeq + 1)
+	} else {
+		nextTasks, err = e.store.LoadTasksChecked()
+		if err != nil {
+			log.Printf("[engine] 读取任务列表失败，保留内存现状：%v", err)
+			return
+		}
+		e.taskSeqs = nil
 	}
 	// 保留进行中任务仅存于内存的实时过程步骤，防止磁盘重载覆盖未结单步骤。
 	if len(e.tasks) > 0 {
@@ -345,13 +363,7 @@ func (e *Engine) reloadTasksLocked(broadcast bool) {
 	if !broadcast {
 		return
 	}
-	if delta, ok := computeTaskDelta(oldWindow, newWindow); ok {
-		if len(delta.Upserted) > 0 || len(delta.RemovedIDs) > 0 {
-			e.broadcastLocked(protocol.EventTasksChanged, delta)
-		}
-		return
-	}
-	e.broadcastLocked(protocol.EventTasks, protocol.TasksEventData{Tasks: newWindow})
+	e.broadcastTaskWindowLocked(oldWindow, newWindow)
 }
 
 // reloadThreadsLocked 从磁盘重读话题元数据，并以 threads 增量事件广播新增、变更或关闭移除的话题。

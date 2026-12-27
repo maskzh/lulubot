@@ -1386,8 +1386,9 @@ func TestBoardRequester(t *testing.T) {
 	})
 	waitUntil(t, 2*time.Second, "WorkerB 进入忙态", func() bool {
 		for _, tk := range h.store.LoadTasks() {
-			if tk.BotID == workerB.ID && tk.Status == protocol.TaskStatusRunning {
-				return true
+			if tk.BotID == workerB.ID && tk.Status == protocol.TaskStatusRunning && tk.AwaitTurnAfter != nil {
+				msgs := botMessages(h, h.runner, workerB.ID)
+				return len(msgs) >= 2 && strings.Contains(msgs[len(msgs)-1], "先占住 WorkerB")
 			}
 		}
 		return false

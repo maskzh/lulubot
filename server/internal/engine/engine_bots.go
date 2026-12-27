@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -366,6 +367,7 @@ func effectiveScheduleAgentID(bot protocol.Bot) string {
 func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 	var target protocol.Bot
 	var proceed bool
+	var guardErr error
 	var threadIDs []string
 	if !e.doSync(func() {
 		existing, ok := e.findBotLocked(bot.ID)
@@ -374,6 +376,12 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		}
 		if existing.IsLead {
 			return
+		}
+		for _, project := range e.projects {
+			if project.Status == protocol.ProjectStatusActive && project.LeadBotID == existing.ID {
+				guardErr = fmt.Errorf("Bot「%s」是活跃项目「%s」的 lead，不能删除，请先移交项目 lead", existing.Name, project.Name)
+				return
+			}
 		}
 		target = existing
 		proceed = true
@@ -385,10 +393,13 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 	}) {
 		return fmt.Errorf("引擎正在停止")
 	}
+	if guardErr != nil {
+		return guardErr
+	}
 	if !proceed {
 		return nil
 	}
-	// 先写盘关闭全部话题，阻止并发投递与启动，再按话题串行停止终端
+	// 先写盘关闭全部话题，阻止并发投递与启动，再按话题串行停止终端（幂等，可重试恢复）
 	for _, thID := range threadIDs {
 		var writeErr error
 		e.doSync(func() {
@@ -429,13 +440,22 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		if !ok {
 			existing = target
 		}
-		if err := e.store.DeleteBot(existing.ID); err != nil {
+		deleted, err := e.deleteBotWithResultLocked(existing.ID, threadIDs)
+		if err != nil {
 			deleteErr = err
 			return
 		}
-		e.reloadLocked(true)
-		e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool { return sf.BotID == existing.ID })
-		for _, thID := range threadIDs {
+		removeThreadIDs := deleted.ThreadIDs
+		if len(removeThreadIDs) == 0 {
+			removeThreadIDs = threadIDs
+		}
+		if e.taskStore == nil {
+			e.reloadLocked(true)
+			e.dismissActiveBlockingSurfacesLocked(func(sf protocol.BotSurface) bool { return sf.BotID == existing.ID })
+		} else {
+			e.applyDeletedBotEntitiesLocked(existing.ID, deleted, removeThreadIDs)
+		}
+		for _, thID := range removeThreadIDs {
 			delete(e.threadStatuses, thID)
 			delete(e.threadActivities, thID)
 			delete(e.subagentsByThread, thID)
@@ -447,13 +467,19 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		}
 		delete(e.botModels, existing.ID)
 		delete(e.botUsages, existing.ID)
+		if e.taskStore != nil {
+			e.broadcastLocked(protocol.EventBots, protocol.BotsEventData{Bots: e.bots})
+			e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: removeThreadIDs})
+			e.broadcastLocked(protocol.EventSurfaces, protocol.SurfacesEventData{Surfaces: e.surfaces})
+			e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
+			e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
+			e.broadcastLocked(protocol.EventBotUsages, protocol.BotUsagesEventData{BotUsages: copyMap(e.botUsages)})
+			e.broadcastReadCursorsLocked()
+		}
 		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
 		e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
 		e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByThread: copySubagentsMap(e.subagentsByThread)})
 		e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
-		e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
-		e.broadcastLocked(protocol.EventBotUsages, protocol.BotUsagesEventData{BotUsages: copyMap(e.botUsages)})
-		e.broadcastReadCursorsLocked()
 
 		targetWorkspace := filepath.Clean(existing.WorkspacePath)
 		targetNamespace := strings.TrimSpace(existing.MemoryNamespace)
@@ -497,6 +523,131 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 		})
 	}
 	return nil
+}
+
+// applyDeletedBotEntitiesLocked 按 DeletedBot 结果同步清理内存实体、项目成员与看板 PendingWake 引用。
+func (e *Engine) applyDeletedBotEntitiesLocked(botID string, deleted store.DeletedBot, threadIDs []string) {
+	bots := make([]protocol.Bot, 0, len(e.bots))
+	for _, b := range e.bots {
+		if b.ID != botID {
+			bots = append(bots, b)
+		}
+	}
+	e.bots = bots
+	threadSet := make(map[string]struct{}, len(threadIDs))
+	for _, id := range threadIDs {
+		threadSet[id] = struct{}{}
+	}
+	threads := make([]protocol.Thread, 0, len(e.threads))
+	for _, th := range e.threads {
+		if _, gone := threadSet[th.ID]; !gone && th.BotID != botID {
+			threads = append(threads, th)
+		}
+	}
+	e.threads = threads
+	surfaceSet := make(map[string]struct{}, len(deleted.SurfaceIDs))
+	for _, id := range deleted.SurfaceIDs {
+		surfaceSet[id] = struct{}{}
+	}
+	surfaces := make([]protocol.BotSurface, 0, len(e.surfaces))
+	for _, sf := range e.surfaces {
+		if _, gone := surfaceSet[sf.ID]; gone || sf.BotID == botID {
+			continue
+		}
+		surfaces = append(surfaces, sf)
+	}
+	e.surfaces = surfaces
+	scheduleSet := make(map[string]struct{}, len(deleted.ScheduleIDs))
+	for _, id := range deleted.ScheduleIDs {
+		scheduleSet[id] = struct{}{}
+	}
+	schedules := make([]protocol.BotSchedule, 0, len(e.schedules))
+	for _, sc := range e.schedules {
+		if _, gone := scheduleSet[sc.ID]; gone || sc.BotID == botID {
+			continue
+		}
+		schedules = append(schedules, sc)
+	}
+	e.schedules = schedules
+	for _, thID := range threadIDs {
+		delete(e.readCursors, thID)
+	}
+	projectsChanged := false
+	for i := range e.projects {
+		project := cloneProject(e.projects[i])
+		members := make([]string, 0, len(project.MemberBotIDs))
+		for _, id := range project.MemberBotIDs {
+			if id != botID {
+				members = append(members, id)
+			}
+		}
+		if len(members) == len(project.MemberBotIDs) {
+			continue
+		}
+		project.MemberBotIDs = members
+		e.projects[i] = project
+		if err := e.store.UpsertProject(project); err != nil {
+			log.Printf("[engine] 删除 Bot %s 后清理项目 %s 成员失败：%v", botID, project.ID, err)
+		}
+		projectsChanged = true
+	}
+	if projectsChanged {
+		e.broadcastProjectsLocked()
+	}
+	e.cleanupDeletedBotBoardRefsLocked(botID, threadIDs, deleted.TaskIDs)
+}
+
+// cleanupDeletedBotBoardRefsLocked 清理全部看板中指向被删 Bot/话题/任务的 PendingWake 引用。
+func (e *Engine) cleanupDeletedBotBoardRefsLocked(botID string, threadIDs, taskIDs []string) {
+	lister, ok := e.store.(interface{ ListBoardKeys() ([]string, error) })
+	if !ok {
+		return
+	}
+	keys, err := lister.ListBoardKeys()
+	if err != nil {
+		log.Printf("[engine] 读取看板列表失败：%v", err)
+		return
+	}
+	threadSet := make(map[string]struct{}, len(threadIDs)+1)
+	threadSet[botID] = struct{}{}
+	for _, id := range threadIDs {
+		threadSet[id] = struct{}{}
+	}
+	taskSet := make(map[string]struct{}, len(taskIDs))
+	for _, id := range taskIDs {
+		taskSet[id] = struct{}{}
+	}
+	for _, key := range keys {
+		if _, _, err := e.store.UpdateBoardState(key, func(state *store.BoardState) bool {
+			changed := false
+			for tid := range state.PendingWakeByThread {
+				if _, gone := threadSet[tid]; gone {
+					delete(state.PendingWakeByThread, tid)
+					changed = true
+				}
+			}
+			for tid, req := range state.PendingWakeRequesterByThread {
+				if _, gone := threadSet[tid]; gone || req == botID {
+					delete(state.PendingWakeRequesterByThread, tid)
+					changed = true
+				}
+			}
+			for tid, taskID := range state.PendingWakeTaskIDByThread {
+				if _, gone := threadSet[tid]; gone {
+					delete(state.PendingWakeTaskIDByThread, tid)
+					changed = true
+					continue
+				}
+				if _, gone := taskSet[taskID]; gone {
+					delete(state.PendingWakeTaskIDByThread, tid)
+					changed = true
+				}
+			}
+			return changed
+		}); err != nil {
+			log.Printf("[engine] 清理看板 %s 中已删 Bot 的 PendingWake 引用失败：%v", key, err)
+		}
+	}
 }
 
 // removeManagedBotWorkspace 仅删除位于 <root>/bots/ 下的直接托管子目录，严禁触碰共享目录、符号链接目标或外部路径。

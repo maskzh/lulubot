@@ -162,7 +162,6 @@ func (b *engineMCPBackend) notifyStoreChanged() {
 
 func (b *engineMCPBackend) notifyTasksChanged() {
 	b.eng.doSync(func() {
-		b.eng.reloadTasksLocked(true)
 		b.eng.completeRepliedTasksLocked()
 	})
 }
@@ -334,7 +333,9 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 			if !replaced {
 				return alreadyRepliedMessage, nil
 			}
-			b.eng.appendBoardReply(*task, caller.Bot, body, fmt.Sprintf("reply-followup:%s:%d", task.ID, now.UnixNano()))
+			if err := b.eng.appendBoardReply(*task, caller.Bot, body, fmt.Sprintf("reply-followup:%s:%d", task.ID, now.UnixNano())); err != nil {
+				return "", err
+			}
 			b.notifyTasksChanged()
 			return "补充回复已送达用户。", nil
 		}
@@ -385,7 +386,9 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 	if !setOK {
 		return alreadyRepliedMessage, nil
 	}
-	b.eng.appendBoardReply(*task, caller.Bot, body, "reply:"+task.ID)
+	if err := b.eng.appendBoardReply(*task, caller.Bot, body, "reply:"+task.ID); err != nil {
+		return "", err
+	}
 	b.notifyTasksChanged()
 	titleThreadID := task.ThreadID
 	if strings.TrimSpace(titleThreadID) == "" {
@@ -399,7 +402,11 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 
 	closeNotice := ""
 	if closeThread {
-		closeNotice = "\n" + b.eng.closeDispatchThreadAfterReply(caller, *task)
+		notice, closeErr := b.eng.closeDispatchThreadAfterReply(caller, *task)
+		if closeErr != nil {
+			return "", closeErr
+		}
+		closeNotice = "\n" + notice
 	}
 	if requester != nil {
 		return fmt.Sprintf("已回传给「%s」，任务已完成。之后需要更正或补充时，对同一任务再调用一次 reply。", requester.Name) + closeNotice, nil
@@ -412,22 +419,28 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 
 // closeDispatchThreadAfterReply 在 reply 已落盘后按 ADR §5.2 四条件校验并关闭派单话题：
 // 不取消任务、不停止终端，仅置 Status=closed 并广播 threads.removedIds；条件不满足时返回忽略提示。
-func (e *Engine) closeDispatchThreadAfterReply(caller mcp.Caller, task protocol.DispatchTask) string {
+func (e *Engine) closeDispatchThreadAfterReply(caller mcp.Caller, task protocol.DispatchTask) (string, error) {
 	var result string
+	var closeErr error
 	if !e.doSync(func() {
-		result = e.closeDispatchThreadAfterReplyLocked(caller, task)
+		result, closeErr = e.closeDispatchThreadAfterReplyWithErrLocked(caller, task)
 	}) {
-		return "本话题不满足关闭条件，已忽略 close：引擎正在停止"
+		return "本话题不满足关闭条件，已忽略 close：引擎正在停止", nil
 	}
-	return result
+	return result, closeErr
 }
 
 func (e *Engine) closeDispatchThreadAfterReplyLocked(caller mcp.Caller, task protocol.DispatchTask) string {
+	msg, _ := e.closeDispatchThreadAfterReplyWithErrLocked(caller, task)
+	return msg
+}
+
+func (e *Engine) closeDispatchThreadAfterReplyWithErrLocked(caller mcp.Caller, task protocol.DispatchTask) (string, error) {
 	ignore := func(reason string) string {
 		return "本话题不满足关闭条件，已忽略 close：" + reason
 	}
 	if task.FromBotID == nil || strings.TrimSpace(*task.FromBotID) == "" {
-		return ignore("用户发起的任务不能被 Bot 关闭")
+		return ignore("用户发起的任务不能被 Bot 关闭"), nil
 	}
 	threadID := strings.TrimSpace(task.ThreadID)
 	if threadID == "" {
@@ -435,23 +448,23 @@ func (e *Engine) closeDispatchThreadAfterReplyLocked(caller mcp.Caller, task pro
 	}
 	th, _, ok := e.findThreadLocked(threadID)
 	if !ok {
-		return ignore("话题不存在")
+		return ignore("话题不存在"), nil
 	}
 	if th.Kind != protocol.ThreadKindDispatch {
-		return ignore("只有派单话题可以由 Bot 关闭")
+		return ignore("只有派单话题可以由 Bot 关闭"), nil
 	}
 	if th.BotID != caller.Bot.ID {
-		return ignore("只能关闭自己的派单话题")
+		return ignore("只能关闭自己的派单话题"), nil
 	}
 	if !th.IsOpen() {
-		return ignore("话题不是开放状态")
+		return ignore("话题不是开放状态"), nil
 	}
 	if !e.projectThreadActiveLocked(th) {
-		return ignore("话题所属项目已归档或正在归档")
+		return ignore("话题所属项目已归档或正在归档"), nil
 	}
 	for _, tk := range e.tasks {
 		if tk.ThreadID == threadID && tk.ID != task.ID && protocol.IsPendingTaskStatus(tk.Status) {
-			return ignore("话题上还有其他未完成任务")
+			return ignore("话题上还有其他未完成任务"), nil
 		}
 	}
 	if _, _, err := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
@@ -461,9 +474,9 @@ func (e *Engine) closeDispatchThreadAfterReplyLocked(caller mcp.Caller, task pro
 		cur.Status = protocol.ThreadStatusClosed
 		return true
 	}); err != nil {
-		return ignore("关闭话题失败：" + err.Error())
+		return "", fmt.Errorf("关闭话题失败：%w", err)
 	}
-	return "已关闭本话题。"
+	return "已关闭本话题。", nil
 }
 
 // Post 发送不结束任务的过程消息（带 task_id）或主动推送（不带 task_id）。
@@ -481,11 +494,10 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 			}
 			threadID := b.eng.proactiveDeliveryThreadIDLocked(caller)
 			proactive := newProactiveTask(caller.Bot, threadID, body, label, now)
-			if err := b.eng.store.UpsertTask(proactive); err != nil {
+			if err := b.eng.upsertTaskLocked(proactive); err != nil {
 				postErr = err
 				return
 			}
-			b.eng.reloadLocked(true)
 			b.eng.completeRepliedTasksLocked()
 			var labelPtr *string
 			if trimmed := strings.TrimSpace(label); trimmed != "" {

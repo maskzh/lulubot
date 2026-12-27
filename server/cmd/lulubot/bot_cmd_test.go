@@ -90,14 +90,20 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	}
 
 	// 4. 启动带 Engine 的远程 HTTP 测试服务，验证 CLI --server 跨服导出与克隆导入
+	// CLI 本地导入已把 dstHome 迁为 SQLite 单库，测试服务直接打开同一个 SQLStore。
+	dstSQL, err := store.Open(dstHome, store.OpenOptions{Mode: store.OpenModeCLI})
+	if err != nil {
+		t.Fatalf("打开目标 SQLStore 失败：%v", err)
+	}
+	defer dstSQL.Close()
 	t.Setenv("PATH", "")
-	eng := engine.New(dstStore, engine.Options{HomeDirectory: dstHome})
+	eng := engine.New(dstSQL, engine.Options{HomeDirectory: dstHome})
 	eng.Start()
 	defer eng.Stop()
 
 	srv := transport.NewServer(transport.ServerConfig{
 		Token:                 "tok-xyz",
-		GeneratedContentStore: dstStore.GeneratedContentStore(),
+		GeneratedContentStore: dstSQL.GeneratedContentStore(),
 		ArchiveHandler:        eng,
 		Handler:               eng,
 	})
@@ -121,7 +127,7 @@ func TestBotCLILocalAndRemoteExportImport(t *testing.T) {
 	if !strings.Contains(out.String(), "DemoClone") || !strings.Contains(out.String(), "cli-art → cli-art-2") {
 		t.Fatalf("远程克隆导入输出不符合预期：%s", out.String())
 	}
-	if _, err := dstStore.GeneratedContentStore().LoadMeta("cli-art-2"); err != nil {
+	if _, err := dstSQL.GeneratedContentStore().LoadMeta("cli-art-2"); err != nil {
 		t.Fatalf("远程克隆导入后未重映射生成内容 为 cli-art-2：%v", err)
 	}
 }
