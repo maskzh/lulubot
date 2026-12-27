@@ -292,27 +292,28 @@ struct ChatTopBarPane: View {
                 }
             }
         } else {
-            HStack(spacing: DS.Spacing.md) {
-                GlassEffectContainer(spacing: DS.Spacing.md) {
-                    if context.showsBackToProjectHome {
-                        backToProjectHomeButton
+            // 三栏包进同一个玻璃容器合并采样：左右侧槽等宽，短标题居中、长标题吃满中间并自然截断
+            GlassEffectContainer(spacing: DS.Spacing.xl) {
+                HStack(spacing: DS.Spacing.xl) {
+                    HStack(spacing: 0) {
+                        if context.showsBackToProjectHome {
+                            backToProjectHomeButton
+                        }
                     }
-                }
-                .fixedSize()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if let target = context.target {
-                    // 标题优先占用空间：长标题吃满左右按钮之间的剩余宽度并自然截断，短标题居中
-                    sessionHeaderButton(target)
-                        .layoutPriority(1)
-                }
-                GlassEffectContainer(spacing: DS.Spacing.md) {
+                    .fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let target = context.target {
+                        // 标题优先占用空间：长标题吃满左右按钮之间的剩余宽度并自然截断，短标题居中
+                        sessionHeaderButton(target)
+                            .layoutPriority(1)
+                    }
                     HStack(spacing: DS.Spacing.md) {
                         permissionWarningButton
                         trailingControls
                     }
+                    .fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .fixedSize()
-                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
     }
@@ -414,13 +415,14 @@ struct ChatTopBarPane: View {
                         $0.thread.id != target.thread.id && ($0.isBusy || $0.unreadCount > 0)
                     }
                 )
-                .padding(.horizontal, DS.Spacing.sm)
+                .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
+                .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
                 .frame(height: WindowLayout.controlHeight)
                 .contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)
-        .hoverRow(in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+        .glassEffect(.regular.interactive(), in: .capsule)
         .popover(isPresented: $isBotInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             if let connection {
                 BotInfoPopover(

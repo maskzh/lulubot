@@ -411,14 +411,14 @@ public enum DS {
     public enum Control {
         /// 顶部玻璃胶囊与底部输入框单行高度（严格等高）
         public static let capsuleHeight: CGFloat = pt(36)
-        /// 项目主页顶栏中部胶囊左侧内边距（24pt 头像置入 36pt 胶囊：上/下/左均为 6pt，12 + 6 = 18 严格同心）
+        /// 顶栏会话胶囊左侧内边距（24pt 头像置入 36pt 胶囊：上/下/左均为 6pt，12 + 6 = 18 严格同心；项目主页顶栏中部胶囊与聊天页会话胶囊共用）
         public static let sessionHeaderLeadingPadding: CGFloat = (Control.capsuleHeight - Avatar.md) / 2
-        /// 项目主页顶栏中部胶囊右侧内边距（配合内容自带尾距，为名称留出舒展边距）
+        /// 顶栏会话胶囊右侧内边距（配合内容自带尾距，为名称与状态徽标留出舒展边距）
         public static let sessionHeaderTrailingPadding: CGFloat = Spacing.lg
         /// 项目主页顶栏中部名称的最大宽度：超长项目名截断，胶囊不压到两侧按钮（iOS 约 172pt，留出返回与菜单按钮）
         public static let sessionHeaderTitleMaxWidth: CGFloat = pt(140)
-        /// iOS 聊天页顶栏标题左右各预留的安全空间（覆盖系统按钮边距、玻璃圆按钮与呼吸间距，iOS 约 70pt）
-        public static let sessionHeaderNavSideClearance: CGFloat = pt(57)
+        /// iOS 聊天页顶栏标题左右各预留的安全空间（覆盖系统按钮边距、玻璃圆按钮与呼吸间距，iOS 约 79pt）
+        public static let sessionHeaderNavSideClearance: CGFloat = pt(64)
         /// 列表模型微标签的水平内边距
         public static let modelTagHorizontalPadding: CGFloat = pt(4)
         /// 列表模型微标签的垂直内边距

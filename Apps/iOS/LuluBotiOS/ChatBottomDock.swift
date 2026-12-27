@@ -30,7 +30,7 @@ enum SessionHeaderGestureMetrics {
     static let longPressDuration: TimeInterval = 0.45
 }
 
-/// 顶栏会话标题视图（无底色，独立子视图，只订阅顶栏所需的状态）；短按打开 Bot 详情，长按弹出话题列表
+/// 顶栏会话标题胶囊（独立子视图，只订阅顶栏所需的状态）；短按打开 Bot 详情，长按弹出话题列表
 struct ChatHeaderTitleView: View {
     let mirror: EngineMirror
     let conversationId: String
@@ -41,10 +41,16 @@ struct ChatHeaderTitleView: View {
 
     var body: some View {
         if let target = mirror.target(for: conversationId) {
-            // 固定占满左右按钮间的可用宽度并居中内容：短标题紧凑居中，长标题在剩余空间内尾部截断
+            // 玻璃只包住贴合内容的胶囊：fixedSize 让胶囊按内容宽度收缩，仅超长标题在 maxWidth 处截断
             content(for: target)
+                .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
+                .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
+                .frame(height: DS.Control.capsuleHeight)
+                .frame(maxWidth: maxWidth)
+                .fixedSize(horizontal: true, vertical: false)
+                .contentShape(.capsule)
+                .glassEffect(.regular.interactive(), in: .capsule)
                 .frame(width: maxWidth, alignment: .center)
-                .contentShape(Rectangle())
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(.default) { onOpenDetail() }
