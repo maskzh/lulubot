@@ -207,64 +207,6 @@ struct SidebarProjectRow: View, Equatable {
     }
 }
 
-/// 侧栏已归档项目行：紧凑单行，点击进入只读项目主页，双击在项目独立窗口中打开
-struct SidebarArchivedProjectRow: View {
-    let data: ProjectListItemData
-    let serverName: String
-    let onOpenWindow: () -> Void
-    let onSelect: () -> Void
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
-    }
-
-    var body: some View {
-        Button {
-            if NSApp.currentEvent?.clickCount == 2 {
-                onOpenWindow()
-            } else {
-                onSelect()
-            }
-        } label: {
-            HStack(alignment: .center, spacing: DS.Spacing.md) {
-                ProjectIcon(size: DS.Avatar.md, cornerRadius: DS.Radius.xs)
-                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                    Text(data.project.name)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(ProjectSubtitle.forArchived(overview: data.overview, serverName: serverName))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: DS.Spacing.xxs)
-                if let date = data.project.archivedAt {
-                    Text(ChatTimeFormat.listStamp(date))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
-            .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-            .padding(.vertical, DS.Spacing.sm)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .help(data.project.name)
-        .nativeContextActions {
-            MenuModel(elements: [
-                .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
-                    onOpenWindow()
-                },
-            ])
-        }
-        .hoverSidebarRow(in: shape, isSelected: false)
-    }
-}
-
 /// 侧栏制品筛选行：图标 + 标题 + 可选计数，选中铺共享选中底
 struct SidebarFilterRow: View {
     let icon: String

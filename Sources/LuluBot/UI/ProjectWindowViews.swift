@@ -41,24 +41,11 @@ struct ProjectWindowSidebar: View {
                 .allowsHitTesting(false)
         }
         .environment(\.remoteFiles, connection?.session.remoteFiles ?? state.fallbackRemoteFiles)
-        .alert(
-            L("重命名会话", "Rename Session"),
-            isPresented: Binding(
-                get: { pendingRenameThread != nil },
-                set: { if !$0 { pendingRenameThread = nil } }
-            ),
-            presenting: pendingRenameThread
-        ) { thread in
-            TextField(L("会话名称", "Session Name"), text: $renameTitle)
-            Button(L("取消", "Cancel"), role: .cancel) { pendingRenameThread = nil }
-            Button(L("确定", "OK")) {
-                let trimmed = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    connection?.session.perform(.renameThread(threadId: thread.id, title: trimmed))
-                }
-                pendingRenameThread = nil
-            }
-        }
+        .projectThreadRenameAlert(
+            session: connection?.session,
+            pendingThread: $pendingRenameThread,
+            title: $renameTitle
+        )
     }
 
     /// 顶部：红绿灯安全区 + 同行右侧新建会话按钮 + 项目信息行
@@ -152,7 +139,18 @@ struct ProjectWindowSidebar: View {
                                 onSelect: {
                                     state.selectProjectWindowThread(row.id, in: projectWindowState, on: connection)
                                 },
-                                menu: { rowMenu(for: row, project: project, connection: connection) }
+                                menu: {
+                                    ProjectThreadRowMenu.model(
+                                        row: row,
+                                        isProjectActive: project?.status == .active,
+                                        connection: connection,
+                                        state: state,
+                                        onRename: { thread in
+                                            renameTitle = thread.title
+                                            pendingRenameThread = thread
+                                        }
+                                    )
+                                }
                             )
                             .equatable()
                             .environment(\.remoteFiles, connection.session.remoteFiles)
@@ -196,46 +194,24 @@ struct ProjectWindowSidebar: View {
             message: L("该项目可能已被删除", "This project may have been deleted")
         )
     }
-
-    /// 会话行原生右键菜单：重命名 / 完成 / 在 Rex 或终端中打开会话
-    private func rowMenu(for row: ProjectHomeRow, project: Project?, connection: MacConnection) -> MenuModel {
-        var elements: [MenuElement] = []
-        if project?.status == .active {
-            elements.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
-                renameTitle = row.thread.title
-                pendingRenameThread = row.thread
-            })
-            if !row.thread.isDefault {
-                elements.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark.circle")) {
-                    Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
-                })
-            }
-        }
-        if let bot = row.bot {
-            let entry = state.sessionTerminalEntry(for: connection)
-            let title = switch entry {
-            case .rex: L("在 Rex 中打开会话", "Open Session in Rex")
-            case .terminal: L("在终端中打开会话", "Open Session in Terminal")
-            }
-            elements.append(.action(title: title, icon: .systemImage(SessionTerminalEntry.symbolName)) {
-                state.sessionTerminalAction(for: row.thread, owner: bot, connection: connection).action()
-            })
-        }
-        return MenuModel(elements: elements)
-    }
 }
 
-/// 项目独立窗口侧栏会话行（桌面紧凑行）：成员头像 + 状态点、会话标题、相对时间、实时动态 / 等你确认橙色突出、未读角标
+/// 项目侧栏会话行（项目独立窗口与主窗口侧栏项目会话树共用）：成员头像 + 状态点、会话标题、相对时间、实时动态 / 等你确认橙色突出、未读角标
 struct ProjectWindowThreadRow: View, Equatable {
     let row: ProjectHomeRow
     let isSelected: Bool
     let isProjectActive: Bool
+    /// 主窗口侧栏项目树子行左侧缩进（项目独立窗口为 0）
+    var leadingInset: CGFloat = 0
     let onSelect: @MainActor () -> Void
     let menu: @MainActor () -> MenuModel
 
     /// 仅按展示数据比较，事件刷新时未变化的行跳过重建（闭包不参与比较）
     nonisolated static func == (lhs: ProjectWindowThreadRow, rhs: ProjectWindowThreadRow) -> Bool {
-        lhs.row == rhs.row && lhs.isSelected == rhs.isSelected && lhs.isProjectActive == rhs.isProjectActive
+        lhs.row == rhs.row
+            && lhs.isSelected == rhs.isSelected
+            && lhs.isProjectActive == rhs.isProjectActive
+            && lhs.leadingInset == rhs.leadingInset
     }
 
     private var shape: RoundedRectangle {
@@ -251,6 +227,7 @@ struct ProjectWindowThreadRow: View, Equatable {
         .nativeContextActions(menu)
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
         .hoverSidebarRow(in: shape, isSelected: isSelected)
+        .padding(.leading, leadingInset)
     }
 
     private var rowContent: some View {
@@ -348,5 +325,79 @@ struct ProjectWindowEmptyView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// 项目会话行原生右键菜单构建（项目独立窗口与主窗口侧栏项目会话树共用）：重命名 / 完成 / 在 Rex 或终端中打开会话
+@MainActor
+enum ProjectThreadRowMenu {
+    static func model(
+        row: ProjectHomeRow,
+        isProjectActive: Bool,
+        connection: MacConnection,
+        state: AppState,
+        onRename: @escaping (BotThread) -> Void
+    ) -> MenuModel {
+        var elements: [MenuElement] = []
+        if isProjectActive {
+            elements.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
+                onRename(row.thread)
+            })
+            if !row.thread.isDefault {
+                elements.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark.circle")) {
+                    Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
+                })
+            }
+        }
+        if let bot = row.bot {
+            let entry = state.sessionTerminalEntry(for: connection)
+            let title = switch entry {
+            case .rex: L("在 Rex 中打开会话", "Open Session in Rex")
+            case .terminal: L("在终端中打开会话", "Open Session in Terminal")
+            }
+            elements.append(.action(title: title, icon: .systemImage(SessionTerminalEntry.symbolName)) {
+                state.sessionTerminalAction(for: row.thread, owner: bot, connection: connection).action()
+            })
+        }
+        return MenuModel(elements: elements)
+    }
+}
+
+/// 会话重命名对话框（项目独立窗口与主窗口侧栏项目会话树共用）
+private struct ProjectThreadRenameAlertModifier: ViewModifier {
+    let session: EngineSession?
+    @Binding var pendingThread: BotThread?
+    @Binding var title: String
+
+    func body(content: Content) -> some View {
+        content.alert(
+            L("重命名会话", "Rename Session"),
+            isPresented: Binding(
+                get: { pendingThread != nil },
+                set: { if !$0 { pendingThread = nil } }
+            ),
+            presenting: pendingThread
+        ) { thread in
+            TextField(L("会话名称", "Session Name"), text: $title)
+            Button(L("取消", "Cancel"), role: .cancel) { pendingThread = nil }
+            Button(L("确定", "OK")) {
+                let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    session?.perform(.renameThread(threadId: thread.id, title: trimmed))
+                }
+                pendingThread = nil
+            }
+        }
+    }
+}
+
+extension View {
+    /// 挂载会话重命名对话框
+    func projectThreadRenameAlert(
+        session: EngineSession?,
+        pendingThread: Binding<BotThread?>,
+        title: Binding<String>
+    ) -> some View {
+        modifier(ProjectThreadRenameAlertModifier(session: session, pendingThread: pendingThread, title: title))
     }
 }

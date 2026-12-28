@@ -83,6 +83,8 @@ final class AppState {
     var selectedConversation: ConversationRef? { mainNavigation.activeConversationRef }
     /// 主窗口主区导航状态（当前入口与三入口记忆位点）
     var mainNavigation = MainNavigationState()
+    /// 侧栏项目会话树中用户手动折叠的项目键（`ProjectHomeRef.compositeKey`；默认全部展开）
+    var collapsedProjectKeys: Set<String> = []
     /// 首页共享服务器筛选状态（对话 / 项目 / 制品 / 搜索共用）
     @ObservationIgnored let homeFilter: HomeFilterState
     /// 全局搜索聚合模型（侧栏搜索框）
@@ -269,7 +271,7 @@ final class AppState {
     }
     var totalUnreadCount: Int { pool.totalUnreadCount }
 
-    /// 构造菜单栏（Helper 与开发态共用）的完整状态载荷：多服务器合并排序后的全部会话
+    /// 构造菜单栏（Helper 与开发态共用）的完整状态载荷：多服务器合并排序后的全部会话 + 跨服活跃项目
     func menuBarStatePayload() -> MenuBarIPC.StatePayload {
         let items: [MenuBarIPC.ConversationItem] = pool.sortedConversations().map { item in
             let connection = item.connection
@@ -288,10 +290,24 @@ final class AppState {
                 activity: MenuBarIPC.ConversationItem.activityText(for: mirror.status(of: bot))
             )
         }
+        let projects: [MenuBarIPC.ProjectItem] = pool.activeProjectItems().map { item in
+            let overview = item.overview
+            return MenuBarIPC.ProjectItem(
+                id: item.project.id,
+                serverId: item.connection.id,
+                name: item.project.name,
+                unreadCount: overview.unreadCount,
+                activity: MenuBarIPC.ProjectItem.activityText(
+                    hasWaitingConfirmation: overview.hasWaitingConfirmation,
+                    workingCount: overview.workingThreadCount
+                )
+            )
+        }
         return MenuBarIPC.StatePayload(
-            hasActiveTasks: MenuBarIPC.hasActiveWork(activeTaskCount: activeTaskCount, conversations: items),
+            hasActiveTasks: MenuBarIPC.hasActiveWork(activeTaskCount: activeTaskCount, conversations: items, projects: projects),
             totalUnread: totalUnreadCount,
             conversations: items,
+            projects: projects,
             language: clientPreferences.language,
             quickEntryHotKey: quickEntryHotKey
         )
@@ -620,10 +636,14 @@ final class AppState {
         selectConversation(ConversationRef(serverId: serverId, conversationId: bot.id))
     }
 
-    /// 主窗口切到指定会话：项目内话题进入项目入口并绑定所属项目主页，其余进入对话入口
+    /// 主窗口切到指定会话：项目内话题进入项目入口并绑定所属项目、自动展开侧栏项目，其余进入对话入口
     func selectConversation(_ ref: ConversationRef) {
         let projectId = pool.connection(for: ref)?.session.mirror.thread(id: ref.conversationId)?.projectId
         let previous = mainNavigation.activeConversationRef
+        discardMainWindowDraftIfLeaving(previous, to: ref)
+        if let projectId {
+            collapsedProjectKeys.remove(ProjectHomeRef(serverId: ref.serverId, projectId: projectId).compositeKey)
+        }
         mainNavigation.selectConversation(ref, projectId: projectId)
         guard previous != ref else { return }
         UserDefaults.standard.set(ref.compositeKey, forKey: Self.selectedConversationDefaultsKey)

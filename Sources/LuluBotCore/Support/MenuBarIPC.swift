@@ -24,9 +24,13 @@ public enum MenuBarIPC {
     /// 本机服务器保留标识（与客户端 `ServerIdentifier.local` 同值）
     public static let localServerId = "local"
 
-    /// 顶部菜单栏小鹿是否展示工作点：有进行中任务，或下拉列表里有会话处于工作中 / 待处理
-    public static func hasActiveWork(activeTaskCount: Int, conversations: [ConversationItem]) -> Bool {
-        activeTaskCount > 0 || conversations.contains { $0.activity != nil }
+    /// 顶部菜单栏小鹿是否展示工作点：有进行中任务，或下拉列表里有会话 / 项目处于工作中 / 待处理
+    public static func hasActiveWork(
+        activeTaskCount: Int,
+        conversations: [ConversationItem],
+        projects: [ProjectItem] = []
+    ) -> Bool {
+        activeTaskCount > 0 || conversations.contains { $0.activity != nil } || projects.contains { $0.activity != nil }
     }
 
     /// 格式化顶部菜单栏图标右侧的未读总数文本（0 时返回空串）
@@ -97,28 +101,80 @@ public enum MenuBarIPC {
         }
     }
 
+    /// 菜单栏下拉列表中的单个活跃项目条目
+    public struct ProjectItem: Codable, Equatable, Sendable, Identifiable {
+        /// 项目 id
+        public let id: String
+        /// 所属服务器的规范化标识（旧数据缺省时按本机处理）
+        public let serverId: String?
+        public let name: String
+        public let unreadCount: Int
+        /// 项目状态标记（「待处理」「工作中」），空闲或离线时为 nil
+        public let activity: String?
+
+        public init(
+            id: String,
+            serverId: String? = nil,
+            name: String,
+            unreadCount: Int,
+            activity: String? = nil
+        ) {
+            self.id = id
+            self.serverId = serverId
+            self.name = name
+            self.unreadCount = unreadCount
+            self.activity = activity
+        }
+
+        /// 由项目汇总派生状态标记：有等你确认 → 待处理，否则有工作中 → 工作中，其余不显示
+        public static func activityText(hasWaitingConfirmation: Bool, workingCount: Int) -> String? {
+            if hasWaitingConfirmation { return L("待处理", "Needs Action") }
+            if workingCount > 0 { return L("工作中", "Working") }
+            return nil
+        }
+    }
+
     /// 主应用 → Helper 的结构化状态同步载荷
     public struct StatePayload: Codable, Equatable, Sendable {
         public let hasActiveTasks: Bool
         public let totalUnread: Int
         public let conversations: [ConversationItem]
+        /// 活跃项目列表（旧版载荷缺省时为空）
+        public let projects: [ProjectItem]
         /// 界面语言（Helper 据此本地化菜单文案）
         public let language: AppLanguage
         /// 主窗口全局快捷键（Helper 菜单显示用，含默认快捷键）
         public let quickEntryHotKey: HotKeyCombo?
 
+        private enum CodingKeys: String, CodingKey {
+            case hasActiveTasks, totalUnread, conversations, projects, language, quickEntryHotKey
+        }
+
         public init(
             hasActiveTasks: Bool,
             totalUnread: Int,
             conversations: [ConversationItem],
+            projects: [ProjectItem] = [],
             language: AppLanguage,
             quickEntryHotKey: HotKeyCombo?
         ) {
             self.hasActiveTasks = hasActiveTasks
             self.totalUnread = totalUnread
             self.conversations = conversations
+            self.projects = projects
             self.language = language
             self.quickEntryHotKey = quickEntryHotKey
+        }
+
+        /// 兼容旧版载荷：缺少 `projects` 字段时按空数组解码
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            hasActiveTasks = try container.decode(Bool.self, forKey: .hasActiveTasks)
+            totalUnread = try container.decode(Int.self, forKey: .totalUnread)
+            conversations = try container.decode([ConversationItem].self, forKey: .conversations)
+            projects = try container.decodeIfPresent([ProjectItem].self, forKey: .projects) ?? []
+            language = try container.decode(AppLanguage.self, forKey: .language)
+            quickEntryHotKey = try container.decodeIfPresent(HotKeyCombo.self, forKey: .quickEntryHotKey)
         }
     }
 
@@ -127,6 +183,8 @@ public enum MenuBarIPC {
         case openChat
         /// 打开指定服务器的会话（默认话题 / Bot id）独立窗口
         case openConversation(serverId: String, id: String)
+        /// 打开指定服务器的项目独立窗口
+        case openProject(serverId: String, id: String)
         case openSettings
         case quitCompletely
 
@@ -134,6 +192,8 @@ public enum MenuBarIPC {
         private static let openSettingsRaw = "open-settings"
         private static let quitCompletelyRaw = "quit-completely"
         private static let openConversationPrefix = "open-conversation:"
+        /// 打开项目动作前缀
+        private static let openProjectPrefix = "open-project:"
         /// 服务器标识与会话 id 的分隔符
         private static let payloadSeparator: Character = "|"
 
@@ -142,6 +202,8 @@ public enum MenuBarIPC {
             case .openChat: return Self.openChatRaw
             case .openConversation(let serverId, let id):
                 return "\(Self.openConversationPrefix)\(serverId)\(Self.payloadSeparator)\(id)"
+            case .openProject(let serverId, let id):
+                return "\(Self.openProjectPrefix)\(serverId)\(Self.payloadSeparator)\(id)"
             case .openSettings: return Self.openSettingsRaw
             case .quitCompletely: return Self.quitCompletelyRaw
             }
@@ -155,15 +217,24 @@ public enum MenuBarIPC {
             } else if rawPayload == Self.quitCompletelyRaw {
                 self = .quitCompletely
             } else if rawPayload.hasPrefix(Self.openConversationPrefix) {
-                let rest = rawPayload.dropFirst(Self.openConversationPrefix.count)
-                guard let separator = rest.firstIndex(of: Self.payloadSeparator) else { return nil }
-                let serverId = String(rest[..<separator])
-                let id = String(rest[rest.index(after: separator)...])
-                guard !serverId.isEmpty, !id.isEmpty else { return nil }
+                guard let (serverId, id) = Self.parseServerPayload(rawPayload, prefix: Self.openConversationPrefix) else { return nil }
                 self = .openConversation(serverId: serverId, id: id)
+            } else if rawPayload.hasPrefix(Self.openProjectPrefix) {
+                guard let (serverId, id) = Self.parseServerPayload(rawPayload, prefix: Self.openProjectPrefix) else { return nil }
+                self = .openProject(serverId: serverId, id: id)
             } else {
                 return nil
             }
+        }
+
+        /// 解析「前缀 + serverId|id」形式的动作负载，任一段为空时返回 nil
+        private static func parseServerPayload(_ payload: String, prefix: String) -> (String, String)? {
+            let rest = payload.dropFirst(prefix.count)
+            guard let separator = rest.firstIndex(of: payloadSeparator) else { return nil }
+            let serverId = String(rest[..<separator])
+            let id = String(rest[rest.index(after: separator)...])
+            guard !serverId.isEmpty, !id.isEmpty else { return nil }
+            return (serverId, id)
         }
     }
 

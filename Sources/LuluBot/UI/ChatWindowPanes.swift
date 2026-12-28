@@ -76,18 +76,6 @@ struct ChatWindowContext {
         }
     }
 
-    /// 主窗口当前项目主页上下文（独立窗口没有项目主页顶栏）
-    var projectHomeRef: ProjectHomeRef? {
-        guard isMain else { return nil }
-        return state.mainProjectHome
-    }
-
-    /// 主窗口项目主页所属连接
-    var projectHomeConnection: MacConnection? {
-        guard let home = projectHomeRef else { return nil }
-        return state.pool.connection(for: home.serverId)
-    }
-
     /// 当前窗口所属服务器连接（项目独立窗口按项目所属服务器解析，空项目也有连接）
     var connection: MacConnection? {
         switch mode {
@@ -103,11 +91,6 @@ struct ChatWindowContext {
     var target: ChatTarget? {
         guard let ref, let mirror = connection?.session.mirror else { return nil }
         return mirror.target(for: ref.conversationId)
-    }
-
-    /// 主窗口项目会话聊天页是否显示返回项目主页的 ‹ 按钮
-    var showsBackToProjectHome: Bool {
-        !isStandalone && target?.thread.projectId != nil
     }
 
     /// 独立窗口隔离键：Bot 独立窗口用会话复合键，项目独立窗口用项目窗口键；主窗口为 nil

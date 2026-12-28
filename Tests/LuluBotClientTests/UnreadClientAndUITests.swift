@@ -156,6 +156,7 @@ struct UnreadClientAndUITests {
         final class DummyTarget: NSObject {
             @objc func onOpenChat() {}
             @objc func onOpenConversation(_ sender: NSMenuItem) {}
+            @objc func onOpenProject(_ sender: NSMenuItem) {}
             @objc func onOpenSettings() {}
             @objc func onQuit() {}
         }
@@ -189,10 +190,12 @@ struct UnreadClientAndUITests {
         MenuBarMenuBuilder.populate(
             menu: menu,
             conversations: conversations,
+            projects: [],
             quickEntryHotKey: nil,
             target: target,
             openChatAction: #selector(DummyTarget.onOpenChat),
             openConversationAction: #selector(DummyTarget.onOpenConversation(_:)),
+            openProjectAction: #selector(DummyTarget.onOpenProject(_:)),
             openSettingsAction: #selector(DummyTarget.onOpenSettings),
             quitAction: #selector(DummyTarget.onQuit)
         )
@@ -215,6 +218,77 @@ struct UnreadClientAndUITests {
         #expect(conversationItems[0].badge?.itemCount == 4)
         #expect(conversationItems[1].badge == nil)
         #expect(conversationItems[2].badge?.itemCount == 12)
+    }
+
+    @Test("MenuBarMenuBuilder：活跃项目排在 Bot 列表之后，带圆角项目图标与状态 / 未读徽标，无项目时不画多余分割线")
+    func menuBarMenuBuilderRendersProjectSection() {
+        final class DummyTarget: NSObject {
+            @objc func onOpenChat() {}
+            @objc func onOpenConversation(_ sender: NSMenuItem) {}
+            @objc func onOpenProject(_ sender: NSMenuItem) {}
+            @objc func onOpenSettings() {}
+            @objc func onQuit() {}
+        }
+
+        let target = DummyTarget()
+        let menu = NSMenu()
+        MenuBarMenuBuilder.populate(
+            menu: menu,
+            conversations: [MenuBarIPC.ConversationItem(id: "bot-lulu", name: "Lulu", unreadCount: 0)],
+            projects: [
+                MenuBarIPC.ProjectItem(id: "prj-1", serverId: "local", name: "龙虾", unreadCount: 3),
+                MenuBarIPC.ProjectItem(id: "prj-2", serverId: "remote", name: "交付", unreadCount: 5, activity: L("待处理", "Needs Action")),
+            ],
+            quickEntryHotKey: nil,
+            target: target,
+            openChatAction: #selector(DummyTarget.onOpenChat),
+            openConversationAction: #selector(DummyTarget.onOpenConversation(_:)),
+            openProjectAction: #selector(DummyTarget.onOpenProject(_:)),
+            openSettingsAction: #selector(DummyTarget.onOpenSettings),
+            quitAction: #selector(DummyTarget.onQuit)
+        )
+
+        // 打开主窗口 + 分隔线 + 1 个会话 + 分隔线 + 2 个项目 + 分隔线 + 设置 + 退出 = 9 项
+        #expect(menu.items.count == 9)
+        #expect(menu.items[1].isSeparatorItem)
+        #expect(menu.items[3].isSeparatorItem)
+        #expect(menu.items[4].title == "龙虾")
+        #expect(menu.items[5].title == "交付")
+        #expect(menu.items[6].isSeparatorItem)
+        #expect(menu.items[4].tag == 0)
+        #expect(menu.items[5].tag == 1)
+        #expect(menu.items[4].action == #selector(DummyTarget.onOpenProject(_:)))
+        #expect(!menu.items[0].isSeparatorItem)
+        #expect(menu.items[7].title == L("设置", "Settings"))
+        #expect(menu.items[8].title == L("退出 \(L10n.appName)", "Quit \(L10n.appName)"))
+
+        // 项目图标：16×16pt @2x 非模板位图；状态徽标优先于未读数
+        let icon = menu.items[4].image
+        #expect(icon != nil)
+        #expect(icon?.isTemplate == false)
+        #expect(icon?.size == NSSize(width: MenuBarMenuBuilder.itemIconSize, height: MenuBarMenuBuilder.itemIconSize))
+        let rep = icon?.representations.first as? NSBitmapImageRep
+        #expect(rep?.pixelsWide == Int(MenuBarMenuBuilder.itemIconSize * 2))
+        #expect(menu.items[4].badge?.itemCount == 3)
+        #expect(menu.items[5].badge?.stringValue == L("待处理", "Needs Action"))
+
+        // 无活跃项目时项目区不占位也不多画分割线
+        let emptyMenu = NSMenu()
+        MenuBarMenuBuilder.populate(
+            menu: emptyMenu,
+            conversations: [MenuBarIPC.ConversationItem(id: "bot-lulu", name: "Lulu", unreadCount: 0)],
+            projects: [],
+            quickEntryHotKey: nil,
+            target: target,
+            openChatAction: #selector(DummyTarget.onOpenChat),
+            openConversationAction: #selector(DummyTarget.onOpenConversation(_:)),
+            openProjectAction: #selector(DummyTarget.onOpenProject(_:)),
+            openSettingsAction: #selector(DummyTarget.onOpenSettings),
+            quitAction: #selector(DummyTarget.onQuit)
+        )
+        #expect(emptyMenu.items.count == 6)
+        #expect(emptyMenu.items[3].isSeparatorItem)
+        #expect(!emptyMenu.items[4].isSeparatorItem)
     }
     #endif
 }

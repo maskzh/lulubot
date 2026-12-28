@@ -460,6 +460,33 @@ struct ProjectHomeTests {
         #expect(session.drafts.draft(for: windowDraft.id).segments.plainText == "独立窗口正在写")
     }
 
+    @Test("主窗口离开未发送草稿时丢弃自己持有的草稿，绝不误删项目独立窗口持有的草稿")
+    func discardOwnedDraftOnLeaveRespectsWindowDrafts() throws {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-draft-leave-\(UUID().uuidString).sock"), kind: .mobile))
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        session.mirror.apply(.bots([lead]))
+        session.mirror.apply(.projects([makeProject()]))
+        let mainDraft = try #require(session.beginProjectDraft(projectId: "prj-1"))
+        let windowDraft = try #require(session.beginProjectDraft(projectId: "prj-1"))
+        session.drafts.setPlainText("主窗口草稿", for: mainDraft.id)
+        session.drafts.setPlainText("独立窗口正在写", for: windowDraft.id)
+
+        // 回到同一草稿不丢弃
+        session.discardOwnedDraftOnLeave(from: mainDraft.id, to: mainDraft.id, ownedByOtherWindows: [windowDraft.id])
+        #expect(session.mirror.isDraftThread(mainDraft.id))
+
+        // 项目独立窗口持有的草稿即使主窗口切走也不误删
+        session.discardOwnedDraftOnLeave(from: windowDraft.id, to: "t-1", ownedByOtherWindows: [windowDraft.id])
+        #expect(session.mirror.isDraftThread(windowDraft.id))
+        #expect(session.drafts.draft(for: windowDraft.id).segments.plainText == "独立窗口正在写")
+
+        // 主窗口自己的草稿切到其他会话时清理
+        session.discardOwnedDraftOnLeave(from: mainDraft.id, to: "t-1", ownedByOtherWindows: [windowDraft.id])
+        #expect(!session.mirror.isDraftThread(mainDraft.id))
+        #expect(!session.drafts.hasContent(for: mainDraft.id))
+        #expect(session.mirror.isDraftThread(windowDraft.id))
+    }
+
     // MARK: - 已关闭话题发消息自动重开
 
     @Test("在已关闭话题里发消息先 reopenThread 再发送，并更新开放/已关闭缓存")

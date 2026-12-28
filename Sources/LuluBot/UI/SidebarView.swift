@@ -35,7 +35,7 @@ struct MacSidebarPane: View {
             )
             SidebarSearchBar(
                 search: state.homeSearch,
-                placeholder: L("搜索对话、项目与制品", "Search Chats, Projects & Artifacts"),
+                placeholder: L("搜索", "Search"),
                 focusToken: state.sidebarSearchFocusRevision
             )
             content
@@ -98,7 +98,7 @@ struct MacSidebarPane: View {
                                 name: name, dir: dir, leadBotId: leadId
                             ) else { return false }
                             newProjectConnection = nil
-                            state.openProjectHome(project.id, on: connection)
+                            state.openProjectInMain(ProjectHomeRef(serverId: connection.id, projectId: project.id))
                             return true
                         },
                         onCancel: { newProjectConnection = nil }

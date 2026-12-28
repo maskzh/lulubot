@@ -233,6 +233,19 @@ final class FloatingPanel: NSPanel {
         onEscape?()
     }
 
+    /// 点击侧栏搜索框以外区域时立刻失焦退出编辑（聊天输入框 ComposerNSTextView 不受影响）
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown,
+           let text = firstResponder as? NSText,
+           let searchField = text.delegate as? NSSearchField {
+            let hit = contentView?.superview?.hitTest(event.locationInWindow)
+            if hit == nil || (hit !== text && !hit!.isDescendant(of: searchField)) {
+                makeFirstResponder(nil)
+            }
+        }
+        super.sendEvent(event)
+    }
+
     override func close() {
         let wasVisible = isVisible
         super.close()

@@ -3,7 +3,7 @@ import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
 
-// MARK: - 项目：跨服列表与主区项目主页导航
+// MARK: - 项目：跨服列表与主区项目入口导航（Mac 侧栏项目会话树）
 
 extension AppState {
     /// 跨服活跃项目列表（侧栏项目分区用）
@@ -11,28 +11,17 @@ extension AppState {
         pool.activeProjectItems()
     }
 
-    /// 跨服已归档项目只读列表（侧栏底部 popover 用）
+    /// 跨服已归档项目只读列表（侧栏已归档分区用）
     var archivedProjectItems: [ServerProjectItem<ConversationModels>] {
         pool.archivedProjectItems()
     }
 
-    /// 主窗口主区当前有效目的地（项目已不存在时退回项目入口空态）
+    /// 主窗口主区当前有效目的地
     var mainDestination: MainDestination {
-        switch mainNavigation.destination {
-        case .conversation:
-            return .conversation
-        case .artifacts:
-            return .artifacts
-        case .projectsEmpty:
-            return .projectsEmpty
-        case .projectHome(let home):
-            guard let connection = pool.connection(for: home.serverId),
-                  connection.session.mirror.project(id: home.projectId) != nil else { return .projectsEmpty }
-            return .projectHome(home)
-        }
+        mainNavigation.destination
     }
 
-    /// 主窗口当前项目上下文（项目主页或项目内会话所属主页，已不存在时为 nil）
+    /// 主窗口当前项目上下文（项目空态或项目内会话所属项目，已不存在时为 nil）
     var mainProjectHome: ProjectHomeRef? {
         guard let home = mainNavigation.activeProjectHome,
               let connection = pool.connection(for: home.serverId),
@@ -40,21 +29,44 @@ extension AppState {
         return home
     }
 
-    /// 当前选中会话所属项目；停留在项目主页时取项目主页上下文（侧栏项目项高亮用）
-    func selectedProject(on connection: MacConnection) -> Project? {
-        if let home = mainProjectHome, home.serverId == connection.id {
-            return connection.session.mirror.project(id: home.projectId)
-        }
-        guard let ref = selectedConversationRef, ref.serverId == connection.id,
-              let target = connection.session.mirror.target(for: ref.conversationId) else { return nil }
-        return connection.session.mirror.project(for: target.thread)
+    /// 项目在侧栏项目树中是否展开（活跃项目默认展开，只受用户手动折叠集合约束）
+    func isProjectExpanded(_ home: ProjectHomeRef) -> Bool {
+        !collapsedProjectKeys.contains(home.compositeKey)
     }
 
-    /// 点击侧栏项目图标：主区切到该项目主页（对话入口与其他入口记忆位点保持不变）
-    func openProjectHome(_ projectId: String, on connection: MacConnection) {
-        guard connection.session.mirror.project(id: projectId) != nil else { return }
-        mainNavigation.openProjectHome(ProjectHomeRef(serverId: connection.id, projectId: projectId))
-        pool.connection(for: connection.id)?.session.toast = nil
+    /// 切换项目在侧栏项目树中的展开 / 折叠
+    func toggleProjectExpanded(_ home: ProjectHomeRef) {
+        if collapsedProjectKeys.contains(home.compositeKey) {
+            collapsedProjectKeys.remove(home.compositeKey)
+        } else {
+            collapsedProjectKeys.insert(home.compositeKey)
+        }
+    }
+
+    /// 确保项目在侧栏项目树中展开
+    func expandProject(_ home: ProjectHomeRef) {
+        collapsedProjectKeys.remove(home.compositeKey)
+    }
+
+    /// 切到项目入口并展开该项目：有开放会话则选中指定会话（或首条会话），暂无会话则显示项目空态
+    func openProjectInMain(_ home: ProjectHomeRef, conversationRef: ConversationRef? = nil) {
+        guard let connection = pool.connection(for: home.serverId),
+              connection.session.mirror.project(id: home.projectId) != nil else { return }
+        expandProject(home)
+        if let conversationRef,
+           conversationRef.serverId == home.serverId,
+           isConversationAvailable(conversationRef),
+           connection.session.mirror.thread(id: conversationRef.conversationId)?.projectId == home.projectId {
+            selectConversation(conversationRef)
+            return
+        }
+        if let first = connection.session.mirror.projectHomeRows(projectId: home.projectId).first {
+            selectConversation(ConversationRef(serverId: connection.id, conversationId: first.id))
+            return
+        }
+        discardMainWindowDraftIfLeaving(mainNavigation.activeConversationRef, to: nil)
+        mainNavigation.openProject(home)
+        connection.session.toast = nil
         panelFocusRevision += 1
     }
 
@@ -64,25 +76,42 @@ extension AppState {
         panelFocusRevision += 1
     }
 
-    /// 点击已归档项目：同样进入项目主页只读态
+    /// 点击已归档项目：进入该项目只读会话（无开放会话时显示只读空态）
     func openArchivedProject(_ item: ServerProjectItem<ConversationModels>) {
-        openProjectHome(item.project.id, on: item.connection)
+        openProjectInMain(ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id))
     }
 
-    /// 聊天页左上角 ‹ 返回项目主页（优先沿用当前项目上下文，其次按当前话题所属项目推导）
-    func backToProjectHome() {
-        guard let ref = selectedConversation,
-              let connection = connection(for: ref),
-              let thread = connection.session.mirror.thread(id: ref.conversationId),
-              let projectId = mainNavigation.activeProjectHome?.projectId ?? thread.projectId else { return }
-        openProjectHome(projectId, on: connection)
-    }
-
-    /// 为项目成员开启懒创建草稿话题并在主区打开其聊天页（发出首条消息才真正创建话题）
+    /// 为项目开启懒创建草稿会话并在主窗口选中其聊天页（发出首条消息才真正创建会话）
     func startProjectDraft(projectId: String, botId: String? = nil, on connection: MacConnection? = nil) {
         let context = mainNavigation.activeProjectHome
         let target = connection ?? pool.connection(for: context?.serverId ?? "") ?? localConnection
         guard let draft = target.session.beginProjectDraft(projectId: projectId, botId: botId) else { return }
         selectConversation(ConversationRef(serverId: target.id, conversationId: draft.id))
+    }
+
+    /// 主窗口离开自己发起的未发送草稿时丢弃它（项目独立窗口持有的草稿绝不误删）
+    func discardMainWindowDraftIfLeaving(_ previous: ConversationRef?, to next: ConversationRef?) {
+        guard let previous, let connection = pool.connection(for: previous) else { return }
+        let nextId = next?.serverId == previous.serverId ? next?.conversationId : nil
+        connection.session.discardOwnedDraftOnLeave(
+            from: previous.conversationId,
+            to: nextId,
+            ownedByOtherWindows: ownedProjectWindowDraftIds
+        )
+    }
+
+    /// 项目内当前会话失效时顺延：优先同项目下一条开放会话，无则回到项目空态（绝不回退私聊）
+    func advanceProjectConversationAfterUnavailable() {
+        guard case .conversation(let ref, let home) = mainNavigation.projectsLocation else { return }
+        let connection = pool.connection(for: home.serverId)
+        guard connection?.session.mirror.project(id: home.projectId) != nil else {
+            mainNavigation.removeProject(serverId: home.serverId, projectId: home.projectId)
+            ensureProjectSelection()
+            return
+        }
+        guard !isConversationAvailable(ref) else { return }
+        let nextId = connection?.session.mirror.projectHomeRows(projectId: home.projectId).first?.id
+        let next = nextId.map { ConversationRef(serverId: home.serverId, conversationId: $0) }
+        mainNavigation.fallbackProjectConversation(to: next)
     }
 }

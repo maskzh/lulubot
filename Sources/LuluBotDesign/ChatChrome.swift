@@ -406,6 +406,7 @@ public struct TranscriptJumpToBottomButton: View {
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
+                .linkPointer()
                 .glassEffect(.regular.interactive(), in: .circle)
                 .glassEffectTransition(.identity)
                 // 未读徽标必须绘制在玻璃容器之外，避免被 Liquid Glass 合成盖住或按下时裁切

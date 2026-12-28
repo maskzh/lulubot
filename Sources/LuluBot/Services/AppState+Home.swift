@@ -52,19 +52,29 @@ extension AppState {
         }
     }
 
-    /// 项目入口且当前没有有效项目时：有活跃项目自动选中首项进入项目主页，否则保持空态
+    /// 项目入口：无项目位点时自动选中首个活跃项目；项目已不存在时清理并顺延；项目内失效会话顺延同项目会话或回到项目空态
     func ensureProjectSelection() {
         guard mainNavigation.section == .projects else { return }
-        if let home = mainNavigation.activeProjectHome {
-            if pool.connection(for: home.serverId)?.session.mirror.project(id: home.projectId) != nil {
-                // 项目内会话在后台被关闭 / 删除时退回项目主页，绝不回退到私聊列表
-                mainNavigation.fallbackUnavailableProjectConversation(isAvailable: isConversationAvailable)
+        let projectExists: (ProjectHomeRef) -> Bool = { home in
+            self.pool.connection(for: home.serverId)?.session.mirror.project(id: home.projectId) != nil
+        }
+        switch mainNavigation.projectsLocation {
+        case .empty:
+            guard let first = filteredActiveProjectItems.first else { return }
+            openProjectInMain(ProjectHomeRef(serverId: first.connection.id, projectId: first.project.id))
+        case .project(let home):
+            guard !projectExists(home) else { return }
+            mainNavigation.removeProject(serverId: home.serverId, projectId: home.projectId)
+            ensureProjectSelection()
+        case .conversation(let ref, let home):
+            guard projectExists(home) else {
+                mainNavigation.removeProject(serverId: home.serverId, projectId: home.projectId)
+                ensureProjectSelection()
                 return
             }
-            mainNavigation.removeProject(serverId: home.serverId, projectId: home.projectId)
+            guard !isConversationAvailable(ref) else { return }
+            advanceProjectConversationAfterUnavailable()
         }
-        guard let first = filteredActiveProjectItems.first else { return }
-        mainNavigation.openProjectHome(ProjectHomeRef(serverId: first.connection.id, projectId: first.project.id))
     }
 
     /// 更新共享服务器筛选：同步制品模型使用的服务器范围

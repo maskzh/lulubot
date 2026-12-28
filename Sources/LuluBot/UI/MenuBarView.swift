@@ -10,6 +10,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let state: AppState
     private let onOpenChat: () -> Void
     private let onOpenConversation: (ConversationRef) -> Void
+    private let onOpenProject: (ProjectHomeRef) -> Void
     private let onOpenSettings: () -> Void
     /// 彻底退出（连同 herdr-core 中的 Bot）
     private let onQuit: () -> Void
@@ -17,17 +18,20 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
     private var menuConversations: [MenuBarIPC.ConversationItem] = []
+    private var menuProjects: [MenuBarIPC.ProjectItem] = []
 
     init(
         state: AppState,
         onOpenChat: @escaping () -> Void,
         onOpenConversation: @escaping (ConversationRef) -> Void,
+        onOpenProject: @escaping (ProjectHomeRef) -> Void,
         onOpenSettings: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.state = state
         self.onOpenChat = onOpenChat
         self.onOpenConversation = onOpenConversation
+        self.onOpenProject = onOpenProject
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -65,14 +69,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     // MARK: - NSMenuDelegate
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menuConversations = state.menuBarStatePayload().conversations
+        let payload = state.menuBarStatePayload()
+        menuConversations = payload.conversations
+        menuProjects = payload.projects
         MenuBarMenuBuilder.populate(
             menu: menu,
             conversations: menuConversations,
+            projects: menuProjects,
             quickEntryHotKey: state.quickEntryHotKey,
             target: self,
             openChatAction: #selector(handleOpenChat),
             openConversationAction: #selector(handleOpenConversation(_:)),
+            openProjectAction: #selector(handleOpenProject(_:)),
             openSettingsAction: #selector(handleOpenSettings),
             quitAction: #selector(handleQuit)
         )
@@ -86,6 +94,12 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         guard menuConversations.indices.contains(sender.tag) else { return }
         let item = menuConversations[sender.tag]
         onOpenConversation(ConversationRef(serverId: item.serverId ?? MenuBarIPC.localServerId, conversationId: item.id))
+    }
+
+    @objc private func handleOpenProject(_ sender: NSMenuItem) {
+        guard menuProjects.indices.contains(sender.tag) else { return }
+        let item = menuProjects[sender.tag]
+        onOpenProject(ProjectHomeRef(serverId: item.serverId ?? MenuBarIPC.localServerId, projectId: item.id))
     }
 
     @objc private func handleOpenSettings() {

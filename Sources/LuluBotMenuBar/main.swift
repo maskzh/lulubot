@@ -18,6 +18,10 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         statePayload?.conversations ?? []
     }
 
+    private var activeProjects: [MenuBarIPC.ProjectItem] {
+        statePayload?.projects ?? []
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         attachParentExitMonitor()
@@ -85,10 +89,12 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         MenuBarMenuBuilder.populate(
             menu: menu,
             conversations: activeConversations,
+            projects: activeProjects,
             quickEntryHotKey: quickEntryHotKey,
             target: self,
             openChatAction: #selector(handleOpenChat),
             openConversationAction: #selector(handleOpenConversation(_:)),
+            openProjectAction: #selector(handleOpenProject(_:)),
             openSettingsAction: #selector(handleOpenSettings),
             quitAction: #selector(handleQuit)
         )
@@ -113,6 +119,14 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         // 话题独立窗口允许直接在当前全屏 Space 上方打开，不切走全屏 Space
         let item = items[sender.tag]
         postAction(.openConversation(serverId: item.serverId ?? MenuBarIPC.localServerId, id: item.id))
+    }
+
+    @objc private func handleOpenProject(_ sender: NSMenuItem) {
+        let items = activeProjects
+        guard items.indices.contains(sender.tag) else { return }
+        // 项目独立窗口与 Bot 独立窗口一致：直接在当前全屏 Space 上方打开，不切走全屏 Space
+        let item = items[sender.tag]
+        postAction(.openProject(serverId: item.serverId ?? MenuBarIPC.localServerId, id: item.id))
     }
 
     @objc private func handleOpenSettings() {

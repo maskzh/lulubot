@@ -132,99 +132,6 @@ struct SidebarConversationList: View {
     }
 }
 
-// MARK: - 项目入口：活跃项目 + 可折叠已归档分区
-
-/// 侧栏项目列表：受共享服务器筛选约束的活跃项目，底部附可折叠的已归档分区
-struct SidebarProjectList: View {
-    @Bindable var state: AppState
-    /// 双击项目行 / 右键「在新窗口中打开」的项目独立窗口入口
-    let onOpenProjectWindow: (ProjectHomeRef) -> Void
-
-    /// 已归档分区是否展开
-    @State private var showsArchived = false
-
-    var body: some View {
-        let active = state.filteredActiveProjectItems
-        let archived = state.filteredArchivedProjectItems
-        ScrollView {
-            LazyVStack(spacing: SidebarMetrics.rowSpacing) {
-                if active.isEmpty && archived.isEmpty {
-                    SidebarEmptyHint(
-                        symbol: "folder.badge.plus",
-                        title: L("还没有项目", "No Projects Yet"),
-                        message: L("点右上角 + 新建一个项目", "Click + at the top to create a project")
-                    )
-                }
-                ForEach(active, id: \.id) { item in
-                    activeRow(item)
-                }
-                if !archived.isEmpty {
-                    archivedSection(archived)
-                }
-            }
-            .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
-            .padding(.vertical, DS.Spacing.sm)
-        }
-        .scrollIndicators(.never)
-        .scrollEdgeEffectStyle(.soft, for: .all)
-    }
-
-    private func activeRow(_ item: ServerProjectItem<ConversationModels>) -> some View {
-        let home = state.mainProjectHome
-        let isSelected = home?.serverId == item.connection.id && home?.projectId == item.project.id
-        return SidebarProjectRow(
-            data: item.listItem,
-            isSelected: isSelected,
-            showsServerName: state.isMultiServer,
-            serverName: state.serverTitle(for: item.connection.id),
-            onSelect: { state.openProjectHome(item.project.id, on: item.connection) },
-            onOpenWindow: {
-                onOpenProjectWindow(ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id))
-            }
-        )
-        .equatable()
-    }
-
-    private func archivedSection(_ archived: [ServerProjectItem<ConversationModels>]) -> some View {
-        VStack(spacing: SidebarMetrics.rowSpacing) {
-            Button {
-                showsArchived.toggle()
-            } label: {
-                HStack(spacing: DS.Spacing.xs) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .rotationEffect(.degrees(showsArchived ? 90 : 0))
-                    Text(L("已归档 (\(archived.count))", "Archived (\(archived.count))"))
-                        .font(.caption.weight(.semibold))
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-                .padding(.vertical, DS.Spacing.sm)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .hoverTextButton()
-            .accessibilityLabel(L("已归档 (\(archived.count))", "Archived (\(archived.count))"))
-            .accessibilityValue(showsArchived ? L("已展开", "Expanded") : L("已折叠", "Collapsed"))
-
-            if showsArchived {
-                ForEach(archived, id: \.id) { item in
-                    SidebarArchivedProjectRow(
-                        data: item.listItem,
-                        serverName: state.serverTitle(for: item.connection.id),
-                        onOpenWindow: {
-                            onOpenProjectWindow(ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id))
-                        },
-                        onSelect: { state.openArchivedProject(item) }
-                    )
-                }
-            }
-        }
-        .padding(.top, DS.Spacing.sm)
-    }
-}
-
 // MARK: - 制品入口：类型与服务器筛选导航
 
 /// 侧栏制品筛选导航（布局零跳动）：类型分组绑定共享 ArtifactModel.selectedKind，多服时显示服务器分组
@@ -371,7 +278,9 @@ struct SidebarSearchResults: View {
             isSelected: false,
             showsServerName: state.isMultiServer,
             serverName: state.serverTitle(for: item.connection.id),
-            onSelect: { state.openProjectHome(item.project.id, on: item.connection) },
+            onSelect: {
+                state.openProjectInMain(ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id))
+            },
             onOpenWindow: nil
         )
         .equatable()

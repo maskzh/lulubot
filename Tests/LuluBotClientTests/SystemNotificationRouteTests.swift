@@ -27,4 +27,18 @@ struct SystemNotificationRouteTests {
         #expect(SystemNotificationRoute.target(fromUserInfo: ["serverId": "remote:7788"]) == nil)
         #expect(SystemNotificationRoute.target(fromUserInfo: [:]) == nil)
     }
+
+    @Test("项目会话的独立窗口目标一律路由到项目独立两栏窗口并选中该会话，私聊会话走 Bot 独立窗口")
+    func standaloneWindowRoutePrefersProjectWindowForProjectSession() {
+        let ref = ConversationRef(serverId: "remote:7788", conversationId: "thread-1")
+        #expect(
+            ConversationStandaloneRoute.resolve(ref: ref, projectId: "prj-1")
+                == .projectWindow(
+                    ProjectHomeRef(serverId: "remote:7788", projectId: "prj-1"),
+                    conversation: ref
+                )
+        )
+        #expect(ConversationStandaloneRoute.resolve(ref: ref, projectId: nil) == .conversationWindow(ref))
+        #expect(ConversationStandaloneRoute.resolve(ref: ref, projectId: "") == .conversationWindow(ref))
+    }
 }

@@ -4,12 +4,11 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 主窗口右侧主内容区：在对话 / 项目主页 / 制品页之间切换。
+/// 主窗口右侧主内容区：在对话 / 项目空态 / 制品页之间切换。
 /// 三个目的地都是常驻 child VC，切换只改可见性；对话面板保活并复用其滚动视图与挂载池。
 @MainActor
 final class MainContentController: NSViewController {
     let conversation: ConversationPaneController
-    private let projectHome: ProjectHomePaneController
     private let artifacts: ArtifactsPaneController
     private let projectsEmpty: ProjectsEmptyPaneController
     private let state: AppState
@@ -22,9 +21,8 @@ final class MainContentController: NSViewController {
     init(state: AppState, context: ChatWindowContext, actions: ChatWindowActions) {
         self.state = state
         conversation = ConversationPaneController(state: state, context: context, actions: actions)
-        projectHome = ProjectHomePaneController(state: state, context: context, actions: actions)
         artifacts = ArtifactsPaneController(state: state, context: context, actions: actions)
-        projectsEmpty = ProjectsEmptyPaneController()
+        projectsEmpty = ProjectsEmptyPaneController(state: state)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -36,11 +34,9 @@ final class MainContentController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        addPane(projectHome)
         addPane(artifacts)
         addPane(projectsEmpty)
         addPane(conversation)
-        projectHome.hide()
         artifacts.hide()
         projectsEmpty.hide()
     }
@@ -77,33 +73,17 @@ final class MainContentController: NSViewController {
     private func apply(_ destination: MainDestination) {
         switch destination {
         case .conversation:
-            projectHome.hide()
             artifacts.hide()
             projectsEmpty.hide()
             setConversationVisible(true)
         case .artifacts:
             setConversationVisible(false)
-            projectHome.hide()
             projectsEmpty.hide()
             artifacts.show()
         case .projectsEmpty:
             setConversationVisible(false)
-            projectHome.hide()
             artifacts.hide()
             projectsEmpty.show()
-        case .projectHome(let home):
-            guard let connection = state.pool.connection(for: home.serverId),
-                  connection.session.mirror.project(id: home.projectId) != nil else {
-                projectHome.hide()
-                artifacts.hide()
-                setConversationVisible(false)
-                projectsEmpty.show()
-                return
-            }
-            setConversationVisible(false)
-            artifacts.hide()
-            projectsEmpty.hide()
-            projectHome.show(home: home, connection: connection)
         }
     }
 
@@ -115,85 +95,13 @@ final class MainContentController: NSViewController {
     }
 }
 
-/// 项目主页目的地：自带项目主页顶栏 + 共享 `ProjectHomeView` 内容宿主
-@MainActor
-final class ProjectHomePaneController: NSViewController {
-    private let state: AppState
-    private let topBarHost: NSHostingView<ProjectHomeTopBar>
-    private let contentHost: NSHostingView<AnyView>
-    /// 当前内容对应的「服务器|项目」键，避免重复重建 SwiftUI 根视图
-    private var projectKey: String?
-
-    init(state: AppState, context: ChatWindowContext, actions: ChatWindowActions) {
-        self.state = state
-        topBarHost = NSHostingView(rootView: ProjectHomeTopBar(state: state, context: context, actions: actions))
-        contentHost = NSHostingView(rootView: AnyView(EmptyView()))
-        super.init(nibName: nil, bundle: nil)
-        topBarHost.sizingOptions = []
-        topBarHost.safeAreaRegions = []
-        contentHost.sizingOptions = []
-        contentHost.safeAreaRegions = []
-    }
-
-    required init?(coder _: NSCoder) { nil }
-
-    override func loadView() {
-        view = NSView()
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        topBarHost.translatesAutoresizingMaskIntoConstraints = false
-        contentHost.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(topBarHost)
-        view.addSubview(contentHost)
-        NSLayoutConstraint.activate([
-            topBarHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topBarHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topBarHost.topAnchor.constraint(equalTo: view.topAnchor),
-            topBarHost.heightAnchor.constraint(equalToConstant: ChatTopBarMetrics.height),
-            contentHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            contentHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            contentHost.topAnchor.constraint(equalTo: topBarHost.bottomAnchor),
-            contentHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-    }
-
-    /// 显示指定项目主页：项目变化时重建内容宿主并丢弃旧草稿
-    func show(home: ProjectHomeRef, connection: MacConnection) {
-        if projectKey != home.compositeKey {
-            projectKey = home.compositeKey
-            connection.session.discardDraftThreads(projectId: home.projectId, excluding: state.ownedProjectWindowDraftIds)
-            contentHost.rootView = AnyView(
-                ChatProjectHomeHostView(state: state, connection: connection, projectId: home.projectId)
-            )
-        }
-        view.isHidden = false
-    }
-
-    /// 隐藏并清空内容宿主
-    func hide() {
-        view.isHidden = true
-        projectKey = nil
-        contentHost.rootView = AnyView(EmptyView())
-    }
-}
-
-/// 项目入口空态目的地：没有任何活跃项目时显示原生空状态（绝不错误展示聊天页）
+/// 项目入口空态目的地：没有活跃项目或选中项目暂无会话时显示原生空状态（绝不错误展示聊天页）
 @MainActor
 final class ProjectsEmptyPaneController: NSViewController {
     private let host: NSHostingView<AnyView>
 
-    init() {
-        host = NSHostingView(rootView: AnyView(
-            ContentUnavailableView(
-                L("还没有项目", "No Projects Yet"),
-                systemImage: "folder.badge.plus",
-                description: Text(L("点侧栏右上角 + 新建一个项目", "Click + in the sidebar to create a project"))
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(DS.Surface.pageBackground)
-        ))
+    init(state: AppState) {
+        host = NSHostingView(rootView: AnyView(ProjectsEmptyView(state: state)))
         super.init(nibName: nil, bundle: nil)
         host.sizingOptions = []
         host.safeAreaRegions = []
@@ -287,25 +195,37 @@ final class ArtifactsPaneController: NSViewController {
     }
 }
 
-/// 主窗口项目主页宿主视图（共享 ProjectHomeView，点击会话行进入主区聊天页）
-struct ChatProjectHomeHostView: View {
+/// 项目入口空态内容：没有任何活跃项目时提示新建项目；选定项目暂无会话时提示点项目右侧 + 新建会话
+private struct ProjectsEmptyView: View {
     let state: AppState
-    let connection: MacConnection
-    let projectId: String
 
     var body: some View {
-        ProjectHomeView(
-            session: connection.session,
-            projectId: projectId,
-            onOpenThread: { thread in
-                state.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
-            },
-            terminalEntry: state.sessionTerminalEntry(for: connection),
-            onOpenTerminal: { thread, bot in
-                state.sessionTerminalAction(for: thread, owner: bot, connection: connection).action()
-            },
-            models: connection.conversationModels
-        )
-        .environment(\.remoteFiles, connection.session.remoteFiles)
+        let _ = state.clientPreferences.language
+        Group {
+            if let home = state.mainProjectHome,
+               let project = state.pool.connection(for: home.serverId)?.session.mirror.project(id: home.projectId) {
+                if project.status == .active {
+                    ContentUnavailableView {
+                        Label(L("还没有会话", "No Sessions Yet"), systemImage: "bubble.left.and.bubble.right")
+                    } description: {
+                        Text(L("点项目右侧 + 新建会话", "Click + next to the project to start a new session"))
+                    }
+                } else {
+                    ContentUnavailableView(
+                        L("暂无开放会话", "No Open Sessions"),
+                        systemImage: "bubble.left.and.bubble.right",
+                        description: Text(L("已归档项目仅可查看历史会话", "Archived projects are read-only"))
+                    )
+                }
+            } else {
+                ContentUnavailableView(
+                    L("还没有项目", "No Projects Yet"),
+                    systemImage: "folder.badge.plus",
+                    description: Text(L("点侧栏右上角 + 新建一个项目", "Click + in the sidebar to create a project"))
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DS.Surface.pageBackground)
     }
 }

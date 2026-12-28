@@ -83,7 +83,7 @@ extension AppState {
 
     /// 选中项失效（话题被关闭 / 服务器被移除 / 选中态与默认话题不一致）时回退
     func ensureValidSelection() {
-        // 停留在项目主页或制品页时不因后台会话事件把用户踢回聊天
+        // 停留在项目空态或制品页时不因后台会话事件把用户踢回聊天
         guard case .conversation = mainDestination else { return }
         if let selected = selectedConversation, isConversationAvailable(selected) { return }
         switch mainNavigation.section {
@@ -92,9 +92,8 @@ extension AppState {
             mainNavigation.fallbackConversation(to: first.ref)
             UserDefaults.standard.set(first.ref.compositeKey, forKey: AppState.selectedConversationDefaultsKey)
         case .projects:
-            // 项目内会话失效时退回所属项目主页（项目已不存在则交给 ensureProjectSelection 顺延）
-            mainNavigation.backToProjectHome()
-            ensureProjectSelection()
+            // 项目内会话失效时优先顺延同项目下一条开放会话，无则回到项目空态（绝不回退到私聊列表）
+            advanceProjectConversationAfterUnavailable()
         case .artifacts:
             mainNavigation.fallbackConversation()
         }

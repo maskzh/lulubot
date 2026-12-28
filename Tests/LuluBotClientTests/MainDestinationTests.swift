@@ -21,7 +21,6 @@ struct MainDestinationTests {
         #expect(state.destination == .conversation)
         #expect(state.activeConversationRef == nil)
         #expect(state.activeProjectHome == nil)
-        #expect(state.projectHome == nil)
     }
 
     @Test("选中私聊进入对话入口并更新最近会话记忆")
@@ -36,22 +35,23 @@ struct MainDestinationTests {
         #expect(state.activeProjectHome == nil)
     }
 
-    @Test("进入项目主页：项目入口记住主页，对话入口记忆不变")
-    func openProjectHomeKeepsChatMemory() {
+    @Test("选定项目但暂无会话：项目入口记住项目并显示项目空态，对话入口记忆不变")
+    func openProjectKeepsChatMemory() {
         var state = MainNavigationState()
         state.selectConversation(chat, projectId: nil)
-        state.openProjectHome(local)
+        state.openProject(local)
         #expect(state.section == .projects)
-        #expect(state.projectsLocation == .home(local))
-        #expect(state.destination == .projectHome(local))
-        #expect(state.projectHome == local)
+        #expect(state.projectsLocation == .project(local))
+        #expect(state.projectsLocation.project == local)
+        #expect(state.projectsLocation.conversationRef == nil)
+        #expect(state.destination == .projectsEmpty)
         #expect(state.activeProjectHome == local)
         #expect(state.activeConversationRef == nil)
         #expect(state.lastChatRef == chat)
     }
 
-    @Test("项目内会话绑定所属项目主页，返回时回到项目主页")
-    func projectConversationReturnsToProjectHome() {
+    @Test("项目内会话绑定所属项目，项目上下文持续有效")
+    func projectConversationBindsProject() {
         var state = MainNavigationState()
         state.selectConversation(chat, projectId: nil)
         state.selectConversation(projectChat, projectId: "prj-a")
@@ -60,16 +60,38 @@ struct MainDestinationTests {
         #expect(state.destination == .conversation)
         #expect(state.activeConversationRef == projectChat)
         #expect(state.activeProjectHome == local)
-        #expect(state.projectHome == nil)
         // 对话入口记忆保持不变
         #expect(state.lastChatRef == chat)
+    }
 
-        state.backToProjectHome()
+    @Test("项目内会话失效时优先顺延同项目下一条开放会话，无会话时停留在项目空态")
+    func fallbackProjectConversationStaysInProject() {
+        var state = MainNavigationState()
+        state.selectConversation(chat, projectId: nil)
+        state.selectConversation(projectChat, projectId: "prj-a")
+
+        state.fallbackProjectConversation(to: projectChat2)
         #expect(state.section == .projects)
-        #expect(state.projectsLocation == .home(local))
-        #expect(state.destination == .projectHome(local))
+        #expect(state.projectsLocation == .conversation(projectChat2, project: local))
+        #expect(state.destination == .conversation)
+        #expect(state.activeConversationRef == projectChat2)
+        #expect(state.activeProjectHome == local)
+        #expect(state.lastChatRef == chat)
+
+        state.fallbackProjectConversation(to: nil)
+        #expect(state.section == .projects)
+        #expect(state.projectsLocation == .project(local))
+        #expect(state.destination == .projectsEmpty)
         #expect(state.activeConversationRef == nil)
         #expect(state.activeProjectHome == local)
+        #expect(state.lastChatRef == chat)
+
+        // 已处于项目空态或私聊入口时顺延无副作用
+        state.fallbackProjectConversation(to: projectChat)
+        #expect(state.projectsLocation == .project(local))
+        state.selectConversation(chat, projectId: nil)
+        state.fallbackProjectConversation(to: projectChat)
+        #expect(state.section == .chats)
         #expect(state.lastChatRef == chat)
     }
 
@@ -96,11 +118,11 @@ struct MainDestinationTests {
         #expect(state.activeConversationRef == projectChat)
         #expect(state.activeProjectHome == local)
 
-        state.backToProjectHome()
+        state.fallbackProjectConversation(to: nil)
         state.openArtifacts()
         state.selectSection(.projects)
-        #expect(state.destination == .projectHome(local))
-        #expect(state.projectsLocation == .home(local))
+        #expect(state.destination == .projectsEmpty)
+        #expect(state.projectsLocation == .project(local))
 
         state.selectSection(.chats)
         #expect(state.activeConversationRef == chat)
@@ -122,7 +144,7 @@ struct MainDestinationTests {
         #expect(state.activeProjectHome == local)
     }
 
-    @Test("跨项目切换会话会替换项目位点")
+    @Test("跨项目切换会话与切换选定项目会替换项目位点")
     func crossProjectSwitch() {
         var state = MainNavigationState()
         state.selectConversation(projectChat, projectId: "prj-a")
@@ -131,22 +153,14 @@ struct MainDestinationTests {
         #expect(state.activeConversationRef == projectChat2)
         #expect(state.activeProjectHome == otherProject)
 
-        state.openProjectHome(local)
-        #expect(state.projectsLocation == .home(local))
+        state.openProject(local)
+        #expect(state.projectsLocation == .project(local))
         #expect(state.activeProjectHome == local)
-    }
+        #expect(state.activeConversationRef == nil)
 
-    @Test("项目内会话失效时回退到所属项目主页")
-    func fallbackProjectConversationToHome() {
-        var state = MainNavigationState()
-        state.selectConversation(chat, projectId: nil)
-        state.selectConversation(projectChat, projectId: "prj-a")
-        state.fallbackConversation()
-        #expect(state.section == .projects)
-        #expect(state.projectsLocation == .home(local))
-        #expect(state.destination == .projectHome(local))
-        #expect(state.activeProjectHome == local)
-        #expect(state.lastChatRef == chat)
+        state.openProjectConversation(projectChat, project: otherProject)
+        #expect(state.projectsLocation == .conversation(projectChat, project: otherProject))
+        #expect(state.activeConversationRef == projectChat)
     }
 
     @Test("对话入口失效会话顺延到首项，不影响项目记忆位点")
@@ -164,12 +178,12 @@ struct MainDestinationTests {
     @Test("删除项目时只清理命中项目的位点，不影响其他项目")
     func removeProject() {
         var state = MainNavigationState()
-        state.openProjectHome(local)
+        state.openProject(local)
         state.removeProject(serverId: "local", projectId: "prj-b")
-        #expect(state.projectsLocation == .home(local))
+        #expect(state.projectsLocation == .project(local))
 
         state.removeProject(serverId: "remote")
-        #expect(state.projectsLocation == .home(local))
+        #expect(state.projectsLocation == .project(local))
 
         state.removeProject(serverId: "local", projectId: "prj-a")
         #expect(state.projectsLocation == .empty)
@@ -181,18 +195,23 @@ struct MainDestinationTests {
         #expect(state.projectsLocation == .conversation(projectChat, project: local))
         state.removeProject(serverId: "local", projectId: "prj-a")
         #expect(state.projectsLocation == .empty)
+
+        state.selectConversation(projectChat, projectId: "prj-a")
+        state.removeProject(serverId: "local")
+        #expect(state.projectsLocation == .empty)
     }
 
-    @Test("项目不再存在时按所属项目校验清理主页或项目内会话")
+    @Test("项目不再存在时按所属项目校验清理项目空态与项目内会话")
     func removeMissingProject() {
         var state = MainNavigationState()
-        state.openProjectHome(local)
+        state.openProject(local)
         state.removeMissingProject(serverId: "remote") { _ in false }
-        #expect(state.projectsLocation == .home(local))
+        #expect(state.projectsLocation == .project(local))
         state.removeMissingProject(serverId: "local") { _ in true }
-        #expect(state.projectsLocation == .home(local))
+        #expect(state.projectsLocation == .project(local))
         state.removeMissingProject(serverId: "local") { _ in false }
         #expect(state.projectsLocation == .empty)
+        #expect(state.activeProjectHome == nil)
 
         state.selectConversation(projectChat, projectId: "prj-a")
         state.removeMissingProject(serverId: "local") { projectId in projectId != "prj-a" }
@@ -205,23 +224,23 @@ struct MainDestinationTests {
     func removeServer() {
         var state = MainNavigationState()
         state.selectConversation(chat, projectId: nil)
-        state.openProjectHome(local)
+        state.openProject(local)
         state.removeServer("remote")
         #expect(state.lastChatRef == chat)
-        #expect(state.projectsLocation == .home(local))
+        #expect(state.projectsLocation == .project(local))
 
         state.removeServer("local")
         #expect(state.lastChatRef == nil)
         #expect(state.projectsLocation == .empty)
 
-        state.openProjectHome(remote)
+        state.openProject(remote)
         state.selectConversation(ConversationRef(serverId: "remote", conversationId: "t-r"), projectId: "prj-a")
         state.removeServer("remote")
         #expect(state.lastChatRef == nil)
         #expect(state.projectsLocation == .empty)
     }
 
-    @Test("项目入口为空时目的地按对话处理但无绑定会话，非对话目的地不回退首会话")
+    @Test("项目入口为空或项目空态时目的地按空态处理，非对话目的地不回退首会话")
     func emptyProjectsDestinationAndResolution() {
         var state = MainNavigationState(section: .projects)
         #expect(state.destination == .projectsEmpty)
@@ -232,7 +251,8 @@ struct MainDestinationTests {
         #expect(state.resolveConversationRef(selected: "s1", isAvailable: { _ in true }, fallback: { "fallback" }) == nil)
         #expect(state.resolveConversationRef(selected: "gone", isAvailable: { _ in false }, fallback: { "fallback" }) == nil)
 
-        state.openProjectHome(local)
+        state.openProject(local)
+        #expect(state.destination == .projectsEmpty)
         #expect(state.resolveConversationRef(selected: "s1", isAvailable: { _ in true }, fallback: { "fallback" }) == nil)
 
         state.selectConversation(projectChat, projectId: "prj-a")
@@ -287,32 +307,5 @@ struct MainDestinationTests {
             fallback: { chat2 }
         )
         #expect(chatResolved == chat2)
-    }
-
-    @Test("切回项目入口时项目会话已失效则退回所属项目主页")
-    func unavailableProjectConversationReturnsToProjectHome() {
-        var state = MainNavigationState()
-        state.selectConversation(chat, projectId: nil)
-        state.selectConversation(projectChat, projectId: "prj-a")
-        state.selectSection(.chats)
-
-        // 会话仍可用：不改变项目位点
-        state.selectSection(.projects)
-        state.fallbackUnavailableProjectConversation(isAvailable: { $0 == projectChat })
-        #expect(state.projectsLocation == .conversation(projectChat, project: local))
-        #expect(state.destination == .conversation)
-
-        // 会话后台失效：退回项目主页，不回退私聊
-        state.fallbackUnavailableProjectConversation(isAvailable: { _ in false })
-        #expect(state.section == .projects)
-        #expect(state.projectsLocation == .home(local))
-        #expect(state.destination == .projectHome(local))
-        #expect(state.activeConversationRef == nil)
-        #expect(state.activeProjectHome == local)
-        #expect(state.lastChatRef == chat)
-
-        // 已停留在项目主页时保持不变
-        state.fallbackUnavailableProjectConversation(isAvailable: { _ in false })
-        #expect(state.projectsLocation == .home(local))
     }
 }

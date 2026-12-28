@@ -82,7 +82,19 @@ extension EngineSession {
         drafts.clear(for: threadId, revision: drafts.draft(for: threadId).revision)
     }
 
-    /// 丢弃某项目下所有未发送的草稿话题（回到项目主页时调用；`excluding` 为其他窗口持有的草稿，绝不误删）
+    /// 主窗口离开自己发起的未发送草稿时丢弃它（切换会话 / 回到项目空态；`ownedByOtherWindows` 为项目独立窗口持有的草稿，绝不误删）
+    public func discardOwnedDraftOnLeave(
+        from previous: String?,
+        to next: String?,
+        ownedByOtherWindows: Set<String> = []
+    ) {
+        guard let previous, previous != next,
+              mirror.isDraftThread(previous),
+              !ownedByOtherWindows.contains(previous) else { return }
+        discardDraftThread(threadId: previous)
+    }
+
+    /// 丢弃某项目下所有未发送的草稿话题（`excluding` 为其他窗口持有的草稿，绝不误删）
     public func discardDraftThreads(projectId: String, excluding: Set<String> = []) {
         let ids = mirror.draftThreads.values
             .filter { $0.projectId == projectId && !excluding.contains($0.id) }

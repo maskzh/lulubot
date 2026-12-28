@@ -5,20 +5,10 @@ import LuluBotCore
 public enum MainDestination: Hashable, Sendable {
     /// 当前展示的会话（对话入口的最近会话或项目内会话；无有效选中时由主窗口回退到排序后的第一项）
     case conversation
-    /// 项目主页
-    case projectHome(ProjectHomeRef)
     /// 制品页（跨服务器制品网格）
     case artifacts
-    /// 项目入口空态（没有任何活跃项目时显示原生空状态，绝不回退到聊天页）
+    /// 项目入口空态（没有任何活跃项目，或选中项目暂无会话时显示原生空状态，绝不回退到聊天页）
     case projectsEmpty
-}
-
-public extension MainDestination {
-    /// 目的地为项目主页时返回项目引用，否则为 nil
-    var projectHome: ProjectHomeRef? {
-        if case .projectHome(let home) = self { return home }
-        return nil
-    }
 }
 
 /// 主窗口一级入口：对话 / 项目 / 制品
@@ -28,20 +18,20 @@ public enum MainSection: String, CaseIterable, Hashable, Sendable {
     case artifacts
 }
 
-/// 项目入口记忆位点：未打开项目 / 项目主页 / 项目内会话（绑定所属项目主页，结构性保证可返回）
+/// 项目入口记忆位点：未打开项目 / 选定了项目但暂无会话 / 项目内会话（绑定所属项目，结构性保证项目上下文不丢失）
 public enum ProjectsLocation: Equatable, Hashable, Sendable {
     /// 尚未进入任何项目
     case empty
-    /// 停留在项目主页
-    case home(ProjectHomeRef)
-    /// 停留在项目内会话，并记住所属项目主页
+    /// 选定了项目但当前无选中会话（侧栏展开该项目，主区显示项目空态）
+    case project(ProjectHomeRef)
+    /// 停留在项目内会话，并记住所属项目
     case conversation(ConversationRef, project: ProjectHomeRef)
 
-    /// 项目内会话所属项目主页
-    public var projectHome: ProjectHomeRef? {
+    /// 项目入口当前所属项目（项目空态或项目内会话）
+    public var project: ProjectHomeRef? {
         switch self {
-        case .empty, .home: return nil
-        case .conversation(_, let project): return project
+        case .empty: return nil
+        case .project(let home), .conversation(_, let home): return home
         }
     }
 
@@ -49,7 +39,7 @@ public enum ProjectsLocation: Equatable, Hashable, Sendable {
     public var conversationRef: ConversationRef? {
         switch self {
         case .conversation(let ref, _): return ref
-        case .empty, .home: return nil
+        case .empty, .project: return nil
         }
     }
 }
@@ -82,11 +72,9 @@ public struct MainNavigationState: Equatable, Sendable {
             return .artifacts
         case .projects:
             switch projectsLocation {
-            case .home(let home):
-                return .projectHome(home)
             case .conversation:
                 return .conversation
-            case .empty:
+            case .project, .empty:
                 return .projectsEmpty
             }
         }
@@ -104,20 +92,10 @@ public struct MainNavigationState: Equatable, Sendable {
         }
     }
 
-    /// 当前生效的项目上下文（项目主页或项目内会话所属主页；供顶栏、侧栏高亮与新建项目会话使用）
+    /// 当前生效的项目上下文（项目空态或项目内会话所属项目；供侧栏展开高亮与新建项目会话使用）
     public var activeProjectHome: ProjectHomeRef? {
         guard section == .projects else { return nil }
-        switch projectsLocation {
-        case .home(let home), .conversation(_, let home):
-            return home
-        case .empty:
-            return nil
-        }
-    }
-
-    /// 目的地为项目主页时的项目引用（仅看目的地，不校验项目是否存在）
-    public var projectHome: ProjectHomeRef? {
-        destination.projectHome
+        return projectsLocation.project
     }
 
     /// 切换到一级入口：各自记忆位点保持不变
@@ -125,7 +103,7 @@ public struct MainNavigationState: Equatable, Sendable {
         self.section = section
     }
 
-    /// 选中会话：项目内会话进入项目入口并绑定所属项目主页；私聊进入对话入口并更新最近会话记忆
+    /// 选中会话：项目内会话进入项目入口并绑定所属项目；私聊进入对话入口并更新最近会话记忆
     public mutating func selectConversation(_ ref: ConversationRef, projectId: String?) {
         if let projectId {
             let home = ProjectHomeRef(serverId: ref.serverId, projectId: projectId)
@@ -137,13 +115,13 @@ public struct MainNavigationState: Equatable, Sendable {
         }
     }
 
-    /// 进入项目主页（调用方负责确认项目存在）
-    public mutating func openProjectHome(_ ref: ProjectHomeRef) {
+    /// 选定项目但暂无选中会话（调用方负责确认项目存在并展开侧栏）
+    public mutating func openProject(_ ref: ProjectHomeRef) {
         section = .projects
-        projectsLocation = .home(ref)
+        projectsLocation = .project(ref)
     }
 
-    /// 进入项目内会话并绑定所属项目主页
+    /// 进入项目内会话并绑定所属项目
     public mutating func openProjectConversation(_ ref: ConversationRef, project: ProjectHomeRef) {
         section = .projects
         projectsLocation = .conversation(ref, project: project)
@@ -152,13 +130,6 @@ public struct MainNavigationState: Equatable, Sendable {
     /// 进入制品页（一级入口，不携带 Bot 过滤参数）；对话与项目记忆位点保持不变
     public mutating func openArtifacts() {
         section = .artifacts
-    }
-
-    /// 从项目内会话返回所属项目主页
-    public mutating func backToProjectHome() {
-        guard case .conversation(_, let project) = projectsLocation else { return }
-        section = .projects
-        projectsLocation = .home(project)
     }
 
     /// 按生效目的地解析选中会话引用：非对话目的地返回 nil（不回退首会话），对话目的地优先当前选中，失效时仅在对话入口回退首项
@@ -170,54 +141,40 @@ public struct MainNavigationState: Equatable, Sendable {
     ) -> Ref? {
         guard (effectiveDestination ?? destination) == .conversation else { return nil }
         if let selected, isAvailable(selected) { return selected }
-        // 项目入口下的项目会话失效绝不回退到私聊列表，由项目位点退回所属项目主页
+        // 项目入口下的项目会话失效绝不回退到私聊列表，由项目位点退回项目空态或顺延同项目会话
         return section == .chats ? fallback() : nil
     }
 
-    /// 项目内会话已不可用时退回所属项目主页（仍在项目入口；无项目会话或会话可用时不变）
-    public mutating func fallbackUnavailableProjectConversation(isAvailable: (ConversationRef) -> Bool) {
-        guard case .conversation(let ref, _) = projectsLocation, !isAvailable(ref) else { return }
-        backToProjectHome()
+    /// 项目内会话失效时顺延到同项目下一条开放会话（`next`）；无下一条时停留在项目空态，绝不回退到私聊列表
+    public mutating func fallbackProjectConversation(to next: ConversationRef? = nil) {
+        guard case .conversation(_, let project) = projectsLocation else { return }
+        projectsLocation = next.map { .conversation($0, project: project) } ?? .project(project)
     }
 
-    /// 当前对话失效时顺延：对话入口落到给定首项；项目内会话退回所属项目主页（保留项目上下文）
+    /// 当前对话失效时顺延：对话入口落到给定首项；项目内会话退回项目空态（保留项目上下文）
     public mutating func fallbackConversation(to first: ConversationRef? = nil) {
         switch section {
         case .chats:
             if let first { lastChatRef = first }
         case .projects:
-            if case .conversation(_, let project) = projectsLocation {
-                projectsLocation = .home(project)
-            }
+            fallbackProjectConversation()
         case .artifacts:
             break
         }
     }
 
-    /// 项目不再存在时清理项目位点（项目主页与项目内会话按所属项目分别校验）
+    /// 项目不再存在时清理项目位点（项目空态与项目内会话按所属项目分别校验）
     public mutating func removeMissingProject(serverId: String, exists: (String) -> Bool) {
-        switch projectsLocation {
-        case .home(let home) where home.serverId == serverId && !exists(home.projectId):
+        if let project = projectsLocation.project, project.serverId == serverId, !exists(project.projectId) {
             projectsLocation = .empty
-        case .conversation(_, let home) where home.serverId == serverId && !exists(home.projectId):
-            projectsLocation = .empty
-        default:
-            break
         }
     }
 
-    /// 清理不再存在的项目：命中项目主页或项目内会话所属项目时清空项目位点
+    /// 清理不再存在的项目：命中项目空态或项目内会话所属项目时清空项目位点
     public mutating func removeProject(serverId: String, projectId: String? = nil) {
-        let matches: (ProjectHomeRef) -> Bool = { home in
-            home.serverId == serverId && (projectId == nil || home.projectId == projectId)
-        }
-        switch projectsLocation {
-        case .home(let home) where matches(home):
+        guard let project = projectsLocation.project else { return }
+        if project.serverId == serverId && (projectId == nil || project.projectId == projectId) {
             projectsLocation = .empty
-        case .conversation(_, let home) where matches(home):
-            projectsLocation = .empty
-        default:
-            break
         }
     }
 

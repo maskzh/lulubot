@@ -220,4 +220,40 @@ struct ProjectWindowStateTests {
         #expect(state.selectedThreadId == nil)
         #expect(!session.mirror.isDraftThread(draft.id))
     }
+
+    @Test("项目会话关闭时按项目内排序顺延到下一条开放会话，主窗口离开草稿不误删独立窗口草稿")
+    func closingSessionAdvancesToNextOpenAndKeepsWindowDraft() throws {
+        let session = makeSession()
+        seed(session)
+        let windowRef = ProjectHomeRef(serverId: "local", projectId: "prj-1")
+        let windowState = ProjectWindowState(projectRef: windowRef)
+        windowState.sync(with: session.mirror, session: session)
+        let windowDraft = try #require(session.beginProjectDraft(projectId: "prj-1", botId: "lead"))
+        windowState.adoptDraft(windowDraft, session: session)
+
+        // 侧栏项目会话树行包含独立窗口草稿 + 开放会话
+        let rows = session.mirror.projectWindowRows(projectId: "prj-1")
+        #expect(rows.first?.id == windowDraft.id)
+        #expect(rows.dropFirst().map(\.id) == ["t-new", "t-old"])
+
+        // 主窗口切换到同项目另一条开放会话：清理主窗口自己持有的草稿，独立窗口草稿保留
+        let mainDraft = try #require(session.beginProjectDraft(projectId: "prj-1", botId: "lead"))
+        session.discardOwnedDraftOnLeave(
+            from: mainDraft.id,
+            to: "t-new",
+            ownedByOtherWindows: Set([windowDraft.id])
+        )
+        #expect(!session.mirror.isDraftThread(mainDraft.id))
+        #expect(session.mirror.isDraftThread(windowDraft.id))
+
+        // 正在查看的开放会话关闭后顺延到下一条开放会话，全部关闭后置 nil
+        let fallback = ProjectWindowState(projectRef: windowRef, initialThreadId: "t-new")
+        fallback.sync(with: session.mirror, session: session)
+        session.mirror.apply(.threads(ThreadDelta(upserted: [], removedIds: ["t-new"])))
+        fallback.sync(with: session.mirror, session: session)
+        #expect(fallback.selectedThreadId == "t-old")
+        session.mirror.apply(.threads(ThreadDelta(upserted: [], removedIds: ["t-old"])))
+        fallback.sync(with: session.mirror, session: session)
+        #expect(fallback.selectedThreadId == nil)
+    }
 }

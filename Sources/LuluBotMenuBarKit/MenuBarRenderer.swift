@@ -131,18 +131,27 @@ public enum MenuBarMenuBuilder {
     private static let emojiFontRatio: CGFloat = 0.56
     /// 首字母头像字号占头像直径比例
     private static let initialFontRatio: CGFloat = 0.46
+    /// 项目图标圆角方形底（浅焦糖，与侧栏 ProjectIcon 浅焦糖底一致）
+    private static let projectIconBackgroundColor = CGColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 0.16)
+    /// 项目图标圆角半径占图标边长比例
+    private static let projectIconCornerRatio: CGFloat = 0.25
+    /// 项目图标文件夹符号占图标边长比例（与侧栏 ProjectIcon 一致的 0.46）
+    private static let projectIconSymbolRatio: CGFloat = 0.46
 
     private static var symbolCache: [String: NSImage] = [:]
     private static var avatarCache: [String: NSImage] = [:]
+    private static var projectIconCache: NSImage?
 
-    /// 填充下拉菜单：打开主窗口 + 全部 Bot（左侧头像 + 名称 + 右侧未读数字）+ 设置 + 退出
+    /// 填充下拉菜单：打开主窗口 + 全部 Bot（左侧头像 + 名称 + 右侧未读数字）+ 活跃项目 + 设置 + 退出
     public static func populate(
         menu: NSMenu,
         conversations: [MenuBarIPC.ConversationItem],
+        projects: [MenuBarIPC.ProjectItem],
         quickEntryHotKey: HotKeyCombo?,
         target: AnyObject,
         openChatAction: Selector,
         openConversationAction: Selector,
+        openProjectAction: Selector,
         openSettingsAction: Selector,
         quitAction: Selector
     ) {
@@ -183,6 +192,31 @@ public enum MenuBarMenuBuilder {
             }
         }
 
+        if !projects.isEmpty {
+            menu.addItem(.separator())
+            for (index, project) in projects.enumerated() {
+                let item = NSMenuItem(
+                    title: project.name,
+                    action: openProjectAction,
+                    keyEquivalent: ""
+                )
+                item.target = target
+                item.tag = index
+                item.image = projectIcon()
+                // macOS 27 起菜单图片默认隐藏，项目图标要始终显示
+                if #available(macOS 27.0, *) {
+                    item.preferredImageVisibility = .visible
+                }
+                // 工作状态优先占用徽标位，不在工作时显示未读数
+                if let activity = project.activity {
+                    item.badge = NSMenuItemBadge(string: activity)
+                } else if project.unreadCount > 0 {
+                    item.badge = NSMenuItemBadge(count: project.unreadCount)
+                }
+                menu.addItem(item)
+            }
+        }
+
         menu.addItem(.separator())
 
         let settingsItem = NSMenuItem(
@@ -218,6 +252,35 @@ public enum MenuBarMenuBuilder {
             drawSingleAvatar(item.singleAvatar, in: bounds, ctx: ctx)
         }
         avatarCache[key] = image
+        return image
+    }
+
+    /// 绘制 16×16pt @2x 圆角方形项目图标（浅焦糖底 + 焦糖 `folder.fill`），带内存缓存
+    public static func projectIcon() -> NSImage {
+        if let cached = projectIconCache { return cached }
+        let image = renderAvatarBitmap(size: itemIconSize) { _, bounds in
+            let radius = bounds.width * projectIconCornerRatio
+            NSColor(cgColor: projectIconBackgroundColor)?.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            let config = NSImage.SymbolConfiguration(
+                pointSize: bounds.width * projectIconSymbolRatio,
+                weight: .semibold
+            ).applying(NSImage.SymbolConfiguration(paletteColors: [brandAccentColor]))
+            guard let glyph = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(config) else { return }
+            let src = glyph.size
+            let side = bounds.width * 0.6
+            let scale = min(side / src.width, side / src.height)
+            let size = NSSize(width: src.width * scale, height: src.height * scale)
+            let rect = NSRect(
+                x: bounds.midX - size.width / 2,
+                y: bounds.midY - size.height / 2,
+                width: size.width,
+                height: size.height
+            )
+            glyph.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+        }
+        projectIconCache = image
         return image
     }
 

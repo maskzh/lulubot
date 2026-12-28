@@ -32,6 +32,8 @@ enum SidebarMetrics {
     static let switcherItemHeight: CGFloat = DS.Control.tabItemHeight
     /// 顶部新建按钮与右侧顶栏玻璃按钮一致的视觉尺寸
     static let createButtonSize: CGFloat = DS.FontSize.xl + DS.Spacing.xl
+    /// 项目会话树中会话子行相对项目父行的左侧缩进
+    static let projectTreeIndent: CGFloat = DS.Spacing.xl
 }
 
 /// 主窗口一级入口在侧栏里的展示文案与图标

@@ -64,26 +64,7 @@ struct TopBarPermissionButton: View {
     }
 }
 
-/// 顶栏左侧返回项目主页按钮（项目上下文聊天页显示）
-struct TopBarBackToProjectButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "chevron.backward")
-                .font(.body.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(width: WindowLayout.controlHeight, height: WindowLayout.controlHeight)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(L("返回项目主页", "Back to Project Home"))
-        .help(L("返回项目主页", "Back to Project Home"))
-    }
-}
-
-/// 会话顶栏（对话面板）：无底色会话标题、返回项目主页、Bot 信息、权限提示、置顶与 ⌘K 更多菜单
+/// 会话顶栏（对话面板）：无底色会话标题、Bot 信息、权限提示、置顶与 ⌘K 更多菜单
 struct ConversationTopBar: View {
     @Bindable var state: AppState
     let context: ChatWindowContext
@@ -135,13 +116,10 @@ struct ConversationTopBar: View {
         // 三栏包进同一个玻璃容器合并采样：左右侧槽等宽，短标题居中、长标题吃满中间并自然截断
         GlassEffectContainer(spacing: DS.Spacing.xl) {
             HStack(spacing: DS.Spacing.xl) {
-                HStack(spacing: 0) {
-                    if context.showsBackToProjectHome {
-                        TopBarBackToProjectButton { state.backToProjectHome() }
-                    }
-                }
-                .fixedSize()
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // 左侧等宽占位槽：保证短标题居中、长标题在两侧槽之间截断，单聊与项目会话顶栏完全一致
+                HStack(spacing: 0) {}
+                    .fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if let target = context.target {
                     // 标题优先占用空间：长标题吃满左右按钮之间的剩余宽度并自然截断，短标题居中
                     sessionHeaderButton(target)
@@ -297,23 +275,26 @@ struct ConversationTopBar: View {
                 .glassEffect(.regular.interactive(), in: .capsule)
             }
         } else {
-            HStack(spacing: DS.Spacing.xxs) {
-                sessionMoreButton()
-            }
-            .padding(.horizontal, DS.Spacing.xs)
-            .frame(height: WindowLayout.controlHeight)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            // 主窗口只有「更多」单个按钮：标准正圆玻璃按钮，不再包成扁胶囊
+            sessionMoreButton(
+                width: WindowLayout.controlHeight,
+                hitShape: AnyShape(Circle())
+            )
+            .glassEffect(.regular.interactive(), in: .circle)
         }
     }
 
-    /// 单聊顶栏右侧唯一「更多」按钮（独立窗口与置顶按钮共享同一玻璃胶囊）
-    private func sessionMoreButton() -> some View {
+    /// 顶栏右侧「更多」按钮（独立窗口与置顶按钮共享同一玻璃胶囊；主窗口为单独正圆）
+    private func sessionMoreButton(
+        width: CGFloat = ChatTopBarMetrics.pillButtonWidth,
+        hitShape: AnyShape = AnyShape(Rectangle())
+    ) -> some View {
         Button { presentMoreMenu() } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.medium))
                 .foregroundStyle(.primary)
-                .frame(width: ChatTopBarMetrics.pillButtonWidth, height: WindowLayout.controlHeight)
-                .contentShape(Rectangle())
+                .frame(width: width, height: WindowLayout.controlHeight)
+                .contentShape(hitShape)
         }
         .buttonStyle(.plain)
         .nativeMenuAnchor(moreMenuAnchor)

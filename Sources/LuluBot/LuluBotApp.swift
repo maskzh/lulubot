@@ -111,13 +111,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupFocusTracking()
         observeDockBadge()
         observeSelectedTargetForFocus()
-        // 点击系统通知：按设置打开独立窗口；设为主窗口时，该对话的独立窗口已打开则聚焦它，否则在主窗口直达该对话
+        // 点击系统通知：按设置打开独立窗口（项目会话走项目独立两栏窗口）；设为主窗口时，该对话的独立窗口已打开则聚焦它，否则在主窗口直达该对话
         appState.notifications.onOpenBotFromNotification = { [weak self] ref in
             guard let self else { return }
             self.appState.notifications.clearNotifications(for: ref)
             let prefersStandalone = self.appState.clientPreferences.notificationOpensIn == .standaloneWindow
-            let opensStandalone = self.appState.target(for: ref) != nil
-                && (prefersStandalone || self.botPanels[ref.compositeKey]?.isVisible == true)
+            let route = ConversationStandaloneRoute.resolve(
+                ref: ref,
+                projectId: self.appState.target(for: ref)?.thread.projectId
+            )
+            let hasTarget = self.appState.target(for: ref) != nil
+            let opensStandalone: Bool
+            switch route {
+            case .projectWindow(let projectRef, _):
+                opensStandalone = hasTarget
+                    && (prefersStandalone || self.projectPanels[projectRef.compositeKey]?.panel.isVisible == true)
+            case .conversationWindow:
+                opensStandalone = hasTarget
+                    && (prefersStandalone || self.botPanels[ref.compositeKey]?.isVisible == true)
+            }
             let effect = self.reopenCoordinator.handleNotificationClick(
                 opensStandaloneWindow: opensStandalone,
                 now: Date()
@@ -130,7 +142,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.chatPanel?.orderOut(nil)
             }
             if opensStandalone {
-                self.openWindow(for: ref)
+                switch route {
+                case .projectWindow(let projectRef, let conversationRef):
+                    self.openProjectWindow(for: projectRef, conversationRef: conversationRef)
+                case .conversationWindow:
+                    self.openWindow(for: ref)
+                }
             } else {
                 self.appState.focusConversation(for: ref)
                 self.presentChatPanel(captureContext: false, activateKeyboard: true)
@@ -365,6 +382,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let self, self.appState.target(for: ref) != nil else { return }
                     self.openWindow(for: ref)
                 },
+                onOpenProject: { [weak self] projectRef in
+                    self?.openProjectWindow(for: projectRef)
+                },
                 onOpenSettings: { [weak self] in self?.showSettings() },
                 onQuit: { [weak self] in self?.quitCompletely() }
             )
@@ -387,6 +407,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if self.appState.target(for: ref) != nil {
                         self.openWindow(for: ref)
                     }
+                case .openProject(let serverId, let id):
+                    self.openProjectWindow(for: ProjectHomeRef(serverId: serverId, projectId: id))
                 case .openSettings:
                     self.showSettings()
                 case .quitCompletely:
@@ -647,7 +669,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 presentChatPanel(captureContext: false, activateKeyboard: true)
                 return true
             }
-            // 主窗口停留在项目主页 / 项目会话时打开项目独立窗口；否则打开 Bot 独立窗口
+            // 主窗口位于项目入口（项目空态或项目会话）时打开项目独立窗口；否则打开 Bot 独立窗口
             if scope == .mainChat, let home = appState.mainProjectHome {
                 let conversationRef = appState.selectedConversationRef.flatMap { candidate -> ConversationRef? in
                     appState.target(for: candidate)?.thread.projectId == home.projectId ? candidate : nil
@@ -685,7 +707,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             let targetRef = standaloneRef ?? appState.selectedConversationRef
             let connection = appState.connection(for: targetRef)
-            let isOnProjectHome = standaloneRef == nil && appState.mainDestination.projectHome != nil
+            // 主窗口位于项目入口（项目空态或项目会话）时 ⌥⌘N 为当前项目新建懒创建草稿会话
+            let isOnProjectHome = standaloneRef == nil && appState.mainProjectHome != nil
             let decision = connection?.session.mirror.newThreadShortcutDecision(
                 threadId: targetRef?.conversationId,
                 isOnProjectHome: isOnProjectHome
@@ -760,11 +783,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func cycleSelectedBot(delta: Int) -> Bool {
+        // 主窗口位于项目入口时：在当前项目会话树的开放会话间循环切换
+        if appState.mainNavigation.section == .projects {
+            guard let home = appState.mainProjectHome,
+                  let connection = appState.pool.connection(for: home.serverId) else { return false }
+            return cycleProjectConversation(projectId: home.projectId, on: connection, delta: delta)
+        }
         let items = appState.sortedConversationItems
         guard items.count > 1 else { return false }
         let currentIndex = items.firstIndex(where: { $0.ref == appState.selectedConversationRef }) ?? 0
         let nextIndex = (currentIndex + delta + items.count) % items.count
         appState.focusConversation(for: items[nextIndex].ref)
+        return true
+    }
+
+    /// 在主窗口项目会话树的开放会话间循环切换（当前为草稿或未选中时跳到首条 / 末条开放会话）
+    private func cycleProjectConversation(projectId: String, on connection: MacConnection, delta: Int) -> Bool {
+        let ids = connection.session.mirror.projectHomeRows(projectId: projectId).map(\.id)
+        guard !ids.isEmpty else { return false }
+        let nextId: String
+        if let currentId = appState.selectedConversationRef?.conversationId,
+           let index = ids.firstIndex(of: currentId) {
+            guard ids.count > 1 else { return false }
+            nextId = ids[(index + delta + ids.count) % ids.count]
+        } else {
+            nextId = delta > 0 ? ids[0] : ids[ids.count - 1]
+        }
+        appState.selectConversation(ConversationRef(serverId: connection.id, conversationId: nextId))
         return true
     }
 
@@ -882,16 +927,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         entry.panel.isPinned = shouldPin
     }
 
-    /// 从项目独立窗口回到主窗口：聚焦当前选中会话，无选中时聚焦项目主页
+    /// 从项目独立窗口回到主窗口：展开该项目并聚焦当前选中会话；无指定会话时选中首条开放会话，无会话则显示项目空态
     private func focusProjectInMainWindow(_ projectRef: ProjectHomeRef, conversationRef: ConversationRef?) {
         if let conversationRef,
            let target = appState.target(for: conversationRef),
-           !target.thread.isDraft,
            target.thread.projectId == projectRef.projectId {
             appState.focusConversation(for: conversationRef)
-        } else if let connection = appState.pool.connection(for: projectRef.serverId),
-                  connection.session.mirror.project(id: projectRef.projectId) != nil {
-            appState.openProjectHome(projectRef.projectId, on: connection)
+        } else {
+            appState.openProjectInMain(projectRef)
         }
         presentChatPanel(captureContext: false, activateKeyboard: true)
     }
@@ -1093,8 +1136,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openWindow(for: ConversationRef(serverId: serverId, conversationId: bot.id))
     }
 
-    /// 打开或聚焦指定话题的独立聊天窗口（无左侧栏，独立草稿与上下文）
+    /// 打开或聚焦指定会话的独立窗口：项目会话一律转调项目独立两栏窗口并选中该会话，私聊会话打开 Bot 独立聊天窗口
     func openWindow(for ref: ConversationRef) {
+        // 统一源头收口：通知、顶栏「在新窗口中打开」、快捷键等任何入口都不会把项目会话错开成无侧栏聊天独立窗
+        if case .projectWindow(let projectRef, let conversationRef) = ConversationStandaloneRoute.resolve(
+            ref: ref,
+            projectId: appState.target(for: ref)?.thread.projectId
+        ) {
+            openProjectWindow(for: projectRef, conversationRef: conversationRef)
+            return
+        }
         let key = ref.compositeKey
         let panel: FloatingPanel
         if let existing = botPanels[key] {
