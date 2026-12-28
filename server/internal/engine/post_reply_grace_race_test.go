@@ -17,13 +17,11 @@ import (
 	"github.com/maskzh/lulubot/server/internal/transport"
 )
 
-// graceStateRunner 允许测试控制终端上报的状态与前台命令，其余命令委托给 mockHerdrRunner。
+// graceStateRunner 允许测试控制终端上报的状态，其余命令委托给 mockHerdrRunner。
 type graceStateRunner struct {
-	base   *mockHerdrRunner
-	mu     sync.Mutex
-	state  string
-	fgName string
-	fgArgv []string
+	base  *mockHerdrRunner
+	mu    sync.Mutex
+	state string
 }
 
 func (r *graceStateRunner) setState(state string) {
@@ -41,7 +39,7 @@ func (r *graceStateRunner) Run(ctx context.Context, spec rt.CommandSpec) (string
 		r.base.mu.Unlock()
 		if live && turn > 0 {
 			r.mu.Lock()
-			state, fgName, fgArgv := r.state, r.fgName, r.fgArgv
+			state := r.state
 			r.mu.Unlock()
 			status := `{}`
 			switch state {
@@ -54,12 +52,7 @@ func (r *graceStateRunner) Run(ctx context.Context, spec rt.CommandSpec) (string
 			case protocol.BotStateRunning:
 				status = `{}`
 			}
-			fg := ""
-			if fgName != "" {
-				argvJSON, _ := json.Marshal(fgArgv)
-				fg = fmt.Sprintf(`,"foreground":{"name":%q,"argv":%s}`, fgName, argvJSON)
-			}
-			return fmt.Sprintf(`{"name":%q,"state":"live","status":%s,"turn":%d%s}`, term, status, turn, fg), nil
+			return fmt.Sprintf(`{"name":%q,"state":"live","status":%s,"turn":%d}`, term, status, turn), nil
 		}
 	}
 	return r.base.Run(ctx, spec)
@@ -200,6 +193,7 @@ func TestProjectThreadLateOwnMCPHooksKeepPostReplyGrace(t *testing.T) {
 		{"AGY toolCall reply", `{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"lulubot_lulubot","ToolName":"reply"}}}`},
 		{"AGY toolCall post", `{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"lulubot_lulubot","ToolName":"post"}}}`},
 		{"AGY tool_name post", `{"hook_event_name":"PreToolUse","tool_name":"call_mcp_tool","tool_input":{"server_name":"lulubot","ToolName":"post"}}`},
+		{"AGY 插件单下划线前缀 reply", `{"hook_event_name":"PreToolUse","tool_name":"mcp_lulubot_reply","tool_input":{}}`},
 		{"Pi 裸名 reply", `{"hook_event_name":"PreToolUse","tool_name":"reply","tool_input":{}}`},
 	}
 	for _, tc := range negatives {

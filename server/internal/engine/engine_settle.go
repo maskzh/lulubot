@@ -279,15 +279,19 @@ func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
 	}
 }
 
-// startPostReplyGraceLocked 在 reply 结单时启动静默窗口并立即将 working/running 暂隐为 idle。
-func (e *Engine) startPostReplyGraceLocked(threadID string, task protocol.DispatchTask) {
-	e.turnState.cancelPostReplyGrace(threadID)
-	// 作废结单前已发起的刷新，避免旧响应在静默窗口内覆盖状态或提前撤窗
+// invalidateThreadRefreshLocked 推进指定会话的刷新序号，作废此前已发起的在途 refreshBotStates 响应。
+func (e *Engine) invalidateThreadRefreshLocked(threadID string) {
 	e.threadRefreshSeq++
 	if e.threadLatestRequestedSeq == nil {
 		e.threadLatestRequestedSeq = make(map[string]uint64)
 	}
 	e.threadLatestRequestedSeq[threadID] = e.threadRefreshSeq
+}
+
+// startPostReplyGraceLocked 在 reply 结单时启动静默窗口并立即将 working/running 暂隐为 idle。
+func (e *Engine) startPostReplyGraceLocked(threadID string, task protocol.DispatchTask) {
+	e.turnState.cancelPostReplyGrace(threadID)
+	e.invalidateThreadRefreshLocked(threadID)
 	now := e.clock().UTC()
 	var turnCopy *int
 	lastFgCmd := ""
@@ -346,6 +350,7 @@ func (e *Engine) breakPostReplyGraceLocked(threadID string) {
 		return
 	}
 	e.turnState.cancelPostReplyGrace(threadID)
+	e.invalidateThreadRefreshLocked(threadID)
 	if st, ok := e.threadStatuses[threadID]; ok && st.State == protocol.BotStateIdle {
 		nowTS := protocol.NewTimestamp(e.clock().UTC())
 		st.State = protocol.BotStateWorking
