@@ -526,14 +526,14 @@ func TestSchedulerCheckDueOverlapRotationFiringAndGenerationCancel(t *testing.T)
 	if reqCount != 1 {
 		t.Fatalf("应仅投递 1 次（防重入），实际: %d", reqCount)
 	}
-	if !firstReq.Rotated || firstReq.PreviousThreadID != rotSched.ThreadID || firstReq.ThreadID != "" || firstReq.Schedule.SessionRuns != 1 {
+	if !firstReq.Rotated || firstReq.ThreadID != rotSched.ThreadID || firstReq.Schedule.SessionRuns != 1 {
 		t.Fatalf("换代投递参数异常: %+v", firstReq)
 	}
 	if !strings.Contains(firstReq.Message, "巡检 B") {
 		t.Fatalf("换代首轮应包含完整指令: %s", firstReq.Message)
 	}
 	if len(st.LoadThreads()) != 1 || st.LoadThreads()[0].ID != rotSched.ThreadID {
-		t.Fatalf("调度器只负责下发换代请求，旧话题由 engine 在停止旧终端后关闭")
+		t.Fatalf("轮换应保持原有会话 ID 不变")
 	}
 	// 验证 busySched 未累加 fireCount 且已顺延到 09:01
 	var gotBusy protocol.BotSchedule

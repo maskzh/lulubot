@@ -342,7 +342,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "schedule_create",
 			Group:       protocol.ToolGroupSchedules,
-			Description: "为当前 Bot 创建一条 Lulu Bot 原生托管定时任务（跨 Agent 通用、重启持久化并在界面可见）。cron、delay_seconds、fire_at 三选一；触发时会发送 <lulubot schedule=\"…\" name=\"…\"> 消息，无须 reply，需要汇报时调用不带 task_id 的 post 并传入 label。",
+			Description: "为当前 Bot（项目会话中为本项目）创建一条 Lulu Bot 原生托管定时任务（跨 Agent 通用、重启持久化并在界面可见）。cron、delay_seconds、fire_at 三选一；触发时会发送 <lulubot schedule=\"…\" name=\"…\"> 消息，无须 reply，需要汇报时调用不带 task_id 的 post 并传入 label。项目定时任务固定使用独立会话且不支持 delivery_thread，执行人默认是调用方自己，仅项目 Lead 可通过 bot 指定本项目其他活跃成员。",
 			Properties: map[string]map[string]any{
 				"name":          strProp("任务名称（展示在界面和 post 的 label 中）"),
 				"prompt":        strProp("到期触发时发送给当前 Bot 的指令内容"),
@@ -352,11 +352,12 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				"session_mode": {
 					"type":        "string",
 					"enum":        []string{protocol.ScheduleSessionIsolated, protocol.ScheduleSessionMain},
-					"description": "可选，执行会话模式：isolated（独立后台会话，cron 默认，不干扰主会话）或 main（主会话，一次性任务默认，可感知当前对话上下文）",
+					"description": "可选，执行会话模式：isolated（独立后台会话，cron 默认，不干扰主会话）或 main（主会话，一次性任务默认，可感知当前对话上下文）；项目定时任务仅支持 isolated",
 				},
 				"max_runs":            intProp("可选，最大触发次数，达到后自动暂停"),
 				"session_rotate_runs": intProp(fmt.Sprintf("可选，独立会话跑满多少轮后换新会话（默认 %d），控制上下文膨胀；跨轮需要保留的状态请写文件", DefaultScheduleRotateRuns)),
-				"delivery_thread":     strProp("可选，主动 post 的投递目标会话 ID（仅 session_mode=isolated 支持；须为当前 Bot 下的开放用户会话或活跃项目会话，不传默认投递到 Bot 主会话）"),
+				"delivery_thread":     strProp("可选，主动 post 的投递目标会话 ID（仅 session_mode=isolated 的 Bot 级任务支持；须为当前 Bot 下的开放用户会话或活跃项目会话，不传默认投递到 Bot 主会话；项目定时任务禁止设置）"),
+				"bot":                 strProp("可选，仅项目会话中项目 Lead 可指定本项目的其他活跃成员作为执行人（Bot 名称或 ID，默认调用方自己）"),
 			},
 			Required: []string{"name", "prompt"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -385,13 +386,14 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					MaxRuns:           optionalIntArg(args, "max_runs"),
 					SessionRotateRuns: optionalIntArg(args, "session_rotate_runs"),
 					DeliveryThreadID:  deliveryThreadID,
+					Bot:               optionalTextArg(args, "bot"),
 				})
 			},
 		},
 		{
 			Name:        "schedule_list",
 			Group:       protocol.ToolGroupSchedules,
-			Description: "列出当前 Bot 的全部 Lulu Bot 原生定时任务及其启用状态、触发规则、下次与上次执行时间；传入 id 可查看单个任务详情（含完整 prompt），或设 include_prompt=true 在列表中附带完整 prompt。",
+			Description: "列出当前作用域的全部 Lulu Bot 原生定时任务及其启用状态、触发规则、下次与上次执行时间（Bot 主会话仅看 Bot 级任务，项目会话查看本项目全部任务并显示执行人）；传入 id 可查看单个任务详情（含完整 prompt），或设 include_prompt=true 在列表中附带完整 prompt。",
 			Properties: map[string]map[string]any{
 				"id":               strProp("可选，指定定时任务 ID，返回该任务详情与完整 prompt"),
 				"include_disabled": boolProp("是否包含已暂停的定时任务，默认 true（指定 id 时忽略）"),
@@ -420,7 +422,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "schedule_update",
 			Group:       protocol.ToolGroupSchedules,
-			Description: "修改当前 Bot 指定的原生定时任务（名称、指令、触发规则、启用/暂停状态或最大次数）；修改触发规则或重新启用时自动重算下次触发时间。",
+			Description: "修改当前作用域内的原生定时任务（名称、指令、触发规则、启用/暂停状态或最大次数；项目定时任务仅执行人本人或项目 Lead 可操作，且不支持 delivery_thread）；修改触发规则或重新启用时自动重算下次触发时间。",
 			Properties: map[string]map[string]any{
 				"id":                  strProp("定时任务 ID（如 sched-daily-a1b2）"),
 				"name":                strProp("可选，新的任务名称"),
@@ -430,7 +432,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				"enabled":             boolProp("可选，启用（true）或暂停（false）"),
 				"max_runs":            intProp("可选，新的最大触发次数"),
 				"session_rotate_runs": intProp("可选，新的换会话轮数"),
-				"delivery_thread":     strProp("可选，主动 post 的投递目标会话 ID（仅 isolated 任务支持，传空字符串清除并恢复默认投递到 Bot 主会话）"),
+				"delivery_thread":     strProp("可选，主动 post 的投递目标会话 ID（仅 Bot 级 isolated 任务支持，传空字符串清除并恢复默认投递到 Bot 主会话；项目定时任务禁止设置）"),
 			},
 			Required: []string{"id"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -457,7 +459,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "schedule_delete",
 			Group:       protocol.ToolGroupSchedules,
-			Description: "删除当前 Bot 指定的原生定时任务。",
+			Description: "删除当前作用域内的原生定时任务（项目定时任务仅执行人本人或项目 Lead 可操作）。",
 			Properties: map[string]map[string]any{
 				"id": strProp("定时任务 ID"),
 			},
@@ -691,7 +693,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		allTools = append(allTools,
 			Tool{
 				Name:        "board_post",
-				Group:       protocol.ToolGroupCollaboration,
+				Group:       protocol.ToolGroupCore,
 				Description: "项目共享看板唯一写工具：写协作说明（只写 note；事项请用会话承载，卡片已停用）。",
 				Properties: map[string]map[string]any{
 					"text": {"type": "string"},
@@ -713,7 +715,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			},
 			Tool{
 				Name:        "board_snapshot",
-				Group:       protocol.ToolGroupCollaboration,
+				Group:       protocol.ToolGroupCore,
 				Description: "读取项目共享看板快照（从项目开放会话派生，按调用者裁剪）：lead 看到本项目全部开放会话，成员只看到自己的开放会话，附相关未读。",
 				Properties:  map[string]map[string]any{},
 				Required:    []string{},

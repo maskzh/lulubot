@@ -353,7 +353,8 @@ func filterBotSurfaces(surfaces []protocol.BotSurface, botID string) []protocol.
 func filterBotSchedules(schedules []protocol.BotSchedule, botID string) []protocol.BotSchedule {
 	out := make([]protocol.BotSchedule, 0)
 	for _, sc := range schedules {
-		if sc.BotID == botID {
+		// 项目定时任务依赖项目成员与项目上下文，不随 Bot 归档导出
+		if sc.BotID == botID && sc.ProjectIDValue() == "" {
 			out = append(out, sc)
 		}
 	}

@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,19 +15,19 @@ import (
 type DeliveryRequest struct {
 	Schedule protocol.BotSchedule
 	Bot      protocol.Bot
-	// ThreadID 目标会话 ID（轮换或首次创建独立会话时为空，由 engine 创建并回写 Schedule.ThreadID）。
+	// ThreadID 目标会话 ID（首次创建独立会话时为空，由 engine 创建并回写 Schedule.ThreadID；轮换保持会话 ID 不变）。
 	ThreadID string
-	// PreviousThreadID 轮换时待关闭的旧会话 ID。
-	PreviousThreadID string
-	Message          string
-	Rotated          bool
-	Manual           bool
+	Message  string
+	Rotated  bool
+	Manual   bool
 }
 
 // Hooks 由 engine 注入的定时任务运行时回调集合。
 type Hooks struct {
 	// FindBot 按 botID 查找 Bot 配置。
 	FindBot func(botID string) (protocol.Bot, bool)
+	// Eligible 判断定时任务当前是否满足执行前置条件（如项目定时任务要求项目 active 且执行 Bot 仍是成员），返回原因。
+	Eligible func(schedule protocol.BotSchedule, bot protocol.Bot) (bool, string)
 	// IsStillRunning 判断定时任务上一轮是否仍在执行（独立任务看自身会话，主会话任务看主会话占用）。
 	IsStillRunning func(schedule protocol.BotSchedule, bot protocol.Bot) bool
 	// HasConversation 判断独立定时任务会话是否已记录可恢复的 Agent 会话 ID。
@@ -175,6 +176,13 @@ func (s *Scheduler) CheckDue(ctx context.Context) {
 			s.emitSchedulesChanged()
 			continue
 		}
+		if s.hooks.Eligible != nil {
+			if eligible, reason := s.hooks.Eligible(item, bot); !eligible {
+				s.pauseIneligible(item, reason)
+				s.deactivate(item, false)
+				continue
+			}
+		}
 
 		if s.hooks.IsStillRunning != nil && s.hooks.IsStillRunning(item, bot) {
 			if item.Kind.Type == protocol.ScheduleKindCron {
@@ -227,6 +235,13 @@ func (s *Scheduler) RunNow(ctx context.Context, scheduleID string) error {
 		s.emitToast(targetBotNotFoundMessage, "")
 		return ErrBotNotFound
 	}
+	if s.hooks.Eligible != nil {
+		if eligible, reason := s.hooks.Eligible(current, bot); !eligible {
+			s.pauseIneligible(current, reason)
+			s.deactivate(current, false)
+			return fmt.Errorf("定时任务不可执行：%s", reason)
+		}
+	}
 	gen, acquired := s.tryAcquireFiring(current.ID)
 	if !acquired {
 		return nil
@@ -256,6 +271,15 @@ func (s *Scheduler) ToggleEnabled(scheduleID string) (protocol.BotSchedule, erro
 	}
 	targetEnabled := !current.Enabled
 	now := s.now()
+	if targetEnabled && s.hooks.Eligible != nil {
+		bot, ok := s.findBot(current.BotID)
+		if ok {
+			if eligible, reason := s.hooks.Eligible(current, bot); !eligible {
+				s.emitToast(fmt.Sprintf("无法启用定时任务「%s」：%s", current.Name, reason), current.BotID)
+				return protocol.BotSchedule{}, fmt.Errorf("无法启用定时任务：%s", reason)
+			}
+		}
+	}
 
 	var nextFireAt *protocol.Timestamp
 	if targetEnabled {
@@ -357,6 +381,27 @@ func (s *Scheduler) Delete(scheduleID string) (bool, error) {
 	return deleted, nil
 }
 
+// DeactivateSchedules 供引擎外部暂停路径（项目归档、移出成员等）递增代次并停掉已暂停任务的会话。
+func (s *Scheduler) DeactivateSchedules(scheds []protocol.BotSchedule) {
+	for _, sc := range scheds {
+		s.deactivate(sc, false)
+	}
+}
+
+// pauseIneligible 定时任务不满足前置条件时自动暂停并写明原因，不触发失败告警。
+func (s *Scheduler) pauseIneligible(sched protocol.BotSchedule, reason string) {
+	msg := strings.TrimSpace(reason)
+	if msg == "" {
+		msg = "定时任务当前不满足执行条件"
+	}
+	_, _ = s.updateSchedule(sched.ID, func(cur *protocol.BotSchedule) {
+		cur.Enabled = false
+		cur.NextFireAt = nil
+		cur.LastStatus = &protocol.ScheduleRunStatus{Type: protocol.ScheduleRunFailed, Message: &msg}
+	})
+	s.emitSchedulesChanged()
+}
+
 // deactivate 暂停或删除定时任务后清理在途状态：移出 firing、递增投递代次并清理关联会话。
 func (s *Scheduler) deactivate(sched protocol.BotSchedule, deleted bool) {
 	s.mu.Lock()
@@ -412,13 +457,7 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 	s.mu.Unlock()
 
 	threadID := sched.ThreadID
-	previousThreadID := ""
-	if sched.SessionMode == protocol.ScheduleSessionIsolated {
-		if rotated {
-			previousThreadID = sched.ThreadID
-			threadID = ""
-		}
-	} else if threadID == "" {
+	if sched.SessionMode != protocol.ScheduleSessionIsolated && threadID == "" {
 		threadID = bot.ID
 	}
 
@@ -436,13 +475,12 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 	includePrompt := shouldSendFullPrompt(sched, hasConv)
 	message := formatTriggerMessage(sched, includePrompt)
 	req := DeliveryRequest{
-		Schedule:         sched,
-		Bot:              bot,
-		ThreadID:         threadID,
-		PreviousThreadID: previousThreadID,
-		Message:          message,
-		Rotated:          rotated,
-		Manual:           manual,
+		Schedule: sched,
+		Bot:      bot,
+		ThreadID: threadID,
+		Message:  message,
+		Rotated:  rotated,
+		Manual:   manual,
 	}
 
 	s.mu.Lock()

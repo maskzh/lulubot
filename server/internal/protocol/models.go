@@ -691,9 +691,11 @@ const (
 
 // BotSchedule Bot 原生托管定时任务（state/schedules.json）。
 type BotSchedule struct {
-	ID       string `json:"id"`
-	BotID    string `json:"botId"`
-	ThreadID string `json:"threadId,omitempty"`
+	ID    string `json:"id"`
+	BotID string `json:"botId"`
+	// ProjectID 所属项目 ID（nil 表示 Bot 级定时任务）。
+	ProjectID *string `json:"projectId,omitempty"`
+	ThreadID  string  `json:"threadId,omitempty"`
 	// DeliveryThreadID 定时任务主动 post 的投递目标会话 ID；空表示默认投递到所属 Bot 主会话。
 	DeliveryThreadID  string             `json:"deliveryThreadId,omitempty"`
 	Name              string             `json:"name"`
@@ -710,6 +712,14 @@ type BotSchedule struct {
 	SessionRotateRuns *int               `json:"sessionRotateRuns,omitempty"`
 	SessionEpoch      int                `json:"sessionEpoch"`
 	SessionRuns       int                `json:"sessionRuns"`
+}
+
+// ProjectIDValue 返回定时任务所属项目 ID（为空表示 Bot 级任务）。
+func (s BotSchedule) ProjectIDValue() string {
+	if s.ProjectID == nil {
+		return ""
+	}
+	return strings.TrimSpace(*s.ProjectID)
 }
 
 // UnmarshalJSON 容错解码 BotSchedule，缺失 enabled/sessionMode 按规范补默认值。

@@ -470,9 +470,9 @@ struct ProjectClientTests {
             "t-working": BotRuntimeStatus(state: .working)
         ]))
 
-        // 活跃项目：只统计开放且有消息的非系统后台话题
+        // 活跃项目：只统计开放且有消息的非系统后台会话（项目定时会话为普通可见项目会话，计入统计）
         let active = mirror.projectOverview(projectId: "prj-1")!
-        #expect(active.openThreadCount == 3)
+        #expect(active.openThreadCount == 4)
         #expect(active.waitingConfirmationCount == 1)
         #expect(active.workingThreadCount == 1)
         let subtitle = ProjectSubtitle.secondaryForOverview(active)
@@ -485,7 +485,7 @@ struct ProjectClientTests {
         archivingProject.status = .archiving
         mirror.apply(.projects([archivingProject]))
         let archiving = mirror.projectOverview(projectId: "prj-1")!
-        #expect(archiving.openThreadCount == 3)
+        #expect(archiving.openThreadCount == 4)
         #expect(archiving.waitingConfirmationCount == 0)
         #expect(archiving.workingThreadCount == 0)
         #expect(ProjectSubtitle.secondaryForOverview(archiving) == L("正在归档", "Archiving"))

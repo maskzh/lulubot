@@ -394,8 +394,10 @@ func TestADRStep1ListClosedThreadsPaginationAndSort(t *testing.T) {
 		expected = append(expected, fmt.Sprintf("th-c-%03d", i))
 	}
 	// 系统后台话题与开放话题必须被排除
+	backgroundSchedule := adrClosedThread("thread-sched-closed", lead.ID, project.ID, protocol.ThreadKindSchedule, protocol.ThreadStatusClosed, base.Add(2000*time.Minute))
+	backgroundSchedule.ProjectID = nil
 	threads = append(threads,
-		adrClosedThread("thread-sched-closed", lead.ID, project.ID, protocol.ThreadKindSchedule, protocol.ThreadStatusClosed, base.Add(2000*time.Minute)),
+		backgroundSchedule,
 		adrClosedThread("th-open-excluded", lead.ID, project.ID, protocol.ThreadKindUser, protocol.ThreadStatusOpen, base.Add(1500*time.Minute)),
 		adrClosedThread("th-other-project", lead.ID, archivedProject.ID, protocol.ThreadKindUser, protocol.ThreadStatusClosed, base.Add(1400*time.Minute)),
 	)

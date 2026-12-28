@@ -19,15 +19,82 @@ const (
 
 // --- 定时任务 MCP 工具（schedule_create / schedule_list / schedule_update / schedule_delete） ---
 
+// scheduleCallerScopeLocked 解析定时任务作用域：项目会话返回所属活跃项目，非项目会话返回 nil（Bot 级）。
+func (b *engineMCPBackend) scheduleCallerScopeLocked(caller mcp.Caller) (*protocol.Project, error) {
+	th, _, ok := b.eng.findThreadLocked(caller.ThreadID)
+	if !ok {
+		return nil, mcp.ToolError{Message: "当前会话已失效或已被新代次替换，已丢弃本次调用"}
+	}
+	projectID := ptrValue(th.ProjectID)
+	if projectID == "" {
+		return nil, nil
+	}
+	project, ok := b.eng.findProjectLocked(projectID)
+	if !ok {
+		return nil, mcp.ToolError{Message: fmt.Sprintf("项目不存在：%s", projectID)}
+	}
+	if project.Status != protocol.ProjectStatusActive {
+		return nil, mcp.ToolError{Message: fmt.Sprintf("项目「%s」已归档或正在归档，定时任务不可用", project.Name)}
+	}
+	return &project, nil
+}
+
+// inScheduleScope 判断定时任务是否属于调用方作用域。
+func inScheduleScope(caller mcp.Caller, project *protocol.Project, sc protocol.BotSchedule) bool {
+	if project == nil {
+		return sc.ProjectIDValue() == "" && sc.BotID == caller.Bot.ID
+	}
+	return sc.ProjectIDValue() == project.ID
+}
+
+// scheduleExecutorLabelLocked 返回定时任务执行人的展示文案（名称 + ID）。
+func (b *engineMCPBackend) scheduleExecutorLabelLocked(botID string) string {
+	if bot, ok := b.eng.findBotLocked(botID); ok && strings.TrimSpace(bot.Name) != "" {
+		return fmt.Sprintf("%s（%s）", bot.Name, bot.ID)
+	}
+	return botID
+}
+
 func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, params mcp.ScheduleCreateParams) (string, error) {
 	var item protocol.BotSchedule
+	var executorLabel string
 	var createErr error
 	if !b.eng.doSync(func() {
 		if createErr = b.validateCallerLocked(caller); createErr != nil {
 			return
 		}
+		project, scopeErr := b.scheduleCallerScopeLocked(caller)
+		if scopeErr != nil {
+			createErr = scopeErr
+			return
+		}
+		executor := caller.Bot
+		if params.Bot != nil && strings.TrimSpace(*params.Bot) != "" {
+			target, err := b.findBotByNameOrID(*params.Bot)
+			if err != nil {
+				createErr = err
+				return
+			}
+			if target.ID != caller.Bot.ID {
+				if project == nil || project.LeadBotID != caller.Bot.ID {
+					createErr = mcp.ToolError{Message: "只有项目会话中的项目 Lead 可以指定其他成员作为定时任务执行人"}
+					return
+				}
+				if !isBotProjectMember(*project, target) {
+					createErr = mcp.ToolError{Message: fmt.Sprintf("「%s」不是项目「%s」成员，不能作为执行人", target.Name, project.Name)}
+					return
+				}
+			}
+			executor = target
+		}
+		var projectID *string
+		if project != nil {
+			pid := project.ID
+			projectID = &pid
+		}
 		item, createErr = schedule.BuildNewSchedule(schedule.CreateParams{
-			BotID:             caller.Bot.ID,
+			BotID:             executor.ID,
+			ProjectID:         projectID,
 			Name:              params.Name,
 			Prompt:            params.Prompt,
 			Cron:              params.Cron,
@@ -42,12 +109,12 @@ func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, 
 			createErr = mcp.ToolError{Message: createErr.Error()}
 			return
 		}
-		bot, ok := b.eng.findBotLocked(caller.Bot.ID)
+		bot, ok := b.eng.findBotLocked(executor.ID)
 		if !ok {
 			createErr = fmt.Errorf("Bot 不存在")
 			return
 		}
-		if createErr = b.eng.deliveryTargetErrLocked(caller.Bot.ID, item.DeliveryThreadID); createErr != nil {
+		if createErr = b.eng.deliveryTargetErrLocked(executor.ID, item.DeliveryThreadID); createErr != nil {
 			return
 		}
 		if item.SessionMode == protocol.ScheduleSessionIsolated {
@@ -64,6 +131,9 @@ func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, 
 			createErr = err
 			return
 		}
+		if item.ProjectIDValue() != "" {
+			executorLabel = b.scheduleExecutorLabelLocked(item.BotID)
+		}
 		b.eng.reloadSchedulesLocked(true, false)
 		b.eng.reloadLocked(true)
 		b.eng.completeRepliedTasksLocked()
@@ -73,41 +143,78 @@ func (b *engineMCPBackend) ScheduleCreate(_ context.Context, caller mcp.Caller, 
 	if createErr != nil {
 		return "", createErr
 	}
-	return "已创建定时任务：\n" + formatScheduleDetail(item, false), nil
+	return "已创建定时任务：\n" + formatScheduleDetail(item, false, executorLabel), nil
 }
 
 func (b *engineMCPBackend) ScheduleList(_ context.Context, caller mcp.Caller, params mcp.ScheduleListParams) (string, error) {
-	items := b.eng.store.LoadSchedules()
-	if params.ID != nil && strings.TrimSpace(*params.ID) != "" {
-		targetID := strings.TrimSpace(*params.ID)
+	var out string
+	var listErr error
+	if !b.eng.doSync(func() {
+		if listErr = b.validateCallerLocked(caller); listErr != nil {
+			return
+		}
+		project, scopeErr := b.scheduleCallerScopeLocked(caller)
+		if scopeErr != nil {
+			listErr = scopeErr
+			return
+		}
+		items := append([]protocol.BotSchedule(nil), b.eng.schedules...)
+		labelFor := func(sc protocol.BotSchedule) string {
+			if project == nil {
+				return ""
+			}
+			return b.scheduleExecutorLabelLocked(sc.BotID)
+		}
+		if params.ID != nil && strings.TrimSpace(*params.ID) != "" {
+			targetID := strings.TrimSpace(*params.ID)
+			for _, sc := range items {
+				if sc.ID != targetID {
+					continue
+				}
+				if !inScheduleScope(caller, project, sc) {
+					if project == nil {
+						listErr = mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权查看", targetID)}
+					} else {
+						listErr = mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前项目，无权查看", targetID)}
+					}
+					return
+				}
+				out = formatScheduleDetail(sc, true, labelFor(sc))
+				return
+			}
+			listErr = mcp.ToolError{Message: fmt.Sprintf("未找到定时任务「%s」，请先用 schedule_list 查看", targetID)}
+			return
+		}
+		var owned []protocol.BotSchedule
 		for _, sc := range items {
-			if sc.ID != targetID {
-				continue
+			if (params.IncludeDisabled || sc.Enabled) && inScheduleScope(caller, project, sc) {
+				owned = append(owned, sc)
 			}
-			if sc.BotID != caller.Bot.ID {
-				return "", mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权查看", targetID)}
+		}
+		scopeLabel := fmt.Sprintf("当前「%s」", caller.Bot.Name)
+		if project != nil {
+			scopeLabel = fmt.Sprintf("项目「%s」", project.Name)
+		}
+		if len(owned) == 0 {
+			if params.IncludeDisabled {
+				out = fmt.Sprintf("%s还没有定时任务。", scopeLabel)
+			} else {
+				out = fmt.Sprintf("%s没有已启用的定时任务。", scopeLabel)
 			}
-			return formatScheduleDetail(sc, true), nil
+			return
 		}
-		return "", mcp.ToolError{Message: fmt.Sprintf("未找到定时任务「%s」，请先用 schedule_list 查看", targetID)}
-	}
-	var owned []protocol.BotSchedule
-	for _, sc := range items {
-		if sc.BotID == caller.Bot.ID && (params.IncludeDisabled || sc.Enabled) {
-			owned = append(owned, sc)
+		lines := make([]string, len(owned))
+		for i, sc := range owned {
+			lines[i] = formatScheduleSummary(sc, params.IncludePrompt, labelFor(sc))
 		}
+		out = strings.Join(lines, "\n")
+	}) {
+		return "", mcp.ToolError{Message: "引擎正在停止"}
 	}
-	if len(owned) == 0 {
-		if params.IncludeDisabled {
-			return fmt.Sprintf("当前「%s」还没有定时任务。", caller.Bot.Name), nil
-		}
-		return fmt.Sprintf("当前「%s」没有已启用的定时任务。", caller.Bot.Name), nil
+	if listErr != nil {
+		return "", listErr
 	}
-	lines := make([]string, len(owned))
-	for i, sc := range owned {
-		lines[i] = formatScheduleSummary(sc, params.IncludePrompt)
-	}
-	return strings.Join(lines, "\n"), nil
+	return out, nil
 }
 
 func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, params mcp.ScheduleUpdateParams) (string, error) {
@@ -116,17 +223,37 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, 
 		return "", mcp.ToolError{Message: "id 不能为空"}
 	}
 	var prev, updated protocol.BotSchedule
+	var executorLabel string
 	var updateErr error
 	if !b.eng.doSync(func() {
 		if updateErr = b.validateCallerLocked(caller); updateErr != nil {
 			return
 		}
+		project, scopeErr := b.scheduleCallerScopeLocked(caller)
+		if scopeErr != nil {
+			updateErr = scopeErr
+			return
+		}
 		apply := func(existing protocol.BotSchedule) (protocol.BotSchedule, error) {
-			if existing.BotID != caller.Bot.ID {
-				return protocol.BotSchedule{}, mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权修改", targetID)}
+			if !inScheduleScope(caller, project, existing) {
+				if project == nil {
+					return protocol.BotSchedule{}, mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权修改", targetID)}
+				}
+				return protocol.BotSchedule{}, mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前项目，无权修改", targetID)}
+			}
+			if project != nil {
+				if existing.BotID != caller.Bot.ID && project.LeadBotID != caller.Bot.ID {
+					return protocol.BotSchedule{}, mcp.ToolError{Message: "只有执行人本人或项目 Lead 可以修改该定时任务"}
+				}
+				if eligible, reason := b.eng.scheduleEligibleLocked(existing); !eligible {
+					return protocol.BotSchedule{}, mcp.ToolError{Message: reason}
+				}
 			}
 			if params.DeliveryThreadID != nil {
-				if err := b.eng.deliveryTargetErrLocked(caller.Bot.ID, *params.DeliveryThreadID); err != nil {
+				if existing.ProjectIDValue() != "" && strings.TrimSpace(*params.DeliveryThreadID) != "" {
+					return protocol.BotSchedule{}, mcp.ToolError{Message: "项目定时任务不支持指定投递会话"}
+				}
+				if err := b.eng.deliveryTargetErrLocked(existing.BotID, *params.DeliveryThreadID); err != nil {
 					return protocol.BotSchedule{}, err
 				}
 			}
@@ -151,24 +278,27 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, 
 				// 写盘成功即刷新镜像广播，避免后续排队请求读到旧 e.schedules
 				b.eng.reloadSchedulesLocked(true, false)
 			}
-			return
-		}
-		for _, sc := range b.eng.store.LoadSchedules() {
-			if sc.ID != targetID {
-				continue
-			}
-			prev = sc
-			updated, updateErr = apply(sc)
-			if updateErr != nil {
+		} else {
+			for _, sc := range b.eng.store.LoadSchedules() {
+				if sc.ID != targetID {
+					continue
+				}
+				prev = sc
+				updated, updateErr = apply(sc)
+				if updateErr != nil {
+					return
+				}
+				updateErr = b.eng.commitOnLoop(func(tx *txSession) error { return tx.UpsertSchedule(updated) })
+				if updateErr == nil {
+					b.eng.reloadSchedulesLocked(true, false)
+				}
 				return
 			}
-			updateErr = b.eng.commitOnLoop(func(tx *txSession) error { return tx.UpsertSchedule(updated) })
-			if updateErr == nil {
-				b.eng.reloadSchedulesLocked(true, false)
-			}
-			return
+			updateErr = schedule.ErrScheduleNotFound
 		}
-		updateErr = schedule.ErrScheduleNotFound
+		if updateErr == nil && updated.ProjectIDValue() != "" {
+			executorLabel = b.scheduleExecutorLabelLocked(updated.BotID)
+		}
 	}) {
 		return "", mcp.ToolError{Message: "引擎正在停止"}
 	}
@@ -184,7 +314,7 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, 
 		b.notifyStoreChanged()
 	}
 	b.syncScheduleThreadTitle(updated)
-	return "已更新定时任务：\n" + formatScheduleDetail(updated, false), nil
+	return "已更新定时任务：\n" + formatScheduleDetail(updated, false, executorLabel), nil
 }
 
 // syncScheduleThreadTitle 同步定时任务会话标题与任务名称一致。
@@ -204,41 +334,60 @@ func (b *engineMCPBackend) syncScheduleThreadTitle(sc protocol.BotSchedule) {
 }
 
 func (b *engineMCPBackend) ScheduleDelete(_ context.Context, caller mcp.Caller, id string) (string, error) {
-	if err := b.validateCaller(caller); err != nil {
-		return "", err
-	}
 	targetID := strings.TrimSpace(id)
 	if targetID == "" {
 		return "", mcp.ToolError{Message: "id 不能为空"}
 	}
 	var existing *protocol.BotSchedule
-	for _, sc := range b.eng.store.LoadSchedules() {
-		if sc.ID == targetID {
-			cp := sc
-			existing = &cp
-			break
+	var actionErr error
+	if !b.eng.doSync(func() {
+		if actionErr = b.validateCallerLocked(caller); actionErr != nil {
+			return
 		}
+		project, scopeErr := b.scheduleCallerScopeLocked(caller)
+		if scopeErr != nil {
+			actionErr = scopeErr
+			return
+		}
+		for _, sc := range b.eng.schedules {
+			if sc.ID == targetID {
+				cp := sc
+				existing = &cp
+				break
+			}
+		}
+		if existing == nil {
+			actionErr = mcp.ToolError{Message: fmt.Sprintf("未找到定时任务「%s」，请先用 schedule_list 查看", targetID)}
+			return
+		}
+		if !inScheduleScope(caller, project, *existing) {
+			if project == nil {
+				actionErr = mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权删除", targetID)}
+			} else {
+				actionErr = mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前项目，无权删除", targetID)}
+			}
+			return
+		}
+		if project != nil && existing.BotID != caller.Bot.ID && project.LeadBotID != caller.Bot.ID {
+			actionErr = mcp.ToolError{Message: "只有执行人本人或项目 Lead 可以删除该定时任务"}
+		}
+	}) {
+		return "", mcp.ToolError{Message: "引擎正在停止"}
 	}
-	if existing == nil {
-		return "", mcp.ToolError{Message: fmt.Sprintf("未找到定时任务「%s」，请先用 schedule_list 查看", targetID)}
-	}
-	if existing.BotID != caller.Bot.ID {
-		return "", mcp.ToolError{Message: fmt.Sprintf("定时任务「%s」不属于当前 Bot，无权删除", targetID)}
+	if actionErr != nil {
+		return "", actionErr
 	}
 	if b.eng.scheduler != nil {
 		if _, err := b.eng.scheduler.Delete(targetID); err != nil {
 			return "", err
 		}
 	} else {
-		var deleted bool
 		if err := b.eng.commitOnLoop(func(tx *txSession) error {
-			var txErr error
-			deleted, txErr = tx.DeleteSchedule(targetID)
+			_, txErr := tx.DeleteSchedule(targetID)
 			return txErr
 		}); err != nil {
 			return "", err
 		}
-		_ = deleted
 		b.notifyStoreChanged()
 	}
 	return fmt.Sprintf("已删除定时任务「%s」（%s）。", existing.Name, existing.ID), nil
@@ -254,7 +403,7 @@ func formatScheduleRule(kind protocol.ScheduleKind) string {
 	return kind.Type
 }
 
-func formatScheduleDetail(sc protocol.BotSchedule, includePrompt bool) string {
+func formatScheduleDetail(sc protocol.BotSchedule, includePrompt bool, executorLabel string) string {
 	statusText := "已暂停"
 	if sc.Enabled {
 		statusText = "已启用"
@@ -274,13 +423,18 @@ func formatScheduleDetail(sc protocol.BotSchedule, includePrompt bool) string {
 	lines := []string{
 		"- id: " + sc.ID,
 		"- name: " + sc.Name,
-		"- status: " + statusText,
-		"- session_mode: " + modeText,
-		fmt.Sprintf("- session_rotate_runs: %d（独立会话跑满后换新会话，当前会话已跑 %d 轮）", schedule.EffectiveSessionRotateRuns(sc), sc.SessionRuns),
-		"- rule: " + formatScheduleRule(sc.Kind),
-		"- next_fire_at: " + nextText,
-		"- runs: " + runsText,
 	}
+	if executorLabel != "" {
+		lines = append(lines, "- executor: "+executorLabel)
+	}
+	lines = append(lines,
+		"- status: "+statusText,
+		"- session_mode: "+modeText,
+		fmt.Sprintf("- session_rotate_runs: %d（独立会话跑满后换新会话，当前会话已跑 %d 轮）", schedule.EffectiveSessionRotateRuns(sc), sc.SessionRuns),
+		"- rule: "+formatScheduleRule(sc.Kind),
+		"- next_fire_at: "+nextText,
+		"- runs: "+runsText,
+	)
 	if sc.DeliveryThreadID != "" {
 		lines = append(lines, "- delivery_thread: "+sc.DeliveryThreadID)
 	}
@@ -305,7 +459,7 @@ func formatScheduleDetail(sc protocol.BotSchedule, includePrompt bool) string {
 	return strings.Join(lines, "\n")
 }
 
-func formatScheduleSummary(sc protocol.BotSchedule, includePrompt bool) string {
+func formatScheduleSummary(sc protocol.BotSchedule, includePrompt bool, executorLabel string) string {
 	stateTag := "已暂停"
 	if sc.Enabled {
 		stateTag = "已启用"
@@ -323,6 +477,9 @@ func formatScheduleSummary(sc protocol.BotSchedule, includePrompt bool) string {
 		runsText = fmt.Sprintf("%d/%d", sc.FireCount, *sc.MaxRuns)
 	}
 	extras := []string{stateTag, modeTag, formatScheduleRule(sc.Kind), nextText, fmt.Sprintf("已执行 %s 次", runsText)}
+	if executorLabel != "" {
+		extras = append(extras, "执行人 "+executorLabel)
+	}
 	if sc.DeliveryThreadID != "" {
 		extras = append(extras, "投递到 "+sc.DeliveryThreadID)
 	}

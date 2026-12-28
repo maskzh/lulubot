@@ -626,12 +626,6 @@ func (e *Engine) enqueueScheduleDelivery(req schedule.DeliveryRequest) error {
 			return nil
 		}
 		threadID := req.ThreadID
-		if req.Rotated && req.PreviousThreadID != "" {
-			if err := e.closeScheduleThreadForRotationTx(s, req.PreviousThreadID, nowMs); err != nil {
-				return err
-			}
-			threadID = ""
-		}
 		if sched.SessionMode == protocol.ScheduleSessionIsolated {
 			needCreate := false
 			if threadID == "" {
@@ -645,6 +639,10 @@ func (e *Engine) enqueueScheduleDelivery(req schedule.DeliveryRequest) error {
 					return err
 				}
 				threadID = th.ID
+			} else if req.Rotated {
+				if err := e.resetScheduleThreadSessionTx(s, threadID, nowMs); err != nil {
+					return err
+				}
 			}
 			if sched.ThreadID != threadID {
 				sched.ThreadID = threadID
@@ -710,24 +708,22 @@ func (e *Engine) updateScheduleMirrorThreadIDLocked(scheduleID, threadID string)
 	}
 }
 
-// closeScheduleThreadForRotationTx 轮换时关闭旧定时会话并入队强停。
-func (e *Engine) closeScheduleThreadForRotationTx(s *txSession, threadID string, nowMs int64) error {
+// resetScheduleThreadSessionTx 轮换时原地清空上下文：停旧终端并作废底层 Agent 会话，保留会话 ID、开放状态与历史消息。
+func (e *Engine) resetScheduleThreadSessionTx(s *txSession, threadID string, nowMs int64) error {
 	th, _, ok := e.findThreadLocked(threadID)
-	if !ok || !th.IsOpen() {
+	if !ok {
 		return nil
 	}
-	var runGen int
-	if th.Run != nil && th.Run.TerminalName != "" {
-		runGen = th.Run.Generation
-	}
-	if runGen > 0 {
-		if err := e.enqueueStopTxLocked(s, threadID, runGen, true, "rotation", nowMs); err != nil {
+	if th.Run != nil && th.Run.Generation > 0 {
+		if err := e.enqueueStopTxLocked(s, threadID, th.Run.Generation, true, "rotation", nowMs); err != nil {
 			return err
 		}
 	}
 	_, _, err := e.mutateThreadTxLocked(s, threadID, func(cur *protocol.Thread) bool {
-		cur.Run = nil
-		cur.Status = protocol.ThreadStatusClosed
+		if cur.Session.State == protocol.ThreadSessionNone && strings.TrimSpace(cur.Session.ExternalID) == "" {
+			return false
+		}
+		cur.Session = protocol.ThreadSession{State: protocol.ThreadSessionNone}
 		return true
 	})
 	return err

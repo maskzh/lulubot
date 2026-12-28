@@ -132,9 +132,9 @@ func (t Thread) IsDefault() bool {
 	return t.Kind == ThreadKindDefault || t.ID == t.BotID
 }
 
-// IsSystemBackground 判断是否为系统后台会话（定时任务或非项目单聊的 Bot 间派单）。
+// IsSystemBackground 判断是否为系统后台会话（非项目的定时任务或非项目 Bot 间派单）。
 func (t Thread) IsSystemBackground() bool {
-	return t.Kind == ThreadKindSchedule || (t.Kind == ThreadKindDispatch && (t.ProjectID == nil || *t.ProjectID == ""))
+	return (t.Kind == ThreadKindSchedule || t.Kind == ThreadKindDispatch) && (t.ProjectID == nil || *t.ProjectID == "")
 }
 
 // ThreadTerminalPrefix 返回会话终端名命名空间前缀。

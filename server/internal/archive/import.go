@@ -562,6 +562,11 @@ func decodeImportedArchive(stageDir string, bot protocol.Bot, manifest Manifest)
 	if err := readRequired(schedulesEntryName, false, &out.schedules); err != nil {
 		return out, err
 	}
+	for _, sc := range out.schedules {
+		if sc.ProjectIDValue() != "" {
+			return out, fmt.Errorf("%w：schedules.json 包含项目定时任务 %s，项目定时任务不支持随 Bot 归档导入", ErrInvalidArchive, sc.ID)
+		}
+	}
 	if err := readRequired(memoriesEntryName, false, &out.memories); err != nil {
 		return out, err
 	}

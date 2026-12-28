@@ -526,7 +526,9 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if err := frame.DecodeParams(&params); err != nil || params.Schedule.ID == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "runScheduleNow 缺少有效 schedule")), transport.StopReasonNone
 		}
-		e.runScheduleNow(params.Schedule)
+		if err := e.runScheduleNow(params.Schedule); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodToggleScheduleEnabled:
@@ -534,7 +536,9 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if err := frame.DecodeParams(&params); err != nil || params.Schedule.ID == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "toggleScheduleEnabled 缺少有效 schedule")), transport.StopReasonNone
 		}
-		e.toggleScheduleEnabled(params.Schedule)
+		if err := e.toggleScheduleEnabled(params.Schedule); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 
 	case protocol.MethodDeleteSchedule:

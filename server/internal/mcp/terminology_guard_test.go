@@ -49,7 +49,7 @@ reminders_create|due_date,list,notes,priority,title|title
 reminders_list|include_completed,list,query|
 render|components,data,mode,surface_id,task_id,title|components
 reply|close,task_id,text,title|task_id,text
-schedule_create|cron,delay_seconds,delivery_thread,fire_at,max_runs,name,prompt,session_mode,session_rotate_runs|name,prompt
+schedule_create|bot,cron,delay_seconds,delivery_thread,fire_at,max_runs,name,prompt,session_mode,session_rotate_runs|name,prompt
 schedule_delete|id|id
 schedule_list|id,include_disabled,include_prompt|
 schedule_update|cron,delivery_thread,enabled,fire_at,id,max_runs,name,prompt,session_rotate_runs|id

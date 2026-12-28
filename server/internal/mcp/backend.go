@@ -124,6 +124,8 @@ type ScheduleCreateParams struct {
 	MaxRuns           *int
 	SessionRotateRuns *int
 	DeliveryThreadID  string
+	// Bot 项目会话内由项目 Lead 指定执行人（Bot 名称或 ID；为空默认调用方自己）。
+	Bot *string
 }
 
 // ScheduleListParams schedule_list 工具参数。

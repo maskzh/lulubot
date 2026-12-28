@@ -52,6 +52,7 @@ var (
 // CreateParams 创建定时任务的入参（cron / delaySeconds / fireAt 三选一）。
 type CreateParams struct {
 	BotID             string
+	ProjectID         *string
 	Name              string
 	Prompt            string
 	Cron              *string
@@ -299,6 +300,10 @@ func BuildNewSchedule(params CreateParams, now time.Time, loc *time.Location) (p
 		return protocol.BotSchedule{}, fmt.Errorf("%w: session_rotate_runs 必须是大于 0 的整数", ErrInvalidSchedule)
 	}
 
+	projectID := ""
+	if params.ProjectID != nil {
+		projectID = strings.TrimSpace(*params.ProjectID)
+	}
 	var mode string
 	if params.SessionMode != nil && strings.TrimSpace(*params.SessionMode) != "" {
 		switch strings.ToLower(strings.TrimSpace(*params.SessionMode)) {
@@ -309,6 +314,9 @@ func BuildNewSchedule(params CreateParams, now time.Time, loc *time.Location) (p
 		default:
 			return protocol.BotSchedule{}, fmt.Errorf("%w: session_mode 无效，请传入 isolated 或 main", ErrInvalidSchedule)
 		}
+	}
+	if projectID != "" && mode == protocol.ScheduleSessionMain {
+		return protocol.BotSchedule{}, fmt.Errorf("%w: 项目定时任务仅支持 session_mode: isolated", ErrInvalidSchedule)
 	}
 
 	cronStr := trimmedOrEmpty(params.Cron)
@@ -364,16 +372,29 @@ func BuildNewSchedule(params CreateParams, now time.Time, loc *time.Location) (p
 	}
 
 	if mode == "" {
-		mode = defaultSessionMode(kind)
+		if projectID != "" {
+			mode = protocol.ScheduleSessionIsolated
+		} else {
+			mode = defaultSessionMode(kind)
+		}
 	}
-	if strings.TrimSpace(params.DeliveryThreadID) != "" && mode != protocol.ScheduleSessionIsolated {
+	deliveryThreadID := strings.TrimSpace(params.DeliveryThreadID)
+	if projectID != "" && deliveryThreadID != "" {
+		return protocol.BotSchedule{}, fmt.Errorf("%w: 项目定时任务不支持指定投递会话", ErrInvalidSchedule)
+	}
+	if deliveryThreadID != "" && mode != protocol.ScheduleSessionIsolated {
 		return protocol.BotSchedule{}, fmt.Errorf("%w: 仅独立后台会话（session_mode: isolated / --session-mode isolated）支持指定投递会话", ErrInvalidSchedule)
+	}
+	var projectIDPtr *string
+	if projectID != "" {
+		projectIDPtr = &projectID
 	}
 	nextTS := protocol.NewTimestamp(nextFire)
 	return protocol.BotSchedule{
 		ID:                makeID(name, ""),
 		BotID:             params.BotID,
-		DeliveryThreadID:  strings.TrimSpace(params.DeliveryThreadID),
+		ProjectID:         projectIDPtr,
+		DeliveryThreadID:  deliveryThreadID,
 		Name:              name,
 		Kind:              kind,
 		Prompt:            prompt,
@@ -440,6 +461,9 @@ func ApplyUpdate(existing protocol.BotSchedule, params UpdateParams, now time.Ti
 	}
 	if params.DeliveryThreadID != nil {
 		updated.DeliveryThreadID = strings.TrimSpace(*params.DeliveryThreadID)
+	}
+	if existing.ProjectIDValue() != "" && strings.TrimSpace(updated.DeliveryThreadID) != "" {
+		return protocol.BotSchedule{}, fmt.Errorf("%w: 项目定时任务不支持指定投递会话", ErrInvalidSchedule)
 	}
 	if updated.DeliveryThreadID != "" && updated.SessionMode != protocol.ScheduleSessionIsolated {
 		return protocol.BotSchedule{}, fmt.Errorf("%w: 仅独立后台会话（session_mode: isolated / --session-mode isolated）支持指定投递会话", ErrInvalidSchedule)

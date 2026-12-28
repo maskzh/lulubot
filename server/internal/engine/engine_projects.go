@@ -411,6 +411,7 @@ func (e *Engine) updateProject(params updateProjectParams) (result protocol.Proj
 			return result, err
 		}
 	}
+	var pauseIDs []string
 	err = e.projectSync(func() error {
 		project, ok := e.findProjectLocked(projectID)
 		if !ok {
@@ -425,6 +426,7 @@ func (e *Engine) updateProject(params updateProjectParams) (result protocol.Proj
 		if project.Status != protocol.ProjectStatusActive {
 			return fmt.Errorf("项目正在归档，不能修改")
 		}
+		oldLeadID := project.LeadBotID
 		if params.Name != nil {
 			if project.Name = strings.TrimSpace(*params.Name); project.Name == "" {
 				return fmt.Errorf("项目名称不能为空")
@@ -451,10 +453,19 @@ func (e *Engine) updateProject(params updateProjectParams) (result protocol.Proj
 		if err := e.saveProjectLocked(project); err != nil {
 			return err
 		}
+		if project.LeadBotID != oldLeadID {
+			oldLead, exists := e.findBotLocked(oldLeadID)
+			if !exists || !isBotProjectMember(project, oldLead) {
+				pauseIDs = e.enabledProjectScheduleIDsLocked(projectID, oldLeadID)
+			}
+		}
 		result = emptyProjectResult(project)
 		return nil
 	})
 	if err == nil {
+		if pauseErr := e.pauseSchedules(pauseIDs, "已不再是项目成员"); pauseErr != nil {
+			return result, pauseErr
+		}
 		e.refreshProjectWorkspaces(projectID)
 	}
 	return result, err
@@ -474,6 +485,7 @@ func (e *Engine) mutateProjectMember(params projectMemberParams, remove bool) (r
 		return result, fmt.Errorf("缺少 projectId 或 botId")
 	}
 	var stops []projectThreadStop
+	var pauseIDs []string
 	err = e.projectSync(func() error {
 		project, ok := e.findProjectLocked(projectID)
 		if !ok {
@@ -516,6 +528,7 @@ func (e *Engine) mutateProjectMember(params projectMemberParams, remove bool) (r
 			}
 		}
 		if remove {
+			pauseIDs = e.enabledProjectScheduleIDsLocked(projectID, botID)
 			if bot, exists := e.findBotLocked(botID); exists && ptrValue(bot.ProjectID) == "" {
 				var stopErr error
 				stops, stopErr = e.stopProjectThreadsLocked(projectID, botID)
@@ -530,6 +543,9 @@ func (e *Engine) mutateProjectMember(params projectMemberParams, remove bool) (r
 	if err == nil {
 		if stopErr := e.stopThreadRunsAndVerify(stops); stopErr != nil {
 			return result, stopErr
+		}
+		if pauseErr := e.pauseSchedules(pauseIDs, "成员已移出项目"); pauseErr != nil {
+			return result, pauseErr
 		}
 		e.refreshProjectWorkspaces(projectID)
 	}
@@ -575,6 +591,9 @@ func (e *Engine) projectArchiveBlockersLocked(project protocol.Project) (blocker
 			blockers = append(blockers, fmt.Sprintf("会话「%s」(%s) 运行中", th.Title, th.ID))
 		}
 	}
+	if count := len(e.enabledProjectScheduleIDsLocked(project.ID, "")); count > 0 {
+		blockers = append(blockers, fmt.Sprintf("%d 个启用中的项目定时任务将被暂停", count))
+	}
 	return blockers
 }
 
@@ -604,6 +623,7 @@ func (e *Engine) archiveProject(params archiveProjectParams) (result protocol.Pr
 	}
 	var blockers []string
 	var stops []projectThreadStop
+	var pauseIDs []string
 	err = e.projectSync(func() error {
 		project, ok := e.findProjectLocked(projectID)
 		if !ok {
@@ -625,9 +645,15 @@ func (e *Engine) archiveProject(params archiveProjectParams) (result protocol.Pr
 		e.clearProjectBoardDeliveriesLocked(project.ID)
 		var stopErr error
 		stops, stopErr = e.stopProjectThreadsLocked(projectID, "")
+		if stopErr == nil {
+			pauseIDs = e.enabledProjectScheduleIDsLocked(projectID, "")
+		}
 		return stopErr
 	})
 	if err != nil {
+		return result, err
+	}
+	if err = e.pauseSchedules(pauseIDs, "项目已归档"); err != nil {
 		return result, err
 	}
 	var cur protocol.Project

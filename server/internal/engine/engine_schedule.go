@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"path/filepath"
 	"reflect"
@@ -49,9 +51,14 @@ func (e *Engine) createScheduleThreadRecordLocked(sched protocol.BotSchedule, bo
 		threadID = util.NewUUID()
 	}
 	schedID := sched.ID
+	var projectID *string
+	if pid := sched.ProjectIDValue(); pid != "" {
+		projectID = &pid
+	}
 	thread := protocol.Thread{
 		ID:           threadID,
 		BotID:        bot.ID,
+		ProjectID:    projectID,
 		Title:        sched.Name,
 		Kind:         protocol.ThreadKindSchedule,
 		Status:       protocol.ThreadStatusOpen,
@@ -112,6 +119,14 @@ func (e *Engine) newScheduler() *schedule.Scheduler {
 				found, ok = e.findBotLocked(botID)
 			})
 			return found, ok
+		},
+		Eligible: func(sched protocol.BotSchedule, _ protocol.Bot) (bool, string) {
+			var eligible bool
+			var reason string
+			e.doSync(func() {
+				eligible, reason = e.scheduleEligibleLocked(sched)
+			})
+			return eligible, reason
 		},
 		IsStillRunning: func(sched protocol.BotSchedule, bot protocol.Bot) bool {
 			var running bool
@@ -237,18 +252,157 @@ func (e *Engine) reloadSchedulesLocked(broadcast, reconcileExternal bool) {
 	}
 }
 
-func (e *Engine) runScheduleNow(sched protocol.BotSchedule) {
+func (e *Engine) runScheduleNow(sched protocol.BotSchedule) error {
 	if e.scheduler == nil {
-		return
+		return nil
 	}
-	_ = e.scheduler.RunNow(e.ctx, sched.ID)
+	return e.scheduler.RunNow(e.ctx, sched.ID)
 }
 
-func (e *Engine) toggleScheduleEnabled(sched protocol.BotSchedule) {
+func (e *Engine) toggleScheduleEnabled(sched protocol.BotSchedule) error {
 	if e.scheduler == nil {
-		return
+		return nil
 	}
-	_, _ = e.scheduler.ToggleEnabled(sched.ID)
+	_, err := e.scheduler.ToggleEnabled(sched.ID)
+	return err
+}
+
+// scheduleEligibleLocked 校验项目定时任务前置不变量：项目处于 active 且执行 Bot 仍是项目成员。
+func (e *Engine) scheduleEligibleLocked(sched protocol.BotSchedule) (bool, string) {
+	projectID := sched.ProjectIDValue()
+	if projectID == "" {
+		return true, ""
+	}
+	project, ok := e.findProjectLocked(projectID)
+	if !ok {
+		return false, fmt.Sprintf("所属项目不存在（%s）", projectID)
+	}
+	if project.Status != protocol.ProjectStatusActive {
+		return false, fmt.Sprintf("所属项目「%s」已归档或正在归档", project.Name)
+	}
+	bot, ok := e.findBotLocked(sched.BotID)
+	if !ok {
+		return false, "执行 Bot 不存在"
+	}
+	if !isBotProjectMember(project, bot) {
+		return false, fmt.Sprintf("执行 Bot「%s」已不在项目「%s」中", bot.Name, project.Name)
+	}
+	return true, ""
+}
+
+// enabledProjectScheduleIDsLocked 返回指定项目下启用中的定时任务 ID（botID 为空表示全部执行 Bot）。
+func (e *Engine) enabledProjectScheduleIDsLocked(projectID, botID string) []string {
+	var ids []string
+	for _, sc := range e.schedules {
+		if sc.ProjectIDValue() != projectID || !sc.Enabled || (botID != "" && sc.BotID != botID) {
+			continue
+		}
+		ids = append(ids, sc.ID)
+	}
+	return ids
+}
+
+// applySchedulePausesTx 在事务内为暂停的任务递增暂停版本并作废未决 schedule 投递。
+func (e *Engine) applySchedulePausesTx(s *txSession, ids []string, reason string, nowMs int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	open, err := s.ListOpenDeliveries("")
+	if err != nil {
+		return err
+	}
+	idSet := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, err := s.BumpSchedulePauseVersion(id, nowMs); err != nil {
+			return err
+		}
+		idSet[id] = struct{}{}
+	}
+	type cancelledAttempt struct {
+		threadID   string
+		deliveryID string
+	}
+	var cancelled []cancelledAttempt
+	for _, d := range open {
+		if d.Kind != deliveryKindSchedule {
+			continue
+		}
+		p := unmarshalDeliveryPayload(d.Payload)
+		if _, ok := idSet[p.ScheduleID]; !ok {
+			continue
+		}
+		switch d.State {
+		case deliveryStatePending:
+			if _, err := s.SetDeliveryState(d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, reason, nowMs); err != nil {
+				return err
+			}
+		case deliveryStateSending:
+			if _, err := s.SetDeliveryState(d.ID, []string{deliveryStateSending}, deliveryStateSuperseded, reason, nowMs); err != nil {
+				return err
+			}
+			cancelled = append(cancelled, cancelledAttempt{threadID: d.ThreadID, deliveryID: d.ID})
+		}
+	}
+	if len(cancelled) > 0 {
+		s.AfterCommit(func() {
+			for _, item := range cancelled {
+				e.cancelActiveAttemptIf(item.threadID, []string{item.deliveryID})
+			}
+		})
+	}
+	return nil
+}
+
+// pauseSchedules 独立暂停路径：写盘暂停指定定时任务，递增暂停版本、作废未决投递并停掉后台会话。
+func (e *Engine) pauseSchedules(ids []string, reason string) error {
+	if len(ids) == 0 || e.scheduler == nil {
+		return nil
+	}
+	var paused []protocol.BotSchedule
+	for _, id := range ids {
+		prev, updated, err := e.scheduler.UpdateWithoutNotify(id, func(cur protocol.BotSchedule) (protocol.BotSchedule, error) {
+			cur.Enabled = false
+			cur.NextFireAt = nil
+			return cur, nil
+		})
+		if err != nil {
+			if errors.Is(err, schedule.ErrScheduleNotFound) {
+				continue
+			}
+			return err
+		}
+		if prev.Enabled {
+			paused = append(paused, updated)
+		}
+	}
+	if len(paused) == 0 {
+		return nil
+	}
+	pausedIDs := make([]string, len(paused))
+	for i, sc := range paused {
+		pausedIDs[i] = sc.ID
+	}
+	if err := e.commitOnLoop(func(s *txSession) error {
+		return e.applySchedulePausesTx(s, pausedIDs, reason, timeNowMs(e))
+	}); err != nil {
+		return err
+	}
+	if !e.doSync(func() {
+		byID := make(map[string]protocol.BotSchedule, len(paused))
+		for _, sc := range paused {
+			byID[sc.ID] = sc
+		}
+		for i := range e.schedules {
+			if next, ok := byID[e.schedules[i].ID]; ok {
+				e.schedules[i] = next
+			}
+		}
+		e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
+	}) {
+		return errEngineStopped
+	}
+	e.scheduler.DeactivateSchedules(paused)
+	return nil
 }
 
 func (e *Engine) deleteSchedule(sched protocol.BotSchedule) {
@@ -431,47 +585,6 @@ func (e *Engine) handleSchedulePauseTransitionsLocked(prev, next []protocol.BotS
 		return
 	}
 	_ = e.withTx(func(s *txSession) error {
-		nowMs := timeNowMs(e)
-		open, err := s.ListOpenDeliveries("")
-		if err != nil {
-			return err
-		}
-		for _, id := range paused {
-			if _, err := s.BumpSchedulePauseVersion(id, nowMs); err != nil {
-				return err
-			}
-			type cancelledAttempt struct {
-				threadID   string
-				deliveryID string
-			}
-			var cancelled []cancelledAttempt
-			for _, d := range open {
-				if d.Kind != deliveryKindSchedule {
-					continue
-				}
-				p := unmarshalDeliveryPayload(d.Payload)
-				if p.ScheduleID != id {
-					continue
-				}
-				if d.State == deliveryStatePending {
-					if _, err := s.SetDeliveryState(d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, "定时任务已暂停", nowMs); err != nil {
-						return err
-					}
-				} else if d.State == deliveryStateSending {
-					if _, err := s.SetDeliveryState(d.ID, []string{deliveryStateSending}, deliveryStateSuperseded, "定时任务已暂停", nowMs); err != nil {
-						return err
-					}
-					cancelled = append(cancelled, cancelledAttempt{threadID: d.ThreadID, deliveryID: d.ID})
-				}
-			}
-			if len(cancelled) > 0 {
-				s.AfterCommit(func() {
-					for _, item := range cancelled {
-						e.cancelActiveAttemptIf(item.threadID, []string{item.deliveryID})
-					}
-				})
-			}
-		}
-		return nil
+		return e.applySchedulePausesTx(s, paused, "定时任务已暂停", timeNowMs(e))
 	})
 }

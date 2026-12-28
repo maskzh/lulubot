@@ -709,21 +709,26 @@ func (e *Engine) deliveryTargetErrLocked(botID, target string) error {
 		return mcp.ToolError{Message: fmt.Sprintf("投递目标会话「%s」已关闭", target)}
 	case th.IsSystemBackground():
 		return mcp.ToolError{Message: fmt.Sprintf("投递目标会话「%s」是系统后台会话，不能作为投递目标", target)}
+	case th.Kind == protocol.ThreadKindSchedule:
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标会话「%s」是定时任务会话，不能作为投递目标", target)}
 	case !e.projectThreadActiveLocked(th):
 		return mcp.ToolError{Message: fmt.Sprintf("投递目标会话「%s」所属项目已归档", target)}
 	}
 	return nil
 }
 
-// proactiveDeliveryThreadIDLocked 解析主动 post 的唯一投递目标：定时任务优先用有效的 deliveryThreadId，系统后台会话回退主会话。
+// proactiveDeliveryThreadIDLocked 解析主动 post 的唯一投递目标：项目定时会话落回自身会话，其余定时任务优先用有效的 deliveryThreadId，系统后台会话回退主会话。
 func (e *Engine) proactiveDeliveryThreadIDLocked(caller mcp.Caller) string {
 	if caller.ThreadID == "" {
 		return caller.Bot.ID
 	}
+	th, _, ok := e.findThreadLocked(caller.ThreadID)
+	if ok && th.Kind == protocol.ThreadKindSchedule && ptrValue(th.ProjectID) != "" && th.IsOpen() && e.projectThreadActiveLocked(th) {
+		return caller.ThreadID
+	}
 	if e.deliveryTargetErrLocked(caller.Bot.ID, caller.ThreadID) == nil {
 		return caller.ThreadID
 	}
-	th, _, ok := e.findThreadLocked(caller.ThreadID)
 	if !ok {
 		return caller.ThreadID
 	}
