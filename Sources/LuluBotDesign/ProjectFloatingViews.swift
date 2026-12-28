@@ -9,8 +9,10 @@ public struct ProjectInfoView: View {
     let onOpenThread: ((String) -> Void)?
     @State private var pendingArchive: ProjectResult?
     @State private var isPrechecking = false
-    /// 添加成员分组是否展开（默认折叠）
+    /// 添加成员列表是否展开（默认折叠）
     @State private var isAddMembersExpanded = false
+    /// 绑定目录单行最小缩放比例（长路径不换行）
+    private static let directoryMinimumScale: CGFloat = 0.5
 
     public init(
         session: EngineSession,
@@ -67,13 +69,16 @@ public struct ProjectInfoView: View {
                     Text(project.dir ?? L("未绑定目录", "No directory bound"))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
+                        .lineLimit(1)
+                        .minimumScaleFactor(Self.directoryMinimumScale)
+                        .truncationMode(.middle)
                         .textSelection(.enabled)
+                        #if os(macOS)
+                        .help(project.dir ?? "")
+                        #endif
                 }
             }
             membersSection(project)
-            if project.status == .active {
-                inviteSection()
-            }
             ProjectScheduleSectionView(session: session, project: project, onOpenThread: onOpenThread)
             archiveSection(project)
         }
@@ -86,6 +91,7 @@ public struct ProjectInfoView: View {
     @ViewBuilder
     private func membersSection(_ project: Project) -> some View {
         let members = mirror.members(of: projectId)
+        let candidates = mirror.inviteCandidates(for: projectId)
         Section(L("成员", "Members")) {
             if members.isEmpty {
                 Text(L("暂无成员", "No members"))
@@ -112,36 +118,54 @@ public struct ProjectInfoView: View {
                     }
                 }
             }
+            if project.status == .active {
+                Button {
+                    isAddMembersExpanded.toggle()
+                } label: {
+                    HStack(spacing: DS.Spacing.sm) {
+                        Text(L("添加成员", "Add Members"))
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: DS.Spacing.sm)
+                        Text("\(candidates.count)")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(isAddMembersExpanded ? 90 : 0))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if isAddMembersExpanded {
+                    inviteSectionContent(candidates)
+                }
+            }
         }
     }
 
-    private func inviteSection() -> some View {
-        let candidates = mirror.inviteCandidates(for: projectId)
-        return Section {
-            DisclosureGroup(isExpanded: $isAddMembersExpanded) {
-                if candidates.isEmpty {
-                    Text(L("没有可添加的成员", "No members to add"))
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(candidates) { bot in
-                        HStack(spacing: DS.Spacing.sm) {
-                            BotAvatar(bot: bot, size: DS.Avatar.sm)
-                            Text(bot.name)
-                                .lineLimit(1)
-                            Spacer(minLength: DS.Spacing.sm)
-                            Button {
-                                Task { _ = await session.inviteProjectMember(projectId: projectId, botId: bot.id) }
-                            } label: {
-                                Image(systemName: "plus.circle")
-                            }
-                            .buttonStyle(.borderless)
-                            .tint(BrandTheme.accent)
-                            .accessibilityLabel(L("添加「\(bot.name)」", "Add \(bot.name)"))
-                        }
+    @ViewBuilder
+    private func inviteSectionContent(_ candidates: [Bot]) -> some View {
+        if candidates.isEmpty {
+            Text(L("没有可添加的成员", "No members to add"))
+                .foregroundStyle(.secondary)
+        } else {
+            ForEach(candidates) { bot in
+                HStack(spacing: DS.Spacing.sm) {
+                    BotAvatar(bot: bot, size: DS.Avatar.sm)
+                    Text(bot.name)
+                        .lineLimit(1)
+                    Spacer(minLength: DS.Spacing.sm)
+                    Button {
+                        Task { _ = await session.inviteProjectMember(projectId: projectId, botId: bot.id) }
+                    } label: {
+                        Image(systemName: "plus.circle")
                     }
+                    .buttonStyle(.borderless)
+                    .tint(BrandTheme.accent)
+                    .accessibilityLabel(L("添加「\(bot.name)」", "Add \(bot.name)"))
                 }
-            } label: {
-                LabeledContent(L("添加成员", "Add Members"), value: "\(candidates.count)")
             }
         }
     }
