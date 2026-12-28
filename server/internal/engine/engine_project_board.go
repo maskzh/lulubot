@@ -351,7 +351,7 @@ func (b *engineMCPBackend) BoardSnapshot(_ context.Context, caller mcp.Caller) (
 			sections = append(sections, "未读：\n"+strings.Join(unread, "\n"))
 		}
 		result = strings.Join(sections, "\n")
-		b.eng.markProjectBoardReadLocked(th.ID, maxSeq, caller.Bot)
+		_ = b.eng.store.MarkBoardRead(project.ID, th.ID, maxSeq)
 	}) {
 		return "", mcp.ToolError{Message: "引擎正在停止"}
 	}

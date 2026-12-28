@@ -112,6 +112,7 @@ func foldBoardEntrySQL(state *BoardState, entry BoardEntry, boardKey string) {
 	}
 	switch entry.Kind {
 	case BoardEntryKindRead:
+		// 历史兼容：旧日志中的 read 事件仍回放已读水位，新代码不再写入。
 		threadID := strings.TrimSpace(entry.FromThreadID)
 		if threadID != "" && entry.ReadSeq > state.ReadSeqByThread[threadID] {
 			state.ReadSeqByThread[threadID] = entry.ReadSeq

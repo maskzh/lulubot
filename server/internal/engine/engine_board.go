@@ -205,25 +205,6 @@ func (e *Engine) appendBoardEntryLocked(boardKey string, entry store.BoardEntry)
 	return res, inserted, err
 }
 
-func (e *Engine) markProjectBoardReadLocked(threadID string, seq int, actorBot protocol.Bot) {
-	th, _, ok := e.findThreadLocked(threadID)
-	if seq <= 0 || strings.TrimSpace(threadID) == "" || !ok {
-		return
-	}
-	project, ok := e.projectOfThreadLocked(th)
-	if !ok || project.Status != protocol.ProjectStatusActive {
-		return
-	}
-	state, err := e.store.LoadBoardState(project.ID)
-	if err != nil || seq <= state.ReadSeqByThread[threadID] {
-		return
-	}
-	_, _, _ = e.appendBoardEntryLocked(project.ID, store.BoardEntry{
-		Kind: store.BoardEntryKindRead, FromBotID: actorBot.ID, FromName: actorBot.Name, FromThreadID: threadID,
-		Text: fmt.Sprintf("已读至 #%d", seq), ReadSeq: seq, DedupKey: fmt.Sprintf("read:%s:%d", threadID, seq),
-	})
-}
-
 // parseBoardMentions 从正文中精确解析 @Bot名（跳过 Markdown 代码块与行内代码、按名称长度降序、校验前后词边界、排除自己并尊重协作开关）。
 func parseBoardMentions(text string, caller protocol.Bot, bots []protocol.Bot) []protocol.Bot {
 	if !mcp.IsToolGroupEnabled(caller, protocol.ToolGroupCollaboration) {

@@ -30,7 +30,7 @@ const (
 	BoardEntryKindCard               = "card"             // BoardEntryKindCard 历史卡片条目类型（只读兼容：重放时忽略投影，新写入拒绝）。
 	BoardEntryKindFeedback           = "feedback"         // BoardEntryKindFeedback 用户通过引用历史消息追加的反馈条目类型。
 	BoardEntryKindSubagent           = "subagent"         // BoardEntryKindSubagent 异步编码子代理汇报（完成/阻塞/退出）条目类型。
-	BoardEntryKindRead               = "read"             // BoardEntryKindRead 会话已读水位推进条目类型。
+	BoardEntryKindRead               = "read"             // BoardEntryKindRead 历史已读水位条目类型（仅历史兼容，不再写入）。
 	BoardEntryKindWake               = "wake"             // BoardEntryKindWake 自动唤醒扣次条目类型。
 	BoardEntryKindSystem             = "system"           // BoardEntryKindSystem 引擎写入的系统状态/熔断条目类型。
 	subagentDeliverableFilePrefix    = "subagent-"        // subagentDeliverableFilePrefix 异步子代理可选交付文件名前缀。

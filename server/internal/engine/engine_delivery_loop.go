@@ -642,14 +642,6 @@ func (e *Engine) markBoardReadAfterDeliveryLocked(p deliveryPayload) {
 	if p.BoardKey == "" || p.BoardMaxSeq <= 0 || p.ThreadID == "" {
 		return
 	}
-	if p.IsProjectBoard {
-		bot, ok := e.findBotLocked(p.BotID)
-		if !ok {
-			return
-		}
-		e.markProjectBoardReadLocked(p.ThreadID, p.BoardMaxSeq, bot)
-		return
-	}
 	_ = e.store.MarkBoardRead(p.BoardKey, p.ThreadID, p.BoardMaxSeq)
 }
 
