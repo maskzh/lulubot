@@ -61,6 +61,12 @@ struct RexLauncherTests {
         #expect(SessionTerminalEntry.resolve(isRexInstalled: false, platform: .iOS) == nil)
     }
 
+    @Test("终端入口文案唯一数据源：Rex 与终端各自的界面标题")
+    func entryOpenTitles() {
+        #expect(SessionTerminalEntry.rex.openTitle == L("在 Rex 中打开", "Open in Rex"))
+        #expect(SessionTerminalEntry.terminal.openTitle == L("在终端中打开", "Open in Terminal"))
+    }
+
     @Test("session 名带 Lulu Bot 前缀，命令参数直接运行 attach（不经 shell）")
     func buildsArguments() {
         #expect(RexLauncher.sessionLabel(botName: "Lulu") == "Lulu Bot · Lulu")

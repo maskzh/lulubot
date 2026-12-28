@@ -43,27 +43,12 @@ struct BotScheduleSectionView: View {
         }
     }
 
-    private func scheduleSessionTerminalButton(for schedule: BotSchedule, status: BotRuntimeStatus) -> some View {
-        let badge = ScheduleSessionBadge.make(from: status)
+    private func scheduleSessionTerminalButton(for schedule: BotSchedule) -> some View {
         let entry = state.sessionTerminalEntry(for: connection)
-        let buttonHelp: String
-        let accessibilityLabel: String
-        switch entry {
-        case .rex:
-            buttonHelp = badge == nil
-                ? L("定时任务后台会话已就绪，点击在 Rex 中查看", "Background schedule session ready, click to open in Rex")
-                : L("在 Rex 中查看后台定时会话", "Open Schedule Session in Rex")
-            accessibilityLabel = L("在 Rex 中查看后台定时会话", "Open Schedule Session in Rex")
-        case .terminal:
-            buttonHelp = badge == nil
-                ? L("定时任务后台会话已就绪，点击查看终端", "Background schedule session ready, click to open terminal")
-                : L("在终端中查看后台定时会话", "Open Schedule Session in Terminal")
-            accessibilityLabel = L("在终端中查看后台定时会话", "Open Schedule Session in Terminal")
-        }
         return BotPopoverRowActionButton(
             systemName: SessionTerminalEntry.symbolName,
-            accessibilityLabel: accessibilityLabel,
-            help: buttonHelp
+            accessibilityLabel: entry.openTitle,
+            help: entry.openTitle
         ) {
             switch entry {
             case .rex: state.openScheduleSessionInRex(for: schedule, of: bot, connection: connection)
@@ -112,8 +97,8 @@ struct BotScheduleSectionView: View {
             }
 
             HStack(spacing: BotPopoverRowActionButton.spacing) {
-                if let onlineStatus = state.onlineScheduleSessionStatus(for: schedule, on: connection) {
-                    scheduleSessionTerminalButton(for: schedule, status: onlineStatus)
+                if state.onlineScheduleSessionStatus(for: schedule, on: connection) != nil {
+                    scheduleSessionTerminalButton(for: schedule)
                 }
 
                 BotPopoverRowActionButton(

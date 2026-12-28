@@ -354,11 +354,7 @@ enum ProjectThreadRowMenu {
         }
         if let bot = row.bot {
             let entry = state.sessionTerminalEntry(for: connection)
-            let title = switch entry {
-            case .rex: L("在 Rex 中打开会话", "Open Session in Rex")
-            case .terminal: L("在终端中打开会话", "Open Session in Terminal")
-            }
-            elements.append(.action(title: title, icon: .systemImage(SessionTerminalEntry.symbolName)) {
+            elements.append(.action(title: entry.openTitle, icon: .systemImage(SessionTerminalEntry.symbolName)) {
                 state.sessionTerminalAction(for: row.thread, owner: bot, connection: connection).action()
             })
         }

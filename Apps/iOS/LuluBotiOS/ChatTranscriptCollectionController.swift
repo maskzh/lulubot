@@ -615,8 +615,8 @@ final class ChatTranscriptCollectionController: UIViewController {
                     if showsRex {
                         SubagentPanelActionButton(
                             systemName: SessionTerminalEntry.symbolName,
-                            accessibilityLabel: L("用 Rex 打开", "Open in Rex"),
-                            help: L("用 Rex 打开", "Open in Rex")
+                            accessibilityLabel: SessionTerminalEntry.rex.openTitle,
+                            help: SessionTerminalEntry.rex.openTitle
                         ) {
                             session.openInRex(bot, subagentName: subagent.name)
                         }

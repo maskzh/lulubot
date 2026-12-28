@@ -320,11 +320,11 @@ public enum KeyboardShortcutMatcher {
         ]
         switch SessionTerminalEntry.resolve(isRexInstalled: rexInstalled, platform: .macOS) {
         case .rex:
-            botActionItems.append(ShortcutReferenceItem(id: "rex", title: L("在 Rex 中打开会话", "Open Session in Rex"), shortcuts: ["⌥⌘T"]))
+            botActionItems.append(ShortcutReferenceItem(id: "rex", title: SessionTerminalEntry.rex.openTitle, shortcuts: ["⌥⌘T"]))
         case .terminal, nil:
             botActionItems.append(ShortcutReferenceItem(
                 id: "terminal",
-                title: L("在终端中打开会话", "Open Session in Terminal"),
+                title: SessionTerminalEntry.terminal.openTitle,
                 shortcuts: ["⌥⌘T"]
             ))
         }

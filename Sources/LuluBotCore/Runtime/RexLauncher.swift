@@ -24,6 +24,14 @@ public enum SessionTerminalEntry: Equatable, Sendable {
     /// 会话终端入口（Rex 与系统终端共用）的统一 SF Symbol 图标名
     public static let symbolName = "terminal"
 
+    /// 打开入口的菜单 / 按钮文案（唯一数据源）
+    public var openTitle: String {
+        switch self {
+        case .rex: return L("在 Rex 中打开", "Open in Rex")
+        case .terminal: return L("在终端中打开", "Open in Terminal")
+        }
+    }
+
     /// 目标运行平台（决定未安装 Rex 时是否降级到系统终端）
     public enum Platform: Equatable, Sendable {
         case macOS

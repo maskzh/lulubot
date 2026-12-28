@@ -732,7 +732,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         lastMenuState = (showsRex, status, isDefaultThread)
         var elements: [MenuElement] = []
         if showsRex {
-            elements.append(.action(title: L("用 Rex 打开", "Open in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
+            elements.append(.action(title: SessionTerminalEntry.rex.openTitle, icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
                 guard let self else { return }
                 self.session.openInRex(target.bot, threadId: self.conversationId)
             })

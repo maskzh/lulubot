@@ -200,19 +200,11 @@ public struct ProjectHomeView: View {
             }
         }
         if let terminalEntry, let onOpenTerminal, let bot = row.bot {
-            elements.append(.action(title: terminalMenuTitle(terminalEntry), icon: .systemImage(SessionTerminalEntry.symbolName)) {
+            elements.append(.action(title: terminalEntry.openTitle, icon: .systemImage(SessionTerminalEntry.symbolName)) {
                 onOpenTerminal(row.thread, bot)
             })
         }
         return MenuModel(elements: elements)
-    }
-
-    /// 会话终端菜单文案（与聊天页右键菜单一致）
-    private func terminalMenuTitle(_ entry: SessionTerminalEntry) -> String {
-        switch entry {
-        case .rex: return L("在 Rex 中打开会话", "Open Session in Rex")
-        case .terminal: return L("在终端中打开会话", "Open Session in Terminal")
-        }
     }
 
     private var sidebarIndependentListStyle: some ListStyle {

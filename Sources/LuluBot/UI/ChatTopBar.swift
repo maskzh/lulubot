@@ -206,16 +206,13 @@ struct ConversationTopBar: View {
             })
         }
         if let connection {
-            switch state.sessionTerminalEntry(for: connection) {
-            case .rex:
-                elements.append(.action(title: L("在 Rex 中打开会话", "Open Session in Rex"), icon: .systemImage(SessionTerminalEntry.symbolName)) {
-                    state.openInRex(for: target.thread, owner: target.bot, connection: connection)
-                })
-            case .terminal:
-                elements.append(.action(title: L("在终端中打开会话", "Open Session in Terminal"), icon: .systemImage(SessionTerminalEntry.symbolName)) {
-                    state.openAttachInTerminal(for: target.thread, owner: target.bot, connection: connection)
-                })
-            }
+            let entry = state.sessionTerminalEntry(for: connection)
+            elements.append(.action(title: entry.openTitle, icon: .systemImage(SessionTerminalEntry.symbolName)) {
+                switch entry {
+                case .rex: state.openInRex(for: target.thread, owner: target.bot, connection: connection)
+                case .terminal: state.openAttachInTerminal(for: target.thread, owner: target.bot, connection: connection)
+                }
+            })
             let presentation = ThreadSwitcherPresentation(
                 mirror: connection.session.mirror,
                 bot: target.bot,
@@ -338,26 +335,18 @@ struct ConversationTopBar: View {
         }
 
         let bot = target.bot
-        switch state.sessionTerminalEntry(for: connection) {
-        case .rex:
-            elements.append(.action(
-                title: L("在 Rex 中打开会话", "Open in Rex"),
-                icon: .systemImage(SessionTerminalEntry.symbolName),
-                keyEquivalent: "t",
-                keyEquivalentModifiers: openModifiers
-            ) {
-                state.openInRex(for: target.thread, owner: bot, connection: connection)
-            })
-        case .terminal:
-            elements.append(.action(
-                title: L("在终端中打开会话", "Open in Terminal"),
-                icon: .systemImage(SessionTerminalEntry.symbolName),
-                keyEquivalent: "t",
-                keyEquivalentModifiers: openModifiers
-            ) {
-                state.openAttachInTerminal(for: target.thread, owner: bot, connection: connection)
-            })
-        }
+        let entry = state.sessionTerminalEntry(for: connection)
+        elements.append(.action(
+            title: entry.openTitle,
+            icon: .systemImage(SessionTerminalEntry.symbolName),
+            keyEquivalent: "t",
+            keyEquivalentModifiers: openModifiers
+        ) {
+            switch entry {
+            case .rex: state.openInRex(for: target.thread, owner: bot, connection: connection)
+            case .terminal: state.openAttachInTerminal(for: target.thread, owner: bot, connection: connection)
+            }
+        })
         if target.thread.isDefault {
             elements.append(.action(
                 title: L("清空上下文", "Clear Context"),
