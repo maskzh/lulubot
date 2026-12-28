@@ -319,8 +319,8 @@ public struct ReplyActionBar: View {
                 .help(L("查看过程", "Show process"))
                 .transcriptDetail(
                     isPresented: $isProcessPresented,
-                    width: DS.Layout.popoverWidth,
-                    maxHeight: DS.Layout.popoverMaxHeight
+                    width: DS.Layout.macSheetWidth,
+                    maxHeight: DS.Layout.macDetailSheetMaxHeight
                 ) {
                     TaskProcessDetail(title: process.summary, steps: process.steps)
                 }

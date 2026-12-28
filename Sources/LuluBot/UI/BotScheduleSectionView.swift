@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// Bot 详情弹框中的原生定时任务区块
+/// Bot 详情 Sheet 中的原生定时任务区块
 struct BotScheduleSectionView: View {
     let bot: Bot
     let connection: MacConnection

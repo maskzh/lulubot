@@ -3,19 +3,26 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 精简 Bot 信息向下弹出框：点击顶部当前会话标题展开，编辑名称/简介、管理基础信息及 Lead/删除操作
-struct BotInfoPopover: View {
+/// Bot 详情 Sheet：点击顶部当前会话标题 / Bot 名称打开，编辑名称 / 简介、管理基础信息及 Lead / 删除操作
+struct BotInfoSheet: View {
     let botId: String
     let connection: MacConnection
     @Bindable var state: AppState
-    let onRequestMakeLead: (Bot) -> Void
-    let onRequestDelete: (Bot) -> Void
+    /// 父窗口封顶后的 Sheet 内容尺寸
+    let size: CGSize
+    let onClose: () -> Void
+    /// 删除 Bot 后的回调（如关闭对应独立窗口）
+    let onDeleted: (() -> Void)?
 
     @State private var nameInput = ""
     @State private var summaryInput = ""
     @State private var modelInput = ""
     /// 待确认切换的目标 Agent（Bot 已有会话时弹出二次确认，防误触丢失当前会话）
     @State private var pendingSwitchAgent: ExternalAgent?
+    /// 待确认设为总管的 Bot
+    @State private var pendingMakeLeadBot: Bot?
+    /// 待确认删除的 Bot
+    @State private var pendingDeleteBot: Bot?
     /// 正在编辑的资料字段；默认只读，点编辑图标后才出现输入框
     @State private var editingField: ProfileField?
     @FocusState private var focusedField: ProfileField?
@@ -32,17 +39,24 @@ struct BotInfoPopover: View {
 
     var body: some View {
         let _ = state.clientPreferences.language
-        return Group {
-            if let bot {
-                content(for: bot)
-            } else {
-                Text(L("Bot 不存在", "Bot not found"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(16)
+        return VStack(spacing: 0) {
+            SheetHeader(title: L("详细信息", "Details"), onClose: closeSheet)
+
+            ScrollView {
+                if let bot {
+                    content(for: bot)
+                } else {
+                    Text(L("Bot 不存在", "Bot not found"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(DS.Spacing.xxl)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
+            .scrollEdgeEffectStyle(.soft, for: .all)
         }
-        .frame(width: DS.Layout.botInfoPopoverWidth, alignment: .topLeading)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .background(DS.Surface.pageBackground)
         .task(id: botId) {
             syncFields()
             await state.refreshBotStates(on: connection)
@@ -55,23 +69,29 @@ struct BotInfoPopover: View {
         .onChange(of: bot?.agentId) { _, _ in syncModelField() }
         .onChange(of: bot?.model) { _, _ in syncModelField() }
         .onDisappear { saveAllEditableFields() }
-        .confirmationDialog(
-            L("切换为 \(pendingSwitchAgent?.name ?? "")？", "Switch to \(pendingSwitchAgent?.name ?? "")?"),
-            isPresented: Binding(
-                get: { pendingSwitchAgent != nil },
-                set: { if !$0 { pendingSwitchAgent = nil } }
-            ),
-            presenting: pendingSwitchAgent
-        ) { targetAgent in
-            Button(L("切换并清空上下文", "Switch & Clear Context")) {
-                if let bot {
-                    state.switchBotAgent(bot, to: targetAgent, on: connection)
-                }
-                pendingSwitchAgent = nil
-            }
-        } message: { _ in
-            Text(L("切换后会清空当前会话的上下文，聊天记录和记忆都会保留。", "Switching the Agent clears the current session's context. Chat history and memory are kept."))
-        }
+        .modifier(BotInfoSheetConfirmationsModifier(
+            pendingMakeLeadBot: $pendingMakeLeadBot,
+            pendingSwitchAgent: $pendingSwitchAgent,
+            pendingDeleteBot: $pendingDeleteBot,
+            onMakeLead: { target in state.makeLead(target, on: connection) },
+            onSwitchAgent: { targetAgent in
+                if let bot { state.switchBotAgent(bot, to: targetAgent, on: connection) }
+            },
+            onDelete: { target, purgeData in deleteBot(target, purgeData: purgeData) }
+        ))
+    }
+
+    /// 关闭 Sheet：先保存编辑中的资料字段，再通知上层收起
+    private func closeSheet() {
+        saveAllEditableFields()
+        onClose()
+    }
+
+    /// 确认删除并收起 Sheet
+    private func deleteBot(_ target: Bot, purgeData: Bool) {
+        state.deleteBot(target, purgeData: purgeData, on: connection)
+        onClose()
+        onDeleted?()
     }
 
     private func content(for bot: Bot) -> some View {
@@ -123,7 +143,7 @@ struct BotInfoPopover: View {
                 if !bot.isLead {
                     HStack(spacing: DS.Spacing.xs) {
                         Button {
-                            onRequestMakeLead(bot)
+                            pendingMakeLeadBot = bot
                         } label: {
                             Image(systemName: "star")
                                 .font(.subheadline)
@@ -136,7 +156,7 @@ struct BotInfoPopover: View {
                         .help(L("设为总管", "Set as Lead"))
 
                         Button(role: .destructive) {
-                            onRequestDelete(bot)
+                            pendingDeleteBot = bot
                         } label: {
                             Image(systemName: "trash")
                                 .font(.subheadline)
@@ -211,6 +231,7 @@ struct BotInfoPopover: View {
             }
         }
         .padding(18)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         // 点弹框里其他地方（不可聚焦区域不会让输入框失焦）也结束编辑
         .contentShape(Rectangle())
         .onTapGesture {

@@ -185,21 +185,24 @@ private struct SidebarProjectNode: View {
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
         .hoverSidebarRow(in: shape, isSelected: isSelected)
         .nativeContextActions { contextMenu }
-        .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
-            ProjectInfoView(
+        .macSheet(
+            isPresented: $isProjectInfoPresented,
+            idealWidth: DS.Layout.projectInfoSheetWidth,
+            maxHeight: DS.Layout.formSheetMaxHeight,
+            heightRatio: DS.Layout.sheetHeightRatio
+        ) { size in
+            ProjectInfoSheet(
                 session: item.connection.session,
                 projectId: item.project.id,
+                size: size,
+                onClose: { isProjectInfoPresented = false },
                 onOpenThread: { threadId in
-                    isProjectInfoPresented = false
                     state.openProjectInMain(
                         home,
                         conversationRef: ConversationRef(serverId: item.connection.id, conversationId: threadId)
                     )
                 }
             )
-                .frame(width: DS.Layout.popoverWidth)
-                .frame(maxHeight: DS.Layout.popoverMaxHeight)
-                .environment(\.remoteFiles, item.connection.session.remoteFiles)
         }
     }
 

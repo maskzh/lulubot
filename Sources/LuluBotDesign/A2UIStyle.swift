@@ -20,10 +20,10 @@ enum A2UIMetrics {
     static let inlineCardMinWidth: CGFloat = DS.Layout.cardMinWidth
     /// 卡片内联最大宽度（长文本与表单优雅延展至上限，告别右侧大面积留白）
     static let inlineCardMaxWidth: CGFloat = DS.Layout.cardMaxWidth
-    /// 已提交卡片详情 popover 宽度（Mac，与内联卡片上限一致；iOS 用 sheet 撑满屏宽）
-    static let detailPopoverWidth: CGFloat = DS.Layout.cardMaxWidth
-    /// 已提交卡片详情浮层最大高度
-    static let detailPopoverMaxHeight: CGFloat = DS.Layout.cardDetailMaxHeight
+    /// 已提交卡片详情 Sheet 宽度（Mac，与内联卡片上限一致；iOS 用 sheet 撑满屏宽）
+    static let detailSheetWidth: CGFloat = DS.Layout.cardMaxWidth
+    /// 已提交卡片详情 Sheet 最大高度
+    static let detailSheetMaxHeight: CGFloat = DS.Layout.cardDetailSheetMaxHeight
     /// 内联卡片连续圆角（对齐 macOS 26/27 Liquid Glass 大圆角）
     static let inlineCardCornerRadius: CGFloat = DS.Radius.popover
     /// 内联卡片水平内边距

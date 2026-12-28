@@ -84,7 +84,7 @@ struct ProjectWindowSidebar: View {
         .padding(.bottom, DS.Spacing.md)
     }
 
-    /// 项目信息行：圆角方形图标 + 单行项目名，点击弹出项目信息 popover
+    /// 项目信息行：圆角方形图标 + 单行项目名，点击弹出项目信息 Sheet
     private func projectInfoRow(project: Project, connection: MacConnection) -> some View {
         let overview = connection.session.mirror.projectOverview(projectId: project.id)
         let shape = RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
@@ -111,17 +111,21 @@ struct ProjectWindowSidebar: View {
         }
         .buttonStyle(.plain)
         .hoverSidebarRow(in: shape, isSelected: false)
-        .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
-            ProjectInfoView(
+        .macSheet(
+            isPresented: $isProjectInfoPresented,
+            idealWidth: DS.Layout.projectInfoSheetWidth,
+            maxHeight: DS.Layout.formSheetMaxHeight,
+            heightRatio: DS.Layout.sheetHeightRatio
+        ) { size in
+            ProjectInfoSheet(
                 session: connection.session,
                 projectId: project.id,
+                size: size,
+                onClose: { isProjectInfoPresented = false },
                 onOpenThread: { threadId in
-                    isProjectInfoPresented = false
                     state.selectProjectWindowThread(threadId, in: projectWindowState, on: connection)
                 }
             )
-                .frame(width: DS.Layout.popoverWidth)
-                .frame(maxHeight: DS.Layout.popoverMaxHeight)
         }
         .accessibilityLabel(project.name)
         .help(project.name)

@@ -41,6 +41,7 @@ struct ShellShortcutsHost: View {
                     rexInstalled: state.isRexInstalled,
                     onClose: { isPresented = false }
                 )
+                .macSheetBackdropDismiss(isPresented: $isPresented)
             }
     }
 }
@@ -72,8 +73,6 @@ struct ConversationTopBar: View {
 
     @State private var isBotInfoPresented = false
     @State private var moreMenuAnchor = NativeMenuAnchorBox()
-    @State private var pendingMakeLeadBot: Bot?
-    @State private var pendingDeleteBot: Bot?
     @State private var pendingRenameThread: BotThread?
     @State private var renameThreadTitle = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -82,14 +81,6 @@ struct ConversationTopBar: View {
         let _ = state.clientPreferences.language
         return bar
             .modifier(ChatTopBarChrome(context: context))
-            .modifier(TopBarDialogsModifier(
-                state: state,
-                connection: context.connection,
-                ref: context.ref,
-                onDeleted: actions.onBotDeleted,
-                pendingMakeLeadBot: $pendingMakeLeadBot,
-                pendingDeleteBot: $pendingDeleteBot
-            ))
             .alert(
                 L("重命名会话", "Rename Session"),
                 isPresented: Binding(
@@ -166,19 +157,21 @@ struct ConversationTopBar: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .popover(isPresented: $isBotInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+        .macSheet(
+            isPresented: $isBotInfoPresented,
+            idealWidth: DS.Layout.botDetailSheetWidth,
+            maxHeight: DS.Layout.formSheetMaxHeight,
+            heightRatio: DS.Layout.sheetHeightRatio
+        ) { size in
             if let connection {
-                BotInfoPopover(
+                BotInfoSheet(
                     botId: target.bot.id,
                     connection: connection,
                     state: state,
-                    onRequestMakeLead: { bot in
-                        isBotInfoPresented = false
-                        pendingMakeLeadBot = bot
-                    },
-                    onRequestDelete: { bot in
-                        isBotInfoPresented = false
-                        pendingDeleteBot = bot
+                    size: size,
+                    onClose: { isBotInfoPresented = false },
+                    onDeleted: {
+                        if let ref = context.ref { actions.onBotDeleted(ref) }
                     }
                 )
             }
@@ -356,51 +349,5 @@ struct ConversationTopBar: View {
             })
         }
         return MenuModel(elements: elements)
-    }
-}
-
-/// 顶栏的 Lead / 删除确认对话框（拆分出来避免 SwiftUI 超长表达式类型检查超时）
-private struct TopBarDialogsModifier: ViewModifier {
-    @Bindable var state: AppState
-    let connection: MacConnection?
-    let ref: ConversationRef?
-    let onDeleted: (ConversationRef) -> Void
-    @Binding var pendingMakeLeadBot: Bot?
-    @Binding var pendingDeleteBot: Bot?
-
-    func body(content: Content) -> some View {
-        content
-            .alert(
-                L("将「\(pendingMakeLeadBot?.name ?? "")」设为总管？", "Set \"\(pendingMakeLeadBot?.name ?? "")\" as Lead?"),
-                isPresented: Binding(get: { pendingMakeLeadBot != nil }, set: { if !$0 { pendingMakeLeadBot = nil } }),
-                presenting: pendingMakeLeadBot
-            ) { target in
-                Button(L("设为总管", "Set as Lead")) {
-                    state.makeLead(target, on: connection)
-                    pendingMakeLeadBot = nil
-                }
-                Button(L("取消", "Cancel"), role: .cancel) { pendingMakeLeadBot = nil }
-            } message: { target in
-                Text(L("当前总管会转为普通成员，由「\(target.name)」接任总管。", "The current Lead will become a regular member, and \"\(target.name)\" will become the new Lead."))
-            }
-            .confirmationDialog(
-                L("删除「\(pendingDeleteBot?.name ?? "")」？", "Delete \"\(pendingDeleteBot?.name ?? "")\"?"),
-                isPresented: Binding(get: { pendingDeleteBot != nil }, set: { if !$0 { pendingDeleteBot = nil } }),
-                presenting: pendingDeleteBot
-            ) { target in
-                Button(L("仅删除记录", "Remove Bot Only"), role: .destructive) {
-                    state.deleteBot(target, purgeData: false, on: connection)
-                    if let ref { onDeleted(ref) }
-                    pendingDeleteBot = nil
-                }
-                Button(L("删除并清理目录和记忆", "Delete with Workspace & Memory"), role: .destructive) {
-                    state.deleteBot(target, purgeData: true, on: connection)
-                    if let ref { onDeleted(ref) }
-                    pendingDeleteBot = nil
-                }
-                Button(L("取消", "Cancel"), role: .cancel) { pendingDeleteBot = nil }
-            } message: { _ in
-                Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
-            }
     }
 }

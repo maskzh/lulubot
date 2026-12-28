@@ -78,16 +78,7 @@ struct SheetHeader<Trailing: View>: View {
                     .truncationMode(.middle)
                 Spacer()
                 trailing
-                Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title3)
-                        .symbolRenderingMode(.hierarchical)
-                }
-                .buttonStyle(.plain)
-                .hoverTextButton()
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel(L("关闭", "Close"))
-                .help(L("关闭 (Esc)", "Close (Esc)"))
+                MacSheetCloseButton(action: onClose)
             }
             .padding(.horizontal, DS.Control.sheetHeaderHorizontalPadding)
             .padding(.vertical, DS.Control.sheetHeaderVerticalPadding)

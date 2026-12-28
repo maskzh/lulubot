@@ -115,10 +115,6 @@ public final class TranscriptInlineTextView: TranscriptPlatformView {
     private let label = TextLabelView()
     private var configuration: Configuration?
     private var verticalInset: CGFloat = 0
-    #if canImport(AppKit)
-    /// 文本型胶囊的原文弹窗（系统 NSPopover，锚定被点的胶囊）
-    private let detailPopover = TextDetailPopoverController()
-    #endif
 
     override public init(frame: CGRect) {
         super.init(frame: frame)
@@ -148,10 +144,10 @@ public final class TranscriptInlineTextView: TranscriptPlatformView {
     }
 
     #if canImport(AppKit)
-    /// 弹出文本型胶囊原文（同一胶囊再点收起）
-    func toggleDetailPopover(for token: InlineToken, from pill: TranscriptPlatformView) {
-        guard let event = NSApp.currentEvent else { return }
-        detailPopover.toggle(token: token, relativeTo: pill.bounds, of: pill, preferredEdge: .minY, triggeringEvent: event)
+    /// 弹出文本型胶囊原文 Sheet（窗口级居中呈现）
+    func presentDetailSheet(for token: InlineToken) {
+        guard let window else { return }
+        MacTextDetailSheet.present(token: token, on: window)
     }
     #endif
 
@@ -365,7 +361,7 @@ public struct NativeInlineText: View {
         #elseif canImport(AppKit)
         NativeTranscriptTextRepresentable<TranscriptInlineTextView>(configuration: resolved, fillsWidth: false) { view in
             view.configure(resolved)
-            view.actionHandler = handler(showText: { [weak view] token, pill in view?.toggleDetailPopover(for: token, from: pill) })
+            view.actionHandler = handler(showText: { [weak view] token, _ in view?.presentDetailSheet(for: token) })
         }
         #endif
     }

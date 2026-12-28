@@ -27,6 +27,10 @@ struct MacSidebarPane: View {
 
     var body: some View {
         let _ = state.clientPreferences.language
+        let newProjectPresented = Binding(
+            get: { newProjectConnection != nil },
+            set: { if !$0 { newProjectConnection = nil } }
+        )
         VStack(spacing: 0) {
             SidebarHeader(
                 state: state,
@@ -81,10 +85,7 @@ struct MacSidebarPane: View {
         } message: { _ in
             Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
         }
-        .sheet(isPresented: Binding(
-            get: { newProjectConnection != nil },
-            set: { if !$0 { newProjectConnection = nil } }
-        )) {
+        .sheet(isPresented: newProjectPresented) {
             if let connection = newProjectConnection {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(L("新建项目", "New Project"))
@@ -104,7 +105,8 @@ struct MacSidebarPane: View {
                         onCancel: { newProjectConnection = nil }
                     )
                 }
-                .frame(width: DS.Layout.popoverWidth)
+                .frame(width: DS.Layout.macSheetWidth)
+                .macSheetBackdropDismiss(isPresented: newProjectPresented)
             }
         }
     }

@@ -355,9 +355,6 @@ final class ComposerNSTextView: NSTextView {
     /// 输入框内联微胶囊命中检测的垂直容差（pt），覆盖单行微偏上/偏下的点击
     private static let tokenHitVerticalSlop: CGFloat = 4
 
-    /// 文本型胶囊的原文弹窗（系统 NSPopover，不抢焦点）
-    private let tokenDetailPopover = TextDetailPopoverController()
-
     private enum ComposerTokenHit {
         case url(URL, NSRect)
         case textDetail(InlineToken, NSRect)
@@ -431,15 +428,15 @@ final class ComposerNSTextView: NSTextView {
             case .url(let url, let rect):
                 let screenRect = window.map { $0.convertToScreen(convert(rect, to: nil)) }
                 QuickLookPresenter.shared.preview(url: url, sourceScreenRect: screenRect)
-            case .textDetail(let token, let rect):
-                // NSTextView 是翻转坐标系，minY 即胶囊上方；放不下时 NSPopover 自动翻转
-                tokenDetailPopover.toggle(
-                    token: token,
-                    relativeTo: rect,
-                    of: self,
-                    preferredEdge: .minY,
-                    triggeringEvent: event
-                )
+            case .textDetail(let token, _):
+                // 窗口级居中 Sheet；关闭后把焦点交回输入框，草稿保持原样
+                guard let window else { return }
+                MacTextDetailSheet.present(token: token, on: window) { [weak self] in
+                    DispatchQueue.main.async {
+                        guard let self, let window = self.window else { return }
+                        window.makeFirstResponder(self)
+                    }
+                }
             }
             return
         }

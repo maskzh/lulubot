@@ -1,7 +1,7 @@
 import LuluBotCore
 import SwiftUI
 
-/// Bot 详情弹框中的「内置能力」折叠区块纯视图组件（与 AppState 解耦，便于离屏布局测试与在 NSPopover 内保持零抖动）
+/// Bot 详情 Sheet 中的「内置能力」折叠区块纯视图组件（与 AppState 解耦，便于离屏布局测试与在固定尺寸 Sheet 内保持零抖动）
 public struct BotToolGroupsDisclosureView: View {
     public let bot: Bot
     public let availableGroups: [BotToolGroup]
@@ -26,8 +26,8 @@ public struct BotToolGroupsDisclosureView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            // 不使用 withAnimation：外层 NSPopover 会根据 fittingSize 立刻调整窗口高度，
-            // 若叠加 SwiftUI 布局动画会与弹窗 resize 坐标系打架导致整张弹框垂直跳动与鬼影挤压
+            // 不使用 withAnimation：Sheet 内高度变化直接随内容展开，
+            // 叠加布局动画容易与 ScrollView 坐标跳动打架
             Button {
                 isExpanded.toggle()
             } label: {

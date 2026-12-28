@@ -182,7 +182,7 @@ public struct ProjectInfoView: View {
     }
 }
 
-/// 已归档项目只读列表（Mac 侧栏底部 popover 与 iOS 已归档入口共用）
+/// 已归档项目只读列表（Mac 与 iOS 已归档入口共用）
 public struct ArchivedProjectsView<Models: ServerConversationModels>: View {
     let items: [ServerProjectItem<Models>]
     let serverName: (ServerProjectItem<Models>) -> String?

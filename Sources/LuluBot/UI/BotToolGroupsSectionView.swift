@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// Bot 详情浮层中的「内置能力」折叠区：默认折叠只占一行，展开后按 Bot 单独开关可选 MCP 工具组
+/// Bot 详情 Sheet 中的「内置能力」折叠区：默认折叠只占一行，展开后按 Bot 单独开关可选 MCP 工具组
 struct BotToolGroupsSectionView: View {
     let bot: Bot
     let connection: MacConnection

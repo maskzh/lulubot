@@ -149,16 +149,26 @@ public enum DS {
     public enum Layout {
         /// 引用胶囊、系统提示胶囊的最大宽度，避免长文案铺满整行
         public static let capsuleMaxWidth: CGFloat = pt(480)
-        /// 浮层宽度（macOS 360pt；iOS 收敛至 340pt，保证小于全系 iPhone 可用屏宽，避免测高后被压窄二次折行吃掉上下留白）
+        /// 通用内容最大宽度（macOS 360pt；iOS 收敛至 340pt，保证小于全系 iPhone 可用屏宽，避免测高后被压窄二次折行吃掉上下留白）
         #if os(iOS)
         public static let popoverWidth: CGFloat = pt(276)
         #else
         public static let popoverWidth: CGFloat = pt(360)
         #endif
-        /// Mac Bot 详情弹框固定宽度（折叠/展开区块时保持宽度恒定）
-        public static let botInfoPopoverWidth: CGFloat = pt(308)
-        /// 浮层正文最大高度，超出滚动
-        public static let popoverMaxHeight: CGFloat = pt(320)
+        /// Mac Sheet 默认内容宽度（文本详情、对话内详情、新建项目）
+        public static let macSheetWidth: CGFloat = pt(360)
+        /// Mac Bot 详情 Sheet 内容宽度（固定宽度，折叠 / 展开区块时保持宽度恒定）
+        public static let botDetailSheetWidth: CGFloat = pt(420)
+        /// Mac 项目信息 Sheet 内容宽度
+        public static let projectInfoSheetWidth: CGFloat = pt(440)
+        /// Mac 文本详情 / 对话内详情 Sheet 的内容最大高度（超出在 Sheet 内滚动）
+        public static let macDetailSheetMaxHeight: CGFloat = pt(420)
+        /// Mac Bot 详情 / 项目信息表单 Sheet 的内容最大高度（再受父窗口比例封顶）
+        public static let formSheetMaxHeight: CGFloat = pt(640)
+        /// Mac Sheet 高度上限占父窗口内容高度的比例
+        public static let sheetHeightRatio: CGFloat = 0.82
+        /// Mac Sheet 与父窗口边缘保留的安全边距
+        public static let sheetParentMargin: CGFloat = pt(16)
         /// 输入框 `@` 菜单最大宽度
         public static let mentionMenuWidth: CGFloat = pt(316)
         /// 输入框 `@` 菜单最大高度，超出滚动
@@ -167,8 +177,8 @@ public enum DS {
         public static let cardMinWidth: CGFloat = pt(260)
         /// 交互卡片最大宽度
         public static let cardMaxWidth: CGFloat = pt(460)
-        /// 交互卡片详情浮层的最大高度（完整卡片常带图表，比文本浮层高；超出滚动）
-        public static let cardDetailMaxHeight: CGFloat = pt(520)
+        /// 交互卡片详情 Sheet 的最大高度（完整卡片常带图表，比文本 Sheet 高；超出滚动）
+        public static let cardDetailSheetMaxHeight: CGFloat = pt(520)
         /// 对话内原生 Artifact 作品卡片最大宽度（Mac 收敛至紧凑卡片；iOS 不设上限，铺满对话流可用宽度）
         #if os(iOS)
         public static let artifactCardMaxWidth: CGFloat = .infinity

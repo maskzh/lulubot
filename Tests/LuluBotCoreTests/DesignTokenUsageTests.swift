@@ -44,11 +44,11 @@ struct DesignTokenUsageTests {
         "Sources/LuluBot/LuluBotApp.swift",
         "Sources/LuluBot/UI/DesignSystem.swift",
         "Sources/LuluBot/UI/HotKeyRecorder.swift",
-        "Sources/LuluBot/UI/SelectionPopupController.swift"
+        "Sources/LuluBot/UI/SelectionPopupController.swift",
+        "Sources/LuluBotDesign/MacSheetPresenter.swift"
     ]
     /// 文本详情弹窗的统一入口文件（唯一允许直接构造 `TextDetailPopover` 的位置）
-    private static let textDetailPopoverEntryFile = "Sources/LuluBotDesign/TextDetailPopover.swift"
-    /// 需要检查菜单实现的源码目录（SwiftPM 全部源码 + iOS App）
+    private static let textDetailPopoverEntryFile = "Sources/LuluBotDesign/TextDetailPopover.swift"    /// 需要检查菜单实现的源码目录（SwiftPM 全部源码 + iOS App）
     private static let menuScanDirectories = ["Sources", "Apps/iOS"]
     /// SwiftUI `Menu { ... }` 构造
     private static let swiftUIMenuBracePattern = #"(?<![A-Za-z0-9_])Menu\s*\{"#
@@ -208,10 +208,10 @@ struct DesignTokenUsageTests {
                 }
             }
         }
-        #expect(offenders.isEmpty, "浮动菜单请统一使用 PopoverEventMonitor，禁止散落 NSEvent.addLocalMonitorForEvents：\(offenders)")
+        #expect(offenders.isEmpty, "Mac Sheet 遮罩关闭监听只能在 MacSheetPresenter.swift 统一实现，其余代码请用 macSheet / macSheetBackdropDismiss（禁止散落 NSEvent.addLocalMonitorForEvents）：\(offenders)")
     }
 
-    @Test("文本详情弹窗只能经统一入口（textDetailPopover / TextDetailPopoverController）展示")
+    @Test("文本详情弹窗只能经统一入口（textDetailPopover / MacTextDetailSheet）展示")
     func textDetailPopoverOnlyThroughUnifiedEntry() throws {
         var offenders: [String] = []
         for (relative, url) in Self.uiSwiftFiles() where relative != Self.textDetailPopoverEntryFile {
@@ -220,7 +220,7 @@ struct DesignTokenUsageTests {
                 offenders.append("\(relative):\(index + 1)")
             }
         }
-        #expect(offenders.isEmpty, "点击查看原文类弹窗请用 .textDetailPopover(...) 或 TextDetailPopoverController：\(offenders)")
+        #expect(offenders.isEmpty, "点击查看原文类弹窗请用 .textDetailPopover(...) 或 MacTextDetailSheet.present(...)：\(offenders)")
     }
 
     /// 枚举菜单检查目录下的全部 Swift 源码

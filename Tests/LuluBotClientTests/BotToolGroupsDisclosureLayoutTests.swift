@@ -7,16 +7,16 @@ import SwiftUI
 import Testing
 
 @MainActor
-@Suite("Mac Bot 详情弹框「内置能力」折叠展开稳定性")
+@Suite("Mac Bot 详情 Sheet「内置能力」折叠展开稳定性")
 struct BotToolGroupsDisclosureLayoutTests {
     /// 仓库根目录（用于回归校验 Mac 弹框源码契约）
     private static let repoRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    /// BotInfoPopover 的内容内边距（与 BotSettingsView 保持一致）
-    private static let popoverContentPadding: CGFloat = 18
+    /// BotInfoSheet 的内容内边距（与 BotSettingsView 保持一致）
+    private static let sheetContentPadding: CGFloat = 18
 
-    /// 在与 BotInfoPopover 等效的固定宽度、左上锚定容器中测量离屏拟合尺寸
+    /// 在与 BotInfoSheet 等效的固定宽度、左上锚定容器中测量离屏拟合尺寸
     private func measurePopoverFittingSize(bot: Bot, isExpanded: Bool) -> CGSize {
         let host = NSHostingView(
             rootView: BotToolGroupsDisclosureView(
@@ -24,15 +24,15 @@ struct BotToolGroupsDisclosureLayoutTests {
                 isExpanded: .constant(isExpanded),
                 onToggleGroup: { _, _ in }
             )
-            .padding(Self.popoverContentPadding)
-            .frame(width: DS.Layout.botInfoPopoverWidth, alignment: .topLeading)
+            .padding(Self.sheetContentPadding)
+            .frame(width: DS.Layout.botDetailSheetWidth, alignment: .topLeading)
         )
-        host.frame = NSRect(x: 0, y: 0, width: DS.Layout.botInfoPopoverWidth, height: 600)
+        host.frame = NSRect(x: 0, y: 0, width: DS.Layout.botDetailSheetWidth, height: 600)
         host.layoutSubtreeIfNeeded()
         return host.fittingSize
     }
 
-    @Test("折叠与展开态弹框宽度严格零漂移，且往返切换尺寸 100% 可重复")
+    @Test("折叠与展开态 Sheet 宽度严格零漂移，且往返切换尺寸 100% 可重复")
     func collapsedAndExpandedKeepExactPopoverWidth() {
         let bot = Bot(id: "bot-tools-layout", name: "测试助手", agentId: "codex", workspacePath: "/tmp/bot-tools-layout")
 
@@ -41,8 +41,8 @@ struct BotToolGroupsDisclosureLayoutTests {
         let collapsedSecond = measurePopoverFittingSize(bot: bot, isExpanded: false)
         let expandedSecond = measurePopoverFittingSize(bot: bot, isExpanded: true)
 
-        #expect(collapsedFirst.width == DS.Layout.botInfoPopoverWidth)
-        #expect(expandedFirst.width == DS.Layout.botInfoPopoverWidth)
+        #expect(collapsedFirst.width == DS.Layout.botDetailSheetWidth)
+        #expect(expandedFirst.width == DS.Layout.botDetailSheetWidth)
         #expect(expandedFirst.height > collapsedFirst.height, "展开态高度应大于折叠态")
         #expect(collapsedSecond == collapsedFirst, "折叠态往返尺寸不应漂移")
         #expect(expandedSecond == expandedFirst, "展开态往返尺寸不应漂移")
@@ -75,7 +75,7 @@ struct BotToolGroupsDisclosureLayoutTests {
         #expect(expandedAll == expandedNone)
     }
 
-    @Test("在 NSPopover 内的「内置能力」折叠区块禁止使用与窗口 resize 冲突的 withAnimation/transition，且弹框锚定 topLeading")
+    @Test("Sheet 内的「内置能力」折叠区块禁止叠加冲突动画，且内容锚定 topLeading 并由 Sheet 固定尺寸")
     func popoverDisclosureAvoidsConflictingAnimationAndAnchorsTopLeading() throws {
         let sectionURL = Self.repoRoot.appendingPathComponent("Sources/LuluBot/UI/BotToolGroupsSectionView.swift")
         let disclosureURL = Self.repoRoot.appendingPathComponent("Sources/LuluBotDesign/BotToolGroupsDisclosureView.swift")
@@ -85,13 +85,17 @@ struct BotToolGroupsDisclosureLayoutTests {
         let disclosureCode = try nonCommentLines(at: disclosureURL)
         let popoverCode = try nonCommentLines(at: popoverURL)
 
-        #expect(!sectionCode.contains("withAnimation"), "NSPopover 内折叠切换不应使用 withAnimation，否则会与弹窗窗口 resize 打架导致抖动")
+        #expect(!sectionCode.contains("withAnimation"), "Sheet 内折叠切换不使用 withAnimation，避免内容展开时坐标跳动")
         #expect(!disclosureCode.contains("withAnimation"), "折叠视图不应使用 withAnimation")
         #expect(!sectionCode.contains(".transition("), "折叠视图不应叠加 .transition 导致收起时鬼影挤压")
         #expect(!disclosureCode.contains(".transition("), "折叠视图不应叠加 .transition 导致收起时鬼影挤压")
         #expect(
-            popoverCode.contains(".frame(width: DS.Layout.botInfoPopoverWidth, alignment: .topLeading)"),
-            "BotInfoPopover 应锁定固定宽度并锚定 .topLeading，防止高度切换瞬间默认居中对齐引发跳动"
+            popoverCode.contains(".frame(width: size.width, height: size.height, alignment: .topLeading)"),
+            "BotInfoSheet 应锁定 Sheet 尺寸并锚定 .topLeading，防止高度切换瞬间跳动"
+        )
+        #expect(
+            popoverCode.contains("ScrollView {"),
+            "BotInfoSheet 应把详情内容放进 ScrollView，高度受父窗口封顶后滚动"
         )
     }
 

@@ -5,19 +5,23 @@ import AppKit
 #endif
 
 // 「点击查看原文」类文本详情弹窗的唯一入口（Mac 与 iOS 共用）：
-// - SwiftUI 视图一律用 `.textDetailPopover(...)`：Mac 是限定在聊天消息区里展开的系统 `.popover`，不抢窗口焦点；iOS 是可拖动高度的 sheet；
-// - Mac 输入框 NSTextView 里的胶囊没有 SwiftUI 视图可挂，用 `TextDetailPopoverController`（系统 `NSPopover`）；
-// - 两者共用同一份内容视图 `TextDetailPopover`，外观、宽度与高度上限完全一致。
+// - SwiftUI 视图用 `.textDetailPopover(...)`：Mac 经窗口级 `MacSheetPresenter` 呈现居中 Sheet（不挂在 NSTableView cell 的 NSHostingView 上），iOS 是可拖动高度的 sheet；
+// - Mac 气泡正文 / 输入框 NSTextView 里的胶囊没有 SwiftUI 视图入口，用 `MacTextDetailSheet.present(...)`（同一个呈现器与内容视图）；
+// - 两者共用同一份内容视图 `TextDetailPopover`，外观、宽度与高度上限一致。
 // 其它文件不得直接构造 `TextDetailPopover`（DesignTokenUsageTests 守卫）。
 
-/// 文本详情弹窗内容：「头部 + 拷贝按钮 + 滚动正文（纯文本或原生 Markdown）」
+/// 文本详情弹窗内容：「头部 + 拷贝 / 关闭按钮 + 滚动正文（纯文本或原生 Markdown）」
 struct TextDetailPopover<Header: View>: View {
     let text: String
     let copyHelp: String
-    /// 正文最大高度（Mac；放在消息区里空间不够时由调用方压低）
+    /// 内容宽度（Mac Sheet 按父窗口封顶；iOS sheet 忽略）
+    let maxWidth: CGFloat
+    /// 内容最大高度（Mac Sheet 按父窗口封顶；iOS sheet 忽略）
     let maxHeight: CGFloat
     /// 是否用原生 `NativeMarkdownText`（`TranscriptMarkdownView`）渲染正文（如 Bot 互聊消息）
     let rendersMarkdown: Bool
+    /// Mac Sheet 关闭动作；iOS 无关闭按钮（下滑 / 拖动关闭）
+    let onClose: (() -> Void)?
     private let header: Header
 
     @Environment(\.chatFontSize) private var chatFontSize
@@ -25,14 +29,18 @@ struct TextDetailPopover<Header: View>: View {
     init(
         text: String,
         copyHelp: String = L("拷贝原文", "Copy Text"),
-        maxHeight: CGFloat = DS.Layout.popoverMaxHeight,
+        maxWidth: CGFloat = DS.Layout.macSheetWidth,
+        maxHeight: CGFloat = DS.Layout.macDetailSheetMaxHeight,
         rendersMarkdown: Bool = false,
+        onClose: (() -> Void)? = nil,
         @ViewBuilder header: () -> Header
     ) {
         self.text = text
         self.copyHelp = copyHelp
+        self.maxWidth = maxWidth
         self.maxHeight = maxHeight
         self.rendersMarkdown = rendersMarkdown
+        self.onClose = onClose
         self.header = header()
     }
 
@@ -63,6 +71,11 @@ struct TextDetailPopover<Header: View>: View {
                     size: DS.Control.smallIconButtonSize,
                     copyHelp: copyHelp
                 )
+                #if os(macOS)
+                if let onClose {
+                    MacSheetCloseButton(action: onClose)
+                }
+                #endif
             }
             .padding(.top, DS.Spacing.xxl)
             .padding(.horizontal, DS.Spacing.xxl)
@@ -78,11 +91,11 @@ struct TextDetailPopover<Header: View>: View {
                     bodyContent
                 }
             }
-            .frame(maxHeight: maxHeight)
             #endif
         }
         #if os(macOS)
-        .frame(width: DS.Layout.popoverWidth)
+        .frame(width: maxWidth)
+        .frame(maxHeight: maxHeight, alignment: .top)
         #endif
     }
 }
@@ -102,17 +115,21 @@ private struct InlineTokenDetailHeader: View {
     }
 }
 
-/// 内联标签原文弹窗内容（SwiftUI 入口与 Mac NSPopover 入口共用）
+/// 内联标签原文弹窗内容（SwiftUI 入口与 AppKit 胶囊入口共用）
 private struct InlineTokenDetailContent: View {
     let token: InlineToken
     let text: String
-    var maxHeight: CGFloat = DS.Layout.popoverMaxHeight
+    var maxWidth: CGFloat = DS.Layout.macSheetWidth
+    var maxHeight: CGFloat = DS.Layout.macDetailSheetMaxHeight
+    var onClose: (() -> Void)? = nil
 
     var body: some View {
         TextDetailPopover(
             text: text,
+            maxWidth: maxWidth,
             maxHeight: maxHeight,
-            rendersMarkdown: token.kind == .quote
+            rendersMarkdown: token.kind == .quote,
+            onClose: onClose
         ) {
             InlineTokenDetailHeader(token: token)
         }
@@ -120,7 +137,7 @@ private struct InlineTokenDetailContent: View {
 }
 
 public extension View {
-    /// 在当前视图上挂载文本详情弹窗（任意头部）：Mac 为限定在聊天消息区里展开的 popover，iOS 为 sheet
+    /// 在当前视图上挂载文本详情弹窗（任意头部）：Mac 为窗口级居中 Sheet，iOS 为 sheet
     func textDetailPopover<Header: View>(
         isPresented: Binding<Bool>,
         text: String,
@@ -133,14 +150,25 @@ public extension View {
                 .detailSheetPresentation()
         }
         #else
-        containedPopover(isPresented: isPresented, maxHeight: DS.Layout.popoverMaxHeight) { maxHeight in
-            TextDetailPopover(text: text, maxHeight: maxHeight, rendersMarkdown: rendersMarkdown, header: header)
+        macWindowSheet(
+            isPresented: isPresented,
+            width: DS.Layout.macSheetWidth,
+            maxHeight: DS.Layout.macDetailSheetMaxHeight
+        ) { context in
+            TextDetailPopover(
+                text: text,
+                maxWidth: context.width,
+                maxHeight: context.maxHeight,
+                rendersMarkdown: rendersMarkdown,
+                onClose: context.close,
+                header: header
+            )
         }
         #endif
     }
 
     /// 在当前视图上挂载文本型内联标签的原文弹窗（`token` 非空且带可查看原文时弹出）：
-    /// Mac 为限定在聊天消息区里展开的 popover，iOS 为 sheet
+    /// Mac 为窗口级居中 Sheet，iOS 为 sheet
     func textDetailPopover(token: Binding<InlineToken?>) -> some View {
         #if os(iOS)
         sheet(item: token) { token in
@@ -150,12 +178,22 @@ public extension View {
             }
         }
         #else
-        containedPopover(
-            isPresented: Binding(get: { token.wrappedValue != nil }, set: { if !$0 { token.wrappedValue = nil } }),
-            maxHeight: DS.Layout.popoverMaxHeight
-        ) { maxHeight in
+        macWindowSheet(
+            isPresented: Binding(
+                get: { token.wrappedValue != nil },
+                set: { if !$0 { token.wrappedValue = nil } }
+            ),
+            width: DS.Layout.macSheetWidth,
+            maxHeight: DS.Layout.macDetailSheetMaxHeight
+        ) { context in
             if let current = token.wrappedValue, let text = current.previewableDetailText {
-                InlineTokenDetailContent(token: current, text: text, maxHeight: maxHeight)
+                InlineTokenDetailContent(
+                    token: current,
+                    text: text,
+                    maxWidth: context.width,
+                    maxHeight: context.maxHeight,
+                    onClose: context.close
+                )
             }
         }
         #endif
@@ -163,56 +201,31 @@ public extension View {
 }
 
 #if os(macOS)
-/// Mac 输入框（NSTextView）内联胶囊的原文弹窗：系统 `NSPopover`（transient），内容与 SwiftUI 入口同一份；
-/// 弹出时不改变 key 窗口与第一响应者，输入框光标与编辑不受影响，点击弹窗内文字才会让弹窗接收选字与 `⌘C`。
+/// Mac 文本型内联胶囊原文 Sheet 的统一入口（AppKit 气泡正文与输入框共用）
 @MainActor
-public final class TextDetailPopoverController: NSObject, NSPopoverDelegate {
-    private var popover: NSPopover?
-    private var shownTokenId: String?
-    /// 触发上次 transient 关闭的鼠标事件时间戳：同一次点击已关掉同一胶囊的弹窗时，不再重开
-    private var closedByEventTimestamp: TimeInterval?
-    private var closedTokenId: String?
-
-    override public init() {}
-
-    /// 切换胶囊原文弹窗：同一胶囊再次点击即收起，其它胶囊则改为弹出新的
-    public func toggle(
+public enum MacTextDetailSheet {
+    /// 在父窗口弹出 token 原文 Sheet；`onDismiss` 在关闭完成后回调（输入框用于恢复焦点）
+    @discardableResult
+    public static func present(
         token: InlineToken,
-        relativeTo rect: NSRect,
-        of view: NSView,
-        preferredEdge: NSRectEdge,
-        triggeringEvent event: NSEvent
-    ) {
-        if let popover, popover.isShown {
-            let isSameToken = shownTokenId == token.id
-            popover.performClose(nil)
-            if isSameToken { return }
-        } else if closedTokenId == token.id, closedByEventTimestamp == event.timestamp {
-            return
+        on parentWindow: NSWindow,
+        onDismiss: (() -> Void)? = nil
+    ) -> MacSheetPresenter? {
+        guard let text = token.previewableDetailText else { return nil }
+        return MacSheetPresenter.present(
+            on: parentWindow,
+            width: DS.Layout.macSheetWidth,
+            maxHeight: DS.Layout.macDetailSheetMaxHeight,
+            onDismiss: onDismiss
+        ) { context in
+            InlineTokenDetailContent(
+                token: token,
+                text: text,
+                maxWidth: context.width,
+                maxHeight: context.maxHeight,
+                onClose: context.close
+            )
         }
-        guard let text = token.previewableDetailText else { return }
-
-        let hosting = NSHostingController(rootView: InlineTokenDetailContent(token: token, text: text))
-        hosting.sizingOptions = .preferredContentSize
-        let created = NSPopover()
-        created.behavior = .transient
-        created.animates = true
-        created.contentViewController = hosting
-        created.delegate = self
-        created.show(relativeTo: rect, of: view, preferredEdge: preferredEdge)
-        popover = created
-        shownTokenId = token.id
-    }
-
-    public func popoverWillClose(_ notification: Notification) {
-        closedTokenId = shownTokenId
-        closedByEventTimestamp = NSApp.currentEvent?.timestamp
-    }
-
-    public func popoverDidClose(_ notification: Notification) {
-        guard (notification.object as? NSPopover) === popover else { return }
-        popover = nil
-        shownTokenId = nil
     }
 }
 #endif
