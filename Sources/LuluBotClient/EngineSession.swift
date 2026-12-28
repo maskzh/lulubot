@@ -422,6 +422,7 @@ public final class EngineSession {
     private func applyFullSnapshot(_ snapshot: EngineSnapshot) {
         // 先恢复主目录：补发不带快照，回复附件要按它展开 ~
         remoteFiles.homeDirectory = snapshot.homeDirectory
+        mirror.applySpeechAcceptsOggOpus(snapshot.speechAcceptsOggOpus)
         for event in snapshot.events {
             handle(event)
         }

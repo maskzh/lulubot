@@ -86,11 +86,20 @@ public final class VoiceRecorder: @unchecked Sendable {
         #endif
     }
 
-    /// 停止采集并返回 WAV（没有采到数据时为 nil）
-    public func stop() -> Data? {
+    /// 停止采集并返回音频（没有采到数据时为 nil）；preferOggOpus 为 true 时优先编成 Ogg Opus，失败静默回退 WAV
+    public func stop(preferOggOpus: Bool = false) -> Data? {
         teardown()
         let pcm = state.withLock { $0.pcm }
-        return pcm.isEmpty ? nil : WAVAudio.wav(pcm16: pcm)
+        return Self.encodeUpload(pcm: pcm, preferOggOpus: preferOggOpus)
+    }
+
+    /// 把已采到的 16k PCM 封装为上传音频：preferOggOpus 时优先 Ogg Opus，任一失败静默回退 WAV
+    static func encodeUpload(pcm: Data, preferOggOpus: Bool) -> Data? {
+        guard !pcm.isEmpty else { return nil }
+        if preferOggOpus, let ogg = OggOpusEncoder.encode(pcm16: pcm) {
+            return ogg
+        }
+        return WAVAudio.wav(pcm16: pcm)
     }
 
     /// 取消：丢弃已采集的数据

@@ -66,6 +66,8 @@ public struct EngineSnapshot: Sendable {
     public var speechRecognitionAvailable: Bool?
     /// 服务端持久化的制品列表（旧版 server 没有）
     public var artifacts: [ArtifactMeta]?
+    /// 服务端是否接受 Ogg Opus 语音上传（旧版 server 没有，缺省按 WAV 发送）
+    public var speechAcceptsOggOpus: Bool?
 
     public init(
         bots: [Bot], agents: [ExternalAgent], threads: [BotThread], tasks: [DispatchTask],
@@ -82,7 +84,8 @@ public struct EngineSnapshot: Sendable {
         homeDirectory: String? = nil,
         speechRecognitionAvailable: Bool? = nil,
         artifacts: [ArtifactMeta]? = nil,
-        projects: [Project] = []
+        projects: [Project] = [],
+        speechAcceptsOggOpus: Bool? = nil
     ) {
         self.bots = bots
         self.agents = agents
@@ -107,6 +110,7 @@ public struct EngineSnapshot: Sendable {
         self.botUsages = botUsages
         self.speechRecognitionAvailable = speechRecognitionAvailable
         self.artifacts = artifacts
+        self.speechAcceptsOggOpus = speechAcceptsOggOpus
     }
 
     /// 快照是否包含当前版本客户端所需的全部可选能力字段；旧版缓存缺少任一字段时应放弃 delta resume 改拉全量快照

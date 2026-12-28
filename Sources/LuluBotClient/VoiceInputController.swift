@@ -136,7 +136,7 @@ public final class VoiceInputController {
         self.recorder = nil
         guard let target else { return }
         self.target = nil
-        guard outcome == .transcribe || outcome == .send, let wav = recorder?.stop() else {
+        guard outcome == .transcribe || outcome == .send, let wav = recorder?.stop(preferOggOpus: target.session.canSendOggOpus) else {
             recorder?.cancel()
             return
         }

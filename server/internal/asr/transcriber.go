@@ -31,8 +31,14 @@ const (
 	DefaultTimeout = 60 * time.Second
 	// UploadFieldName multipart 上传音频使用的表单字段名。
 	UploadFieldName = "file"
-	// UploadFileName multipart 上传音频使用的文件名。
+	// UploadFileName multipart 上传 WAV 音频使用的文件名。
 	UploadFileName = "a.wav"
+	// UploadOggFileName multipart 上传 Ogg Opus 音频使用的文件名。
+	UploadOggFileName = "a.ogg"
+	// UploadWAVContentType WAV 音频上传的 Content-Type。
+	UploadWAVContentType = "audio/wav"
+	// UploadOggContentType Ogg Opus 音频上传的 Content-Type。
+	UploadOggContentType = "audio/ogg"
 	// MaxErrorMessageRunes 错误文案中保留的服务端原话最大字符数。
 	MaxErrorMessageRunes = 200
 	// maxResponseBytes 读取服务端响应体的保护上限（4 MiB）。
@@ -43,8 +49,8 @@ const (
 var (
 	// ErrNotConfigured 语音转文字提供商未配置完整。
 	ErrNotConfigured = errors.New("未配置语音转文字服务")
-	// ErrUnsupportedAudio 音频格式不是合法的 16-bit PCM WAV。
-	ErrUnsupportedAudio = errors.New("语音识别只支持 16-bit PCM WAV")
+	// ErrUnsupportedAudio 音频格式不是合法的 16-bit PCM WAV 或 Ogg Opus。
+	ErrUnsupportedAudio = errors.New("语音识别只支持 16-bit PCM WAV 或 Ogg Opus")
 	// ErrTooLarge 音频体积超过 8 MiB 上限。
 	ErrTooLarge = errors.New("录音太大，无法识别")
 	// ErrTooLong 音频时长超过 120 秒上限。
@@ -101,7 +107,7 @@ func WithSleep(fn func(context.Context, time.Duration) error) Option {
 	}
 }
 
-// Transcriber 语音转文字执行器：按当前提供商配置把 WAV 音频发往对应 ASR 接口，密钥实时从 Secrets 读取且不进日志或错误文案。
+// Transcriber 语音转文字执行器：按当前提供商配置把音频（WAV / Ogg Opus）发往对应 ASR 接口，密钥实时从 Secrets 读取且不进日志或错误文案。
 type Transcriber struct {
 	secrets          *secrets.Secrets
 	client           *http.Client
@@ -141,8 +147,8 @@ func RetryDelay(attempt int) time.Duration {
 	return RetryBaseDelay * (1 << attempt)
 }
 
-// Transcribe 校验并将 WAV 音频上传至当前提供商，返回裁剪空白后的识别文本。
-func (t *Transcriber) Transcribe(ctx context.Context, wav []byte) (string, error) {
+// Transcribe 按魔数嗅探 WAV / Ogg Opus 并上传至当前提供商，返回裁剪空白后的识别文本。
+func (t *Transcriber) Transcribe(ctx context.Context, audio []byte) (string, error) {
 	if t == nil {
 		return "", ErrNotConfigured
 	}
@@ -152,18 +158,18 @@ func (t *Transcriber) Transcribe(ctx context.Context, wav []byte) (string, error
 	}
 	apiKey := resolved.apiKey
 
-	info, err := ParseWAVInfo(wav)
+	duration, fileName, partType, err := parseAudioInfo(audio)
 	if err != nil {
-		return "", ErrUnsupportedAudio
+		return "", err
 	}
-	if len(wav) > MaxBytes {
+	if len(audio) > MaxBytes {
 		return "", ErrTooLarge
 	}
-	if info.Duration() > MaxDuration {
+	if duration > MaxDuration {
 		return "", ErrTooLong
 	}
 
-	body, contentType, err := buildMultipartBody(wav)
+	body, contentType, err := buildMultipartBody(audio, fileName, partType)
 	if err != nil {
 		return "", errors.New(redactSecret("构造语音识别请求失败："+err.Error(), apiKey))
 	}
@@ -225,18 +231,38 @@ func defaultSleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func buildMultipartBody(wav []byte) ([]byte, string, error) {
+// parseAudioInfo 按文件魔数嗅探格式并返回时长与 multipart 元信息。
+func parseAudioInfo(audio []byte) (duration float64, fileName, partType string, err error) {
+	switch {
+	case len(audio) >= 4 && string(audio[0:4]) == "RIFF":
+		info, parseErr := ParseWAVInfo(audio)
+		if parseErr != nil {
+			return 0, "", "", ErrUnsupportedAudio
+		}
+		return info.Duration(), UploadFileName, UploadWAVContentType, nil
+	case len(audio) >= 4 && string(audio[0:4]) == "OggS":
+		info, parseErr := ParseOggOpusInfo(audio)
+		if parseErr != nil {
+			return 0, "", "", ErrUnsupportedAudio
+		}
+		return info.Duration(), UploadOggFileName, UploadOggContentType, nil
+	default:
+		return 0, "", "", ErrUnsupportedAudio
+	}
+}
+
+func buildMultipartBody(audio []byte, fileName, partType string) ([]byte, string, error) {
 	var buf bytes.Buffer
-	buf.Grow(len(wav) + 256)
+	buf.Grow(len(audio) + 256)
 	writer := multipart.NewWriter(&buf)
 	hdr := make(textproto.MIMEHeader)
-	hdr.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q; filename=%q", UploadFieldName, UploadFileName))
-	hdr.Set("Content-Type", "audio/wav")
+	hdr.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q; filename=%q", UploadFieldName, fileName))
+	hdr.Set("Content-Type", partType)
 	part, err := writer.CreatePart(hdr)
 	if err != nil {
 		return nil, "", err
 	}
-	if _, err := part.Write(wav); err != nil {
+	if _, err := part.Write(audio); err != nil {
 		return nil, "", err
 	}
 	if err := writer.Close(); err != nil {

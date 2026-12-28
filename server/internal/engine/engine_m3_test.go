@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -219,11 +220,12 @@ func buildValidPCMWAV(sampleRate uint32, numSamples int) []byte {
 
 type m3Harness struct {
 	*testHarness
-	imFactory   *mockIMFactory
-	tailnetCtrl *mockTailnetController
-	asrServer   *httptest.Server
-	getLastAuth func() string
-	getLastPath func() string
+	imFactory     *mockIMFactory
+	tailnetCtrl   *mockTailnetController
+	asrServer     *httptest.Server
+	getLastAuth   func() string
+	getLastPath   func() string
+	getLastUpload func() (fileName, partType string)
 }
 
 func newM3Harness(t *testing.T, forceTailnet bool, tailnetHost string) *m3Harness {
@@ -256,10 +258,22 @@ func newM3Harness(t *testing.T, forceTailnet bool, tailnetHost string) *m3Harnes
 	var authMu sync.Mutex
 	var lastAuth string
 	var lastPath string
+	var lastFileName string
+	var lastPartType string
 	asrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var fileName, partType string
+		if mr, err := r.MultipartReader(); err == nil {
+			if part, err := mr.NextPart(); err == nil {
+				fileName = part.FileName()
+				partType = part.Header.Get("Content-Type")
+				_, _ = io.ReadAll(part)
+			}
+		}
 		authMu.Lock()
 		lastAuth = r.Header.Get("Authorization")
 		lastPath = r.URL.Path
+		lastFileName = fileName
+		lastPartType = partType
 		authMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"text":"  你好，这是语音转写结果  "}`))
@@ -322,6 +336,11 @@ func newM3Harness(t *testing.T, forceTailnet bool, tailnetHost string) *m3Harnes
 			authMu.Lock()
 			defer authMu.Unlock()
 			return lastPath
+		},
+		getLastUpload: func() (string, string) {
+			authMu.Lock()
+			defer authMu.Unlock()
+			return lastFileName, lastPartType
 		},
 	}
 }
@@ -499,6 +518,9 @@ func TestM3SecretsAndASR(t *testing.T) {
 	if snapReply.Snapshot.Snapshot.SpeechRecognitionAvailable {
 		t.Fatalf("未配置密钥时 speechRecognitionAvailable 应为 false")
 	}
+	if !snapReply.Snapshot.Snapshot.SpeechAcceptsOggOpus {
+		t.Fatalf("快照应声明 speechAcceptsOggOpus=true")
+	}
 
 	// 1. secretStatus 初始未配置
 	st1 := c.call(protocol.MethodSecretStatus, map[string]any{"name": secrets.DeepSeekAPIKey})
@@ -530,6 +552,22 @@ func TestM3SecretsAndASR(t *testing.T) {
 	}
 	if got := h.getLastAuth(); got != "Bearer sk-deepseek-mock-999" {
 		t.Fatalf("ASR 请求未携带正确 Authorization 头: %q", got)
+	}
+	if name, partType := h.getLastUpload(); name != asr.UploadFileName || partType != asr.UploadWAVContentType {
+		t.Fatalf("WAV 上传元信息不符: filename=%q content-type=%q", name, partType)
+	}
+
+	// 3'. transcribeAudio 携带 Swift 生成的 Ogg Opus 样本按 a.ogg + audio/ogg 上传
+	ogg, err := os.ReadFile(filepath.Join("..", "asr", "testdata", "swift_opus.ogg"))
+	if err != nil {
+		t.Fatalf("读取 Ogg Opus 样本失败: %v", err)
+	}
+	oggReply := c.call(protocol.MethodTranscribeAudio, map[string]any{"audio": ogg})
+	if oggReply.Kind != protocol.ReplyKindText || oggReply.Text == nil || *oggReply.Text != "你好，这是语音转写结果" {
+		t.Fatalf("Ogg Opus transcribeAudio 结果异常: %+v", oggReply)
+	}
+	if name, partType := h.getLastUpload(); name != asr.UploadOggFileName || partType != asr.UploadOggContentType {
+		t.Fatalf("Ogg 上传元信息不符: filename=%q content-type=%q", name, partType)
 	}
 
 	// 4. setSecret 传 nil 清除密钥 -> 广播 speechRecognitionAvailable=false，再转写报错

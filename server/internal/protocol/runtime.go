@@ -454,6 +454,8 @@ type EngineSnapshot struct {
 	HomeDirectory              string                            `json:"homeDirectory"`
 	SpeechRecognitionAvailable bool                              `json:"speechRecognitionAvailable"`
 	Artifacts                  []ArtifactMeta                    `json:"artifacts"`
+	// SpeechAcceptsOggOpus 可选能力位：服务端支持 Ogg Opus 上传（旧版客户端忽略）。
+	SpeechAcceptsOggOpus bool `json:"speechAcceptsOggOpus,omitempty"`
 }
 
 // MarshalJSON 保证快照中所有非可选集合编码为 [] 或 {}，永不输出 null。

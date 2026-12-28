@@ -159,6 +159,7 @@ extension EngineSnapshot: Codable {
         case homeDirectory
         case speechRecognitionAvailable
         case artifacts
+        case speechAcceptsOggOpus
     }
 
     public init(from decoder: Decoder) throws {
@@ -187,7 +188,8 @@ extension EngineSnapshot: Codable {
             homeDirectory: try c.decodeIfPresent(String.self, forKey: .homeDirectory),
             speechRecognitionAvailable: try c.decodeIfPresent(Bool.self, forKey: .speechRecognitionAvailable),
             artifacts: try c.decodeIfPresent([ArtifactMeta].self, forKey: .artifacts),
-            projects: try c.decodeIfPresent([Project].self, forKey: .projects) ?? []
+            projects: try c.decodeIfPresent([Project].self, forKey: .projects) ?? [],
+            speechAcceptsOggOpus: try c.decodeIfPresent(Bool.self, forKey: .speechAcceptsOggOpus)
         )
     }
 
@@ -216,6 +218,7 @@ extension EngineSnapshot: Codable {
         try c.encodeIfPresent(homeDirectory, forKey: .homeDirectory)
         try c.encodeIfPresent(speechRecognitionAvailable, forKey: .speechRecognitionAvailable)
         try c.encodeIfPresent(artifacts, forKey: .artifacts)
+        try c.encodeIfPresent(speechAcceptsOggOpus, forKey: .speechAcceptsOggOpus)
     }
 }
 

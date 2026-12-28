@@ -12,6 +12,9 @@ extension EngineSession {
     /// 长按说话是否可用：server 上报语音转文字提供商已配置；未上报（旧版 server）按不可用处理
     public var canTranscribeVoice: Bool { mirror.speechRecognitionAvailable == true }
 
+    /// 是否可以向 server 发送 Ogg Opus 录音（旧版 server 或未上报时回退 WAV）
+    public var canSendOggOpus: Bool { mirror.speechAcceptsOggOpus == true }
+
     /// 把一段录音交给 server 识别，成功后追加到该会话草稿末尾（不发送）；失败提示且草稿不变。返回是否追加了文字
     @discardableResult
     public func transcribeVoice(_ wav: Data, into conversationId: String) async -> Bool {

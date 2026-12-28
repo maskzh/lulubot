@@ -51,6 +51,7 @@ func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
 		BotUsages:                  copyMap(e.botUsages),
 		HomeDirectory:              e.homeDirectory,
 		SpeechRecognitionAvailable: e.speechRecognitionAvailable,
+		SpeechAcceptsOggOpus:       true,
 		Artifacts:                  e.listArtifactsSnapshot(),
 	}
 }

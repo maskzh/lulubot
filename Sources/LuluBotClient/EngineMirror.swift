@@ -57,12 +57,19 @@ public final class EngineMirror {
     public private(set) var isRexInstalled: Bool?
     /// 语音识别是否可用（旧版 server 未上报时为 nil，按不可用处理）
     public private(set) var speechRecognitionAvailable: Bool?
+    /// 服务端是否接受 Ogg Opus 语音上传（旧版 server 未上报时为 nil，按 WAV 处理）
+    public private(set) var speechAcceptsOggOpus: Bool?
     /// 服务端同步过来的制品列表（覆盖所有 kind，按更新时间倒序）
     public private(set) var artifacts: [ArtifactMeta] = []
 
     /// 按制品 ID 查找当前服务器同步到镜像的制品元数据（不存在或已删除返回 nil）
     public func artifact(id: String) -> ArtifactMeta? {
         artifacts.first { $0.id == id }
+    }
+
+    /// 写入快照能力位（不新增线协议事件，随全量快照与本地缓存回放同步）
+    public func applySpeechAcceptsOggOpus(_ value: Bool?) {
+        speechAcceptsOggOpus = value
     }
 
     /// 已拿到当前 server 的首份快照
@@ -116,7 +123,8 @@ public final class EngineMirror {
             botUsages: botUsages,
             speechRecognitionAvailable: speechRecognitionAvailable,
             artifacts: artifacts,
-            projects: projects
+            projects: projects,
+            speechAcceptsOggOpus: speechAcceptsOggOpus
         )
     }
 
