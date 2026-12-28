@@ -28,14 +28,14 @@
 | 中文 | English | 代码 / 协议（不动） | 定义 |
 | --- | --- | --- | --- |
 | **对话** | Chat(s) | `Bot` + `ConversationRef`（列表行） | 用户和某个 Bot 的单聊入口，即首页列表的一行。一个对话里有一条主会话，加上用户自己新建的若干会话 |
-| **会话** | Session | `Thread` / `threadId` | 一条独立上下文的聊天线，对应一个 Agent session 谱系（外部 session ID 可因清空上下文或轮换而更替，会话本身不变） |
+| **会话** | Session | `Thread` / `threadId` | 一条独立上下文的聊天线，对应一个 Agent session 谱系（外部 session ID 可因开启新话题或轮换而更替，会话本身不变） |
 | **主会话** | Main Session | `ThreadKind.default`，`id == botId`，`IsDefault()` | 每个 Bot 唯一、不可关闭的会话；定时任务 `session_mode=main` 跑在这里 |
 | 新会话（默认标题） | New Session | `defaultUserThreadTitle` | 用户新建、尚未自动命名时的标题 |
 | **项目会话** | Project Session | `Thread.projectId != nil` | 属于某个项目的会话；项目主页 = 本项目会话列表 |
 | **派单会话** | Dispatch Session | `ThreadKind.dispatch` | Bot 通过 `bot_message_send` 给另一个 Bot 新开的会话；界面显示为「Lumi → Claude」，一般不单独命名 |
 | **独立会话**（定时任务模式）/ **后台定时会话**（指代那条会话） | Isolated / Schedule Session | `ThreadKind.schedule`、`thread-<scheduleId>` | 定时任务独占的后台会话；模式选项叫「独立会话」，通知和终端入口里叫「后台定时会话」 |
 | **后台会话** | Background Session | `isSystemBackground` | 不进用户列表的会话统称，即独立定时会话加上非项目派单会话 |
-| 清空上下文 | Clear Context | `TaskStatusContextReset` | 会话不变，只更换底层 Agent session；不是新建会话 |
+| **开启新话题** | New Topic | `TaskStatusContextReset` | 主会话不变，只更换底层 Agent session；不是新建会话；分隔线显示「新话题 · 时间」 |
 | 关闭 / 重新打开会话 | Close / Reopen Session | `closeThread` / `reopenThread` | 搜索标记与错误提示用「已关闭」 |
 | 群聊 | Group Chat | `Group` | 独立概念，不是会话的容器；开发文档可写「群聊的 Agent 会话」，界面不写 |
 | 任务 | Task | `DispatchTask` | 一条用户消息、若干补充和一次 `reply`；界面基本不出现 |
@@ -49,11 +49,10 @@
 
 ## 4. 禁用与慎用规则
 
-- 界面和 Bot 指令里禁止再出现「话题 / Topic」，落盘目录 `topics/` 除外（见 §6）。
+- 「话题 / Topic」不再指代 Thread（Thread 已统一叫「会话」），只专指主会话内原地重置底层 Agent session 的动作「开启新话题 / New Topic」，分隔线显示「新话题 · 时间」。禁止用「话题」指代 Thread（落盘目录 `topics/` 除外，见 §6）；托管指令与项目上下文仍不得出现「话题」（`terminology_guard_test.go` 守卫）。
 - 不要用「会话」指一个 Bot 的列表入口，这时用「对话」；不要用「会话」指飞书聊天，这时用「飞书聊天 / IM 聊天」。
-- 动作统一用「新建会话」；「新建话题 / 开启新话题 / 新话题」混用一律收口。「新会话」只作默认标题和菜单短标签。
-- 「清空上下文」与「新建会话」是两个动作，不能混写。
-- 切换 Agent 的实际行为是在主会话里**原地清空上下文**（`switchBotAgent`：`cur.Session = none` 加 `newContextResetTask`），不会新建会话；相关文案统一改为「切换并清空上下文 / Switch & Clear Context」，说明写「切换后会清空当前会话的上下文，聊天记录和记忆都会保留」。
+- 动作统一用「新建会话」；「开启新话题」与「新建会话」是两个动作，一个是在主会话内原地重置底层 Agent session，一个是新开一条 Thread，不能混写。用户可见文案不再使用旧称「清空上下文」；「新会话」只作默认标题和菜单短标签。
+- 切换 Agent 的实际行为是在主会话里**原地开启新话题**（`switchBotAgent`：`cur.Session = none` 加 `newContextResetTask`），不会新建会话；相关文案为「切换并开启新话题 / Switch & Start New Topic」，说明写「切换后会开启新话题，聊天记录和记忆都会保留。 / Switching the Agent starts a new topic. Chat history and memory are kept.」。
 - 群聊 followup 中的「也可能是新话题」是自然语义（指另一件事），不是 Thread，不能改成「新会话」，否则 Agent 会误以为要新建会话。
 - 不能整体按词替换：`photoPickerPolicy` 含 `topic` 子串；测试夹具里的「项目话题」「短话题」只是业务数据，不用改。
 

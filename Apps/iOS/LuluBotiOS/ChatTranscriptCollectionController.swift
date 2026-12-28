@@ -266,7 +266,7 @@ final class ChatTranscriptCollectionController: UIViewController {
     private static func pullHintText(armed: Bool, font: UIFont) -> NSAttributedString {
         guard armed else {
             return NSAttributedString(
-                string: L("上拉清空上下文", "Pull Up to Clear Context"),
+                string: L("上拉开启新话题", "Pull Up for New Topic"),
                 attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel]
             )
         }
@@ -278,7 +278,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             text.append(NSAttributedString(string: " "))
         }
         text.append(NSAttributedString(
-            string: L("松手清空上下文", "Release to Clear Context"),
+            string: L("松手开启新话题", "Release for New Topic"),
             attributes: [.font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold), .foregroundColor: color]
         ))
         return text

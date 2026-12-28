@@ -337,7 +337,7 @@ struct ConversationTopBar: View {
         })
         if target.thread.isDefault {
             elements.append(.action(
-                title: L("清空上下文", "Clear Context"),
+                title: L("开启新话题", "New Topic"),
                 icon: .systemImage("arrow.counterclockwise")
             ) {
                 state.resetBotContext(bot, on: connection)

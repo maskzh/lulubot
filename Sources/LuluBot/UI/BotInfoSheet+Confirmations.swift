@@ -37,13 +37,13 @@ struct BotInfoSheetConfirmationsModifier: ViewModifier {
                 ),
                 presenting: pendingSwitchAgent
             ) { targetAgent in
-                Button(L("切换并清空上下文", "Switch & Clear Context")) {
+                Button(L("切换并开启新话题", "Switch & Start New Topic")) {
                     pendingSwitchAgent = nil
                     onSwitchAgent(targetAgent)
                 }
                 Button(L("取消", "Cancel"), role: .cancel) { pendingSwitchAgent = nil }
             } message: { _ in
-                Text(L("切换后会清空当前会话的上下文，聊天记录和记忆都会保留。", "Switching the Agent clears the current session's context. Chat history and memory are kept."))
+                Text(L("切换后会开启新话题，聊天记录和记忆都会保留。", "Switching the Agent starts a new topic. Chat history and memory are kept."))
             }
             .alert(
                 L("删除「\(pendingDeleteBot?.name ?? "")」？", "Delete \"\(pendingDeleteBot?.name ?? "")\"?"),

@@ -298,7 +298,7 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 			if newAgent != nil {
 				e.toastLocked("任务进行中，暂无法切换 Agent", found.ID)
 			} else {
-				e.toastLocked("任务进行中，暂无法清空上下文", found.ID)
+				e.toastLocked("任务进行中，暂无法开启新话题", found.ID)
 			}
 			return
 		}
@@ -330,7 +330,7 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 			if newAgent != nil {
 				e.toastLocked("任务进行中，暂无法切换 Agent", existing.ID)
 			} else {
-				e.toastLocked("任务进行中，暂无法清空上下文", existing.ID)
+				e.toastLocked("任务进行中，暂无法开启新话题", existing.ID)
 			}
 			return
 		}
@@ -418,9 +418,9 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 		}
 		_ = updatedThread
 		if newAgent != nil {
-			e.toastLocked(fmt.Sprintf("已将「%s」切换为 %s 并清空上下文", updated.Name, newAgent.Name), updated.ID)
+			e.toastLocked(fmt.Sprintf("已将「%s」切换为 %s 并开启新话题", updated.Name, newAgent.Name), updated.ID)
 		} else {
-			e.toastLocked(fmt.Sprintf("已清空「%s」的上下文", updated.Name), updated.ID)
+			e.toastLocked(fmt.Sprintf("已为「%s」开启新话题", updated.Name), updated.ID)
 		}
 	}) {
 		return fmt.Errorf("引擎正在停止")

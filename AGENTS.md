@@ -20,12 +20,12 @@
 | **派单会话** | Dispatch Session | `ThreadKind.dispatch` | Bot 通过 `bot_message_send` 给另一个 Bot 新开的会话 |
 | **独立会话 / 后台定时会话** | Isolated / Schedule Session | `ThreadKind.schedule`、`thread-<scheduleId>` | 定时任务独占的后台会话（模式选项叫「独立会话」，通知与终端入口叫「后台定时会话」） |
 | **后台会话** | Background Session | `isSystemBackground` | 不进用户列表的会话统称（独立定时会话 + 非项目派单会话） |
-| 清空上下文 | Clear Context | `TaskStatusContextReset` | 会话不变，只更换底层 Agent session；不是新建会话 |
+| **开启新话题** | New Topic | `TaskStatusContextReset` | 主会话不变，只更换底层 Agent session；不是新建会话；分隔线显示「新话题 · 时间」 |
 | 关闭 / 重新打开会话 | Close / Reopen Session | `closeThread` / `reopenThread` | 搜索标记与错误提示用「已关闭」 |
 
-- 界面和 Bot 指令里不再使用「话题 / Topic」（落盘目录 `topics/` 除外）；不要用「会话」指 Bot 列表入口（用「对话」）或飞书聊天（用「飞书聊天」）。
-- 动作统一说「新建会话」；「清空上下文」与「新建会话」不能混写。
-- 切换 Agent 是在主会话里**原地清空上下文**，不是新建会话。
+- 「话题 / Topic」不再指代 Thread（Thread 已统一叫「会话」，落盘目录 `topics/` 除外），只专指主会话内原地重置底层 Agent session 的动作「开启新话题 / New Topic」，分隔线显示「新话题 · 时间」；托管指令与项目上下文仍不出现「话题」（`terminology_guard_test.go` 守卫）。不要用「会话」指 Bot 列表入口（用「对话」）或飞书聊天（用「飞书聊天」）。
+- 动作统一说「新建会话」；「开启新话题」与「新建会话」是两个动作，不能混写，用户可见文案不再使用旧称「清空上下文」。
+- 切换 Agent 是在主会话里**原地开启新话题**（更换底层 Agent session），不是新建会话；确认按钮为「切换并开启新话题 / Switch & Start New Topic」，说明为「切换后会开启新话题，聊天记录和记忆都会保留。」。
 
 ---
 
@@ -152,7 +152,7 @@
      - 一次性的操作结果用顶部 toast；
      - 需要用户处理的问题，放在对应设置页里说明。
    - **确认框**：二次确认（删除、设为 Lead、切换 Agent 等）一律用居中的 `.alert`（标题提问 + `message` 一句话说明后果 + 确认按钮 + `role: .cancel` 的「取消」，删除类确认按钮用 `role: .destructive`），禁止用 `confirmationDialog`（iOS 26 会变成贴着触发控件的气泡，遮挡内容）。
-   - **标题**：首页使用系统标准导航栏：左侧标题（对话 Tab 为 App 名、项目 Tab 为「项目」、制品 Tab 为「制品」，左对齐、28pt 加粗，系统 Title 1 档）、右侧从左到右为独立「+」新建按钮与「服务器 + 筛选」按钮组（服务器在左、筛选在右，共享同一玻璃背景；筛选仅多服务器时显示，菜单含「全部」与每台服务器，筛选后对话列表、项目列表与搜索只作用于所选服务器）；对话 Tab 的「+」只列新建 Bot，项目 Tab 的「+」只新建项目（单选服务器直接弹出表单，多服未筛选时菜单选服务器）；二级页面使用系统内联导航栏。单聊聊天页顶栏右侧仅保留单个「更多」按钮，中间为 Liquid Glass 胶囊会话标题（左侧头像 + 两行：非主会话上行会话标题、下行 Bot 名与 Agent / 模型摘要；主会话上行 Bot 名、Agent 与徽标，下行模型摘要；短标题胶囊紧凑居中，长标题在左右按钮间截断并保留舒适呼吸间距），短按打开 Bot 详情、长按弹出会话列表；单聊「更多」菜单仅含用 Rex 打开（若启用）与清空上下文（仅主会话），不再提供会话入口（弱化单聊会话概念，会话列表仍可长按顶栏标题打开）；项目会话聊天页顶栏与单聊彻底一致：右侧只有单个「更多」按钮（仅用 Rex 打开与清空上下文），中间同样是 Liquid Glass 胶囊会话标题，短按打开 Bot 详情；不提供会话列表（项目会话在项目主页管理），不再有项目胶囊、成员长按、「新建会话」（`plus.bubble`）或项目进展菜单；项目主页顶栏才是项目入口：iOS 顶栏中部为交互玻璃项目胶囊（原生 `navigationItem.titleView` 承载项目头像与项目名，点击打开项目信息 sheet），活跃项目右侧仅保留单个独立圆形玻璃「新建会话」（`plus`）按钮，归档项目右侧不放按钮；项目主页列表为通栏 `DS.Surface.pageBackground` 底色的 `.plain`（首行隐藏顶部线、分隔线对齐正文），行使用 `DS.Avatar.xl` 大头像与标题 `.headline` / 时间 `.subheadline` / 次行 `.subheadline`（「等你确认」橙色突出），「完成 / 重新打开」操作使用中性样式（`checkmark.circle`）。
+   - **标题**：首页使用系统标准导航栏：左侧标题（对话 Tab 为 App 名、项目 Tab 为「项目」、制品 Tab 为「制品」，左对齐、28pt 加粗，系统 Title 1 档）、右侧从左到右为独立「+」新建按钮与「服务器 + 筛选」按钮组（服务器在左、筛选在右，共享同一玻璃背景；筛选仅多服务器时显示，菜单含「全部」与每台服务器，筛选后对话列表、项目列表与搜索只作用于所选服务器）；对话 Tab 的「+」只列新建 Bot，项目 Tab 的「+」只新建项目（单选服务器直接弹出表单，多服未筛选时菜单选服务器）；二级页面使用系统内联导航栏。单聊聊天页顶栏右侧仅保留单个「更多」按钮，中间为 Liquid Glass 胶囊会话标题（左侧头像 + 两行：非主会话上行会话标题、下行 Bot 名与 Agent / 模型摘要；主会话上行 Bot 名、Agent 与徽标，下行模型摘要；短标题胶囊紧凑居中，长标题在左右按钮间截断并保留舒适呼吸间距），短按打开 Bot 详情、长按弹出会话列表；单聊「更多」菜单仅含用 Rex 打开（若启用）与开启新话题（仅主会话），不再提供会话入口（弱化单聊会话概念，会话列表仍可长按顶栏标题打开）；项目会话聊天页顶栏与单聊彻底一致：右侧只有单个「更多」按钮（仅用 Rex 打开与开启新话题），中间同样是 Liquid Glass 胶囊会话标题，短按打开 Bot 详情；不提供会话列表（项目会话在项目主页管理），不再有项目胶囊、成员长按、「新建会话」（`plus.bubble`）或项目进展菜单；项目主页顶栏才是项目入口：iOS 顶栏中部为交互玻璃项目胶囊（原生 `navigationItem.titleView` 承载项目头像与项目名，点击打开项目信息 sheet），活跃项目右侧仅保留单个独立圆形玻璃「新建会话」（`plus`）按钮，归档项目右侧不放按钮；项目主页列表为通栏 `DS.Surface.pageBackground` 底色的 `.plain`（首行隐藏顶部线、分隔线对齐正文），行使用 `DS.Avatar.xl` 大头像与标题 `.headline` / 时间 `.subheadline` / 次行 `.subheadline`（「等你确认」橙色突出），「完成 / 重新打开」操作使用中性样式（`checkmark.circle`）。
    - **导航与预挂载边界（`ConversationNavigationHost`）**：
      - **项目区导航结构**：点项目列表行、搜索命中项目、归档项目行与新建项目完成后都进入独立项目主页 `ProjectHomePage`（导航栈 `[根页, ProjectHomePage]`，标题 = 项目名，`hidesBottomBarWhenPushed = true`，归档项目只读并显示只读提示）；点会话行才进入 `ChatViewController`（`[根页, ProjectHomePage, ChatViewController]`），聊天页左上角 `‹` 返回项目主页；项目主页点 `+` 进入本地懒创建草稿聊天页（不调用服务端，不留空会话），首条消息发送时才 `createThread` 并用真实会话聊天页替换栈顶草稿页，未发送返回直接丢弃；项目主页只展示开放会话（不再显示「已完成」分组）；切换会话（`replaceTopConversation`）只替换栈顶，不得踢出项目主页；项目消息不再写入 `recordVisitedThread` 或任何续聊落点；
      - 首页底部使用 iOS 26 原生 `UITabBarController`：内容 Tab「对话」（`bubble.left.and.bubble.right`）、「项目」（`folder`）与「制品」（`square.grid.2x2`）各持有一个 `UINavigationController`，另有独立 `UISearchTab` 原生搜索角色（搜索对话、消息、项目与制品）；「制品」Tab 由 `ArtifactsViewController` 承接，不挂底部工具栏、顶栏右上角不显示服务器状态按钮（仅保留筛选菜单，类型筛选与多服服务器筛选合并并共享 `HomeFilterState`）；push `ChatViewController` / 详情页时设置 `hidesBottomBarWhenPushed = true` 隐藏底部 Tab Bar；

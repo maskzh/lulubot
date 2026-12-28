@@ -201,7 +201,7 @@ struct ConversationDetailView: View {
                     LabeledContent(L("内置能力", "Built-in Tools"), value: "\(enabledCount)/\(toolGroups.count)")
                 }
             } footer: {
-                Text(L("调整后在新会话或清空上下文后生效。", "Changes take effect in a new session or after clearing the context."))
+                Text(L("调整后在新会话或开启新话题后生效。", "Changes take effect in a new session or after starting a new topic."))
             }
             if !schedules.isEmpty {
                 scheduleSection(for: bot, schedules: schedules)
@@ -258,12 +258,12 @@ struct ConversationDetailView: View {
             L("切换 Agent？", "Switch Agent?"),
             isPresented: Binding(get: { pendingAgent != nil }, set: { if !$0 { pendingAgent = nil } })
         ) {
-            Button(L("切换并清空上下文", "Switch & Clear Context")) {
+            Button(L("切换并开启新话题", "Switch & Start New Topic")) {
                 if let pendingAgent { session.perform(.switchBotAgent(bot, agent: pendingAgent)) }
             }
             Button(L("取消", "Cancel"), role: .cancel) {}
         } message: {
-            Text(L("切换后会清空当前会话的上下文，聊天记录和记忆都会保留。", "Switching the Agent clears the current session's context. Chat history and memory are kept."))
+            Text(L("切换后会开启新话题，聊天记录和记忆都会保留。", "Switching the Agent starts a new topic. Chat history and memory are kept."))
         }
         .alert(L("将「\(bot.name)」设为总管？", "Set \"\(bot.name)\" as Lead?"), isPresented: $isConfirmingMakeLead) {
             Button(L("设为总管", "Set as Lead")) {

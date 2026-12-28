@@ -12,6 +12,10 @@ struct SessionTerminologyGuardTests {
     private static let localizedStringPattern = #"(?<![A-Za-z0-9_])L\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)""#
     /// 英文中禁止出现的独立词 `Topic` / `Topics`（忽略大小写由调用方判断）
     private static let forbiddenEnglishTopicPattern = #"\bTopics?\b"#
+    /// 允许出现「话题」的新术语：开启新话题动作与「新话题 · 时间」分隔线
+    private static let allowedChineseTopicPhrases = ["开启新话题", "新话题 · "]
+    /// 允许出现的英文 New Topic / New topic（如句中的 a new topic）
+    private static let allowedEnglishTopicPattern = #"\bnew\s+topics?\b"#
 
     /// 一条扫描到的双语文案
     private struct Entry {
@@ -52,27 +56,40 @@ struct SessionTerminologyGuardTests {
         return entries
     }
 
-    @Test("L 文案中文不再出现「话题」")
+    @Test("L 文案中文不再用「话题」指代 Thread，仅允许「开启新话题」与「新话题 · 时间」")
     func chineseCopyAvoidsTopicTerm() throws {
         let entries = try Self.localizedStrings()
         #expect(!entries.isEmpty, "未扫描到任何 L 文案，请检查扫描路径与正则")
         let offenders = entries
-            .filter { $0.chinese.contains("话题") }
+            .filter { entry in
+                // 分割线基础文案「新话题」本身是允许的
+                if entry.chinese == "新话题" { return false }
+                let stripped = Self.allowedChineseTopicPhrases.reduce(entry.chinese) { text, phrase in
+                    text.replacingOccurrences(of: phrase, with: "")
+                }
+                return stripped.contains("话题")
+            }
             .map { "\($0.relativePath):\($0.line): \($0.chinese)" }
-        #expect(offenders.isEmpty, "界面文案请使用「会话」而非「话题」：\(offenders)")
+        #expect(offenders.isEmpty, "「话题」只能用于「开启新话题 / 新话题 · 时间」，Thread 请使用「会话」：\(offenders)")
     }
 
-    @Test("L 文案英文不再出现独立词 Topic / Topics")
+    @Test("L 文案英文不再出现独立词 Topic / Topics，仅允许 New Topic / new topic")
     func englishCopyAvoidsTopicTerm() throws {
         let entries = try Self.localizedStrings()
         #expect(!entries.isEmpty, "未扫描到任何 L 文案，请检查扫描路径与正则")
-        let regex = try NSRegularExpression(pattern: Self.forbiddenEnglishTopicPattern, options: [.caseInsensitive])
+        let forbidden = try NSRegularExpression(pattern: Self.forbiddenEnglishTopicPattern, options: [.caseInsensitive])
+        let allowed = try NSRegularExpression(pattern: Self.allowedEnglishTopicPattern, options: [.caseInsensitive])
         let offenders = entries
             .filter { entry in
-                let range = NSRange(entry.english.startIndex..., in: entry.english)
-                return regex.firstMatch(in: entry.english, range: range) != nil
+                let stripped = allowed.stringByReplacingMatches(
+                    in: entry.english,
+                    range: NSRange(entry.english.startIndex..., in: entry.english),
+                    withTemplate: ""
+                )
+                let range = NSRange(stripped.startIndex..., in: stripped)
+                return forbidden.firstMatch(in: stripped, range: range) != nil
             }
             .map { "\($0.relativePath):\($0.line): \($0.english)" }
-        #expect(offenders.isEmpty, "英文文案请使用 Session 而非 Topic：\(offenders)")
+        #expect(offenders.isEmpty, "Topic 只能用于 New Topic，Thread 请使用 Session：\(offenders)")
     }
 }

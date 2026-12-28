@@ -49,7 +49,7 @@ func TestBusyDefaultThreadBlocksResetAndSwitchAgent(t *testing.T) {
 
 	beforeCursor := eng.eventLog.Cursor()
 	eng.resetBotContext(bot)
-	assertToastEventSince(t, eng, beforeCursor, bot.ID, "任务进行中，暂无法清空上下文")
+	assertToastEventSince(t, eng, beforeCursor, bot.ID, "任务进行中，暂无法开启新话题")
 	assertDefaultThreadAgentAndSession(t, st, bot.ID, "claude-code", "session-orig")
 
 	codex := protocol.BuiltinAgents()[1]

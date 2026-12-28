@@ -508,7 +508,7 @@ struct LuluBotCoreTests {
             threadId: "b1",
             status: .contextReset
         )
-        #expect(englishSavedReset.userFacingPrompt == "已清空上下文")
+        #expect(englishSavedReset.userFacingPrompt == "新话题")
 
         L10n.preferredLanguage = .english
         #expect(L10n.appName == "Lulu Bot")
@@ -528,7 +528,7 @@ struct LuluBotCoreTests {
             threadId: "b1",
             status: .contextReset
         )
-        #expect(chineseSavedReset.userFacingPrompt == "Context cleared")
+        #expect(chineseSavedReset.userFacingPrompt == "New topic")
         #expect(KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first?.title == "Window & Global")
 
         // 旧版客户端偏好 JSON 未含 language 字段时应兼容默认 .system

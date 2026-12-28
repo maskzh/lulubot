@@ -77,7 +77,7 @@ public struct BotToolGroupsDisclosureView: View {
                         .accessibilityLabel(group.title)
                         .help(group.summary)
                     }
-                    Text(L("调整后在新会话或清空上下文后生效。", "Changes take effect in a new session or after clearing the context."))
+                    Text(L("调整后在新会话或开启新话题后生效。", "Changes take effect in a new session or after starting a new topic."))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
