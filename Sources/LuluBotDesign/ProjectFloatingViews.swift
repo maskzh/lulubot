@@ -65,10 +65,14 @@ public struct ProjectInfoView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
                 }
-                LabeledContent(L("绑定目录", "Directory")) {
+                // 用 HStack 而非 LabeledContent：避免长路径在 iOS 表单中自动切换为上下两行布局
+                HStack(spacing: DS.Spacing.md) {
+                    Text(L("绑定目录", "Directory"))
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: DS.Spacing.xs)
                     Text(project.dir ?? L("未绑定目录", "No directory bound"))
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
                         .lineLimit(1)
                         .minimumScaleFactor(Self.directoryMinimumScale)
                         .truncationMode(.middle)
