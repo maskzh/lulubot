@@ -123,7 +123,7 @@ final class FocusReleasingWindow: NSWindow {
 
 /// 不抢夺外部应用焦点的原生浮动聊天窗口（复用于主聊天窗口与 Bot 独立窗口）
 final class FloatingPanel: NSPanel {
-    /// 主窗口首次打开的尺寸（99pt 头像栏 + 对话区）
+    /// 主窗口首次打开的尺寸（260pt 侧栏 + 主内容区）
     static var defaultSize: NSSize { WindowLayout.mainDefaultSize }
     /// 主窗口最小尺寸
     static var defaultMinSize: NSSize { WindowLayout.mainMinSize }

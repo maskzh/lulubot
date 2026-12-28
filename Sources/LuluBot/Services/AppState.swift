@@ -83,6 +83,16 @@ final class AppState {
     var selectedConversation: ConversationRef? { mainNavigation.activeConversationRef }
     /// 主窗口主区导航状态（当前入口与三入口记忆位点）
     var mainNavigation = MainNavigationState()
+    /// 首页共享服务器筛选状态（对话 / 项目 / 制品 / 搜索共用）
+    @ObservationIgnored let homeFilter: HomeFilterState
+    /// 全局搜索聚合模型（侧栏搜索框）
+    @ObservationIgnored let homeSearch: HomeSearchModel<ConversationModels>
+    /// 制品页共享模型（侧栏制品筛选与右侧网格共用同一实例）
+    @ObservationIgnored let artifactModel: ArtifactModel<ConversationModels>
+    /// ⌘F 聚焦侧栏全局搜索框的触发计数
+    var sidebarSearchFocusRevision: Int = 0
+    /// 待对话区消费的跨会话消息定位请求（全局搜索结果点击命中）
+    var pendingMessageJump: TranscriptJumpRequest?
     /// 当前位于前台聚焦窗口的会话（由 AppDelegate 随窗口/应用激活实时同步，用于自动标已读与 Bark 抑制）
     var focusedConversation: ConversationRef?
     /// 当前 macOS 应用是否处于前台活跃状态（用于 Bark 智能抑制）
@@ -313,6 +323,10 @@ final class AppState {
         }
         pool = createdPool
         localConnection = local
+        let filter = HomeFilterState()
+        homeFilter = filter
+        homeSearch = HomeSearchModel(pool: createdPool, filter: filter)
+        artifactModel = ArtifactModel(pool: createdPool)
 
         if let raw = UserDefaults.standard.string(forKey: Self.selectedConversationDefaultsKey),
            let ref = ConversationRef(rawValue: raw) {
@@ -437,9 +451,15 @@ final class AppState {
             mainNavigation.removeMissingProject(serverId: serverId) { projectId in
                 connection.session.mirror.project(id: projectId) != nil
             }
+            ensureProjectSelection()
             if serverId == ServerIdentifier.local {
                 rebuildSkillCache()
             }
+        case .projects:
+            mainNavigation.removeMissingProject(serverId: serverId) { projectId in
+                connection.session.mirror.project(id: projectId) != nil
+            }
+            ensureProjectSelection()
         case .agents:
             if serverId == ServerIdentifier.local {
                 refreshInstalledAgents()

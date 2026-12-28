@@ -2,28 +2,22 @@ import AppKit
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
-import QuickLookUI
 import SwiftUI
 
-/// 制品页（macOS）：自适应卡片网格展示网页 / 图片 / 视频及扩展类型，支持顶部搜索、类型筛选、右键菜单与删除
+/// 制品页（macOS）：自适应卡片网格展示网页 / 图片 / 视频及扩展类型，支持右键菜单与删除；
+/// 与侧栏共用同一份 ArtifactModel，类型与服务器筛选唯一收口到侧栏
 struct ArtifactsMacView: View {
     /// 卡片最小宽度（窗口宽度变化时自动决定列数）
     private static let cardMinWidth: CGFloat = 190
-    /// 搜索框最大宽度
-    private static let searchMaxWidth: CGFloat = 320
     /// 加载中骨架卡片数量
     private static let skeletonCount = 6
 
     @Bindable var state: AppState
 
-    @State private var model: ArtifactModel<ConversationModels>
     @State private var pendingDelete: ArtifactEntry<ConversationModels>?
     @State private var errorMessage: String?
 
-    init(state: AppState) {
-        self.state = state
-        _model = State(initialValue: ArtifactModel(pool: state.pool))
-    }
+    private var model: ArtifactModel<ConversationModels> { state.artifactModel }
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: Self.cardMinWidth), spacing: DS.Spacing.lg)]
@@ -31,22 +25,25 @@ struct ArtifactsMacView: View {
 
     var body: some View {
         let entries = model.visibleEntries
-        VStack(spacing: 0) {
-            toolbar
-            ZStack {
-                ScrollView {
-                    if model.isWaitingForSnapshot && model.allEntries.isEmpty {
-                        skeletonGrid
-                    } else if !entries.isEmpty {
-                        contentGrid(entries)
-                    }
+        ZStack {
+            ScrollView {
+                if model.isWaitingForSnapshot && model.allEntries.isEmpty {
+                    skeletonGrid
+                } else if !entries.isEmpty {
+                    contentGrid(entries)
                 }
-                if !model.isWaitingForSnapshot && entries.isEmpty {
-                    emptyState
-                }
+            }
+            if !model.isWaitingForSnapshot && entries.isEmpty {
+                emptyState
             }
         }
         .background(DS.Surface.pageBackground)
+        .onChange(of: state.homeFilter.selectedServerId, initial: true) { _, _ in
+            state.syncArtifactServerFilter()
+        }
+        .onChange(of: state.sortedConnections.map(\.id), initial: true) { _, _ in
+            state.reconcileServerFilter()
+        }
         .alert(
             L("删除制品？", "Delete Artifact?"),
             isPresented: Binding(
@@ -76,50 +73,6 @@ struct ArtifactsMacView: View {
         } message: {
             Text(errorMessage ?? "")
         }
-    }
-
-    // MARK: - 顶部搜索与筛选
-
-    private var toolbar: some View {
-        HStack(spacing: DS.Spacing.md) {
-            HStack(spacing: DS.Spacing.sm) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField(L("搜索标题、描述", "Search title, description"), text: $model.searchText)
-                    .textFieldStyle(.plain)
-            }
-            .padding(.horizontal, DS.Spacing.lg)
-            .padding(.vertical, DS.Spacing.sm)
-            .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
-            .frame(maxWidth: Self.searchMaxWidth)
-
-            Spacer(minLength: DS.Spacing.md)
-
-            NativeMenuButton(
-                icon: .systemImage("line.3.horizontal.decrease"),
-                iconSize: DS.FontSize.xl,
-                hitSize: DS.Control.smallIconButtonSize,
-                accessibilityLabel: L("筛选", "Filter"),
-                help: L("按类型筛选", "Filter by Type")
-            ) {
-                kindFilterMenu
-            }
-        }
-        .padding(.horizontal, DS.Spacing.xxl)
-        .padding(.vertical, DS.Spacing.lg)
-    }
-
-    /// 类型筛选菜单：各档位带当前搜索条件下的数量与选中对勾
-    private var kindFilterMenu: MenuModel {
-        MenuModel(elements: ArtifactKindFilter.allCases.map { option in
-            .action(
-                title: "\(option.title) \(model.count(for: option))",
-                icon: .systemImage(option.symbolName),
-                isChecked: model.selectedKind == option
-            ) {
-                model.selectedKind = option
-            }
-        })
     }
 
     // MARK: - 网格与骨架
@@ -170,8 +123,12 @@ struct ArtifactsMacView: View {
                 systemImage: ServerIcon.cloud.symbolName,
                 description: Text(L("连接服务端后查看制品。", "Connect a server to view artifacts."))
             )
-        } else if !model.trimmedSearchText.isEmpty {
-            ContentUnavailableView.search(text: model.searchText)
+        } else if state.activeServerFilterId != nil {
+            ContentUnavailableView(
+                L("暂无制品", "No Artifacts"),
+                systemImage: "line.3.horizontal.decrease.circle",
+                description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
+            )
         } else {
             ContentUnavailableView(
                 L("暂无制品", "No Artifacts"),
@@ -184,39 +141,8 @@ struct ArtifactsMacView: View {
     // MARK: - 按 kind 分派点击行为
 
     private func open(_ entry: ArtifactEntry<ConversationModels>) {
-        switch ArtifactPresentation(kind: entry.meta.kind) {
-        case .web:
-            openWeb(entry, version: nil)
-        case .image, .video, .file:
-            openFile(entry)
-        }
-    }
-
-    /// 网页：打开应用内网页预览窗口（与聊天里点开网页卡片一致）
-    private func openWeb(_ entry: ArtifactEntry<ConversationModels>, version: Int?) {
-        let ref = entry.meta.webReference(version: version)
-        guard let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
-            errorMessage = L("无法打开预览：服务端地址未就绪", "Can't open preview: server address unavailable")
-            return
-        }
-        ArtifactWebWindowController.shared.open(reference: ref, url: url)
-    }
-
-    /// 图片 / 视频 / 未知类型：下载到本地缓存后走系统快速查看（图片查看、视频播放与文件预览）
-    private func openFile(_ entry: ArtifactEntry<ConversationModels>) {
-        guard let ref = entry.meta.fileReference(),
-              let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
-            errorMessage = L("无法打开内容：服务端地址未就绪", "Can't open content: server address unavailable")
-            return
-        }
-        let title = entry.meta.title
-        let serverId = entry.serverId
-        Task { @MainActor in
-            guard let localURL = await ArtifactMediaCache.localURL(for: url, serverId: serverId) else {
-                errorMessage = L("无法打开「\(title)」", "Can't open \"\(title)\"")
-                return
-            }
-            QuickLookPresenter.shared.preview(url: localURL, isLocal: true)
+        MacArtifactOpener.open(entry) { message in
+            errorMessage = message
         }
     }
 
@@ -240,7 +166,9 @@ struct ArtifactsMacView: View {
                         MenuElement.action(
                             title: "v\(item.version) · \(item.createdAt.formatted(date: .abbreviated, time: .shortened))"
                         ) {
-                            openWeb(entry, version: item.version)
+                            MacArtifactOpener.openWeb(entry, version: item.version) { message in
+                                errorMessage = message
+                            }
                         }
                     }
                 elements.append(.submenu(

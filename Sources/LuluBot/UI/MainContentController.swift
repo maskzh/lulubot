@@ -11,6 +11,7 @@ final class MainContentController: NSViewController {
     let conversation: ConversationPaneController
     private let projectHome: ProjectHomePaneController
     private let artifacts: ArtifactsPaneController
+    private let projectsEmpty: ProjectsEmptyPaneController
     private let state: AppState
     /// 对话目的地是否处于可见状态（主窗口据此挂载或移除滚动边缘虚化的占位附属视图）
     var onConversationActiveChange: ((Bool) -> Void)?
@@ -21,6 +22,7 @@ final class MainContentController: NSViewController {
         conversation = ConversationPaneController(state: state, context: context, actions: actions)
         projectHome = ProjectHomePaneController(state: state, context: context, actions: actions)
         artifacts = ArtifactsPaneController(state: state, context: context, actions: actions)
+        projectsEmpty = ProjectsEmptyPaneController()
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -34,9 +36,11 @@ final class MainContentController: NSViewController {
         super.viewDidLoad()
         addPane(projectHome)
         addPane(artifacts)
+        addPane(projectsEmpty)
         addPane(conversation)
         projectHome.hide()
         artifacts.hide()
+        projectsEmpty.hide()
     }
 
     override func viewDidAppear() {
@@ -71,21 +75,30 @@ final class MainContentController: NSViewController {
         case .conversation:
             projectHome.hide()
             artifacts.hide()
+            projectsEmpty.hide()
             setConversationVisible(true)
         case .artifacts:
             setConversationVisible(false)
             projectHome.hide()
+            projectsEmpty.hide()
             artifacts.show()
+        case .projectsEmpty:
+            setConversationVisible(false)
+            projectHome.hide()
+            artifacts.hide()
+            projectsEmpty.show()
         case .projectHome(let home):
             guard let connection = state.pool.connection(for: home.serverId),
                   connection.session.mirror.project(id: home.projectId) != nil else {
                 projectHome.hide()
                 artifacts.hide()
-                setConversationVisible(true)
+                setConversationVisible(false)
+                projectsEmpty.show()
                 return
             }
             setConversationVisible(false)
             artifacts.hide()
+            projectsEmpty.hide()
             projectHome.show(home: home, connection: connection)
         }
     }
@@ -98,18 +111,18 @@ final class MainContentController: NSViewController {
     }
 }
 
-/// 项目主页目的地：自带项目顶栏 + 共享 `ProjectHomeView` 内容宿主
+/// 项目主页目的地：自带项目主页顶栏 + 共享 `ProjectHomeView` 内容宿主
 @MainActor
 final class ProjectHomePaneController: NSViewController {
     private let state: AppState
-    private let topBarHost: NSHostingView<ProjectTopBar>
+    private let topBarHost: NSHostingView<ProjectHomeTopBar>
     private let contentHost: NSHostingView<AnyView>
     /// 当前内容对应的「服务器|项目」键，避免重复重建 SwiftUI 根视图
     private var projectKey: String?
 
     init(state: AppState, context: ChatWindowContext, actions: ChatWindowActions) {
         self.state = state
-        topBarHost = NSHostingView(rootView: ProjectTopBar(state: state, context: context, actions: actions))
+        topBarHost = NSHostingView(rootView: ProjectHomeTopBar(state: state, context: context, actions: actions))
         contentHost = NSHostingView(rootView: AnyView(EmptyView()))
         super.init(nibName: nil, bundle: nil)
         topBarHost.sizingOptions = []
@@ -159,6 +172,55 @@ final class ProjectHomePaneController: NSViewController {
         view.isHidden = true
         projectKey = nil
         contentHost.rootView = AnyView(EmptyView())
+    }
+}
+
+/// 项目入口空态目的地：没有任何活跃项目时显示原生空状态（绝不错误展示聊天页）
+@MainActor
+final class ProjectsEmptyPaneController: NSViewController {
+    private let host: NSHostingView<AnyView>
+
+    init() {
+        host = NSHostingView(rootView: AnyView(
+            ContentUnavailableView(
+                L("还没有项目", "No Projects Yet"),
+                systemImage: "folder.badge.plus",
+                description: Text(L("点侧栏右上角 + 新建一个项目", "Click + in the sidebar to create a project"))
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(DS.Surface.pageBackground)
+        ))
+        super.init(nibName: nil, bundle: nil)
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+    }
+
+    required init?(coder _: NSCoder) { nil }
+
+    override func loadView() {
+        view = NSView()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        host.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.topAnchor.constraint(equalTo: view.topAnchor),
+            host.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    /// 显示空态
+    func show() {
+        view.isHidden = false
+    }
+
+    /// 隐藏空态
+    func hide() {
+        view.isHidden = true
     }
 }
 

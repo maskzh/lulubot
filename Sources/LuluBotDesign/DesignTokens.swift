@@ -291,6 +291,11 @@ public enum DS {
             Color(red: pageBackgroundLight.red, green: pageBackgroundLight.green, blue: pageBackgroundLight.blue, opacity: pageBackgroundLight.alpha)
             #endif
         }()
+        /// 不透明纯色侧栏底色：浅色柔和浅灰与主区 #FCFCFC 形成克制层级，深色不透明深灰与主区自然分层
+        public static let sidebarBackground: Color = dynamicColor(
+            light: InlineTokenRGBA(243.0 / 255.0, 243.0 / 255.0, 245.0 / 255.0, 1),
+            dark: InlineTokenRGBA(0.145, 0.145, 0.153, 1)
+        )
         /// 浮动菜单行高亮（新建 Bot、⌘K、+、@）：中性浅灰，删除行也一样
         public static let menuHighlightFill = AnyShapeStyle(.fill.tertiary)
         public static let tabPillFill = BrandTheme.subtleTintFill

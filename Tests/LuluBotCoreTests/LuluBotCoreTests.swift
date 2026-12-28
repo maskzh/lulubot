@@ -344,7 +344,16 @@ struct LuluBotCoreTests {
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.tab, characters: "\t", modifiers: [.control, .shift], scope: .mainChat) == .selectPreviousBot)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiLeftBracket, characters: "【", modifiers: [.command, .shift], scope: .mainChat) == .selectPreviousBot)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiRightBracket, characters: "】", modifiers: [.command, .shift], scope: .mainChat) == .selectNextBot)
-        #expect(KeyboardShortcutMatcher.appAction(keyCode: 18, characters: "1", modifiers: .command, scope: .mainChat) == .selectBotIndex(0))
+        // ⌘1 / ⌘2 / ⌘3 在主窗口切换对话 / 项目 / 制品入口，⌘4 起不响应
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 18, characters: "1", modifiers: .command, scope: .mainChat) == .selectMainSection(0))
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 19, characters: "2", modifiers: .command, scope: .mainChat) == .selectMainSection(1))
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 20, characters: "3", modifiers: .command, scope: .mainChat) == .selectMainSection(2))
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 21, characters: "4", modifiers: .command, scope: .mainChat) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 18, characters: "1", modifiers: .command, scope: .standaloneBot) == nil)
+        // ⌘F 只在主窗口聚焦侧栏全局搜索框
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiF, characters: "f", modifiers: .command, scope: .mainChat) == .focusSidebarSearch)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiF, characters: "f", modifiers: .command, scope: .standaloneBot) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiF, characters: "f", modifiers: .command, scope: .settings) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 20, characters: "3", modifiers: .command, scope: .settings) == .selectSettingsTab(2))
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 21, characters: "4", modifiers: .command, scope: .settings) == nil)
     }

@@ -1,17 +1,23 @@
 import LuluBotClient
 import LuluBotCore
-import LuluBotDesign
 import SwiftUI
 
-/// 消息搜索结果行：发送者、时间与带关键词高亮的命中片段
-struct MessageSearchHitRow: View {
+/// 消息搜索结果行（Mac 侧栏与 iOS 搜索页共用）：发送者、时间与带关键词高亮的命中片段
+public struct MessageSearchHitRow: View {
     let hit: SearchMessageHit
     let conversationName: String
     let query: String
-    /// 命中话题已关闭（无开放目标），仅可查看历史摘要
+    /// 命中会话已关闭（无开放目标），仅可查看历史摘要
     let isClosed: Bool
 
-    var body: some View {
+    public init(hit: SearchMessageHit, conversationName: String, query: String, isClosed: Bool) {
+        self.hit = hit
+        self.conversationName = conversationName
+        self.query = query
+        self.isClosed = isClosed
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
             HStack(spacing: DS.Spacing.sm) {
                 Text(senderLabel)
@@ -52,15 +58,22 @@ struct MessageSearchHitRow: View {
     }
 }
 
-/// 消息搜索结果分组标题：左侧头像与会话名、右侧命中数量
-struct SearchResultGroupHeader: View {
+/// 消息搜索结果分组标题（Mac 侧栏与 iOS 搜索页共用）：左侧头像与会话名、右侧命中数量
+public struct SearchResultGroupHeader: View {
     let group: MessageSearchGroup
 
-    var body: some View {
+    /// 搜索分组小头像里 emoji 字号占直径的比例（比列表大头像更收敛，避免 emoji 撑满圆圈）
+    private static let avatarEmojiScale: CGFloat = 0.44
+
+    public init(group: MessageSearchGroup) {
+        self.group = group
+    }
+
+    public var body: some View {
         HStack(spacing: DS.Spacing.sm) {
             switch group.avatar {
             case .bot(let bot):
-                BotAvatar(bot: bot, size: DS.Avatar.sm, emojiScale: BotListRowMetrics.searchAvatarEmojiScale)
+                BotAvatar(bot: bot, size: DS.Avatar.sm, emojiScale: Self.avatarEmojiScale)
             case .none:
                 EmptyView()
             }
@@ -80,7 +93,7 @@ struct SearchResultGroupHeader: View {
 }
 
 /// 将文本中命中搜索词的部分标成品牌色加粗，其余保持原样
-func searchHighlightedText(_ text: String, query: String, baseFont: Font) -> AttributedString {
+public func searchHighlightedText(_ text: String, query: String, baseFont: Font) -> AttributedString {
     let ranges = ConversationSearch.matchRanges(in: text, query: query)
     guard !ranges.isEmpty else { return AttributedString(text) }
     var result = AttributedString()

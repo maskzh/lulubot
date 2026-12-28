@@ -16,16 +16,18 @@ extension AppState {
         pool.archivedProjectItems()
     }
 
-    /// 主窗口主区当前有效目的地（项目已不存在时退回对话）
+    /// 主窗口主区当前有效目的地（项目已不存在时退回项目入口空态）
     var mainDestination: MainDestination {
         switch mainNavigation.destination {
         case .conversation:
             return .conversation
         case .artifacts:
             return .artifacts
+        case .projectsEmpty:
+            return .projectsEmpty
         case .projectHome(let home):
             guard let connection = pool.connection(for: home.serverId),
-                  connection.session.mirror.project(id: home.projectId) != nil else { return .conversation }
+                  connection.session.mirror.project(id: home.projectId) != nil else { return .projectsEmpty }
             return .projectHome(home)
         }
     }

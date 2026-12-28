@@ -9,6 +9,8 @@ public enum MainDestination: Hashable, Sendable {
     case projectHome(ProjectHomeRef)
     /// 制品页（跨服务器制品网格）
     case artifacts
+    /// 项目入口空态（没有任何活跃项目时显示原生空状态，绝不回退到聊天页）
+    case projectsEmpty
 }
 
 public extension MainDestination {
@@ -82,8 +84,10 @@ public struct MainNavigationState: Equatable, Sendable {
             switch projectsLocation {
             case .home(let home):
                 return .projectHome(home)
-            case .conversation, .empty:
+            case .conversation:
                 return .conversation
+            case .empty:
+                return .projectsEmpty
             }
         }
     }

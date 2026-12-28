@@ -5,7 +5,7 @@ import LuluBotDesign
 import SwiftUI
 
 /// 聊天窗口外壳（主窗口与 Bot 独立窗口共用）：
-/// - 主窗口是 `NSSplitViewController`：侧栏项托管头像栏，右侧主内容区由 `MainContentController` 在对话 / 项目主页 / 制品页之间切换。
+/// - 主窗口是 `NSSplitViewController`：普通不透明侧栏项承载三支柱侧栏，右侧主内容区由 `MainContentController` 在对话 / 项目主页 / 制品页之间切换。
 /// - 窗口内容是 `NSSplitViewController`（滚动边缘虚化只在这种结构下生效）：承载对话面板的分栏项上下各挂一个 1pt 高的占位附属视图，
 ///   系统据此生成滚动边缘虚化；虚化范围跟随内容内边距（顶栏、输入框高度）；
 ///   嵌在 SwiftUI 里的滚动视图拿不到这个效果，所以外壳必须是 AppKit。
@@ -26,7 +26,7 @@ enum ChatShell {
     }
 }
 
-/// 主窗口：侧栏项（99pt 头像栏）+ 右侧主内容区 + 引导页覆盖层
+/// 主窗口：侧栏项（三支柱不透明侧栏）+ 右侧主内容区 + 引导页覆盖层
 @MainActor
 final class MainWindowController: NSSplitViewController {
     private let state: AppState
@@ -39,6 +39,8 @@ final class MainWindowController: NSSplitViewController {
     private var onboarding: NSHostingView<AnyView>?
     /// 进入窗口时是否已请求刷新 Bot 状态（每个窗口只刷新一次）
     private var didRefreshBotStates = false
+    /// 是否已把侧栏初始宽度调整为默认值
+    private var didSetInitialSidebarWidth = false
 
     init(state: AppState, actions: ChatWindowActions) {
         let context = ChatWindowContext(state: state, standaloneRef: nil)
@@ -61,12 +63,28 @@ final class MainWindowController: NSSplitViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        let railController = NSHostingController(rootView: ChatRailPane(state: state, actions: actions))
-        railController.sizingOptions = []
-        let rail = NSSplitViewItem(sidebarWithViewController: railController)
-        rail.minimumThickness = WindowLayout.railWidth
-        rail.maximumThickness = WindowLayout.railWidth
+        let sidebarHost = NSHostingView(rootView: MacSidebarPane(state: state, actions: actions))
+        sidebarHost.sizingOptions = []
+        // 侧栏顶部自行按红绿灯安全区摆放，不再叠加标题栏安全区
+        sidebarHost.safeAreaRegions = []
+        sidebarHost.translatesAutoresizingMaskIntoConstraints = false
+        // 普通不透明分栏项：避免系统对 .sidebar 强制套用浮动毛玻璃透底，纯色侧栏铺满整高
+        let railController = NSViewController()
+        railController.view = NSView()
+        railController.view.addSubview(sidebarHost)
+        NSLayoutConstraint.activate([
+            sidebarHost.leadingAnchor.constraint(equalTo: railController.view.leadingAnchor),
+            sidebarHost.trailingAnchor.constraint(equalTo: railController.view.trailingAnchor),
+            sidebarHost.topAnchor.constraint(equalTo: railController.view.topAnchor),
+            sidebarHost.bottomAnchor.constraint(equalTo: railController.view.bottomAnchor),
+        ])
+        let rail = NSSplitViewItem(viewController: railController)
+        rail.minimumThickness = WindowLayout.sidebarMinWidth
+        rail.maximumThickness = WindowLayout.sidebarMaxWidth
         rail.canCollapse = false
+        rail.titlebarSeparatorStyle = .none
+        // 保持侧栏宽度稳定，窗口缩放时优先调整右侧主区
+        rail.holdingPriority = .init(rawValue: 260)
         addSplitViewItem(rail)
 
         // 附属视图上下不画系统分隔线，只保留滚动边缘虚化
@@ -107,6 +125,11 @@ final class MainWindowController: NSSplitViewController {
     override func viewDidLayout() {
         super.viewDidLayout()
         onboarding?.frame = view.bounds
+        // 首次布局把侧栏设为默认宽度，之后允许用户在最小 / 最大宽度间拖拽
+        if !didSetInitialSidebarWidth, splitView.subviews.count >= 2, splitView.bounds.width > WindowLayout.sidebarWidth {
+            didSetInitialSidebarWidth = true
+            splitView.setPosition(WindowLayout.sidebarWidth, ofDividerAt: 0)
+        }
     }
 
     /// 按主区目的地挂载 / 移除对话区的滚动虚化占位附属视图

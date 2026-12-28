@@ -231,6 +231,8 @@ extension AppState {
         for connection in pool.connections {
             configureConnection(connection)
         }
+        reconcileServerFilter()
+        ensureProjectSelection()
         if let previousSelected, !activeIds.contains(previousSelected.serverId) {
             ensureValidSelection()
         }

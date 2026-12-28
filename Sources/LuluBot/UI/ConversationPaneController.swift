@@ -32,21 +32,13 @@ final class ConversationPaneController: NSViewController {
     /// 轻提示：挂在顶栏下方居中，不接收点击
     private let toastHost: PassthroughHostingView<ChatToastPane>
     private let dropRing = DropRingView()
-    /// 上一次渲染的聊天顶栏项目键（nil 为普通会话顶栏），用于避免重复重建 SwiftUI 根视图
-    private var topBarProjectKey: String?
 
     init(state: AppState, context: ChatWindowContext, actions: ChatWindowActions) {
         self.state = state
         self.context = context
         self.actions = actions
         deck = TranscriptDeckController(state: state, context: context)
-        let initialProjectHome = context.projectHomeRef
-        topBarProjectKey = initialProjectHome?.compositeKey
-        if initialProjectHome != nil {
-            topBarHost = NSHostingView(rootView: AnyView(ProjectTopBar(state: state, context: context, actions: actions)))
-        } else {
-            topBarHost = NSHostingView(rootView: AnyView(ConversationTopBar(state: state, context: context, actions: actions)))
-        }
+        topBarHost = NSHostingView(rootView: AnyView(ConversationTopBar(state: state, context: context, actions: actions)))
         let composerWidth = ComposerWidth()
         self.composerWidth = composerWidth
         composer = NSHostingView(rootView: ChatComposerPane(state: state, context: context, actions: actions, width: composerWidth))
@@ -135,7 +127,6 @@ final class ConversationPaneController: NSViewController {
     override func viewDidAppear() {
         super.viewDidAppear()
         applySoftPockets()
-        observeTopBar()
     }
 
     override func viewDidLayout() {
@@ -152,29 +143,6 @@ final class ConversationPaneController: NSViewController {
     func refreshSoftPockets() {
         applySoftPockets()
         applyContentInsets()
-    }
-
-    /// 监听项目上下文：项目内会话沿用项目顶栏（返回项目主页 + 项目胶囊 + 新建会话 / 项目信息）
-    private func observeTopBar() {
-        guard !context.isStandalone else { return }
-        let projectHome = withObservationTracking {
-            state.mainProjectHome
-        } onChange: { [weak self] in
-            Task { @MainActor in self?.observeTopBar() }
-        }
-        updateTopBar(projectHome: projectHome)
-    }
-
-    /// 项目上下文变化时切换顶栏根视图
-    private func updateTopBar(projectHome: ProjectHomeRef?) {
-        let key = projectHome?.compositeKey
-        guard key != topBarProjectKey else { return }
-        topBarProjectKey = key
-        if projectHome != nil {
-            topBarHost.rootView = AnyView(ProjectTopBar(state: state, context: context, actions: actions))
-        } else {
-            topBarHost.rootView = AnyView(ConversationTopBar(state: state, context: context, actions: actions))
-        }
     }
 
     /// 回到底部按钮跟随当前会话（没有会话时隐藏）

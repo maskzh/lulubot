@@ -7,10 +7,8 @@ import SwiftUI
 enum ChatTopBarMetrics {
     /// 顶栏总高度：上边距 + 胶囊高度（与 unified 标题栏同高）
     static var height: CGFloat { WindowLayout.edgeVerticalInset + WindowLayout.controlHeight }
-    /// 顶栏右侧玻璃胶囊里置顶 / 会话 / 更多按钮的统一宽度
+    /// 顶栏右侧玻璃胶囊里置顶 / 更多按钮的统一宽度
     static let pillButtonWidth: CGFloat = 34
-    /// 顶栏右侧「会话」按钮图标（与 iOS 聊天页保持一致）
-    static let threadSymbolName = "text.bubble"
 }
 
 /// 顶栏通用版式：贴窗口顶部并按 DS 边距摆放，不叠加窗口圆角安全区
@@ -93,9 +91,6 @@ struct ConversationTopBar: View {
 
     @State private var isBotInfoPresented = false
     @State private var moreMenuAnchor = NativeMenuAnchorBox()
-    @State private var threadMenuAnchor = NativeMenuAnchorBox()
-    /// 顶栏右侧「会话」按钮的菜单锚点
-    @State private var moreThreadMenuAnchor = NativeMenuAnchorBox()
     @State private var pendingMakeLeadBot: Bot?
     @State private var pendingDeleteBot: Bot?
     @State private var pendingRenameThread: BotThread?
@@ -213,7 +208,7 @@ struct ConversationTopBar: View {
         .nativeContextActions { contextActions(for: target, connection: connection) }
     }
 
-    /// 顶栏会话标题的右键菜单：新窗口、终端 / Rex 入口
+    /// 顶栏会话标题的右键菜单：新窗口、终端 / Rex 入口，以及私聊会话切换 / 新建 / 重命名 / 关闭
     private func contextActions(for target: ChatTarget, connection: MacConnection?) -> MenuModel {
         var elements: [MenuElement] = []
         if let onOpenWindow = actions.onOpenWindow, let ref = context.ref {
@@ -237,50 +232,37 @@ struct ConversationTopBar: View {
                     state.openAttachInTerminal(for: target.thread, owner: target.bot, connection: connection)
                 })
             }
+            let presentation = ThreadSwitcherPresentation(
+                mirror: connection.session.mirror,
+                bot: target.bot,
+                threadId: target.thread.id
+            )
+            if presentation.allowsThreadSwitching {
+                let switcher = ThreadSwitcherMenu.model(
+                    items: presentation.items,
+                    currentThreadId: target.thread.id,
+                    onSelect: { thread in
+                        state.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
+                    },
+                    onNewThread: {
+                        state.startNewThread(for: target.bot, from: target.thread.id, on: connection)
+                    },
+                    onRenameCurrent: {
+                        renameThreadTitle = target.thread.title
+                        pendingRenameThread = target.thread
+                    },
+                    onCloseCurrent: {
+                        if isBotInfoPresented { isBotInfoPresented = false }
+                        state.closeThread(target.thread, on: connection)
+                    }
+                )
+                if !switcher.isEmpty {
+                    elements.append(.separator)
+                    elements.append(contentsOf: switcher.elements)
+                }
+            }
         }
         return MenuModel(elements: elements)
-    }
-
-    /// 在话题切换按钮处弹出当前 Bot 的开放话题菜单（仅私聊话题提供）
-    private func presentThreadMenu(for target: ChatTarget, connection: MacConnection, anchor: NativeMenuAnchorBox? = nil) {
-        let mirror = connection.session.mirror
-        guard mirror.allowsThreadSwitching(threadId: target.thread.id) else { return }
-        let model = ThreadSwitcherMenu.model(
-            items: mirror.switchItems(for: target.bot),
-            currentThreadId: target.thread.id,
-            onSelect: { thread in
-                state.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
-            },
-            onNewThread: {
-                state.startNewThread(for: target.bot, from: target.thread.id, on: connection)
-            },
-            onRenameCurrent: {
-                renameThreadTitle = target.thread.title
-                pendingRenameThread = target.thread
-            },
-            onCloseCurrent: {
-                if isBotInfoPresented { isBotInfoPresented = false }
-                state.closeThread(target.thread, on: connection)
-            }
-        )
-        NativeMenuPresenter.present(model, from: anchor ?? threadMenuAnchor, placement: .belowTrailing)
-    }
-
-    /// 顶栏右侧「会话」按钮：位于「更多」左侧，与其共享同一玻璃胶囊
-    private func threadButton(for target: ChatTarget, connection: MacConnection) -> some View {
-        Button {
-            presentThreadMenu(for: target, connection: connection, anchor: moreThreadMenuAnchor)
-        } label: {
-            Image(systemName: ChatTopBarMetrics.threadSymbolName)
-                .font(.body.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(width: ChatTopBarMetrics.pillButtonWidth, height: WindowLayout.controlHeight)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .nativeMenuAnchor(moreThreadMenuAnchor)
-        .accessibilityLabel(L("会话", "Sessions"))
-        .help(L("会话", "Sessions"))
     }
 
     @ViewBuilder
@@ -302,10 +284,6 @@ struct ConversationTopBar: View {
                     .accessibilityLabel(isPinned ? L("取消置顶", "Unpin Window") : L("置于最前", "Pin on Top"))
                     .help(isPinned ? L("取消置顶 (⌥⌘P)", "Unpin Window (⌥⌘P)") : L("置于最前 (⌥⌘P)", "Pin on Top (⌥⌘P)"))
 
-                    if let target = context.target, let connection = context.connection,
-                       ThreadSwitcherPresentation(mirror: connection.session.mirror, bot: target.bot, threadId: target.thread.id).allowsThreadSwitching {
-                        threadButton(for: target, connection: connection)
-                    }
                     sessionMoreButton()
                 }
                 .padding(.horizontal, DS.Spacing.xs)
@@ -314,10 +292,6 @@ struct ConversationTopBar: View {
             }
         } else {
             HStack(spacing: DS.Spacing.xxs) {
-                if let target = context.target, let connection = context.connection,
-                   ThreadSwitcherPresentation(mirror: connection.session.mirror, bot: target.bot, threadId: target.thread.id).allowsThreadSwitching {
-                    threadButton(for: target, connection: connection)
-                }
                 sessionMoreButton()
             }
             .padding(.horizontal, DS.Spacing.xs)
@@ -326,7 +300,7 @@ struct ConversationTopBar: View {
         }
     }
 
-    /// 普通会话顶栏「更多」按钮（与左侧「会话」共享同一玻璃胶囊）
+    /// 单聊顶栏右侧唯一「更多」按钮（独立窗口与置顶按钮共享同一玻璃胶囊）
     private func sessionMoreButton() -> some View {
         Button { presentMoreMenu() } label: {
             Image(systemName: "ellipsis")

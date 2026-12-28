@@ -33,14 +33,18 @@ enum WindowLayout {
     static let listRowHorizontalInset: CGFloat = 8
     /// 聊天记录内容区水平内边距：加上 List 自带边距后与输入框外缘相同，消息左右边缘对齐输入框
     static let transcriptHorizontalPadding: CGFloat = edgeHorizontalInset - listRowHorizontalInset
-    /// 左侧常驻头像栏宽度（macOS 27 unified 红绿灯左缘 20pt、宽 59pt，20 + 59 + 20 = 99pt 严格左右对称）
-    static let railWidth: CGFloat = 99
-    /// 左侧常驻头像直径（含 4pt 选中圈外径 58pt，左右各留 20.5pt 与红绿灯边距对齐）
-    static let railAvatarSize: CGFloat = 50
+    /// 左侧原生两栏侧栏默认宽度
+    static let sidebarWidth: CGFloat = 260
+    /// 左侧侧栏可拖拽最小宽度
+    static let sidebarMinWidth: CGFloat = 220
+    /// 左侧侧栏可拖拽最大宽度
+    static let sidebarMaxWidth: CGFloat = 320
+    /// 侧栏顶部与红绿灯同行的工具行高度（与右侧顶栏共用垂直节奏）
+    static let sidebarHeaderHeight: CGFloat = edgeVerticalInset + controlHeight
 
     /// 主窗口默认与最小尺寸
-    static let mainDefaultSize = NSSize(width: 720, height: 600)
-    static let mainMinSize = NSSize(width: 520, height: 420)
+    static let mainDefaultSize = NSSize(width: 920, height: 640)
+    static let mainMinSize = NSSize(width: 720, height: 480)
     /// Bot 独立窗口默认与最小尺寸
     static let standaloneDefaultSize = NSSize(width: 620, height: 560)
     static let standaloneMinSize = NSSize(width: 440, height: 400)

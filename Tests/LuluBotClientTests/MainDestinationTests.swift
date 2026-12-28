@@ -173,7 +173,7 @@ struct MainDestinationTests {
 
         state.removeProject(serverId: "local", projectId: "prj-a")
         #expect(state.projectsLocation == .empty)
-        #expect(state.destination == .conversation)
+        #expect(state.destination == .projectsEmpty)
         #expect(state.activeProjectHome == nil)
 
         state.selectConversation(projectChat, projectId: "prj-a")
@@ -197,7 +197,7 @@ struct MainDestinationTests {
         state.selectConversation(projectChat, projectId: "prj-a")
         state.removeMissingProject(serverId: "local") { projectId in projectId != "prj-a" }
         #expect(state.projectsLocation == .empty)
-        #expect(state.destination == .conversation)
+        #expect(state.destination == .projectsEmpty)
         #expect(state.activeProjectHome == nil)
     }
 
@@ -224,7 +224,7 @@ struct MainDestinationTests {
     @Test("项目入口为空时目的地按对话处理但无绑定会话，非对话目的地不回退首会话")
     func emptyProjectsDestinationAndResolution() {
         var state = MainNavigationState(section: .projects)
-        #expect(state.destination == .conversation)
+        #expect(state.destination == .projectsEmpty)
         #expect(state.activeConversationRef == nil)
         #expect(state.activeProjectHome == nil)
 

@@ -1,0 +1,244 @@
+import AppKit
+import LuluBotClient
+import LuluBotCore
+import LuluBotDesign
+import SwiftUI
+
+/// 主窗口左侧原生两栏侧栏：顶部三段入口 + 上下文新建 + 全局搜索，中部按入口切换列表 / 筛选 / 搜索结果，底部服务器状态与工具
+struct MacSidebarPane: View {
+    @Bindable var state: AppState
+    let actions: ChatWindowActions
+
+    @State private var pendingDeleteBot: SidebarPendingBotDelete?
+    @State private var newMenuAnchor = NativeMenuAnchorBox()
+    /// 正在新建项目的服务器连接（驱动新建项目 sheet）
+    @State private var newProjectConnection: MacConnection?
+
+    private struct SidebarPendingBotDelete: Identifiable {
+        let bot: Bot
+        let ref: ConversationRef
+        let connection: MacConnection
+        var id: String { ref.compositeKey }
+    }
+
+    private var installedAgents: [ExternalAgent] {
+        state.agents.filter(state.isAgentInstalled)
+    }
+
+    var body: some View {
+        let _ = state.clientPreferences.language
+        VStack(spacing: 0) {
+            SidebarHeader(
+                state: state,
+                newMenuAnchor: newMenuAnchor,
+                onNewAction: { presentNewMenu() }
+            )
+            SidebarSearchBar(
+                search: state.homeSearch,
+                placeholder: L("搜索对话、项目与制品", "Search Chats, Projects & Artifacts"),
+                focusToken: state.sidebarSearchFocusRevision
+            )
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            SidebarFooter(
+                state: state,
+                onShowShortcuts: { state.shortcutsToggleRevision += 1 },
+                onOpenSettings: actions.onOpenSettings,
+                onOpenServerSettings: actions.onOpenServerSettings ?? actions.onOpenSettings
+            )
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 不透明纯色侧栏：铺满整高（含红绿灯标题栏区域），右缘用极细分割线与主区区分
+        .background(DS.Surface.sidebarBackground.ignoresSafeArea())
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(DS.Stroke.subtleBorder)
+                .frame(width: DS.Stroke.thin)
+                .allowsHitTesting(false)
+        }
+        .onChange(of: state.sortedConnections.map(\.id), initial: true) { _, _ in
+            state.reconcileServerFilter()
+        }
+        .confirmationDialog(
+            L("删除「\(pendingDeleteBot?.bot.name ?? "")」？", "Delete \"\(pendingDeleteBot?.bot.name ?? "")\"?"),
+            isPresented: Binding(
+                get: { pendingDeleteBot != nil },
+                set: { if !$0 { pendingDeleteBot = nil } }
+            ),
+            presenting: pendingDeleteBot
+        ) { pending in
+            Button(L("仅删除记录", "Remove Bot Only"), role: .destructive) {
+                state.deleteBot(pending.bot, purgeData: false, on: pending.connection)
+                actions.onBotDeleted(pending.ref)
+                pendingDeleteBot = nil
+            }
+            Button(L("删除并清理目录和记忆", "Delete with Workspace & Memory"), role: .destructive) {
+                state.deleteBot(pending.bot, purgeData: true, on: pending.connection)
+                actions.onBotDeleted(pending.ref)
+                pendingDeleteBot = nil
+            }
+            Button(L("取消", "Cancel"), role: .cancel) { pendingDeleteBot = nil }
+        } message: { _ in
+            Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
+        }
+        .sheet(isPresented: Binding(
+            get: { newProjectConnection != nil },
+            set: { if !$0 { newProjectConnection = nil } }
+        )) {
+            if let connection = newProjectConnection {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(L("新建项目", "New Project"))
+                        .font(.title3.weight(.semibold))
+                        .padding(.horizontal, DS.Spacing.section)
+                        .padding(.top, DS.Spacing.section)
+                    ProjectCreateForm(
+                        session: connection.session,
+                        onSubmit: { name, dir, leadId in
+                            guard let project = await connection.session.createProject(
+                                name: name, dir: dir, leadBotId: leadId
+                            ) else { return false }
+                            newProjectConnection = nil
+                            state.openProjectHome(project.id, on: connection)
+                            return true
+                        },
+                        onCancel: { newProjectConnection = nil }
+                    )
+                }
+                .frame(width: DS.Layout.popoverWidth)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if state.homeSearch.isSearchActive {
+            SidebarSearchResults(state: state)
+        } else {
+            switch state.mainNavigation.section {
+            case .chats:
+                SidebarConversationList(
+                    state: state,
+                    onOpenWindow: { actions.onOpenWindow?($0) },
+                    onRequestDelete: { bot, ref, connection in
+                        pendingDeleteBot = SidebarPendingBotDelete(bot: bot, ref: ref, connection: connection)
+                    }
+                )
+            case .projects:
+                SidebarProjectList(state: state)
+            case .artifacts:
+                SidebarArtifactFilterList(state: state)
+            }
+        }
+    }
+
+    /// 上下文「+」新建：对话只建 Bot，项目只建项目（单服直接弹表单，多服未筛选先选服务器），制品隐藏
+    private func presentNewMenu() {
+        switch state.mainNavigation.section {
+        case .chats:
+            NativeMenuPresenter.present(botCreateMenu(), from: newMenuAnchor, placement: .belowTrailing)
+        case .projects:
+            if state.filteredConnections.count == 1, let connection = state.filteredConnections.first {
+                newProjectConnection = connection
+            } else {
+                NativeMenuPresenter.present(projectCreateMenu(), from: newMenuAnchor, placement: .belowTrailing)
+            }
+        case .artifacts:
+            break
+        }
+    }
+
+    /// 某连接上可用于新建 Bot 的 Agent（本机用登录 shell 探测结果，远程用 server 报告的已安装集合）
+    private func creatableAgents(on connection: MacConnection) -> [ExternalAgent] {
+        if connection.id == ServerIdentifier.local { return installedAgents }
+        return connection.session.mirror.creatableAgents
+    }
+
+    /// 对话入口新建菜单：只列新建 Bot（单服直接列出，多服按服务器分组）
+    private func botCreateMenu() -> MenuModel {
+        let servers = state.sortedConnections.map { connection in
+            ServerCreateMenuServer(
+                id: connection.id,
+                title: state.serverTitle(for: connection.id),
+                agents: creatableAgents(on: connection),
+                isConnected: connection.isConnected,
+                onSelectAgent: { agent in state.createBot(agent: agent, on: connection) },
+                onCreateProject: nil
+            )
+        }
+        return ServerCreateMenu.model(servers: servers, showsEmptyAgentHintInSingleServer: true)
+    }
+
+    /// 项目入口多服未筛选时的服务器选择菜单：每台服务器只提供「新建项目」
+    private func projectCreateMenu() -> MenuModel {
+        let servers = state.sortedConnections.map { connection in
+            ServerCreateMenuServer(
+                id: connection.id,
+                title: state.serverTitle(for: connection.id),
+                agents: [],
+                isConnected: true,
+                onSelectAgent: { _ in },
+                onCreateProject: { newProjectConnection = connection }
+            )
+        }
+        return ServerCreateMenu.model(servers: servers)
+    }
+}
+
+/// 侧栏顶部：红绿灯同行右侧的上下文「+」新建按钮 + 三段入口切换器（置于红绿灯下方）
+private struct SidebarHeader: View {
+    @Bindable var state: AppState
+    let newMenuAnchor: NativeMenuAnchorBox
+    let onNewAction: () -> Void
+
+    private var section: MainSection { state.mainNavigation.section }
+
+    private var createLabel: String {
+        switch section {
+        case .chats: return L("新建 Bot", "New Bot")
+        case .projects: return L("新建项目", "New Project")
+        case .artifacts: return L("新建", "New")
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: DS.Spacing.md) {
+            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧放上下文新建按钮
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                if section != .artifacts {
+                    Button(action: onNewAction) {
+                        Image(systemName: "plus")
+                            .font(.system(size: DS.FontSize.lg, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: SidebarMetrics.createButtonSize, height: SidebarMetrics.createButtonSize)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .nativeMenuAnchor(newMenuAnchor)
+                    .accessibilityLabel(createLabel)
+                    .help(createLabel)
+                }
+            }
+            .frame(height: WindowLayout.controlHeight)
+            .padding(.top, WindowLayout.edgeVerticalInset)
+            SidebarSectionSwitcher(state: state)
+        }
+        .padding(.horizontal, SidebarMetrics.horizontalPadding)
+        .padding(.bottom, DS.Spacing.md)
+    }
+}
+
+/// 侧栏搜索框宿主：绑定共享搜索模型并放在分段切换器下方
+private struct SidebarSearchBar: View {
+    @Bindable var search: HomeSearchModel<ConversationModels>
+    let placeholder: String
+    let focusToken: Int
+
+    var body: some View {
+        SidebarSearchField(text: $search.query, placeholder: placeholder, focusToken: focusToken)
+            .frame(height: SidebarMetrics.searchFieldHeight)
+            .padding(.horizontal, SidebarMetrics.horizontalPadding)
+            .padding(.bottom, DS.Spacing.md)
+    }
+}

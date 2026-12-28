@@ -39,8 +39,11 @@ public enum AppShortcutAction: Equatable, Sendable {
     /// 独立 Bot 窗口置于最前 / 取消置顶
     case toggleWindowPin
     case focusComposer
+    /// 聚焦侧栏全局搜索框（仅主窗口）
+    case focusSidebarSearch
     case stopRunningTask
-    case selectBotIndex(Int)
+    /// 切换主窗口一级入口（0 对话 / 1 项目 / 2 制品）
+    case selectMainSection(Int)
     case selectPreviousBot
     case selectNextBot
     case selectSettingsTab(Int)
@@ -102,6 +105,7 @@ public enum KeyboardShortcutMatcher {
     public enum KeyCode {
         public static let ansiW: UInt16 = 13
         public static let ansiR: UInt16 = 15
+        public static let ansiF: UInt16 = 3
         public static let ansiT: UInt16 = 17
         public static let ansiEqual: UInt16 = 24
         public static let ansiMinus: UInt16 = 27
@@ -277,6 +281,9 @@ public enum KeyboardShortcutMatcher {
         if lower == "l", scope == .mainChat || scope == .standaloneBot {
             return .focusComposer
         }
+        if lower == "f" || keyCode == KeyCode.ansiF, scope == .mainChat {
+            return .focusSidebarSearch
+        }
         if (lower == "." || lower == "。" || keyCode == KeyCode.ansiPeriod),
            scope == .mainChat || scope == .standaloneBot {
             return .stopRunningTask
@@ -284,8 +291,8 @@ public enum KeyboardShortcutMatcher {
 
         if let lower, let digit = Int(lower), (1...9).contains(digit) {
             switch scope {
-            case .mainChat:
-                return .selectBotIndex(digit - 1)
+            case .mainChat where (1...3).contains(digit):
+                return .selectMainSection(digit - 1)
             case .settings where (1...3).contains(digit):
                 return .selectSettingsTab(digit - 1)
             default:
@@ -320,7 +327,9 @@ public enum KeyboardShortcutMatcher {
                 title: L("窗口与全局", "Window & Global"),
                 items: [
                     ShortcutReferenceItem(id: "global-open", title: L("打开 / 隐藏主窗口", "Toggle Main Window"), shortcuts: [quickEntryDisplay]),
-                    ShortcutReferenceItem(id: "switch-bot", title: L("切换 Bot（主窗口）", "Switch Bot (Main Window)"), shortcuts: ["⌘1–9", "⌃Tab"]),
+                    ShortcutReferenceItem(id: "switch-section", title: L("切换入口：对话 / 项目 / 制品", "Switch Section: Chats / Projects / Artifacts"), shortcuts: ["⌘1", "⌘2", "⌘3"]),
+                    ShortcutReferenceItem(id: "switch-bot", title: L("切换对话（主窗口）", "Switch Chat (Main Window)"), shortcuts: ["⌃Tab", "⌃⇧Tab"]),
+                    ShortcutReferenceItem(id: "search", title: L("全局搜索（聚焦侧栏搜索框）", "Search (Focus Sidebar Search)"), shortcuts: ["⌘F"]),
                     ShortcutReferenceItem(id: "more", title: L("展开「更多」菜单", "Open More Menu"), shortcuts: ["⌘K"]),
                     ShortcutReferenceItem(id: "shortcuts", title: L("快捷键一览", "Keyboard Shortcuts"), shortcuts: ["⌘/"]),
                     ShortcutReferenceItem(id: "settings", title: L("应用设置", "Settings"), shortcuts: ["⌘,"]),

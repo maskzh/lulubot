@@ -72,6 +72,10 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
     private var lastPendingCount: Int
     private var lastArrivedReplyId: String?
     private var hasScheduledSync = false
+    /// 尚未挂载到共享滚动视图时暂存的跳转目标
+    private var pendingJumpTarget: TranscriptJumpTarget?
+    /// 回拉更早历史后定位目标消息的异步任务
+    private var jumpTask: Task<Void, Never>?
     /// 脱离窗口时视口顶部所在的行与偏移（贴底时为 nil，切回时回到底部）
     private var savedAnchor: VisibleAnchor?
     private lazy var sizingHost: NSHostingController<AnyView> = {
@@ -136,10 +140,16 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             scrollDriver.handleDidAppear()
         }
         markReadIfEligible()
+        if let target = pendingJumpTarget {
+            pendingJumpTarget = nil
+            jump(to: target)
+        }
     }
 
     func detach() {
         savedAnchor = scrollDriver.isPinnedToBottom ? nil : visibleAnchor()
+        jumpTask?.cancel()
+        jumpTask = nil
         scrollDriver.detach()
         scrollView = nil
     }
@@ -160,7 +170,29 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
     }
 
     func jump(to target: TranscriptJumpTarget) {
-        guard let resolution = model.revealAndResolveRowId(for: target) else { return }
+        guard isActive else {
+            pendingJumpTarget = target
+            return
+        }
+        if let resolution = model.revealAndResolveRowId(for: target) {
+            finishJump(to: target, resolution: resolution)
+            return
+        }
+        jumpTask?.cancel()
+        jumpTask = Task { [weak self] in
+            guard let self else { return }
+            guard let resolution = await self.model.resolveRowIdIncludingHistory(for: target) else {
+                guard !Task.isCancelled, self.isActive else { return }
+                self.connection.session.toast = L("未找到该消息", "Message not found")
+                return
+            }
+            guard !Task.isCancelled, self.isActive else { return }
+            self.finishJump(to: target, resolution: resolution)
+        }
+    }
+
+    /// 跳转收尾：必要时展开历史行、滚动居中并闪烁目标消息
+    private func finishJump(to target: TranscriptJumpTarget, resolution: (rowId: String, didExpandHistory: Bool)) {
         if resolution.didExpandHistory { apply(isInitialLoad: false) }
         let rowId = model.resolveRowId(for: target) ?? resolution.rowId
         scrollDriver.jumpToRow(rowId)

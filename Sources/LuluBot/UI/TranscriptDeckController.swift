@@ -86,11 +86,22 @@ final class TranscriptDeckController: NSViewController {
     private func observeActiveConversation() {
         let ref = withObservationTracking {
             _ = context.target?.id
+            _ = state.pendingMessageJump
             return context.ref
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeActiveConversation() }
         }
         activate(ref)
+        applyPendingJumpIfNeeded()
+    }
+
+    /// 消费全局搜索发出的跨会话消息定位请求（切到目标会话后精准滚动并高亮）
+    private func applyPendingJumpIfNeeded() {
+        guard let request = state.pendingMessageJump,
+              request.ref == activeRef,
+              let controller = activeController else { return }
+        state.consumePendingMessageJump(id: request.id)
+        controller.jump(to: request.target)
     }
 
     /// 会话被删除时释放对应表格

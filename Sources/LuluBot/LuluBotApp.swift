@@ -134,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         observeHotKeys()
         setupSelectionPopup()
-        // 统一管理应用内窗口快捷键（accessory App 无系统主菜单栏，补齐 ⌘, / ⌘W / ⌘Q / ⌘K / ⌘L / ⌘. / ⌘1–9 / ⌃Tab 等）
+        // 统一管理应用内窗口快捷键（accessory App 无系统主菜单栏，补齐 ⌘, / ⌘W / ⌘Q / ⌘K / ⌘L / ⌘. / ⌘1–3 / ⌘F / ⌃Tab 等）
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, !self.appState.isRecordingHotKey else { return event }
             return self.handleAppShortcut(event) ? nil : event
@@ -157,6 +157,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let self else { return }
                     switch route {
                     case "chat": self.toggleQuickEntry(forceShow: true)
+                    // 验收三支柱侧栏：切换入口与全局搜索
+                    case "section-chats", "section-projects", "section-artifacts":
+                        self.toggleQuickEntry(forceShow: true)
+                        let section: MainSection = switch route {
+                        case "section-projects": .projects
+                        case "section-artifacts": .artifacts
+                        default: .chats
+                        }
+                        self.appState.selectSection(section)
+                    case let r where r.hasPrefix("search-"):
+                        self.toggleQuickEntry(forceShow: true)
+                        let raw = String(r.dropFirst(7))
+                        self.appState.homeSearch.query = raw.removingPercentEncoding ?? raw
                     case "quit": self.retreatToMenuBar()
                     case "quit-completely": self.quitCompletely()
                     // 验收深色 / 浅色外观（不改系统设置）
@@ -639,10 +652,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             appState.cancelTask(pending, on: appState.connection(for: targetRef))
             return true
-        case .selectBotIndex(let index):
-            let items = appState.sortedConversationItems
-            guard items.indices.contains(index) else { return false }
-            appState.focusConversation(for: items[index].ref)
+        case .focusSidebarSearch:
+            appState.sidebarSearchFocusRevision += 1
+            return true
+        case .selectMainSection(let index):
+            let sections = MainSection.allCases
+            guard sections.indices.contains(index) else { return false }
+            appState.selectSection(sections[index])
             return true
         case .selectPreviousBot:
             return cycleSelectedBot(delta: -1)
@@ -940,6 +956,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenWindow: { [weak self] ref in self?.openWindow(for: ref) },
             onBotDeleted: { [weak self] deleted in self?.closeStandalonePanel(for: deleted) },
             onOpenSettings: { [weak self] in self?.showSettings() },
+            onOpenServerSettings: { [weak self] in self?.showSettings(section: .server) },
             onShowPermissions: { [weak self] in self?.showSettings(section: .general) }
         )
         let panel = FloatingPanel(
