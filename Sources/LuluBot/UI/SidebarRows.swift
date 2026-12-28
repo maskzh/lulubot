@@ -91,12 +91,8 @@ struct SidebarConversationRow: View, Equatable {
                 }
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     Text(data.subtitle)
-                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineSpacing(DS.Spacing.xxs)
-                        .lineLimit(SidebarMetrics.previewLineLimit, reservesSpace: true)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedPreviewLines(SidebarMetrics.previewLineLimit, font: .subheadline)
                     if data.unreadCount > 0 {
                         UnreadCountBadge(count: data.unreadCount)
                     }

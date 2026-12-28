@@ -249,11 +249,7 @@ struct ProjectWindowThreadRow: View, Equatable {
                 }
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     detailLine
-                        .font(.subheadline)
-                        .lineSpacing(DS.Spacing.xxs)
-                        .lineLimit(SidebarMetrics.previewLineLimit, reservesSpace: true)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedPreviewLines(SidebarMetrics.previewLineLimit, font: .subheadline)
                     if row.unreadCount > 0 {
                         UnreadCountBadge(count: row.unreadCount)
                     }

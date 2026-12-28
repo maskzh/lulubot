@@ -127,9 +127,9 @@ public struct ProjectListRow: View {
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineSpacing(DS.Spacing.xxs)
-                            .lineLimit(Self.previewLineLimit, reservesSpace: true).multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(subtitle)
+                            .foregroundStyle(.secondary)
+                            .fixedPreviewLines(Self.previewLineLimit, font: .subheadline)
                     }
                     if unreadCount > 0 { UnreadCountBadge(count: unreadCount) }
                 }

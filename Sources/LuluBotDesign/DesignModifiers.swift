@@ -49,6 +49,46 @@ extension View {
                 .strokeBorder(color, lineWidth: lineWidth)
         }
     }
+
+    /// 固定行数的列表预览排版：无论空串、单行还是多行（含中英文混排与行距）均保持严格等高
+    public func fixedPreviewLines(
+        _ lines: Int,
+        font: Font = .subheadline,
+        lineSpacing: CGFloat = DS.Spacing.xxs
+    ) -> some View {
+        modifier(FixedPreviewLinesModifier(lines: lines, font: font, lineSpacing: lineSpacing))
+    }
+}
+
+/// 固定多行列表预览修饰符：用隐藏的多行中英混合模板撑起恒定高度，再在顶对齐浮层中绘制真实文本。
+/// 绕过 SwiftUI `.lineLimit(n, reservesSpace: true)` 在空串、单行与多行（含 `.lineSpacing`）之间的高度漂移。
+private struct FixedPreviewLinesModifier: ViewModifier {
+    let lines: Int
+    let font: Font
+    let lineSpacing: CGFloat
+
+    /// 单行基准占位样本（同时含拉丁升降部与中文，覆盖混排最大行高）
+    private static let sampleLine = "Ag中"
+
+    private var placeholderText: String {
+        Array(repeating: Self.sampleLine, count: max(1, lines)).joined(separator: "\n")
+    }
+
+    func body(content: Content) -> some View {
+        Text(placeholderText)
+            .hidden()
+            .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                content
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(font)
+            .lineSpacing(lineSpacing)
+            .lineLimit(lines)
+    }
 }
 
 // MARK: - 统一悬停反馈（以侧边栏底部「快捷键 / 应用设置」按钮为准）

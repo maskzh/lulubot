@@ -573,12 +573,12 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         Text(subtitle)
-                            .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .lineSpacing(BotListRowMetrics.subtitleLineSpacing)
-                            .lineLimit(BotListRowMetrics.previewLineLimit, reservesSpace: true)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedPreviewLines(
+                                BotListRowMetrics.previewLineLimit,
+                                font: .subheadline,
+                                lineSpacing: BotListRowMetrics.subtitleLineSpacing
+                            )
                     }
                     if unreadCount > 0 {
                         UnreadCountBadge(count: unreadCount)
