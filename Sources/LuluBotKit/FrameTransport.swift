@@ -85,10 +85,10 @@ public final class FrameConnection {
     public nonisolated let isRemote: Bool
     /// 对端地址（日志用）
     public nonisolated let peer: String
-    private var onFrame: ((Data) -> Void)?
+    private var onFrame: ((InboundServerFrame) -> Void)?
     private var onClose: (() -> Void)?
-    /// `start` 之前到达的帧
-    private var buffered: [Data] = []
+    /// `start` 之前到达的已解码入站帧
+    private var buffered: [InboundServerFrame] = []
     private var isClosed = false
     private var hasStarted = false
 
@@ -99,13 +99,13 @@ public final class FrameConnection {
     }
 
     /// 开始接收
-    public func start(onFrame: @escaping (Data) -> Void, onClose: @escaping () -> Void) {
+    public func start(onFrame: @escaping (InboundServerFrame) -> Void, onClose: @escaping () -> Void) {
         self.onFrame = onFrame
         self.onClose = onClose
         hasStarted = true
         let pending = buffered
         buffered.removeAll()
-        for data in pending { onFrame(data) }
+        for inbound in pending { onFrame(inbound) }
         if isClosed {
             self.onClose = nil
             onClose()
@@ -128,9 +128,9 @@ public final class FrameConnection {
         channelClosed()
     }
 
-    func deliver(_ data: Data) {
+    func deliver(_ inbound: InboundServerFrame) {
         guard !isClosed else { return }
-        if let onFrame { onFrame(data) } else { buffered.append(data) }
+        if let onFrame { onFrame(inbound) } else { buffered.append(inbound) }
     }
 
     func channelClosed() {
@@ -334,20 +334,26 @@ package enum FrameHandlers {
     }
 }
 
-/// 把帧转到主线程
+/// 在 NIO EventLoop 后台串行解码入站帧，再经主线程 FIFO 投递（帧与关闭严格保序）
 final class FrameBridge: ChannelInboundHandler, Sendable {
     typealias InboundIn = ByteBuffer
 
     private let connection: FrameConnection
+    private let decode: @Sendable (Data) -> InboundServerFrame?
 
-    init(connection: FrameConnection) {
+    init(
+        connection: FrameConnection,
+        decode: @escaping @Sendable (Data) -> InboundServerFrame? = { try? EngineProtocol.decodeServerFrame(from: $0) }
+    ) {
         self.connection = connection
+        self.decode = decode
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        let data = Data(buffer: unwrapInboundIn(data))
+        let bytes = Data(buffer: unwrapInboundIn(data))
+        guard let inbound = decode(bytes) else { return }
         let connection = connection
-        DispatchQueue.main.async { MainActor.assumeIsolated { connection.deliver(data) } }
+        DispatchQueue.main.async { MainActor.assumeIsolated { connection.deliver(inbound) } }
     }
 
     func channelInactive(context: ChannelHandlerContext) {

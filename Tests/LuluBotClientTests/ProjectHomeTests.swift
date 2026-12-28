@@ -867,4 +867,46 @@ struct ProjectHomeTests {
         #expect(mirror.projectOverview(projectId: "prj-1")?.workingThreadCount == 0)
         #expect(!mirror.isProjectBusy(projectId: "prj-1"))
     }
+    @Test("已归档项目概览跳过话题派生，历史遗留任务不误报计数")
+    func archivedProjectOverviewSkipsThreads() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", name: "负责人", isLead: true)
+        let role = makeBot("role", name: "成员", projectId: "prj-archived")
+        var project = makeProject("prj-archived", name: "归档项目", leadBotId: "lead")
+        mirror.apply(.bots([lead, role]))
+        mirror.apply(.projects([project]))
+        let thread = makeThread("t-leftover", botId: "role", projectId: "prj-archived", lastActiveAt: 5)
+        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+        mirror.apply(.tasks([
+            pendingTask("task-leftover", bot: "role", thread: "t-leftover", at: 5),
+            replyTask("reply-leftover", bot: "role", thread: "t-leftover", at: 5, text: "历史回复")
+        ]))
+        mirror.apply(.threadStatuses(["t-leftover": BotRuntimeStatus(state: .blocked, message: "等你确认")]))
+        mirror.apply(.subagents(["t-leftover": [makeSubagent(state: .blocked, blockedMessage: "需要授权")]]))
+        mirror.apply(.readCursors(["t-leftover": baseDate.addingTimeInterval(-100)]))
+
+        // 活跃态下遗留任务会正常计入概览
+        let active = mirror.projectOverview(projectId: "prj-archived")!
+        #expect(active.hasWaitingConfirmation)
+        #expect(active.isBusy)
+        #expect(active.unreadCount > 0)
+        #expect(active.openThreadCount == 1)
+        #expect(active.waitingConfirmationCount == 1)
+        #expect(active.workingThreadCount == 0)
+
+        project.status = .archived
+        mirror.apply(.projects([project]))
+        let archived = mirror.projectOverview(projectId: "prj-archived")!
+        #expect(archived.leadName == "负责人")
+        #expect(archived.memberCount == 2)
+        #expect(!archived.hasWaitingConfirmation)
+        #expect(!archived.isBusy)
+        #expect(archived.unreadCount == 0)
+        #expect(archived.openThreadCount == 0)
+        #expect(archived.waitingConfirmationCount == 0)
+        #expect(archived.workingThreadCount == 0)
+        // 遗留行仍可从单一数据源读取
+        #expect(mirror.projectHomeRows(projectId: "prj-archived").map(\.id) == ["t-leftover"])
+    }
+
 }

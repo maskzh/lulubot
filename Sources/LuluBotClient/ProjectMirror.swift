@@ -361,27 +361,48 @@ extension EngineMirror {
     /// 项目概览摘要（Lead 名、成员数、话题汇总计数、等你确认、忙闲与未读）
     public func projectOverview(projectId: String) -> ProjectOverview? {
         guard let project = project(id: projectId) else { return nil }
-        let rows = projectHomeRows(projectId: projectId)
-        let isActive = project.status == .active
+        let leadName = bots.first { $0.id == project.leadBotId }?.name
         let projectMembers = members(of: projectId)
         let projectSchedules = schedules(forProject: projectId)
+        let enabledScheduleCount = projectSchedules.filter(\.enabled).count
+        let hasFailedSchedule = projectSchedules.contains { schedule in
+            if case .failed = schedule.lastStatus { return true }
+            return false
+        }
+        // 已归档项目只读：跳过话题行派生与忙闲 / 未读遍历
+        guard project.status != .archived else {
+            return ProjectOverview(
+                project: project,
+                leadName: leadName,
+                memberCount: projectMembers.count,
+                hasWaitingConfirmation: false,
+                isBusy: false,
+                unreadCount: 0,
+                openThreadCount: 0,
+                waitingConfirmationCount: 0,
+                workingThreadCount: 0,
+                headline: nil,
+                memberBots: projectMembers.map(\.bot),
+                enabledScheduleCount: enabledScheduleCount,
+                hasFailedSchedule: hasFailedSchedule
+            )
+        }
+        let rows = projectHomeRows(projectId: projectId)
+        let isActive = project.status == .active
         return ProjectOverview(
             project: project,
-            leadName: bots.first { $0.id == project.leadBotId }?.name,
+            leadName: leadName,
             memberCount: projectMembers.count,
             hasWaitingConfirmation: hasWaitingConfirmation(projectId: projectId),
             isBusy: isProjectBusy(projectId: projectId),
             unreadCount: projectUnreadCount(projectId: projectId),
-            openThreadCount: project.status == .archived ? 0 : rows.count,
+            openThreadCount: rows.count,
             waitingConfirmationCount: isActive ? rows.filter { $0.statusLevel == .waitingConfirmation }.count : 0,
             workingThreadCount: isActive ? rows.filter { $0.statusLevel == .working }.count : 0,
             headline: isActive ? rows.first : nil,
             memberBots: projectMembers.map(\.bot),
-            enabledScheduleCount: projectSchedules.filter(\.enabled).count,
-            hasFailedSchedule: projectSchedules.contains { schedule in
-                if case .failed = schedule.lastStatus { return true }
-                return false
-            }
+            enabledScheduleCount: enabledScheduleCount,
+            hasFailedSchedule: hasFailedSchedule
         )
     }
 

@@ -49,9 +49,10 @@ public final class EngineClient {
     /// 连接状态变化
     public var onConnectionChange: ((Bool) -> Void)?
 
-    private var connection: FrameConnection?
+    /// 当前连接（测试可直接替换以验证代次守卫）
+    var connection: FrameConnection?
     /// 连接代次，丢弃过期结果
-    private var generation = 0
+    var generation = 0
     public private(set) var isReady = false
     private var nextId = 0
     private var pending: [Int: CheckedContinuation<EngineReply, Error>] = [:]
@@ -163,12 +164,12 @@ public final class EngineClient {
         guard !isStopped else { return }
         isPaused = true
         // 丢弃进行中的连接尝试与排队的重连
-        generation += 1
         dropConnectionQuietly()
     }
 
-    /// 断开当前连接，不走断线流程（不报断开、不排重连）
+    /// 断开当前连接，不走断线流程（不报断开、不排重连），并推进代次作废旧连接回调
     private func dropConnectionQuietly() {
+        generation += 1
         if let stale = connection {
             connection = nil
             stale.close()
@@ -304,14 +305,15 @@ public final class EngineClient {
             switch result {
             case .success(let connection):
                 self.connection = connection
+                let attempt = current
                 connection.start(
-                    onFrame: { [weak self] data in
-                        guard let inbound = try? EngineProtocol.decodeServerFrame(from: data) else { return }
-                        self?.handle(inbound)
+                    onFrame: { [weak self, weak connection] inbound in
+                        guard let self, let connection else { return }
+                        self.receive(inbound, from: connection, generation: attempt)
                     },
                     onClose: { [weak self, weak connection] in
-                        guard let self, let connection, self.connection === connection else { return }
-                        self.connectionLost()
+                        guard let self, let connection else { return }
+                        self.connectionClosed(from: connection, generation: attempt)
                     }
                 )
                 self.handshake()
@@ -356,6 +358,18 @@ public final class EngineClient {
         serverURL.map(EngineProtocol.buildId(of:)) ?? "unknown"
     }
 
+    /// 接收已解码入站帧：仅当前连接、当前代次且未停止时有效
+    func receive(_ inbound: InboundServerFrame, from connection: FrameConnection, generation current: Int) {
+        guard self.connection === connection, generation == current, !isStopped else { return }
+        handle(inbound)
+    }
+
+    /// 当前连接断开回调：旧连接或旧代次的关闭事件直接丢弃
+    func connectionClosed(from connection: FrameConnection, generation current: Int) {
+        guard self.connection === connection, generation == current, !isStopped else { return }
+        connectionLost()
+    }
+
     func handle(_ inbound: InboundServerFrame) {
         switch inbound {
         case .frame(let frame):
@@ -387,14 +401,14 @@ public final class EngineClient {
                 return
             }
             let current = generation
-            Task { await self.finishHandshake(generation: current) }
+            let expected = connection
+            Task { await self.finishHandshake(generation: current, connection: expected) }
         case .reply(0, .failure(let message)):
             awaitingHello = false
             NSLog("lulubot server 拒绝连接：%@", message)
             if serverURL == nil {
                 // 被拒即停止
-                isStopped = true
-                connection?.close()
+                stop()
                 onRejected?(message)
             } else if hasReplacedServer {
                 connection?.close()
@@ -431,19 +445,22 @@ public final class EngineClient {
         }
     }
 
-    private func finishHandshake(generation current: Int) async {
-        guard current == generation, !isStopped else { return }
+    private func finishHandshake(generation current: Int, connection expected: FrameConnection?) async {
+        func stillCurrent() -> Bool {
+            current == generation && connection === expected && !isStopped
+        }
+        guard stillCurrent() else { return }
         var resumed = false
         if kind.subscribes {
             // 先补发，补不上再拉快照
             if let cursor, case .ok = await sendDirect(.resume(cursor)) { resumed = true }
-            guard current == generation, !isStopped else { return }
+            guard stillCurrent() else { return }
             if !resumed {
                 guard case .snapshot = await sendDirect(.snapshot, isHandshakeSnapshot: true) else { return }
-                guard current == generation, !isStopped else { return }
+                guard stillCurrent() else { return }
             }
         }
-        guard current == generation, !isStopped else { return }
+        guard stillCurrent() else { return }
         isReady = true
         quietReconnectDeadline = nil
         if let started = connectStartedAt {
@@ -463,6 +480,7 @@ public final class EngineClient {
     }
 
     private func connectionLost() {
+        generation += 1
         connection = nil
         if awaitingHello, serverURL == nil {
             awaitingHello = false

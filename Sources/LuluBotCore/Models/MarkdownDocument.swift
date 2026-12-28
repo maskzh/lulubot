@@ -209,27 +209,6 @@ public enum MarkdownDocument {
         return result
     }
 
-    /// 纯文本预览（列表副标题等单行摘要）：去掉 Markdown 标记，各块按空格连成一行
-    public static func plainPreview(_ markdown: String) -> String {
-        func texts(_ blocks: [MarkdownBlock]) -> [String] {
-            blocks.flatMap { block -> [String] in
-                switch block {
-                case .paragraph(let text), .heading(_, let text): return [String(text.characters)]
-                case .image(let alt, _): return [alt]
-                case .codeBlock(_, let code): return [code]
-                case .blockQuote(let children): return texts(children)
-                case .list(_, _, let items): return items.flatMap { texts($0.blocks) }
-                case .table(_, let header, let rows): return (header + rows.flatMap { $0 }).map { String($0.characters) }
-                case .thematicBreak: return []
-                }
-            }
-        }
-        return texts(parse(markdown))
-            .joined(separator: " ")
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
-    }
-
     private static func block(_ markup: any BlockMarkup, homeDirectory: String?) -> MarkdownBlock? {
         switch markup {
         case let paragraph as Paragraph:

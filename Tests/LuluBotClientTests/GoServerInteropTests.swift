@@ -610,7 +610,7 @@ struct GoServerInteropTests {
         // 12. 原始帧校验：hello 返回的 build 与 Swift EngineProtocol.buildId 完全一致，且未知方法返回 unknown_method
         let rawConn = try await FrameConnection.connect(to: wsEndpoint)
         defer { rawConn.close() }
-        var rawFrames: [Data] = []
+        var rawFrames: [InboundServerFrame] = []
         rawConn.start(
             onFrame: { rawFrames.append($0) },
             onClose: {}
@@ -618,33 +618,37 @@ struct GoServerInteropTests {
         let expectedBuildId = EngineProtocol.buildId(of: binaryURL)
         rawConn.send(ClientFrame(id: 0, request: .hello(protocolVersion: EngineProtocol.version, build: expectedBuildId, client: .tool)))
         #expect(try await waitUntil { rawFrames.count >= 1 })
-        let helloObj = try #require(try JSONSerialization.jsonObject(with: rawFrames[0]) as? [String: Any])
-        let helloResult = try #require(helloObj["result"] as? [String: Any])
-        #expect(helloResult["build"] as? String == expectedBuildId)
+        guard case .frame(.reply(0, .hello(_, let helloBuild))) = rawFrames[0] else {
+            Issue.record("hello 应解码为 hello 应答，实际：\(rawFrames[0])")
+            return
+        }
+        #expect(helloBuild == expectedBuildId)
 
         let unknownRequest = Data(#"{"id":99,"method":"nonexistent_method"}"#.utf8)
         rawConn.send(encoded: unknownRequest)
         #expect(try await waitUntil { rawFrames.count >= 2 })
-        let unknownObj = try #require(try JSONSerialization.jsonObject(with: rawFrames[1]) as? [String: Any])
-        #expect(unknownObj["id"] as? Int == 99)
-        let unknownErr = try #require(unknownObj["error"] as? [String: Any])
-        #expect(unknownErr["code"] as? String == RPCError.unknownMethodCode)
+        guard case .frame(.reply(let unknownId, .failure(let unknownMessage))) = rawFrames[1] else {
+            Issue.record("未知方法应解码为 failure 应答，实际：\(rawFrames[1])")
+            return
+        }
+        #expect(unknownId == 99)
+        #expect(!unknownMessage.isEmpty)
         rawConn.close()
 
         // 12b. v12 客户端连接 v13 server 返回 protocol_mismatch 与升级提示
         let legacyConn = try await FrameConnection.connect(to: wsEndpoint)
         defer { legacyConn.close() }
-        var legacyFrames: [Data] = []
+        var legacyFrames: [InboundServerFrame] = []
         legacyConn.start(
             onFrame: { legacyFrames.append($0) },
             onClose: {}
         )
         legacyConn.send(ClientFrame(id: 1, request: .hello(protocolVersion: 12, build: "legacy-v12", client: .mobile)))
         #expect(try await waitUntil { legacyFrames.count >= 1 })
-        let legacyObj = try #require(try JSONSerialization.jsonObject(with: legacyFrames[0]) as? [String: Any])
-        let legacyErr = try #require(legacyObj["error"] as? [String: Any])
-        #expect(legacyErr["code"] as? String == RPCError.protocolMismatchCode)
-        let legacyMessage = try #require(legacyErr["message"] as? String)
+        guard case .frame(.reply(1, .failure(let legacyMessage))) = legacyFrames[0] else {
+            Issue.record("协议不匹配应解码为 failure 应答，实际：\(legacyFrames[0])")
+            return
+        }
         #expect(legacyMessage.contains("请升级客户端"))
 
         // 13. P2 项目端到端：EngineSession ↔ Go server 创建 / 更新 / 成员 / 项目话题 / 两段式归档与镜像同步

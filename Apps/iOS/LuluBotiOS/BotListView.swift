@@ -193,7 +193,7 @@ struct BotListView: View {
     /// 项目分区：原生 insetGrouped 卡片，每个活跃项目一张独立卡片，末尾按需附归档入口
     private var projectList: some View {
         let activeProjects = filteredProjectItems()
-        let archivedItems = filteredArchivedItems()
+        let archivedCount = filteredConnections.reduce(0) { $0 + $1.session.mirror.archivedProjects.count }
         let showsServerName = isMultiServer && activeServerFilterId == nil
         return List {
             ForEach(activeProjects, id: \.id) { item in
@@ -201,14 +201,14 @@ struct BotListView: View {
                     projectCard(item, showsServerName: showsServerName)
                 }
             }
-            if !archivedItems.isEmpty {
+            if archivedCount > 0 {
                 Section {
-                    archivedEntryRow(count: archivedItems.count)
+                    archivedEntryRow(count: archivedCount)
                 }
             }
         }
         .overlay {
-            if activeProjects.isEmpty && archivedItems.isEmpty {
+            if activeProjects.isEmpty && archivedCount == 0 {
                 projectEmptyOverlay()
             }
         }

@@ -283,22 +283,10 @@ final class AppNotificationService: NSObject, UNUserNotificationCenterDelegate {
 
     /// 剥离常见 Markdown 标记并折叠空白，生成干净的通知摘要
     static func plainPreview(from markdown: String, limit: Int) -> String {
-        var text = markdown
-        // 移除代码块围栏行
-        text = text.replacingOccurrences(of: #"```[^\n]*"#, with: " ", options: .regularExpression)
-        // [label](url) -> label
-        text = text.replacingOccurrences(of: #"\[([^\]]+)\]\([^\)]+\)"#, with: "$1", options: .regularExpression)
-        // 行首标题 / 引用 / 列表符
-        text = text.replacingOccurrences(of: #"(?m)^\s*(#{1,6}\s+|>\s+|[-*+]\s+|\d+\.\s+)"#, with: "", options: .regularExpression)
-        // 粗体 / 斜体 / 行内代码
-        text = text.replacingOccurrences(of: #"[`*_~]+"#, with: "", options: .regularExpression)
-        // 折叠连续换行与空白
-        let collapsed = text
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        guard collapsed.count > limit else { return collapsed }
-        return String(collapsed.prefix(limit)) + "…"
+        // 多取 2 个字符判断是否截断（含分隔空格），保留长度上限 + 省略号语义
+        let preview = MarkdownDocument.plainPreview(markdown, limit: limit + 2)
+        guard preview.count > limit else { return preview }
+        return String(preview.prefix(limit)) + "…"
     }
 
     // MARK: - UNUserNotificationCenterDelegate
