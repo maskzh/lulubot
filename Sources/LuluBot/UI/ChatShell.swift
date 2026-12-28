@@ -242,8 +242,21 @@ final class StandaloneWindowController: NSSplitViewController {
     }
 }
 
-/// 不画分隔线的分栏视图
+/// 不画分隔线与拖拽圆点的分栏视图
 final class BorderlessSplitView: NSSplitView {
     // 常量不需要主线程隔离：AppKit 在标题栏布局里调用它时，隔离检查会在运行时崩溃
     nonisolated override var dividerThickness: CGFloat { 0 }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        dividerStyle = .thin
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        dividerStyle = .thin
+    }
+
+    /// 禁止系统绘制分隔线，`.thick` 样式下 AppKit 会在分隔线正中额外画灰色拖拽圆点
+    override func drawDivider(in _: NSRect) {}
 }
