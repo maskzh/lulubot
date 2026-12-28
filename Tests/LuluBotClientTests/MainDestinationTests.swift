@@ -237,12 +237,82 @@ struct MainDestinationTests {
 
         state.selectConversation(projectChat, projectId: "prj-a")
         #expect(state.resolveConversationRef(selected: "s1", isAvailable: { _ in true }, fallback: { "fallback" }) == "s1")
-        #expect(state.resolveConversationRef(selected: "gone", isAvailable: { _ in false }, fallback: { "fallback" }) == "fallback")
+        var fallbackCalled = false
+        let gone = state.resolveConversationRef(selected: "gone", isAvailable: { _ in false }, fallback: {
+            fallbackCalled = true
+            return "fallback"
+        })
+        #expect(gone == nil)
+        #expect(!fallbackCalled)
         #expect(state.resolveConversationRef(
             selected: "gone",
             effectiveDestination: .conversation,
             isAvailable: { _ in false },
             fallback: { "fallback" }
-        ) == "fallback")
+        ) == nil)
+    }
+
+    @Test("项目入口下项目会话后台失效时绝不回退到私聊首会话")
+    func projectConversationNeverFallsBackToChat() {
+        var state = MainNavigationState()
+        state.selectConversation(chat, projectId: nil)
+        state.selectConversation(projectChat, projectId: "prj-a")
+
+        var fallbackCalled = false
+        let resolved = state.resolveConversationRef(
+            selected: projectChat,
+            isAvailable: { _ in false },
+            fallback: {
+                fallbackCalled = true
+                return chat
+            }
+        )
+        #expect(resolved == nil)
+        #expect(!fallbackCalled)
+
+        // 即使显式传入对话目的地覆盖，项目入口仍不回退私聊
+        let overridden = state.resolveConversationRef(
+            selected: projectChat,
+            effectiveDestination: .conversation,
+            isAvailable: { _ in false },
+            fallback: { chat }
+        )
+        #expect(overridden == nil)
+
+        // 对话入口失效仍回退首项
+        state.selectSection(.chats)
+        let chatResolved = state.resolveConversationRef(
+            selected: chat,
+            isAvailable: { _ in false },
+            fallback: { chat2 }
+        )
+        #expect(chatResolved == chat2)
+    }
+
+    @Test("切回项目入口时项目会话已失效则退回所属项目主页")
+    func unavailableProjectConversationReturnsToProjectHome() {
+        var state = MainNavigationState()
+        state.selectConversation(chat, projectId: nil)
+        state.selectConversation(projectChat, projectId: "prj-a")
+        state.selectSection(.chats)
+
+        // 会话仍可用：不改变项目位点
+        state.selectSection(.projects)
+        state.fallbackUnavailableProjectConversation(isAvailable: { $0 == projectChat })
+        #expect(state.projectsLocation == .conversation(projectChat, project: local))
+        #expect(state.destination == .conversation)
+
+        // 会话后台失效：退回项目主页，不回退私聊
+        state.fallbackUnavailableProjectConversation(isAvailable: { _ in false })
+        #expect(state.section == .projects)
+        #expect(state.projectsLocation == .home(local))
+        #expect(state.destination == .projectHome(local))
+        #expect(state.activeConversationRef == nil)
+        #expect(state.activeProjectHome == local)
+        #expect(state.lastChatRef == chat)
+
+        // 已停留在项目主页时保持不变
+        state.fallbackUnavailableProjectConversation(isAvailable: { _ in false })
+        #expect(state.projectsLocation == .home(local))
     }
 }

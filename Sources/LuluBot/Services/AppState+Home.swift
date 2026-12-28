@@ -55,12 +55,13 @@ extension AppState {
     /// 项目入口且当前没有有效项目时：有活跃项目自动选中首项进入项目主页，否则保持空态
     func ensureProjectSelection() {
         guard mainNavigation.section == .projects else { return }
-        if let home = mainNavigation.activeProjectHome,
-           pool.connection(for: home.serverId)?.session.mirror.project(id: home.projectId) != nil {
-            return
-        }
-        if let ref = mainNavigation.activeConversationRef, isConversationAvailable(ref) {
-            return
+        if let home = mainNavigation.activeProjectHome {
+            if pool.connection(for: home.serverId)?.session.mirror.project(id: home.projectId) != nil {
+                // 项目内会话在后台被关闭 / 删除时退回项目主页，绝不回退到私聊列表
+                mainNavigation.fallbackUnavailableProjectConversation(isAvailable: isConversationAvailable)
+                return
+            }
+            mainNavigation.removeProject(serverId: home.serverId, projectId: home.projectId)
         }
         guard let first = filteredActiveProjectItems.first else { return }
         mainNavigation.openProjectHome(ProjectHomeRef(serverId: first.connection.id, projectId: first.project.id))

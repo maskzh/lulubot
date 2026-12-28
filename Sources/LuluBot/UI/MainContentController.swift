@@ -16,6 +16,8 @@ final class MainContentController: NSViewController {
     /// 对话目的地是否处于可见状态（主窗口据此挂载或移除滚动边缘虚化的占位附属视图）
     var onConversationActiveChange: ((Bool) -> Void)?
     private var lastConversationActive: Bool?
+    /// 是否已启动观察链（重显窗口触发的 viewDidAppear 不重复注册）
+    private var hasStartedObserving = false
 
     init(state: AppState, context: ChatWindowContext, actions: ChatWindowActions) {
         self.state = state
@@ -45,6 +47,8 @@ final class MainContentController: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        guard !hasStartedObserving else { return }
+        hasStartedObserving = true
         observeDestination()
     }
 
@@ -159,7 +163,7 @@ final class ProjectHomePaneController: NSViewController {
     func show(home: ProjectHomeRef, connection: MacConnection) {
         if projectKey != home.compositeKey {
             projectKey = home.compositeKey
-            connection.session.discardDraftThreads(projectId: home.projectId)
+            connection.session.discardDraftThreads(projectId: home.projectId, excluding: state.ownedProjectWindowDraftIds)
             contentHost.rootView = AnyView(
                 ChatProjectHomeHostView(state: state, connection: connection, projectId: home.projectId)
             )

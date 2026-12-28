@@ -15,6 +15,8 @@ final class TranscriptDeckController: NSViewController {
     private var controllers: [String: TranscriptTableController] = [:]
     private var activeKey: String?
     private var activeRef: ConversationRef?
+    /// 是否已启动观察链（重显窗口触发的 viewDidAppear 不重复注册）
+    private var hasStartedObserving = false
     /// 当前会话切换时通知窗口外壳（更新回到底部按钮）
     var onActiveControllerChange: (TranscriptTableController?) -> Void = { _ in }
     /// 没有会话时的空状态（侧栏空 / 独立窗口的会话已删除）
@@ -56,6 +58,8 @@ final class TranscriptDeckController: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        guard !hasStartedObserving else { return }
+        hasStartedObserving = true
         observeActiveConversation()
         observeLiveConversations()
     }

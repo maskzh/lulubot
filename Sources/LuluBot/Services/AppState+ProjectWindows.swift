@@ -5,6 +5,9 @@ import LuluBotCore
 // MARK: - 项目独立窗口：注册、选中同步、草稿路由与窗口置顶
 
 extension AppState {
+    /// 项目独立窗口当前持有的草稿会话 id 集合（主窗口清理草稿时必须排除）
+    var ownedProjectWindowDraftIds: Set<String> { Set(projectDraftOwners.keys) }
+
     /// 注册（或刷新）项目独立窗口状态，并按当前镜像校准选中会话
     func registerProjectWindow(_ windowState: ProjectWindowState) {
         registeredProjectWindows[windowState.windowKey] = windowState
@@ -32,8 +35,13 @@ extension AppState {
     func syncProjectWindow(_ windowState: ProjectWindowState) {
         let previous = windowState.selectedThreadId
         if let connection = pool.connection(for: windowState.projectRef.serverId) {
-            windowState.sync(with: connection.session.mirror, session: connection.session)
+            let mirror = connection.session.mirror
+            windowState.sync(with: mirror, session: connection.session)
+            // 清理该窗口已失效的草稿归属，避免悬空强引用
+            projectDraftOwners = projectDraftOwners.filter { $0.value !== windowState || mirror.isDraftThread($0.key) }
         } else {
+            // 所属服务器已移除：同步清理该窗口的草稿归属
+            projectDraftOwners = projectDraftOwners.filter { $0.value !== windowState }
             windowState.markProjectUnavailable(session: nil)
         }
         if windowState.selectedThreadId != previous { projectWindowSelectionRevision += 1 }

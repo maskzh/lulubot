@@ -51,8 +51,6 @@ public struct ProjectHomeView: View {
             }
         }
         .onAppear {
-            // 回到项目主页时清理尚未发送的本地草稿话题，不留空话题
-            session.discardDraftThreads(projectId: projectId)
             models?.prewarmProject(projectId)
         }
         .onChange(of: openThreadIds) { _, _ in

@@ -23,6 +23,8 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
     private var didSetInitialSidebarWidth = false
     /// 当前右侧是否展示对话面板
     private var showsConversation = false
+    /// 上一次已应用的详情状态（相同则跳过重复 apply 与虚化刷新）
+    private var lastDetailState: DetailState?
 
     init(state: AppState, projectWindowState: ProjectWindowState, actions: ChatWindowActions) {
         self.state = state
@@ -135,6 +137,8 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeDetailState() }
         }
+        guard detail != lastDetailState else { return }
+        lastDetailState = detail
         apply(detail)
     }
 

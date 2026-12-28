@@ -14,13 +14,14 @@ struct SidebarConversationList: View {
 
     var body: some View {
         let items = state.filteredConversationItems
+        let selectedRef = state.selectedConversationRef
         if items.isEmpty {
             emptyHint
         } else {
             ScrollView {
                 LazyVStack(spacing: SidebarMetrics.rowSpacing) {
                     ForEach(items, id: \.ref) { item in
-                        row(item)
+                        row(item, selectedRef: selectedRef)
                     }
                 }
                 .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
@@ -50,9 +51,9 @@ struct SidebarConversationList: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private func row(_ item: ServerConversationItem<ConversationModels>) -> some View {
+    private func row(_ item: ServerConversationItem<ConversationModels>, selectedRef: ConversationRef?) -> some View {
         let data = item.listItem
-        let isSelected = state.selectedConversationRef == item.ref
+        let isSelected = selectedRef == item.ref
         return SidebarConversationRow(
             data: data,
             ref: item.ref,
@@ -62,7 +63,7 @@ struct SidebarConversationList: View {
             help: shortcutHelp(for: item, data: data),
             onSelect: { state.selectConversation(item.ref) },
             onOpenWindow: { onOpenWindow(item.ref) },
-            menu: { menuModel(for: item) }
+            menu: { menuModel(for: item, selectedRef: selectedRef) }
         )
         .equatable()
         .environment(\.remoteFiles, item.connection.session.remoteFiles)
@@ -80,12 +81,15 @@ struct SidebarConversationList: View {
     }
 
     /// 对话行右键菜单：新窗口、置顶 / 取消置顶、新建会话、标已读 / 未读、删除 Bot
-    private func menuModel(for item: ServerConversationItem<ConversationModels>) -> MenuModel {
+    private func menuModel(
+        for item: ServerConversationItem<ConversationModels>,
+        selectedRef: ConversationRef?
+    ) -> MenuModel {
         let bot = item.target.bot
         let mirror = item.connection.session.mirror
         let pinned = mirror.isPinned(bot.id)
         // 私聊入口只承接同 Bot 的私聊会话，不把项目会话带入新会话
-        let currentThreadId: String? = if let ref = state.selectedConversationRef,
+        let currentThreadId: String? = if let ref = selectedRef,
                                          ref.serverId == item.connection.id,
                                          let target = mirror.target(for: ref.conversationId),
                                          target.bot.id == bot.id,

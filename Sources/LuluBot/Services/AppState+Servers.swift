@@ -91,8 +91,11 @@ extension AppState {
             guard let first = sortedConversationItems.first else { return }
             mainNavigation.fallbackConversation(to: first.ref)
             UserDefaults.standard.set(first.ref.compositeKey, forKey: AppState.selectedConversationDefaultsKey)
-        case .projects, .artifacts:
-            // 项目内会话失效时退回所属项目主页
+        case .projects:
+            // 项目内会话失效时退回所属项目主页（项目已不存在则交给 ensureProjectSelection 顺延）
+            mainNavigation.backToProjectHome()
+            ensureProjectSelection()
+        case .artifacts:
             mainNavigation.fallbackConversation()
         }
     }

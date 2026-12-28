@@ -441,6 +441,25 @@ struct ProjectHomeTests {
         #expect(session.toast != nil)
     }
 
+    @Test("清理项目草稿时排除项目独立窗口持有的草稿并保留其输入文本")
+    func discardDraftThreadsExcludesWindowOwnedDrafts() throws {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-draft-exclude-\(UUID().uuidString).sock"), kind: .mobile))
+        let lead = makeBot("lead", name: "Lumi", isLead: true)
+        session.mirror.apply(.bots([lead]))
+        session.mirror.apply(.projects([makeProject()]))
+        let mainDraft = try #require(session.beginProjectDraft(projectId: "prj-1"))
+        let windowDraft = try #require(session.beginProjectDraft(projectId: "prj-1"))
+        session.drafts.setPlainText("主窗口草稿", for: mainDraft.id)
+        session.drafts.setPlainText("独立窗口正在写", for: windowDraft.id)
+
+        session.discardDraftThreads(projectId: "prj-1", excluding: [windowDraft.id])
+
+        #expect(!session.mirror.isDraftThread(mainDraft.id))
+        #expect(!session.drafts.hasContent(for: mainDraft.id))
+        #expect(session.mirror.isDraftThread(windowDraft.id))
+        #expect(session.drafts.draft(for: windowDraft.id).segments.plainText == "独立窗口正在写")
+    }
+
     // MARK: - 已关闭话题发消息自动重开
 
     @Test("在已关闭话题里发消息先 reopenThread 再发送，并更新开放/已关闭缓存")

@@ -36,6 +36,10 @@ struct ProjectHomePage: View {
             },
             models: models
         )
+            .onAppear {
+                // iOS 无多窗口：回到项目主页时清理未发送的本地草稿话题，不留空话题
+                session.discardDraftThreads(projectId: projectId)
+            }
             .toolbar {
                 if let project, project.status == .active {
                     // 活跃项目右侧仅保留单个独立的圆形玻璃「+」按钮；归档项目不放置按钮

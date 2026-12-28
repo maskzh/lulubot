@@ -161,7 +161,7 @@ public struct MainNavigationState: Equatable, Sendable {
         projectsLocation = .home(project)
     }
 
-    /// 按生效目的地解析选中会话引用：非对话目的地返回 nil（不回退首会话），对话目的地优先当前选中，失效时回退首项
+    /// 按生效目的地解析选中会话引用：非对话目的地返回 nil（不回退首会话），对话目的地优先当前选中，失效时仅在对话入口回退首项
     public func resolveConversationRef<Ref>(
         selected: Ref?,
         effectiveDestination: MainDestination? = nil,
@@ -170,7 +170,14 @@ public struct MainNavigationState: Equatable, Sendable {
     ) -> Ref? {
         guard (effectiveDestination ?? destination) == .conversation else { return nil }
         if let selected, isAvailable(selected) { return selected }
-        return fallback()
+        // 项目入口下的项目会话失效绝不回退到私聊列表，由项目位点退回所属项目主页
+        return section == .chats ? fallback() : nil
+    }
+
+    /// 项目内会话已不可用时退回所属项目主页（仍在项目入口；无项目会话或会话可用时不变）
+    public mutating func fallbackUnavailableProjectConversation(isAvailable: (ConversationRef) -> Bool) {
+        guard case .conversation(let ref, _) = projectsLocation, !isAvailable(ref) else { return }
+        backToProjectHome()
     }
 
     /// 当前对话失效时顺延：对话入口落到给定首项；项目内会话退回所属项目主页（保留项目上下文）

@@ -82,9 +82,11 @@ extension EngineSession {
         drafts.clear(for: threadId, revision: drafts.draft(for: threadId).revision)
     }
 
-    /// 丢弃某项目下所有未发送的草稿话题（回到项目主页时调用）
-    public func discardDraftThreads(projectId: String) {
-        let ids = mirror.draftThreads.values.filter { $0.projectId == projectId }.map(\.id)
+    /// 丢弃某项目下所有未发送的草稿话题（回到项目主页时调用；`excluding` 为其他窗口持有的草稿，绝不误删）
+    public func discardDraftThreads(projectId: String, excluding: Set<String> = []) {
+        let ids = mirror.draftThreads.values
+            .filter { $0.projectId == projectId && !excluding.contains($0.id) }
+            .map(\.id)
         for id in ids { discardDraftThread(threadId: id) }
     }
 
