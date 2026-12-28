@@ -418,6 +418,7 @@ func (s *Server) buildHTTPHandler() http.Handler {
 			}
 			ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 				InsecureSkipVerify: true,
+				CompressionMode:    websocket.CompressionNoContextTakeover,
 			})
 			if err != nil {
 				return
@@ -436,7 +437,9 @@ func (s *Server) buildHTTPHandler() http.Handler {
 
 func (s *Server) serveWebSocketConn(ctx context.Context, ws *websocket.Conn, peer string) {
 	id := s.nextConnID.Add(1)
-	conn := newWebSocketConn(id, ws, peer)
+	conn := newWebSocketConn(id, ws, peer, func(payloadBytes int, err error) {
+		s.logf("远程客户端写入失败：%s（%d 字节）：%v", peer, payloadBytes, err)
+	})
 	s.registerConn(conn)
 	defer s.unregisterConn(conn)
 

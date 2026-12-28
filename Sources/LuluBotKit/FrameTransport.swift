@@ -249,9 +249,12 @@ public final class FrameConnection {
         let upgrader = NIOWebSocketClientUpgrader(
             requestKey: FrameHandlers.webSocketKey(),
             maxFrameSize: EngineEndpoint.maxFrameSize,
-            upgradePipelineHandler: { channel, _ in
+            upgradePipelineHandler: { channel, responseHead in
                 let connection = FrameConnection(channel: channel, isRemote: true)
-                return channel.pipeline.addHandlers(FrameHandlers.webSocketFramed(connection, isClient: true)).map {
+                let perMessageDeflate = WebSocketDeflate.isNegotiated(in: responseHead.headers)
+                return channel.pipeline.addHandlers(
+                    FrameHandlers.webSocketFramed(connection, isClient: true, perMessageDeflate: perMessageDeflate)
+                ).map {
                     promise.succeed(connection)
                 }
             }
@@ -314,15 +317,14 @@ package enum FrameHandlers {
         [ByteToMessageHandler(LineFrameDecoder()), LineFrameEncoder(), FrameBridge(connection: connection)]
     }
 
-    /// WebSocket 帧
-    package static func webSocketFramed(_ connection: FrameConnection, isClient: Bool) -> [ChannelHandler] {
+    /// WebSocket 帧（在编解码器内完成分片重组以保留首片 `rsv1` 压缩标记）
+    package static func webSocketFramed(
+        _ connection: FrameConnection,
+        isClient: Bool,
+        perMessageDeflate: Bool = false
+    ) -> [ChannelHandler] {
         [
-            NIOWebSocketFrameAggregator(
-                minNonFinalFragmentSize: 0,
-                maxAccumulatedFrameCount: Int.max,
-                maxAccumulatedFrameSize: EngineEndpoint.maxFrameSize
-            ),
-            WebSocketFrameCodec(isClient: isClient),
+            WebSocketFrameCodec(isClient: isClient, perMessageDeflate: perMessageDeflate),
             FrameBridge(connection: connection)
         ]
     }
@@ -386,17 +388,21 @@ final class LineFrameEncoder: ChannelOutboundHandler, Sendable {
     }
 }
 
-/// WebSocket 帧编解码
-final class WebSocketFrameCodec: ChannelDuplexHandler, Sendable {
+/// WebSocket 帧编解码（负责分片重组、控制帧回复与 RFC 7692 `permessage-deflate` 压/解压）
+final class WebSocketFrameCodec: ChannelDuplexHandler, @unchecked Sendable {
     typealias InboundIn = WebSocketFrame
     typealias InboundOut = ByteBuffer
     typealias OutboundIn = ByteBuffer
     typealias OutboundOut = WebSocketFrame
 
     private let isClient: Bool
+    private let perMessageDeflate: Bool
+    private var fragmentBuffer: ByteBuffer?
+    private var fragmentCompressed = false
 
-    init(isClient: Bool) {
+    init(isClient: Bool, perMessageDeflate: Bool = false) {
         self.isClient = isClient
+        self.perMessageDeflate = perMessageDeflate
     }
 
     private var maskKey: WebSocketMaskingKey? { isClient ? .random() : nil }
@@ -404,20 +410,91 @@ final class WebSocketFrameCodec: ChannelDuplexHandler, Sendable {
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let frame = unwrapInboundIn(data)
         switch frame.opcode {
-        case .text, .binary:
-            context.fireChannelRead(wrapInboundOut(frame.unmaskedData))
         case .ping:
             let pong = WebSocketFrame(fin: true, opcode: .pong, maskKey: maskKey, data: frame.unmaskedData)
             context.writeAndFlush(wrapOutboundOut(pong), promise: nil)
+        case .pong:
+            break
         case .connectionClose:
+            fragmentBuffer = nil
+            fragmentCompressed = false
             context.close(promise: nil)
+        case .text, .binary:
+            let payload = frame.unmaskedData
+            guard payload.readableBytes <= EngineEndpoint.maxFrameSize else {
+                context.close(promise: nil)
+                return
+            }
+            if frame.fin {
+                fragmentBuffer = nil
+                fragmentCompressed = false
+                deliverPayload(payload, compressed: frame.rsv1, context: context)
+            } else {
+                fragmentBuffer = payload
+                fragmentCompressed = frame.rsv1
+            }
+        case .continuation:
+            guard var buffer = fragmentBuffer else {
+                context.close(promise: nil)
+                return
+            }
+            var chunk = frame.unmaskedData
+            guard buffer.readableBytes + chunk.readableBytes <= EngineEndpoint.maxFrameSize else {
+                fragmentBuffer = nil
+                fragmentCompressed = false
+                context.close(promise: nil)
+                return
+            }
+            buffer.writeBuffer(&chunk)
+            if frame.fin {
+                let compressed = fragmentCompressed
+                fragmentBuffer = nil
+                fragmentCompressed = false
+                deliverPayload(buffer, compressed: compressed, context: context)
+            } else {
+                fragmentBuffer = buffer
+            }
         default:
             break
         }
     }
 
+    private func deliverPayload(_ payload: ByteBuffer, compressed: Bool, context: ChannelHandlerContext) {
+        guard compressed else {
+            context.fireChannelRead(wrapInboundOut(payload))
+            return
+        }
+        guard perMessageDeflate else {
+            context.close(promise: nil)
+            return
+        }
+        do {
+            let decoded = try WebSocketDeflate.decompress(
+                Data(buffer: payload),
+                maxOutputBytes: EngineEndpoint.maxFrameSize
+            )
+            context.fireChannelRead(wrapInboundOut(ByteBuffer(data: decoded)))
+        } catch {
+            context.close(promise: nil)
+        }
+    }
+
     func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
-        let frame = WebSocketFrame(fin: true, opcode: .text, maskKey: maskKey, data: unwrapOutboundIn(data))
+        let buffer = unwrapOutboundIn(data)
+        if perMessageDeflate,
+           buffer.readableBytes >= WebSocketDeflate.compressionThreshold,
+           let compressed = WebSocketDeflate.compress(Data(buffer: buffer)) {
+            let frame = WebSocketFrame(
+                fin: true,
+                rsv1: true,
+                opcode: .text,
+                maskKey: maskKey,
+                data: ByteBuffer(data: compressed)
+            )
+            context.write(wrapOutboundOut(frame), promise: promise)
+            return
+        }
+        let frame = WebSocketFrame(fin: true, opcode: .text, maskKey: maskKey, data: buffer)
         context.write(wrapOutboundOut(frame), promise: promise)
     }
 }
@@ -441,6 +518,9 @@ final class WebSocketUpgradeRequester: ChannelInboundHandler, RemovableChannelHa
         var headers = HTTPHeaders()
         headers.add(name: "Host", value: "\(host):\(port)")
         headers.add(name: "Content-Length", value: "0")
+        if WebSocketDeflate.isSupported {
+            headers.add(name: "Sec-WebSocket-Extensions", value: WebSocketDeflate.extensionHeaderValue)
+        }
         let head = HTTPRequestHead(version: .http1_1, method: .GET, uri: EngineEndpoint.webSocketPath, headers: headers)
         context.write(wrapOutboundOut(.head(head)), promise: nil)
         context.writeAndFlush(wrapOutboundOut(.end(nil)), promise: nil)
