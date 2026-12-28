@@ -123,7 +123,7 @@ struct ProjectWindowSidebar: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .hoverRow(in: shape, isSelected: false)
+        .hoverSidebarRow(in: shape, isSelected: false)
         .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             ProjectInfoView(session: connection.session, projectId: project.id)
                 .frame(width: DS.Layout.popoverWidth)
@@ -249,8 +249,8 @@ struct ProjectWindowThreadRow: View, Equatable {
         .buttonStyle(.plain)
         .help(row.previewText)
         .nativeContextActions(menu)
-        .background(isSelected ? AnyShapeStyle(BrandTheme.selectionTintFill) : AnyShapeStyle(.clear), in: shape)
-        .hoverRow(in: shape, isSelected: isSelected)
+        .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
+        .hoverSidebarRow(in: shape, isSelected: isSelected)
     }
 
     private var rowContent: some View {
@@ -259,20 +259,20 @@ struct ProjectWindowThreadRow: View, Equatable {
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     Text(row.thread.title)
-                        .font(.callout.weight(.semibold))
+                        .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .layoutPriority(1)
                     Spacer(minLength: DS.Spacing.xxs)
                     Text(ChatTimeFormat.listStamp(row.lastActiveAt))
-                        .font(.caption2)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
                 }
                 HStack(alignment: .top, spacing: DS.Spacing.xs) {
                     detailLine
-                        .font(.caption)
+                        .font(.subheadline)
                         .lineSpacing(DS.Spacing.xxs)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)

@@ -70,9 +70,9 @@ struct SidebarSectionSwitcher: View {
                 } label: {
                     HStack(spacing: DS.Spacing.xs) {
                         Image(systemName: section.sidebarSymbol)
-                            .font(.caption.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                         Text(section.sidebarTitle)
-                            .font(.caption.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
@@ -81,7 +81,11 @@ struct SidebarSectionSwitcher: View {
                     .background {
                         if isSelected {
                             RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                                .fill(DS.Surface.tabPillFill)
+                                .fill(DS.Surface.sidebarSegmentFill)
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
+                                        .strokeBorder(DS.Stroke.sidebarSeparator, lineWidth: DS.Stroke.thin)
+                                }
                         }
                     }
                     .contentShape(Rectangle())

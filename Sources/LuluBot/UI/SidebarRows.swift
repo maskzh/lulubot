@@ -43,8 +43,8 @@ struct SidebarConversationRow: View, Equatable {
         .buttonStyle(.plain)
         .help(help)
         .nativeContextActions(menu)
-        .background(isSelected ? AnyShapeStyle(BrandTheme.selectionTintFill) : AnyShapeStyle(.clear), in: shape)
-        .hoverRow(in: shape, isSelected: isSelected)
+        .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
+        .hoverSidebarRow(in: shape, isSelected: isSelected)
     }
 
     private var rowContent: some View {
@@ -52,32 +52,16 @@ struct SidebarConversationRow: View, Equatable {
             BotAvatar(bot: data.bot, size: SidebarMetrics.avatarSize, status: data.badgeState)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
-                    Text(data.bot.name)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    if let agent = data.agent {
-                        AgentBrandIcon(agent: agent, size: SidebarMetrics.agentIconSize)
-                            .accessibilityLabel(agent.name)
-                    }
-                    Spacer(minLength: DS.Spacing.xxs)
-                    if data.isPinned {
-                        Image(systemName: "pin.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .accessibilityLabel(L("已置顶", "Pinned"))
-                    }
-                    if let date = data.lastActivity {
-                        Text(ChatTimeFormat.listStamp(date))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                    HStack(alignment: .center, spacing: DS.Spacing.xs) {
+                        Text(data.bot.name)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
-                            .fixedSize()
-                    }
-                }
-                if data.modelSummary != nil || data.enabledScheduleCount > 0 || data.scheduleAlertLevel != nil {
-                    HStack(spacing: DS.Spacing.xs) {
+                            .layoutPriority(1)
+                        if let agent = data.agent {
+                            AgentBrandIcon(agent: agent, size: SidebarMetrics.agentIconSize)
+                                .accessibilityLabel(agent.name)
+                        }
                         if let summary = data.modelSummary {
                             BotModelTag(summary: summary)
                         }
@@ -86,11 +70,28 @@ struct SidebarConversationRow: View, Equatable {
                             alertLevel: data.scheduleAlertLevel
                         )
                     }
-                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if data.isPinned || data.lastActivity != nil {
+                        HStack(spacing: DS.Spacing.xxs) {
+                            if data.isPinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityLabel(L("已置顶", "Pinned"))
+                            }
+                            if let date = data.lastActivity {
+                                Text(ChatTimeFormat.listStamp(date))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .fixedSize()
+                    }
                 }
                 HStack(alignment: .top, spacing: DS.Spacing.xs) {
                     Text(data.subtitle)
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineSpacing(DS.Spacing.xxs)
                         .lineLimit(2)
@@ -150,8 +151,8 @@ struct SidebarProjectRow: View, Equatable {
                 },
             ])
         }
-        .background(isSelected ? AnyShapeStyle(BrandTheme.selectionTintFill) : AnyShapeStyle(.clear), in: shape)
-        .hoverRow(in: shape, isSelected: isSelected)
+        .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
+        .hoverSidebarRow(in: shape, isSelected: isSelected)
     }
 
     private var helpText: String {
@@ -171,25 +172,25 @@ struct SidebarProjectRow: View, Equatable {
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     Text(data.project.name)
-                        .font(.callout.weight(.semibold))
+                        .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: DS.Spacing.xxs)
                     if let date = data.latestActivity {
                         Text(ChatTimeFormat.listStamp(date))
-                            .font(.caption2)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .fixedSize()
                     }
                 }
                 Text(data.subtitle)
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     Text(data.secondarySubtitle)
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(data.hasWaitingConfirmation ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -229,18 +230,18 @@ struct SidebarArchivedProjectRow: View {
                 ProjectIcon(size: DS.Avatar.md, cornerRadius: DS.Radius.xs)
                 VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                     Text(data.project.name)
-                        .font(.callout.weight(.medium))
+                        .font(.body.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Text(ProjectSubtitle.forArchived(overview: data.overview, serverName: serverName))
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: DS.Spacing.xxs)
                 if let date = data.project.archivedAt {
                     Text(ChatTimeFormat.listStamp(date))
-                        .font(.caption2)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
@@ -260,7 +261,7 @@ struct SidebarArchivedProjectRow: View {
                 },
             ])
         }
-        .hoverRow(in: shape, isSelected: false)
+        .hoverSidebarRow(in: shape, isSelected: false)
     }
 }
 
@@ -280,17 +281,17 @@ struct SidebarFilterRow: View {
         Button(action: action) {
             HStack(spacing: DS.Spacing.md) {
                 Image(systemName: icon)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.secondary))
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .frame(width: DS.Avatar.sm, height: DS.Avatar.sm)
                 Text(title)
-                    .font(.callout.weight(isSelected ? .semibold : .regular))
+                    .font(.body.weight(isSelected ? .semibold : .regular))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: DS.Spacing.xs)
                 if let count {
                     Text("\(count)")
-                        .font(.caption.monospacedDigit())
+                        .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
@@ -300,8 +301,8 @@ struct SidebarFilterRow: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .background(isSelected ? AnyShapeStyle(BrandTheme.selectionTintFill) : AnyShapeStyle(.clear), in: shape)
-        .hoverRow(in: shape, isSelected: isSelected)
+        .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
+        .hoverSidebarRow(in: shape, isSelected: isSelected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -330,11 +331,11 @@ struct SidebarArtifactRow: View {
                 .background(DS.Surface.artifactCoverFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(entry.meta.title.isEmpty ? entry.meta.id : entry.meta.title)
-                    .font(.callout)
+                    .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -358,10 +359,10 @@ struct SidebarEmptyHint: View {
                 .font(.title3)
                 .foregroundStyle(.tertiary)
             Text(title)
-                .font(.callout.weight(.semibold))
+                .font(.headline)
                 .foregroundStyle(.secondary)
             Text(message)
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
         }

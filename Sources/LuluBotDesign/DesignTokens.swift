@@ -298,6 +298,15 @@ public enum DS {
             light: InlineTokenRGBA(243.0 / 255.0, 243.0 / 255.0, 245.0 / 255.0, 1),
             dark: InlineTokenRGBA(0.145, 0.145, 0.153, 1)
         )
+        /// 侧栏列表选中态底色（系统中性灰，明暗自适应，不叠品牌暖色）
+        public static let sidebarSelectionFill = AnyShapeStyle(.fill.secondary)
+        /// 侧栏列表悬停态浅底（系统中性浅灰，轻于选中态）
+        public static let sidebarHoverFill = AnyShapeStyle(.fill.quaternary)
+        /// 侧栏顶部三段切换器选中胶囊底色（浅色抬起纯白、深色抬起中性灰，对齐系统原生分段控件）
+        public static let sidebarSegmentFill: Color = dynamicColor(
+            light: InlineTokenRGBA(1, 1, 1, 1),
+            dark: InlineTokenRGBA(1, 1, 1, 0.14)
+        )
         /// 浮动菜单行高亮（新建 Bot、⌘K、+、@）：中性浅灰，删除行也一样
         public static let menuHighlightFill = AnyShapeStyle(.fill.tertiary)
         public static let tabPillFill = BrandTheme.subtleTintFill

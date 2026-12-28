@@ -131,6 +131,14 @@ extension View {
             fill: DS.Surface.iconHoverFill, animated: false
         ))
     }
+
+    /// 侧栏可点击行：悬停铺系统中性浅灰底，已选中时不叠加悬停底
+    public func hoverSidebarRow(in shape: some Shape, isSelected: Bool = false) -> some View {
+        modifier(HoverHighlightModifier(
+            shape: AnyShape(shape), brightensForeground: false, isActive: !isSelected,
+            fill: DS.Surface.sidebarHoverFill, animated: true
+        ))
+    }
 }
 
 extension EnvironmentValues {

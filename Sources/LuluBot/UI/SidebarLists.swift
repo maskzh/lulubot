@@ -386,7 +386,7 @@ struct SidebarSearchResults: View {
             SidebarArtifactRow(entry: entry, showsServerName: state.isMultiServer)
         }
         .buttonStyle(.plain)
-        .hoverRow(
+        .hoverSidebarRow(
             in: RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous),
             isSelected: false
         )
@@ -405,6 +405,6 @@ struct SidebarSearchResults: View {
         }
         .buttonStyle(.plain)
         .disabled(!canOpen)
-        .hoverRow(in: shape, isSelected: false)
+        .hoverSidebarRow(in: shape, isSelected: false)
     }
 }
