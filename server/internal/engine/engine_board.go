@@ -826,8 +826,21 @@ func (e *Engine) pendingBoardDownstreamNamesInFamily(boardKey string, task proto
 }
 
 // canSilentlyCompleteOnTurnEndLocked 判断协调者单聊任务在回合结束且未调用 reply 时是否允许静默收口：
-// 仅当任务族内仍有待处理任务、未完成子代理，或本会话有属于该任务族的待处理看板投递时放行；全部收口后仍保留 reminder 兜底。
+// 唤醒任务锚点已 completed 且有回复时允许静默结单；否则仅当任务族内仍有待处理任务、未完成子代理，
+// 或本会话有属于该任务族的待处理看板投递时放行；全部收口后仍保留 reminder 兜底。
 func (e *Engine) canSilentlyCompleteOnTurnEndLocked(task protocol.DispatchTask) bool {
+	// 唤醒任务到达时锚点已回复：无需重复回复，允许静默结单避免重复提醒。
+	if task.SenderBotID != nil && strings.TrimSpace(*task.SenderBotID) != "" {
+		if anchorID := e.taskAnchorIDLocked(task); anchorID != "" && anchorID != task.ID {
+			anchor, ok := e.findTaskLockedByID(anchorID)
+			if !ok {
+				anchor, ok = e.store.FindTaskByID(task.ConversationID(), anchorID)
+			}
+			if ok && anchor.Status == protocol.TaskStatusCompleted && anchor.Reply != nil {
+				return true
+			}
+		}
+	}
 	if task.FromBotID != nil && strings.TrimSpace(*task.FromBotID) != "" {
 		return false
 	}

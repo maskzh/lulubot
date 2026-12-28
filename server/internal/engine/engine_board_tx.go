@@ -15,6 +15,17 @@ import (
 // ErrRouteUnavailable 回传目标会话不可达（关闭、归档、不存在或成员/身份不匹配）。
 var ErrRouteUnavailable = errors.New("回传目标会话不可达")
 
+// boardFailureTurnFallback 失败回流去重键在任务缺少 TurnID 时使用的兜底标记。
+const boardFailureTurnFallback = "no-turn"
+
+// failureDedupTurn 返回失败回流去重键使用的轮次标识，空 TurnID 用兜底标记。
+func failureDedupTurn(task protocol.DispatchTask) string {
+	if turnID := strings.TrimSpace(task.TurnID); turnID != "" {
+		return turnID
+	}
+	return boardFailureTurnFallback
+}
+
 // boardWakeSpec 事务内创建看板唤醒任务与 board_deliveries 台账的参数。
 type boardWakeSpec struct {
 	BoardKey       string
@@ -765,22 +776,24 @@ func (e *Engine) routeFailedOrCancelledTaskTx(s *txSession, task protocol.Dispat
 		if project.Status != protocol.ProjectStatusActive {
 			return nil
 		}
+		// 无上游回流目标的用户任务失败不写孤立的系统条目。
+		fromBotID := strings.TrimSpace(ptrValue(task.FromBotID))
+		if fromBotID == "" {
+			return nil
+		}
 		body := notice
+		failureTurn := failureDedupTurn(task)
 		var routeTarget *protocol.Bot
 		var routeErr error
-		if task.FromBotID != nil && strings.TrimSpace(*task.FromBotID) != "" {
-			requester, exists := e.findBotLocked(strings.TrimSpace(*task.FromBotID))
-			if !exists || requester.ID == task.BotID {
-				routeErr = fmt.Errorf("%w：上游 Bot 不存在", ErrRouteUnavailable)
-			} else if !isBotProjectMember(project, requester) {
-				routeErr = fmt.Errorf("%w：上游已不是项目成员", ErrRouteUnavailable)
-			} else {
-				if _, err := e.resolveBoardWakeTargetTx(project.ID, requester, ptrValue(task.FromThreadID), true); err != nil {
-					routeErr = err
-				} else {
-					routeTarget = &requester
-				}
-			}
+		requester, exists := e.findBotLocked(fromBotID)
+		if !exists || requester.ID == task.BotID {
+			routeErr = fmt.Errorf("%w：上游 Bot 不存在", ErrRouteUnavailable)
+		} else if !isBotProjectMember(project, requester) {
+			routeErr = fmt.Errorf("%w：上游已不是项目成员", ErrRouteUnavailable)
+		} else if _, err := e.resolveBoardWakeTargetTx(project.ID, requester, ptrValue(task.FromThreadID), true); err != nil {
+			routeErr = err
+		} else {
+			routeTarget = &requester
 		}
 		if routeErr != nil {
 			body += fmt.Sprintf("\n（回传目标不可达：%v；已保留系统记录，不回滚本次操作）", routeErr)
@@ -789,12 +802,12 @@ func (e *Engine) routeFailedOrCancelledTaskTx(s *txSession, task protocol.Dispat
 		res, _, err := e.appendBoardEntryTx(s, project.ID, store.BoardEntry{
 			Kind: store.BoardEntryKindSystem, TurnID: task.TurnID, TaskID: task.ID, ParentTaskID: ptrValue(task.ParentTaskID),
 			FromBotID: protocol.BoardUserActorID, FromName: boardSystemSenderName, Text: body, Depth: task.RelayDepth,
-			DedupKey: fmt.Sprintf("task-%s:%s", statusTag, task.ID),
+			DedupKey: fmt.Sprintf("task-%s:%s:%s", statusTag, task.ID, failureTurn),
 		})
 		if err != nil {
 			return err
 		}
-		if routeTarget == nil {
+		if routeErr != nil {
 			return nil
 		}
 		turnID := task.TurnID
@@ -806,7 +819,7 @@ func (e *Engine) routeFailedOrCancelledTaskTx(s *txSession, task protocol.Dispat
 			BoardKey: project.ID, Target: target, TargetThreadID: ptrValue(task.FromThreadID), StrictRoute: true,
 			SenderID: task.BotID, ParentTaskID: task.ID, TurnID: turnID, RelayDepth: task.RelayDepth + 1,
 			Prompt: notice, CountWake: false, EventSeq: res.Seq,
-			DedupKey: fmt.Sprintf("wake:%s:%s:%s", statusTag, task.ID, target.ID),
+			DedupKey: fmt.Sprintf("wake:%s:%s:%s:%s", statusTag, task.ID, failureTurn, target.ID),
 		})
 		if errors.Is(err, ErrRouteUnavailable) {
 			s.AfterCommit(func() { e.toastLocked(body, "") })
@@ -840,7 +853,7 @@ func (e *Engine) routeFailedOrCancelledTaskTx(s *txSession, task protocol.Dispat
 		if _, _, err := e.appendBoardEntryTx(s, rootID, store.BoardEntry{
 			Timestamp: protocol.NewTimestamp(now), Kind: store.BoardEntryKindSystem, TaskID: task.ID,
 			ParentTaskID: ptrValue(task.ParentTaskID), FromName: boardSystemSenderName, Text: notice,
-			Depth: task.RelayDepth, DedupKey: fmt.Sprintf("task-%s:%s", statusTag, task.ID),
+			Depth: task.RelayDepth, DedupKey: fmt.Sprintf("task-%s:%s:%s", statusTag, task.ID, failureDedupTurn(task)),
 		}); err != nil && !isProjectBoardKey(rootID) {
 			return err
 		}
@@ -884,7 +897,7 @@ func (e *Engine) routeFailedOrCancelledTaskTx(s *txSession, task protocol.Dispat
 	res, _, err := e.appendBoardEntryTx(s, rootID, store.BoardEntry{
 		Timestamp: protocol.NewTimestamp(now), Kind: store.BoardEntryKindSystem, TaskID: task.ID,
 		ParentTaskID: ptrValue(task.ParentTaskID), FromName: boardSystemSenderName, TargetBotID: target.ID,
-		TargetName: target.Name, Text: body, Depth: task.RelayDepth, DedupKey: fmt.Sprintf("task-%s:%s", statusTag, task.ID),
+		TargetName: target.Name, Text: body, Depth: task.RelayDepth, DedupKey: fmt.Sprintf("task-%s:%s:%s", statusTag, task.ID, failureDedupTurn(task)),
 	})
 	if err != nil {
 		return err
