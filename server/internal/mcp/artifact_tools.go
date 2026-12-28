@@ -140,7 +140,6 @@ func buildArtifactTools(caller protocol.Bot, artifacts *store.ArtifactStore, bas
 		{
 			Name:        "artifact_list",
 			Group:       protocol.ToolGroupArtifacts,
-			AltGroups:   []string{protocol.ToolGroupArtifactImage, protocol.ToolGroupArtifactVideo},
 			Description: "列出已发布的制品（id、类型、标题、最新版本、更新时间与跨端链接），覆盖网页、图片、视频等所有类型。",
 			Properties: map[string]map[string]any{
 				"bot_only": boolProp("是否仅列出当前 Bot 创建的制品，默认 false"),
@@ -183,7 +182,6 @@ func buildArtifactTools(caller protocol.Bot, artifacts *store.ArtifactStore, bas
 		{
 			Name:        "artifact_read",
 			Group:       protocol.ToolGroupArtifacts,
-			AltGroups:   []string{protocol.ToolGroupArtifactImage, protocol.ToolGroupArtifactVideo},
 			Description: "读取指定制品：网页返回元信息、文件列表及指定文件源码（默认入口 index.html）；图片 / 视频等非文本制品返回结构化元信息（kind、尺寸或时长、字节数、提示词 / 模型、artifact:// 链接与本机路径）。",
 			Properties: map[string]map[string]any{
 				"id":      strProp("制品 ID"),
@@ -273,7 +271,6 @@ func buildArtifactTools(caller protocol.Bot, artifacts *store.ArtifactStore, bas
 		{
 			Name:        "artifact_delete",
 			Group:       protocol.ToolGroupArtifacts,
-			AltGroups:   []string{protocol.ToolGroupArtifactImage, protocol.ToolGroupArtifactVideo},
 			Description: "永久删除指定 ID 的制品及其所有历史版本。",
 			Properties: map[string]map[string]any{
 				"id": strProp("要删除的制品 ID"),

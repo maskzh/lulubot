@@ -52,29 +52,18 @@ func TestGenerationAndSearchToolsGating(t *testing.T) {
 		}
 	}
 
-	// 关闭生视频：generate_video 消失，但 generation_result 因生图仍开启而保留。
-	botNoVideo := bot
-	botNoVideo.DisabledToolGroups = []string{protocol.ToolGroupArtifactVideo}
-	tb = NewToolbox(ToolboxConfig{Caller: botNoVideo, Providers: providers})
-	if hasTool(tb, "artifact_video_generate") {
-		t.Fatal("关闭生视频后不应出现 artifact_video_generate")
-	}
-	if !hasTool(tb, "artifact_generation_wait") {
-		t.Fatal("生图仍开启时应保留 artifact_generation_wait")
-	}
-
-	// 生图和生视频都关闭：generation_result 也消失。
+	// 关闭「生成制品」组：生图 / 生视频与等待工具均消失，搜索能力不受影响。
 	botNoGen := bot
-	botNoGen.DisabledToolGroups = []string{protocol.ToolGroupArtifactImage, protocol.ToolGroupArtifactVideo}
+	botNoGen.DisabledToolGroups = []string{protocol.ToolGroupArtifacts}
 	tb = NewToolbox(ToolboxConfig{Caller: botNoGen, Providers: providers})
 	if hasTool(tb, "artifact_generation_wait") || hasTool(tb, "artifact_image_generate") || hasTool(tb, "artifact_video_generate") {
-		t.Fatal("生图和生视频都关闭时不应出现生成相关工具")
+		t.Fatal("关闭生成制品组后不应出现生成相关工具")
 	}
 	if !hasTool(tb, "web_search") || !hasTool(tb, "web_fetch") {
-		t.Fatal("搜索能力不应受生图/生视频开关影响")
+		t.Fatal("搜索能力不应受生成制品开关影响")
 	}
-	if _, err := tb.Call(context.Background(), "artifact_image_generate", `{"prompt":"x"}`); err == nil || !strings.Contains(err.Error(), "未对当前 Bot 开启") {
-		t.Fatalf("关闭的能力调用应被拦截: %v", err)
+	if _, err := tb.Call(context.Background(), "artifact_image_generate", `{"prompt":"x"}`); err == nil || !strings.Contains(err.Error(), "未对当前 Bot 开启") || !strings.Contains(err.Error(), "生成制品") {
+		t.Fatalf("关闭的能力调用应被拦截并提示生成制品: %v", err)
 	}
 }
 

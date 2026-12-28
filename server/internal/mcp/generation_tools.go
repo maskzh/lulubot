@@ -100,7 +100,7 @@ func buildGenerationTools(caller protocol.Bot, artifacts *store.ArtifactStore, o
 	return []Tool{
 		{
 			Name:        "artifact_image_generate",
-			Group:       protocol.ToolGroupArtifactImage,
+			Group:       protocol.ToolGroupArtifacts,
 			Description: "根据文字提示生成图片（或用参考图编辑图片）。图片会保存到制品库并返回可直接粘贴到 reply 的 ![标题](artifact://<id>) 片段与本机路径（仅供文件操作）；约 20 秒未完成时返回任务 id，用 artifact_generation_wait 继续等待。",
 			Properties: map[string]map[string]any{
 				"prompt":           strProp("要画什么，或如何修改参考图"),
@@ -118,7 +118,7 @@ func buildGenerationTools(caller protocol.Bot, artifacts *store.ArtifactStore, o
 		},
 		{
 			Name:        "artifact_video_generate",
-			Group:       protocol.ToolGroupArtifactVideo,
+			Group:       protocol.ToolGroupArtifacts,
 			Description: "根据文字提示生成短视频（可指定首帧图片）。视频会保存到制品库并返回可直接粘贴到 reply 的 [标题](artifact://<id>) 片段与本机路径（仅供文件操作）；耗时十秒到几分钟，未就绪时返回任务 id，用 artifact_generation_wait 继续等待。",
 			Properties: map[string]map[string]any{
 				"prompt":           strProp("视频内容：主体、动作与镜头"),
@@ -133,8 +133,7 @@ func buildGenerationTools(caller protocol.Bot, artifacts *store.ArtifactStore, o
 		},
 		{
 			Name:        "artifact_generation_wait",
-			Group:       protocol.ToolGroupArtifactImage,
-			AltGroups:   []string{protocol.ToolGroupArtifactVideo},
+			Group:       protocol.ToolGroupArtifacts,
 			Description: "按 artifact_image_generate / artifact_video_generate 返回的 id 等待并获取生成结果；仍未就绪时继续用同一个 id 调用，不要重新生成。",
 			Properties: map[string]map[string]any{
 				"id": strProp("生成任务 id"),

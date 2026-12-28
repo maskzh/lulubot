@@ -44,7 +44,7 @@ const (
 	ToolGroupCore = "core"
 	// ToolGroupCards A2UI 交互卡片工具组。
 	ToolGroupCards = "cards"
-	// ToolGroupArtifacts 制品基础组：发布与管理（rawValue 保持不变）。
+	// ToolGroupArtifacts 生成制品工具组：发布、生成与管理网页、图片、视频等制品（rawValue 保持不变）。
 	ToolGroupArtifacts = "artifacts"
 	// ToolGroupCollaboration Bot 间协作工具组。
 	ToolGroupCollaboration = "collaboration"
@@ -56,10 +56,6 @@ const (
 	ToolGroupMemory = "memory"
 	// ToolGroupAppleServices Apple 系统服务工具组。
 	ToolGroupAppleServices = "appleServices"
-	// ToolGroupArtifactImage 图片制品工具组（需开启 Magpie）。
-	ToolGroupArtifactImage = "artifactImage"
-	// ToolGroupArtifactVideo 视频制品工具组（需开启 Magpie）。
-	ToolGroupArtifactVideo = "artifactVideo"
 	// ToolGroupMagpieSearch Magpie 联网搜索工具组。
 	ToolGroupMagpieSearch = "magpieSearch"
 )
@@ -69,7 +65,7 @@ func IsOptionalToolGroup(name string) bool {
 	switch name {
 	case ToolGroupCards, ToolGroupArtifacts, ToolGroupCollaboration,
 		ToolGroupSchedules, ToolGroupSubagents, ToolGroupMemory, ToolGroupAppleServices,
-		ToolGroupArtifactImage, ToolGroupArtifactVideo, ToolGroupMagpieSearch:
+		ToolGroupMagpieSearch:
 		return true
 	default:
 		return false
@@ -86,8 +82,6 @@ func AllOptionalToolGroups() []string {
 		ToolGroupSchedules,
 		ToolGroupSubagents,
 		ToolGroupAppleServices,
-		ToolGroupArtifactImage,
-		ToolGroupArtifactVideo,
 		ToolGroupMagpieSearch,
 	}
 }
@@ -117,7 +111,7 @@ func DefaultDisabledToolGroups() []string {
 var ErrUnknownToolGroup = errors.New("未知工具组")
 
 // ValidateDisabledToolGroups 在清洗前校验原始 disabledToolGroups：
-// core 始终开启可被清洗忽略，其余未知项（含旧名 magpieImage / magpieVideo）一律报错拒绝，避免 fail-open。
+// core 始终开启可被清洗忽略，其余未知项（含已删除的 artifactImage / artifactVideo 与旧名 magpieImage / magpieVideo）一律报错拒绝，避免 fail-open。
 func ValidateDisabledToolGroups(raw []string) error {
 	for _, group := range raw {
 		if group == ToolGroupCore {

@@ -148,17 +148,18 @@ func TestSQLiteV2MigratesLegacyGeneratedMediaToolGroupsFailSafe(t *testing.T) {
 		return false
 	}
 	first := disabledByID["bot-image-video-off"]
-	for _, group := range []string{"memory", "artifacts", "artifactImage", "artifactVideo"} {
+	for _, group := range []string{"memory", "artifacts"} {
 		if !has(first, group) {
 			t.Fatalf("升级后 %q 应保留在 disabledToolGroups 中（防 fail-open），实际 %v", group, first)
 		}
 	}
-	if has(first, "magpieImage") || has(first, "magpieVideo") {
-		t.Fatalf("旧工具组名不应残留: %v", first)
+	for _, removed := range []string{"magpieImage", "magpieVideo", "artifactImage", "artifactVideo"} {
+		if has(first, removed) {
+			t.Fatalf("已废弃工具组名 %q 不应残留: %v", removed, first)
+		}
 	}
-	dedup := disabledByID["bot-dedup"]
-	if len(dedup) != 2 || !has(dedup, "artifactImage") || !has(dedup, "artifactVideo") {
-		t.Fatalf("去重后应只剩 artifactImage 与 artifactVideo: %v", dedup)
+	if dedup := disabledByID["bot-dedup"]; len(dedup) != 0 {
+		t.Fatalf("仅含已废弃工具组名的 Bot 迁移后应为空列表: %v", dedup)
 	}
 	if unrelated := disabledByID["bot-unrelated"]; len(unrelated) != 2 || !has(unrelated, "cards") || !has(unrelated, "schedules") {
 		t.Fatalf("无关禁用项不应变化: %v", unrelated)
@@ -175,14 +176,8 @@ func TestSQLiteV2MigratesLegacyGeneratedMediaToolGroupsFailSafe(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawBody), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	wantOrder := []string{"artifactImage", "artifactVideo"}
-	if len(decoded.DisabledToolGroups) != len(wantOrder) {
-		t.Fatalf("原始 body 去重结果不符: %v", decoded.DisabledToolGroups)
-	}
-	for i, item := range wantOrder {
-		if decoded.DisabledToolGroups[i] != item {
-			t.Fatalf("原始 body 应保序替换: got %v", decoded.DisabledToolGroups)
-		}
+	if len(decoded.DisabledToolGroups) != 0 {
+		t.Fatalf("原始 body 中的已废弃工具组应已剥离: %v", decoded.DisabledToolGroups)
 	}
 	if !strings.Contains(rawBody, `"name":"Bot bot-dedup"`) {
 		t.Fatalf("迁移写回不应丢失其他字段: %s", rawBody)

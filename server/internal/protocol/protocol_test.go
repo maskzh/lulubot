@@ -241,7 +241,7 @@ func TestFramesAndForwardCompatibility(t *testing.T) {
 	if len(bot.DisabledToolGroups) != 1 || bot.DisabledToolGroups[0] != ToolGroupMemory {
 		t.Fatalf("disabledToolGroups 应过滤 core: got %v", bot.DisabledToolGroups)
 	}
-	for _, bad := range []string{"future_group", "magpieImage", "magpieVideo"} {
+	for _, bad := range []string{"future_group", "magpieImage", "magpieVideo", "artifactImage", "artifactVideo"} {
 		var invalid Bot
 		err := json.Unmarshal([]byte(`{"id":"b1","name":"Lulu","disabledToolGroups":["`+bad+`"]}`), &invalid)
 		if !errors.Is(err, ErrUnknownToolGroup) {

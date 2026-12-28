@@ -31,7 +31,7 @@ const (
 	sqliteJournalSizeLimitBytes = 67108864           // sqliteJournalSizeLimitBytes WAL 日志文件大小上限（64 MiB）。
 	sqliteMmapSizeBytes         = 268435456          // sqliteMmapSizeBytes 读连接 mmap 窗口大小（256 MiB）。
 	sqliteTaskLoadDecodeWorkers = 4                  // sqliteTaskLoadDecodeWorkers 并行解码任务记录的 worker 数。
-	currentSQLiteSchemaVersion  = 3                  // currentSQLiteSchemaVersion 当前 SQLite schema 版本号。
+	currentSQLiteSchemaVersion  = 4                  // currentSQLiteSchemaVersion 当前 SQLite schema 版本号。
 	sqliteDriverName            = "sqlite"           // sqliteDriverName database/sql 注册的 SQLite 驱动名。
 	storeDirPerm                = os.FileMode(0o755) // storeDirPerm 存储目录默认权限。
 	storeFilePerm               = os.FileMode(0o644) // storeFilePerm 存储文件默认权限。
@@ -196,7 +196,7 @@ func ensureSQLiteFile(dbPath string) error {
 
 type schemaMigration func(tx *sql.Tx) error
 
-var sqliteMigrations = []schemaMigration{migrateSQLiteV1, migrateSQLiteV2, migrateSQLiteV3}
+var sqliteMigrations = []schemaMigration{migrateSQLiteV1, migrateSQLiteV2, migrateSQLiteV3, migrateSQLiteV4}
 
 func migrateSQLiteSchema(db *sql.DB) error {
 	tx, err := db.BeginTx(context.Background(), nil)
@@ -273,15 +273,28 @@ func migrateSQLiteV1(tx *sql.Tx) error {
 	return nil
 }
 
-// legacyToolGroupRenames 旧工具组名到新制品工具组名的一次性映射。
+// legacyToolGroupRenames 旧工具组名到新制品工具组名的一次性映射（v2 迁移使用，目标名在 v4 中再剥离）。
 var legacyToolGroupRenames = map[string]string{
-	"magpieImage": protocol.ToolGroupArtifactImage,
-	"magpieVideo": protocol.ToolGroupArtifactVideo,
+	"magpieImage": "artifactImage",
+	"magpieVideo": "artifactVideo",
+}
+
+// removedArtifactMediaToolGroups v4 迁移需要从 disabledToolGroups 剥离的已合并或废弃制品工具组名。
+var removedArtifactMediaToolGroups = map[string]struct{}{
+	"artifactImage": {},
+	"artifactVideo": {},
+	"magpieImage":   {},
+	"magpieVideo":   {},
 }
 
 // migrateSQLiteV2 将 Bot disabledToolGroups 中的旧生图/生视频工具组名迁移为新名，防止升级后 fail-open。
 // 此一次性迁移按 ADR §7.1 约定，于所有 server 升级后的下个版本删除。
 func migrateSQLiteV2(tx *sql.Tx) error {
+	return migrateBotBodies(tx, migrateLegacyToolGroupsBody)
+}
+
+// migrateBotBodies 扫描 bots 表并对每条原始 body 执行迁移函数，有变化时写回。
+func migrateBotBodies(tx *sql.Tx, migrate func(string) (string, bool, error)) error {
 	rows, err := tx.Query(`SELECT id, body FROM bots`)
 	if err != nil {
 		return err
@@ -303,7 +316,7 @@ func migrateSQLiteV2(tx *sql.Tx) error {
 		return err
 	}
 	for _, bot := range bots {
-		updated, changed, err := migrateLegacyToolGroupsBody(bot.body)
+		updated, changed, err := migrate(bot.body)
 		if err != nil {
 			return fmt.Errorf("迁移 Bot %s 工具组失败: %w", bot.id, err)
 		}
@@ -408,6 +421,55 @@ func migrateSQLiteV3(tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// migrateSQLiteV4 将已合并进 artifacts 的图片 / 视频制品工具组名从 Bot disabledToolGroups 中剥离，防止新协议解码 fail-closed 失败。
+func migrateSQLiteV4(tx *sql.Tx) error {
+	return migrateBotBodies(tx, migrateArtifactMediaToolGroupsBody)
+}
+
+// migrateArtifactMediaToolGroupsBody 剥离已废弃的图片 / 视频制品工具组名，其余禁用项保序去重，其他字段原样保留。
+func migrateArtifactMediaToolGroupsBody(body string) (string, bool, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &fields); err != nil {
+		return body, false, err
+	}
+	raw, ok := fields["disabledToolGroups"]
+	if !ok || len(raw) == 0 || string(raw) == "null" {
+		return body, false, nil
+	}
+	var groups []string
+	if err := json.Unmarshal(raw, &groups); err != nil {
+		return body, false, err
+	}
+	migrated := make([]string, 0, len(groups))
+	seen := make(map[string]struct{}, len(groups))
+	changed := false
+	for _, group := range groups {
+		if _, removed := removedArtifactMediaToolGroups[group]; removed {
+			changed = true
+			continue
+		}
+		if _, dup := seen[group]; dup {
+			changed = true
+			continue
+		}
+		seen[group] = struct{}{}
+		migrated = append(migrated, group)
+	}
+	if !changed {
+		return body, false, nil
+	}
+	encoded, err := json.Marshal(migrated)
+	if err != nil {
+		return body, false, err
+	}
+	fields["disabledToolGroups"] = encoded
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return body, false, err
+	}
+	return string(out), true, nil
 }
 
 func (s *SQLStore) RootDir() string     { return s.rootDir }

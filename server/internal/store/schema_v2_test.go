@@ -2,14 +2,17 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-func TestMigrateV1ToV3PreservesDataAndIntegrity(t *testing.T) {
+func TestMigrateV1ToV4PreservesDataAndIntegrity(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state", SQLiteDBFileName)
 	if err := ensureSQLiteFile(dbPath); err != nil {
@@ -44,8 +47,8 @@ func TestMigrateV1ToV3PreservesDataAndIntegrity(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 	var version int
-	if err := st.writeDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
-		t.Fatalf("迁移后 user_version 应为 3，实际 %d err=%v", version, err)
+	if err := st.writeDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != currentSQLiteSchemaVersion {
+		t.Fatalf("迁移后 user_version 应为 %d，实际 %d err=%v", currentSQLiteSchemaVersion, version, err)
 	}
 	if bots := st.LoadBots(); len(bots) != 1 || bots[0].ID != "b1" {
 		t.Fatalf("迁移应保留 v1 数据，实际 %+v", bots)
@@ -70,7 +73,7 @@ func TestMigrateV1ToV3PreservesDataAndIntegrity(t *testing.T) {
 	}
 }
 
-func TestMigrateV2ToV3PreservesMainV2AndData(t *testing.T) {
+func TestMigrateV2ToCurrentPreservesMainV2AndData(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "state", SQLiteDBFileName)
 	if err := ensureSQLiteFile(dbPath); err != nil {
@@ -88,7 +91,7 @@ func TestMigrateV2ToV3PreservesMainV2AndData(t *testing.T) {
 	if err := migrateSQLiteV1(tx); err != nil {
 		t.Fatalf("执行 v1 迁移失败: %v", err)
 	}
-	if _, err := tx.Exec(`INSERT INTO bots(id, is_lead, created_ms, ord, body) VALUES('b2', 1, 1, 0, '{"id":"b2","name":"Lulu","agentId":"codex","disabledToolGroups":["magpieImage","magpieVideo"]}')`); err != nil {
+	if _, err := tx.Exec(`INSERT INTO bots(id, is_lead, created_ms, ord, body) VALUES('b2', 1, 1, 0, '{"id":"b2","name":"Lulu","agentId":"codex","disabledToolGroups":["magpieImage","artifacts","magpieVideo","cards"]}')`); err != nil {
 		t.Fatalf("写入 v1 bot 失败: %v", err)
 	}
 	if err := migrateSQLiteV2(tx); err != nil {
@@ -108,19 +111,19 @@ func TestMigrateV2ToV3PreservesMainV2AndData(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 	var version int
-	if err := st.writeDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 3 {
-		t.Fatalf("v2→v3 迁移后 user_version 应为 3，实际 %d err=%v", version, err)
+	if err := st.writeDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != currentSQLiteSchemaVersion {
+		t.Fatalf("迁移后 user_version 应为 %d，实际 %d err=%v", currentSQLiteSchemaVersion, version, err)
 	}
 	bots := st.LoadBots()
 	if len(bots) != 1 || len(bots[0].DisabledToolGroups) != 2 ||
-		bots[0].DisabledToolGroups[0] != protocol.ToolGroupArtifactImage ||
-		bots[0].DisabledToolGroups[1] != protocol.ToolGroupArtifactVideo {
-		t.Fatalf("v2 工具组迁移结果应保留，实际 %+v", bots)
+		bots[0].DisabledToolGroups[0] != protocol.ToolGroupArtifacts ||
+		bots[0].DisabledToolGroups[1] != protocol.ToolGroupCards {
+		t.Fatalf("v2 工具组旧名应迁移并在 v4 剥离，其余禁用项保序保留，实际 %+v", bots)
 	}
 	for _, table := range []string{"deliveries", "board_deliveries"} {
 		var name string
 		if err := st.writeDB.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name); err != nil {
-			t.Fatalf("v2→v3 缺少表 %s: %v", table, err)
+			t.Fatalf("缺少表 %s: %v", table, err)
 		}
 	}
 	for _, col := range []string{"retry_epoch", "attempt_generation"} {
@@ -147,9 +150,142 @@ func TestMigrateV2ToV3PreservesMainV2AndData(t *testing.T) {
 		}
 		rows.Close()
 		if !found {
-			t.Fatalf("v2→v3 tasks 缺少列 %s", col)
+			t.Fatalf("tasks 缺少列 %s", col)
 		}
 	}
+	var integrity string
+	if err := st.writeDB.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		t.Fatalf("integrity_check 失败: %q err=%v", integrity, err)
+	}
+	rows, err := st.writeDB.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatalf("foreign_key_check 失败: %v", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		t.Fatal("foreign_key_check 应无违规行")
+	}
+}
+
+func TestMigrateV3ToV4StripsArtifactMediaToolGroups(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "state", SQLiteDBFileName)
+	if err := ensureSQLiteFile(dbPath); err != nil {
+		t.Fatalf("创建数据库文件失败: %v", err)
+	}
+	raw, err := sql.Open(sqliteDriverName, sqliteWriteDSN(dbPath))
+	if err != nil {
+		t.Fatalf("打开原始数据库失败: %v", err)
+	}
+	raw.SetMaxOpenConns(1)
+	tx, err := raw.Begin()
+	if err != nil {
+		t.Fatalf("开启事务失败: %v", err)
+	}
+	if err := migrateSQLiteV1(tx); err != nil {
+		t.Fatalf("执行 v1 迁移失败: %v", err)
+	}
+	if err := migrateSQLiteV3(tx); err != nil {
+		t.Fatalf("执行 v3 迁移失败: %v", err)
+	}
+	bodies := map[string]string{
+		"bot-strip":    `{"id":"bot-strip","name":"Strip","agentId":"codex","summary":"保留摘要","isPinned":true,"disabledToolGroups":["cards","artifactImage","artifactVideo","magpieImage","magpieVideo","schedules","cards","artifacts"]}`,
+		"bot-no-field": `{"id":"bot-no-field","name":"NoField","agentId":"codex"}`,
+		"bot-null":     `{"id":"bot-null","name":"Null","agentId":"codex","disabledToolGroups":null}`,
+	}
+	ord := 0
+	for id, body := range bodies {
+		if _, err := tx.Exec(`INSERT INTO bots(id, is_lead, created_ms, ord, body) VALUES(?,?,?,?,?)`, id, 0, 1700000000000, ord, body); err != nil {
+			t.Fatalf("写入 v3 bot %s 失败: %v", id, err)
+		}
+		ord++
+	}
+	if _, err := tx.Exec("PRAGMA user_version = 3"); err != nil {
+		t.Fatalf("写入 user_version=3 失败: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("提交 v3 事务失败: %v", err)
+	}
+	_ = raw.Close()
+
+	st, err := Open(root)
+	if err != nil {
+		t.Fatalf("打开并迁移 v3 数据库失败: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	var version int
+	if err := st.writeDB.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
+		t.Fatalf("v3→v4 迁移后 user_version 应为 4，实际 %d err=%v", version, err)
+	}
+
+	bots := st.LoadBots()
+	if len(bots) != 3 {
+		t.Fatalf("迁移后应正常解码全部 Bot（不因旧工具组名失败），实际 %+v", bots)
+	}
+	disabledByID := map[string][]string{}
+	for _, bot := range bots {
+		disabledByID[bot.ID] = bot.DisabledToolGroups
+	}
+	want := []string{"cards", "schedules", "artifacts"}
+	got := disabledByID["bot-strip"]
+	if len(got) != len(want) {
+		t.Fatalf("剥离旧名并去重后应为 %v，实际 %v", want, got)
+	}
+	for _, item := range want {
+		if !slices.Contains(got, item) {
+			t.Fatalf("剩余禁用项应保留 %v，实际 %v", want, got)
+		}
+	}
+	if list := disabledByID["bot-no-field"]; len(list) != 0 {
+		t.Fatalf("没有 disabledToolGroups 的 Bot 不应变化: %v", list)
+	}
+	if list := disabledByID["bot-null"]; len(list) != 0 {
+		t.Fatalf("disabledToolGroups 为 null 的 Bot 不应变化: %v", list)
+	}
+
+	var rawBody, rawNoField, rawNull string
+	if err := st.writeDB.QueryRow(`SELECT body FROM bots WHERE id=?`, "bot-strip").Scan(&rawBody); err != nil {
+		t.Fatal(err)
+	}
+	for _, banned := range []string{"artifactImage", "artifactVideo", "magpieImage", "magpieVideo"} {
+		if strings.Contains(rawBody, banned) {
+			t.Fatalf("v4 写回的 body 不应残留 %q: %s", banned, rawBody)
+		}
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(rawBody), &decoded); err != nil {
+		t.Fatalf("v4 写回的 body 应为合法 JSON: %v", err)
+	}
+	if decoded["summary"] != "保留摘要" || decoded["isPinned"] != true || decoded["name"] != "Strip" || decoded["agentId"] != "codex" {
+		t.Fatalf("其他 JSON 字段应原样保留: %s", rawBody)
+	}
+	var rawGroups struct {
+		DisabledToolGroups []string `json:"disabledToolGroups"`
+	}
+	if err := json.Unmarshal([]byte(rawBody), &rawGroups); err != nil {
+		t.Fatalf("解析写回 body 失败: %v", err)
+	}
+	if len(rawGroups.DisabledToolGroups) != len(want) {
+		t.Fatalf("写回 body 的 disabledToolGroups 应为 %v，实际 %v", want, rawGroups.DisabledToolGroups)
+	}
+	for i, item := range want {
+		if rawGroups.DisabledToolGroups[i] != item {
+			t.Fatalf("剩余禁用项应保序保留 %v，实际 %v", want, rawGroups.DisabledToolGroups)
+		}
+	}
+	if err := st.writeDB.QueryRow(`SELECT body FROM bots WHERE id=?`, "bot-no-field").Scan(&rawNoField); err != nil {
+		t.Fatal(err)
+	}
+	if rawNoField != bodies["bot-no-field"] {
+		t.Fatalf("无需迁移的 Bot body 应原样保留: got=%s want=%s", rawNoField, bodies["bot-no-field"])
+	}
+	if err := st.writeDB.QueryRow(`SELECT body FROM bots WHERE id=?`, "bot-null").Scan(&rawNull); err != nil {
+		t.Fatal(err)
+	}
+	if rawNull != bodies["bot-null"] {
+		t.Fatalf("disabledToolGroups 为 null 的 Bot body 应原样保留: got=%s want=%s", rawNull, bodies["bot-null"])
+	}
+
 	var integrity string
 	if err := st.writeDB.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
 		t.Fatalf("integrity_check 失败: %q err=%v", integrity, err)

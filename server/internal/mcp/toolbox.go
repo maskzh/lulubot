@@ -16,24 +16,15 @@ import (
 type Tool struct {
 	Name        string
 	Group       string
-	AltGroups   []string
 	Description string
 	Properties  map[string]map[string]any
 	Required    []string
 	Handler     func(ctx context.Context, args map[string]any) (string, error)
 }
 
-// enabledFor 判断工具是否对调用方启用（主分组或任一备用分组开启即可）。
+// enabledFor 判断工具是否对调用方启用。
 func (t Tool) enabledFor(caller protocol.Bot) bool {
-	if IsToolGroupEnabled(caller, t.Group) {
-		return true
-	}
-	for _, group := range t.AltGroups {
-		if IsToolGroupEnabled(caller, group) {
-			return true
-		}
-	}
-	return false
+	return IsToolGroupEnabled(caller, t.Group)
 }
 
 // Listing 返回符合 MCP tools/list 规范的单个工具描述对象。
@@ -1009,7 +1000,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 	}
 	if cfg.Providers != nil {
 		var capabilityParts []string
-		if cfg.Providers.Generation() != nil && (IsToolGroupEnabled(caller, protocol.ToolGroupArtifactImage) || IsToolGroupEnabled(caller, protocol.ToolGroupArtifactVideo)) {
+		if cfg.Providers.Generation() != nil && IsToolGroupEnabled(caller, protocol.ToolGroupArtifacts) {
 			capabilityParts = append(capabilityParts, "用 artifact_image_generate / artifact_video_generate 生成图片与视频，未就绪时用 artifact_generation_wait 取结果")
 		}
 		if cfg.Providers.Search() != nil && IsToolGroupEnabled(caller, protocol.ToolGroupMagpieSearch) {

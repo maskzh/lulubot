@@ -10,7 +10,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-func TestArtifactToolsAltGroupsAndReadMediaMetadata(t *testing.T) {
+func TestArtifactToolsReadMediaMetadata(t *testing.T) {
 	artifacts := store.NewArtifactStore(t.TempDir())
 	width, height := 640, 480
 	prompt := "一只橘猫"
@@ -24,16 +24,23 @@ func TestArtifactToolsAltGroupsAndReadMediaMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 只开启图片制品组（关闭 artifacts 基础组）时，artifact_list / read / delete 仍可调用。
-	bot := protocol.Bot{ID: "bot-artifact-alt", Name: "Alt", DisabledToolGroups: []string{protocol.ToolGroupArtifacts}}
-	tb := NewToolbox(ToolboxConfig{Caller: bot, Artifacts: artifacts})
-	for _, name := range []string{"artifact_list", "artifact_read", "artifact_delete"} {
-		if !hasTool(tb, name) {
-			t.Fatalf("开启 artifactImage 时也应可用 %s: %v", name, toolNames(tb))
+	// 关闭「生成制品」组时，发布 / 列表 / 读取 / 删除全部不可用。
+	offBot := protocol.Bot{ID: "bot-artifact-off", Name: "Off", DisabledToolGroups: []string{protocol.ToolGroupArtifacts}}
+	offTB := NewToolbox(ToolboxConfig{Caller: offBot, Artifacts: artifacts})
+	for _, name := range []string{"artifact_publish", "artifact_list", "artifact_read", "artifact_delete"} {
+		if hasTool(offTB, name) {
+			t.Fatalf("关闭生成制品组后不应出现 %s: %v", name, toolNames(offTB))
 		}
 	}
-	if hasTool(tb, "artifact_publish") {
-		t.Fatal("关闭 artifacts 基础组后 artifact_publish 不应可用")
+	if _, err := offTB.Call(context.Background(), "artifact_list", `{}`); err == nil || !strings.Contains(err.Error(), "生成制品") {
+		t.Fatalf("关闭生成制品组后调用应被拦截: %v", err)
+	}
+
+	tb := NewToolbox(ToolboxConfig{Caller: protocol.Bot{ID: "bot-artifact-list", Name: "List"}, Artifacts: artifacts})
+	for _, name := range []string{"artifact_publish", "artifact_list", "artifact_read", "artifact_delete"} {
+		if !hasTool(tb, name) {
+			t.Fatalf("开启生成制品组时应可用 %s: %v", name, toolNames(tb))
+		}
 	}
 	if out, err := tb.Call(context.Background(), "artifact_list", `{}`); err != nil || !strings.Contains(out, meta.ID) {
 		t.Fatalf("artifact_list 失败: out=%q err=%v", out, err)

@@ -279,7 +279,7 @@ func ToolGroupTitle(group string) string {
 	case protocol.ToolGroupCards:
 		return "交互卡片"
 	case protocol.ToolGroupArtifacts:
-		return "制品"
+		return "生成制品"
 	case protocol.ToolGroupCollaboration:
 		return "Bot 协作"
 	case protocol.ToolGroupSchedules:
@@ -290,10 +290,6 @@ func ToolGroupTitle(group string) string {
 		return "记忆"
 	case protocol.ToolGroupAppleServices:
 		return "苹果服务"
-	case protocol.ToolGroupArtifactImage:
-		return "图片制品"
-	case protocol.ToolGroupArtifactVideo:
-		return "视频制品"
 	case protocol.ToolGroupMagpieSearch:
 		return "搜索"
 	default:

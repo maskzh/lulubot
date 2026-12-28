@@ -47,7 +47,7 @@ func TestBotToolGroupsRejectUnknownOnUpdateRPC(t *testing.T) {
 	}
 	bot := created.Bot
 	before := slices.Clone(bot.DisabledToolGroups)
-	for _, bad := range []string{"magpieImage", "magpieVideo", "future_group"} {
+	for _, bad := range []string{"magpieImage", "magpieVideo", "artifactImage", "artifactVideo", "future_group"} {
 		reply := c.call(protocol.MethodUpdateBot, map[string]any{"bot": map[string]any{
 			"id":                 bot.ID,
 			"name":               bot.Name,
