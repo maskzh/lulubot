@@ -66,6 +66,13 @@ struct ProjectHomeTopBar: View {
                 .frame(width: DS.Layout.popoverWidth)
                 .frame(maxHeight: DS.Layout.popoverMaxHeight)
         }
+        .nativeContextActions {
+            MenuModel(elements: [
+                .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
+                    actions.onOpenProjectWindow?(ProjectHomeRef(serverId: connection.id, projectId: project.id), nil)
+                },
+            ])
+        }
         .accessibilityLabel(project.name)
         .help(project.name)
     }

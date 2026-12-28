@@ -142,6 +142,14 @@ final class AppState {
     var panelFocusRevision: Int = 0
     /// 各独立会话输入框聚焦计数（键为 `ConversationRef.compositeKey`）
     var focusRevisionsByBot: [String: Int] = [:]
+    /// 各项目独立窗口输入框聚焦计数（键为 `ProjectWindowState.windowKey`）
+    var focusRevisionsByWindowKey: [String: Int] = [:]
+    /// 已注册的项目独立窗口状态（键为 `ProjectWindowState.windowKey`）
+    @ObservationIgnored var registeredProjectWindows: [String: ProjectWindowState] = [:]
+    /// 进行中的项目懒创建草稿 → 发起窗口（多窗口并存时按草稿归属精确路由转正）
+    @ObservationIgnored var projectDraftOwners: [String: ProjectWindowState] = [:]
+    /// 项目独立窗口选中会话变化计数（驱动前台焦点与通知抑制刷新）
+    var projectWindowSelectionRevision: Int = 0
     var moreMenuToggleRevision: Int = 0
     var moreMenuToggleByBot: [String: Int] = [:]
     var botInfoToggleRevision: Int = 0
@@ -149,9 +157,11 @@ final class AppState {
     var addMenuToggleByBot: [String: Int] = [:]
     var shortcutsToggleRevision: Int = 0
     var shortcutsToggleByBot: [String: Int] = [:]
-    /// 已置顶的独立窗口集合（保存 `ConversationRef.compositeKey`）
+    /// 已置顶的独立窗口集合（保存 `ConversationRef.compositeKey` 与项目窗口隔离键）
     var pinnedConversationKeys: Set<String> = Set(
-        (UserDefaults.standard.stringArray(forKey: "LuluBotPinnedBotIds") ?? []).filter { ConversationRef(rawValue: $0) != nil }
+        (UserDefaults.standard.stringArray(forKey: "LuluBotPinnedBotIds") ?? []).filter {
+            ProjectWindowState.isProjectWindowKey($0) || ConversationRef(rawValue: $0) != nil
+        }
     )
 
     // MARK: - 快捷键与窗口状态
@@ -202,14 +212,18 @@ final class AppState {
         return nil
     }
 
-    func setConversationWindowPinned(_ pinned: Bool, for ref: ConversationRef) {
-        let key = ref.compositeKey
+    /// 按窗口隔离键持久化独立窗口置顶状态（Bot 独立窗口与项目独立窗口共用）
+    func setWindowPinned(_ pinned: Bool, forWindowKey key: String) {
         if pinned {
             pinnedConversationKeys.insert(key)
         } else {
             pinnedConversationKeys.remove(key)
         }
         UserDefaults.standard.set(pinnedConversationKeys.sorted(), forKey: Self.pinnedConversationsDefaultsKey)
+    }
+
+    func setConversationWindowPinned(_ pinned: Bool, for ref: ConversationRef) {
+        setWindowPinned(pinned, forWindowKey: ref.compositeKey)
     }
 
     // MARK: - 派生状态查询
@@ -361,11 +375,9 @@ final class AppState {
             guard let self, let connection else { return [] }
             return self.buildMentionCatalog(for: target, connection: connection)
         }
-        connection.session.onDraftThreadCreated = { [weak self, weak connection] draftId, thread in
-            guard let self, let connection else { return }
-            let draftRef = ConversationRef(serverId: connection.id, conversationId: draftId)
-            guard self.selectedConversation == draftRef else { return }
-            self.selectConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
+        let serverId = connection.id
+        connection.session.onDraftThreadCreated = { [weak self] draftId, thread in
+            self?.handleDraftThreadCreated(draftId: draftId, thread: thread, serverId: serverId)
         }
     }
 
@@ -471,6 +483,7 @@ final class AppState {
         default:
             break
         }
+        syncProjectWindows(for: serverId)
     }
 
     /// 当前选中的服务器连接（视图未明确指定连接时使用）

@@ -214,7 +214,7 @@ struct ChatComposerView: View {
                 draft: currentDraft,
                 measuredHeight: $textHeight,
                 placeholder: target.map { L("发消息给 \($0.name)", "Message \($0.name)") } ?? L("请先新建 Bot", "Create a Bot first"),
-                focusRevision: state.focusRevision(for: ref),
+                focusRevision: context.focusRevision,
                 isMentionMenuOpen: activeMentionMatch != nil,
                 onSegmentsChanged: { segments in
                     state.syncDraftFromEditor(segments, for: ref)
@@ -231,7 +231,7 @@ struct ChatComposerView: View {
                 onPasteMediaFromClipboard: { state.attachFromClipboard(for: ref, includePlainText: false) },
                 onDropFileURLs: { urls in
                     state.addDroppedURLs(urls, for: ref)
-                    state.bumpFocus(for: ref)
+                    context.bumpFocus()
                 },
                 onFocusChanged: { isTextFocused = $0 }
             )
@@ -303,7 +303,7 @@ struct ChatComposerView: View {
         guard !item.isDisabled else { return }
         mentionSelectedIndex = 0
         state.insertInlineToken(InlineToken.fromMention(item), replacingActiveQuery: true, for: ref)
-        state.bumpFocus(for: ref)
+        context.bumpFocus()
     }
 
     private func submit(sendNow: Bool = false) {

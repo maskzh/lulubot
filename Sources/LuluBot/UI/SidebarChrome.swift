@@ -16,6 +16,8 @@ enum SidebarMetrics {
     static let rowVerticalPadding: CGFloat = DS.Spacing.md
     /// 单行圆角（与悬停 / 选中底同心）
     static let rowCornerRadius: CGFloat = DS.Radius.lg
+    /// 侧栏列表相邻行间距：让选中块与悬停块之间留出呼吸间隙，不紧贴
+    static let rowSpacing: CGFloat = DS.Spacing.xs
     /// 列表行头像 / 项目图标边长
     static let avatarSize: CGFloat = DS.Avatar.lg
     /// 行内 Agent 品牌小图标边长
@@ -206,7 +208,9 @@ struct SidebarFooter: View {
     var body: some View {
         let _ = state.clientPreferences.language
         VStack(spacing: 0) {
-            Divider().overlay(DS.Stroke.subtleBorder)
+            Rectangle()
+                .fill(DS.Stroke.sidebarSeparator)
+                .frame(height: DS.Stroke.thin)
             HStack(spacing: DS.Spacing.xs) {
                 serverStatusButton
                 if state.isMultiServer {

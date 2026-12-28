@@ -273,6 +273,8 @@ public enum DS {
         public static let dropRing: CGFloat = 3
 
         public static let subtleBorder: Color = .primary.opacity(0.10)
+        /// 侧栏专用淡分割线：只比纯色侧栏底色微弱一层呼吸感，浅 / 深色自适应
+        public static let sidebarSeparator: Color = .primary.opacity(0.06)
         public static let controlBorder: Color = .primary.opacity(0.12)
         public static let hoverBorder: Color = .primary.opacity(0.22)
     }

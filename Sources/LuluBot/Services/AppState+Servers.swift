@@ -227,6 +227,7 @@ extension AppState {
         for removed in previousConnections where !activeIds.contains(removed.id) {
             ServerCacheCleanup.purge(for: removed.endpoint)
             mainNavigation.removeServer(removed.id)
+            syncProjectWindows(for: removed.id)
         }
         for connection in pool.connections {
             configureConnection(connection)

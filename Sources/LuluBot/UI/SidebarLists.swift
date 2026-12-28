@@ -18,7 +18,7 @@ struct SidebarConversationList: View {
             emptyHint
         } else {
             ScrollView {
-                LazyVStack(spacing: 0) {
+                LazyVStack(spacing: SidebarMetrics.rowSpacing) {
                     ForEach(items, id: \.ref) { item in
                         row(item)
                     }
@@ -133,6 +133,8 @@ struct SidebarConversationList: View {
 /// 侧栏项目列表：受共享服务器筛选约束的活跃项目，底部附可折叠的已归档分区
 struct SidebarProjectList: View {
     @Bindable var state: AppState
+    /// 双击项目行 / 右键「在新窗口中打开」的项目独立窗口入口
+    let onOpenProjectWindow: (ProjectHomeRef) -> Void
 
     /// 已归档分区是否展开
     @State private var showsArchived = false
@@ -141,7 +143,7 @@ struct SidebarProjectList: View {
         let active = state.filteredActiveProjectItems
         let archived = state.filteredArchivedProjectItems
         ScrollView {
-            LazyVStack(spacing: 0) {
+            LazyVStack(spacing: SidebarMetrics.rowSpacing) {
                 if active.isEmpty && archived.isEmpty {
                     SidebarEmptyHint(
                         symbol: "folder.badge.plus",
@@ -171,13 +173,16 @@ struct SidebarProjectList: View {
             isSelected: isSelected,
             showsServerName: state.isMultiServer,
             serverName: state.serverTitle(for: item.connection.id),
-            onSelect: { state.openProjectHome(item.project.id, on: item.connection) }
+            onSelect: { state.openProjectHome(item.project.id, on: item.connection) },
+            onOpenWindow: {
+                onOpenProjectWindow(ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id))
+            }
         )
         .equatable()
     }
 
     private func archivedSection(_ archived: [ServerProjectItem<ConversationModels>]) -> some View {
-        VStack(spacing: 0) {
+        VStack(spacing: SidebarMetrics.rowSpacing) {
             Button {
                 showsArchived.toggle()
             } label: {
@@ -203,10 +208,12 @@ struct SidebarProjectList: View {
                 ForEach(archived, id: \.id) { item in
                     SidebarArchivedProjectRow(
                         data: item.listItem,
-                        serverName: state.serverTitle(for: item.connection.id)
-                    ) {
-                        state.openArchivedProject(item)
-                    }
+                        serverName: state.serverTitle(for: item.connection.id),
+                        onOpenWindow: {
+                            onOpenProjectWindow(ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id))
+                        },
+                        onSelect: { state.openArchivedProject(item) }
+                    )
                 }
             }
         }
@@ -269,7 +276,7 @@ struct SidebarArtifactFilterList: View {
 
     @ViewBuilder
     private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+        VStack(alignment: .leading, spacing: SidebarMetrics.rowSpacing) {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -296,19 +303,23 @@ struct SidebarSearchResults: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: DS.Spacing.xl) {
                 if !projects.isEmpty {
-                    groupHeader(L("项目", "Projects"))
-                    ForEach(projects, id: \.id) { item in
-                        projectRow(item)
+                    VStack(alignment: .leading, spacing: SidebarMetrics.rowSpacing) {
+                        groupHeader(L("项目", "Projects"))
+                        ForEach(projects, id: \.id) { item in
+                            projectRow(item)
+                        }
                     }
                 }
                 if !artifacts.isEmpty {
-                    groupHeader(L("制品", "Artifacts"))
-                    ForEach(artifacts) { entry in
-                        artifactRow(entry)
+                    VStack(alignment: .leading, spacing: SidebarMetrics.rowSpacing) {
+                        groupHeader(L("制品", "Artifacts"))
+                        ForEach(artifacts) { entry in
+                            artifactRow(entry)
+                        }
                     }
                 }
                 ForEach(groups) { group in
-                    VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                    VStack(alignment: .leading, spacing: SidebarMetrics.rowSpacing) {
                         SearchResultGroupHeader(group: group)
                             .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
                         ForEach(group.hits) { hit in
@@ -356,7 +367,8 @@ struct SidebarSearchResults: View {
             isSelected: false,
             showsServerName: state.isMultiServer,
             serverName: state.serverTitle(for: item.connection.id),
-            onSelect: { state.openProjectHome(item.project.id, on: item.connection) }
+            onSelect: { state.openProjectHome(item.project.id, on: item.connection) },
+            onOpenWindow: nil
         )
         .equatable()
     }

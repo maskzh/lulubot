@@ -141,6 +141,8 @@ final class FloatingPanel: NSPanel {
     private static let pinnedCollectionBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .managed, .fullScreenAuxiliary]
 
     var onEscape: (() -> Void)?
+    /// 窗口关闭（红绿灯关闭按钮 / 程序调用 `close`）时的清理回调
+    var onClose: (() -> Void)?
     private var hasPositioned = false
     private let preferredInitialSize: NSSize
     private let allowsFullScreenSpace: Bool
@@ -229,6 +231,12 @@ final class FloatingPanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
+    }
+
+    override func close() {
+        let wasVisible = isVisible
+        super.close()
+        if wasVisible { onClose?() }
     }
 
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {

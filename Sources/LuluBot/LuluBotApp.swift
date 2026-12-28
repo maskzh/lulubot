@@ -36,6 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var chatPanel: FloatingPanel?
     /// 各会话的独立聊天窗口（键为 `ConversationRef.compositeKey`，按跨服会话复用）
     private var botPanels: [String: FloatingPanel] = [:]
+    /// 各项目的独立两栏窗口（键为 `ProjectHomeRef.compositeKey`，面板与窗口状态复用）
+    private var projectPanels: [String: (panel: FloatingPanel, state: ProjectWindowState)] = [:]
     private let settingsNav = SettingsNavigationState()
     /// 协调系统通知点击与 `applicationShouldHandleReopen` 竞态，防止跳转独立窗口时误弹主窗口
     private var reopenCoordinator = ReopenNotificationCoordinator()
@@ -45,6 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let settingsWindowAutosaveName = "LuluBotSettingsWindowFrame"
     private static func standaloneAutosaveName(for ref: ConversationRef) -> String {
         "LuluBotStandaloneFrame-\(ref.compositeKey)"
+    }
+    private static func projectWindowAutosaveName(for projectRef: ProjectHomeRef) -> String {
+        "LuluBotProjectWindowFrame-\(projectRef.compositeKey)"
     }
 
     private let settingsWindow = ManagedWindow<SettingsView>(
@@ -225,6 +230,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         if parts.count == 2, let panel = self.chatPanel {
                             panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.maxY - parts[1], width: parts[0], height: parts[1]), display: true)
                         }
+                    // 验收项目独立两栏窗口：standalone-project 或 standalone-project-<项目名>
+                    case let r where r.hasPrefix("standalone-project"):
+                        let suffix = String(r.dropFirst("standalone-project".count))
+                        let name = suffix.hasPrefix("-") ? String(suffix.dropFirst()) : ""
+                        let active = self.appState.filteredActiveProjectItems
+                        let archived = self.appState.filteredArchivedProjectItems
+                        let item = active.first(where: { name.isEmpty || $0.project.name == name })
+                        let archivedItem = archived.first(where: { !name.isEmpty && $0.project.name == name })
+                        if let item {
+                            self.openProjectWindow(for: ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id))
+                        } else if let archivedItem {
+                            self.openProjectWindow(for: ProjectHomeRef(serverId: archivedItem.connection.id, projectId: archivedItem.project.id))
+                        }
+                    // 验收项目独立窗口新建草稿：为当前 key / 最前项目独立窗口开启草稿会话
+                    case "project-window-draft":
+                        self.startProjectDraftInFrontProjectWindow()
                     case let r where r.hasPrefix("standalone-"):
                         let name = String(r.dropFirst(11))
                         if let item = self.appState.sortedConversationItems.first(where: { $0.target.name == name }) {
@@ -427,6 +448,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let standaloneKey = botPanels.first(where: { $0.value === window })?.key {
             return ConversationRef(rawValue: standaloneKey)
         }
+        if let project = projectPanels.first(where: { $0.value.panel === window }) {
+            return project.value.state.selectedConversationRef
+        }
         if window === chatPanel {
             return appState.selectedConversationRef
         }
@@ -458,6 +482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func observeSelectedTargetForFocus() {
         withObservationTracking {
             _ = appState.selectedConversationRef
+            _ = appState.projectWindowSelectionRevision
             syncFocusedConversation()
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeSelectedTargetForFocus() }
@@ -474,11 +499,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 当前是否存在任何可见窗口（主窗口、设置窗口或任意 Bot 独立窗口）
+    /// 当前是否存在任何可见窗口（主窗口、设置窗口、Bot 独立窗口或项目独立窗口）
     private var hasAnyVisibleWindow: Bool {
         if chatPanel?.isVisible == true { return true }
         if settingsWindow.window?.isVisible == true { return true }
-        return botPanels.values.contains(where: \.isVisible)
+        if botPanels.values.contains(where: \.isVisible) { return true }
+        return projectPanels.values.contains(where: { $0.panel.isVisible })
     }
 
     private func cancelPendingReopen() {
@@ -524,6 +550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cancelPendingReopen()
         chatPanel?.orderOut(nil)
         botPanels.values.forEach { $0.orderOut(nil) }
+        projectPanels.values.forEach { $0.panel.orderOut(nil) }
         settingsWindow.close()
         NSApp.setActivationPolicy(.accessory)
     }
@@ -533,11 +560,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = event.window ?? NSApp.keyWindow
         let standaloneKey = botPanels.first(where: { $0.value === window })?.key
         let standaloneRef = standaloneKey.flatMap { ConversationRef(rawValue: $0) }
+        let projectKey = projectPanels.first(where: { $0.value.panel === window })?.key
+        let projectWindowState = projectKey.flatMap { projectPanels[$0]?.state }
         let scope: AppShortcutScope
         if window === chatPanel {
             scope = .mainChat
         } else if standaloneKey != nil {
             scope = .standaloneBot
+        } else if projectKey != nil {
+            scope = .standaloneProject
         } else if window === settingsWindow.window {
             scope = .settings
         } else {
@@ -547,6 +578,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let action = KeyboardShortcutMatcher.appAction(for: event, scope: scope) else {
             return false
         }
+
+        let windowToggleKey = standaloneKey ?? projectWindowState?.windowKey
 
         switch action {
         case .openSettings:
@@ -559,6 +592,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let standaloneKey {
                 botPanels[standaloneKey]?.orderOut(nil)
+                return true
+            }
+            if let projectKey {
+                closeProjectPanel(for: projectKey)
                 return true
             }
             if window === settingsWindow.window {
@@ -575,8 +612,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 appState.moreMenuToggleRevision += 1
                 return true
             }
-            if let standaloneKey {
-                appState.moreMenuToggleByBot[standaloneKey, default: 0] += 1
+            if let windowToggleKey {
+                appState.moreMenuToggleByBot[windowToggleKey, default: 0] += 1
                 return true
             }
             return false
@@ -585,8 +622,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 appState.addMenuToggleRevision += 1
                 return true
             }
-            if let standaloneKey {
-                appState.addMenuToggleByBot[standaloneKey, default: 0] += 1
+            if let windowToggleKey {
+                appState.addMenuToggleByBot[windowToggleKey, default: 0] += 1
                 return true
             }
             return false
@@ -595,27 +632,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 appState.shortcutsToggleRevision += 1
                 return true
             }
-            if let standaloneKey {
-                appState.shortcutsToggleByBot[standaloneKey, default: 0] += 1
+            if let windowToggleKey {
+                appState.shortcutsToggleByBot[windowToggleKey, default: 0] += 1
                 return true
             }
             return false
         case .togglePopoutWindow:
-            guard let targetRef = standaloneRef ?? appState.selectedConversationRef else { return false }
-            if scope == .standaloneBot {
-                appState.focusConversation(for: targetRef)
-                presentChatPanel(captureContext: false, activateKeyboard: true)
-            } else {
-                openWindow(for: targetRef)
+            if let projectWindowState {
+                focusProjectInMainWindow(projectWindowState.projectRef, conversationRef: projectWindowState.selectedConversationRef)
+                return true
             }
+            if scope == .standaloneBot, let standaloneRef {
+                appState.focusConversation(for: standaloneRef)
+                presentChatPanel(captureContext: false, activateKeyboard: true)
+                return true
+            }
+            // 主窗口停留在项目主页 / 项目会话时打开项目独立窗口；否则打开 Bot 独立窗口
+            if scope == .mainChat, let home = appState.mainProjectHome {
+                let conversationRef = appState.selectedConversationRef.flatMap { candidate -> ConversationRef? in
+                    appState.target(for: candidate)?.thread.projectId == home.projectId ? candidate : nil
+                }
+                openProjectWindow(for: home, conversationRef: conversationRef)
+                return true
+            }
+            guard let targetRef = standaloneRef ?? appState.selectedConversationRef else { return false }
+            openWindow(for: targetRef)
             return true
         case .openSessionTerminal:
-            guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
-                  let targetBot = appState.bot(for: targetRef),
+            let targetRef = projectWindowState?.selectedConversationRef ?? standaloneRef ?? appState.selectedConversationRef
+            guard let targetRef,
+                  let target = appState.target(for: targetRef),
                   let connection = appState.connection(for: targetRef) else { return false }
-            appState.sessionTerminalAction(forThreadId: targetRef.conversationId, owner: targetBot, connection: connection).action()
+            appState.sessionTerminalAction(
+                forThreadId: targetRef.conversationId,
+                owner: target.bot,
+                connection: connection
+            ).action()
             return true
         case .newThread:
+            if let projectWindowState {
+                guard let connection = appState.pool.connection(for: projectWindowState.projectRef.serverId),
+                      let project = connection.session.mirror.project(id: projectWindowState.projectRef.projectId) else {
+                    return false
+                }
+                appState.startProjectDraft(
+                    projectId: project.id,
+                    botId: project.leadBotId,
+                    on: connection,
+                    in: projectWindowState
+                )
+                return true
+            }
             let targetRef = standaloneRef ?? appState.selectedConversationRef
             let connection = appState.connection(for: targetRef)
             let isOnProjectHome = standaloneRef == nil && appState.mainDestination.projectHome != nil
@@ -637,15 +704,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return false
             }
         case .toggleWindowPin:
+            if let projectKey {
+                toggleProjectWindowPin(for: projectKey)
+                return true
+            }
             guard let standaloneRef else { return false }
             toggleStandalonePin(for: standaloneRef)
             return true
         case .focusComposer:
+            if let projectWindowState {
+                appState.bumpFocus(forWindowKey: projectWindowState.windowKey)
+                return true
+            }
             let targetRef = standaloneRef ?? appState.selectedConversationRef
             appState.bumpFocus(for: targetRef)
             return true
         case .stopRunningTask:
-            guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
+            let targetRef = projectWindowState?.selectedConversationRef ?? standaloneRef ?? appState.selectedConversationRef
+            guard let targetRef,
                   let mirror = appState.connection(for: targetRef)?.session.mirror,
                   let pending = mirror.tasks(for: targetRef.conversationId).last(where: { $0.status.isPending }) else {
                 return false
@@ -661,8 +737,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appState.selectSection(sections[index])
             return true
         case .selectPreviousBot:
+            if let projectWindowState { return cycleSelectedProjectThread(projectWindowState, delta: -1) }
             return cycleSelectedBot(delta: -1)
         case .selectNextBot:
+            if let projectWindowState { return cycleSelectedProjectThread(projectWindowState, delta: 1) }
             return cycleSelectedBot(delta: 1)
         case .selectSettingsTab(let index):
             let sections = SettingsSection.allCases
@@ -687,6 +765,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let currentIndex = items.firstIndex(where: { $0.ref == appState.selectedConversationRef }) ?? 0
         let nextIndex = (currentIndex + delta + items.count) % items.count
         appState.focusConversation(for: items[nextIndex].ref)
+        return true
+    }
+
+    /// 在项目独立窗口的开放会话间循环切换（当前为草稿时跳到首条 / 末条开放会话）
+    private func cycleSelectedProjectThread(_ windowState: ProjectWindowState, delta: Int) -> Bool {
+        guard let connection = appState.pool.connection(for: windowState.projectRef.serverId) else { return false }
+        let ids = connection.session.mirror.projectHomeRows(projectId: windowState.projectRef.projectId).map(\.id)
+        guard !ids.isEmpty else { return false }
+        let nextId: String
+        if let currentId = windowState.selectedThreadId, let index = ids.firstIndex(of: currentId) {
+            guard ids.count > 1 else { return false }
+            nextId = ids[(index + delta + ids.count) % ids.count]
+        } else {
+            nextId = delta > 0 ? ids[0] : ids[ids.count - 1]
+        }
+        appState.selectProjectWindowThread(nextId, in: windowState, on: connection)
         return true
     }
 
@@ -763,6 +857,139 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let shouldPin = !appState.pinnedConversationKeys.contains(key)
         appState.setConversationWindowPinned(shouldPin, for: ref)
         botPanels[key]?.isPinned = shouldPin
+    }
+
+    /// 项目独立窗口关闭清理：丢弃未发送草稿并刷新前台焦点（窗口面板保留以便再次打开）
+    private func cleanupProjectWindow(key: String) {
+        guard let entry = projectPanels[key] else { return }
+        appState.closeProjectWindow(entry.state)
+        syncFocusedConversation()
+    }
+
+    /// 关闭项目独立窗口（⌘W / Esc / 关闭按钮共用）
+    private func closeProjectPanel(for key: String) {
+        guard let entry = projectPanels[key] else { return }
+        cleanupProjectWindow(key: key)
+        entry.panel.orderOut(nil)
+    }
+
+    /// 项目独立窗口置顶开关（按项目窗口键跨重启持久化）
+    private func toggleProjectWindowPin(for key: String) {
+        guard let entry = projectPanels[key] else { return }
+        let windowKey = entry.state.windowKey
+        let shouldPin = !appState.pinnedConversationKeys.contains(windowKey)
+        appState.setWindowPinned(shouldPin, forWindowKey: windowKey)
+        entry.panel.isPinned = shouldPin
+    }
+
+    /// 从项目独立窗口回到主窗口：聚焦当前选中会话，无选中时聚焦项目主页
+    private func focusProjectInMainWindow(_ projectRef: ProjectHomeRef, conversationRef: ConversationRef?) {
+        if let conversationRef,
+           let target = appState.target(for: conversationRef),
+           !target.thread.isDraft,
+           target.thread.projectId == projectRef.projectId {
+            appState.focusConversation(for: conversationRef)
+        } else if let connection = appState.pool.connection(for: projectRef.serverId),
+                  connection.session.mirror.project(id: projectRef.projectId) != nil {
+            appState.openProjectHome(projectRef.projectId, on: connection)
+        }
+        presentChatPanel(captureContext: false, activateKeyboard: true)
+    }
+
+    /// 打开或聚焦项目独立两栏窗口；同一项目重复打开聚焦已有窗口，并可按传入会话切换选中
+    func openProjectWindow(for projectRef: ProjectHomeRef, conversationRef: ConversationRef? = nil) {
+        guard let connection = appState.pool.connection(for: projectRef.serverId),
+              connection.session.mirror.project(id: projectRef.projectId) != nil else { return }
+        let key = projectRef.compositeKey
+        let panel: FloatingPanel
+        let windowState: ProjectWindowState
+        if let existing = projectPanels[key] {
+            panel = existing.panel
+            windowState = existing.state
+            appState.registerProjectWindow(windowState)
+            if let conversationRef,
+               conversationRef.serverId == projectRef.serverId,
+               let thread = connection.session.mirror.thread(id: conversationRef.conversationId),
+               thread.projectId == projectRef.projectId {
+                appState.selectProjectWindowThread(thread.id, in: windowState, on: connection)
+            }
+        } else {
+            let createdState = ProjectWindowState(
+                projectRef: projectRef,
+                initialThreadId: conversationRef?.serverId == projectRef.serverId ? conversationRef?.conversationId : nil
+            )
+            let createdPanel = makeProjectPanel(for: projectRef, windowState: createdState, key: key)
+            projectPanels[key] = (createdPanel, createdState)
+            appState.registerProjectWindow(createdState)
+            panel = createdPanel
+            windowState = createdState
+        }
+
+        let visibleStandaloneCount = botPanels.values.filter(\.isVisible).count
+            + projectPanels.values.filter { $0.panel.isVisible }.count
+        if !panel.isVisible {
+            panel.orderFrontCentered(cascadeIndex: visibleStandaloneCount + 1)
+        } else {
+            panel.orderFrontRegardless()
+        }
+        if let ref = windowState.selectedConversationRef {
+            appState.notifications.clearNotifications(for: ref)
+        }
+        appState.bumpFocus(forWindowKey: windowState.windowKey)
+        NSApp.activate()
+        panel.makeKey()
+    }
+
+    private func makeProjectPanel(for projectRef: ProjectHomeRef, windowState: ProjectWindowState, key: String) -> FloatingPanel {
+        let actions = ChatWindowActions(
+            onDismiss: { [weak self] in self?.closeProjectPanel(for: key) },
+            onFocusProjectInMainWindow: { [weak self] project, conversation in
+                self?.focusProjectInMainWindow(project, conversationRef: conversation)
+            },
+            onBotDeleted: { [weak self] deleted in self?.closeStandalonePanel(for: deleted) },
+            onShowPermissions: { [weak self] in self?.showSettings(section: .general) },
+            onTogglePin: { [weak self] in self?.toggleProjectWindowPin(for: key) }
+        )
+        let panel = FloatingPanel(
+            contentViewController: ChatShell.standaloneProjectController(
+                state: appState,
+                projectWindowState: windowState,
+                actions: actions
+            ),
+            toolbarIdentifier: "LuluBotProjectWindow-\(key)",
+            frameAutosaveName: Self.projectWindowAutosaveName(for: projectRef),
+            initialSize: WindowLayout.mainDefaultSize,
+            minSize: WindowLayout.mainMinSize,
+            allowsFullScreenSpace: true
+        )
+        panel.isPinned = appState.pinnedConversationKeys.contains(windowState.windowKey)
+        panel.onEscape = { [weak self] in self?.closeProjectPanel(for: key) }
+        panel.onClose = { [weak self] in self?.cleanupProjectWindow(key: key) }
+        return panel
+    }
+
+    /// 调试路由：在正在查看的项目独立窗口内开启草稿会话（用于沙箱截图验收）
+    private func startProjectDraftInFrontProjectWindow() {
+        let entry: (key: String, panel: FloatingPanel, state: ProjectWindowState)?
+        if let keyWindow = NSApp.keyWindow, let match = projectPanels.first(where: { $0.value.panel === keyWindow }) {
+            entry = (match.key, match.value.panel, match.value.state)
+        } else if let visible = projectPanels.first(where: { $0.value.panel.isVisible }) {
+            entry = (visible.key, visible.value.panel, visible.value.state)
+        } else if let first = projectPanels.first {
+            entry = (first.key, first.value.panel, first.value.state)
+        } else {
+            entry = nil
+        }
+        guard let entry,
+              let connection = appState.pool.connection(for: entry.state.projectRef.serverId),
+              let project = connection.session.mirror.project(id: entry.state.projectRef.projectId) else { return }
+        appState.startProjectDraft(
+            projectId: project.id,
+            botId: project.leadBotId,
+            on: connection,
+            in: entry.state
+        )
+        entry.panel.makeKey()
     }
 
     func toggleQuickEntry(forceShow: Bool) {
@@ -954,6 +1181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let actions = ChatWindowActions(
             onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
             onOpenWindow: { [weak self] ref in self?.openWindow(for: ref) },
+            onOpenProjectWindow: { [weak self] projectRef, conversationRef in
+                self?.openProjectWindow(for: projectRef, conversationRef: conversationRef)
+            },
             onBotDeleted: { [weak self] deleted in self?.closeStandalonePanel(for: deleted) },
             onOpenSettings: { [weak self] in self?.showSettings() },
             onOpenServerSettings: { [weak self] in self?.showSettings(section: .server) },

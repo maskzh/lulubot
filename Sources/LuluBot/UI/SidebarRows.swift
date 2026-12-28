@@ -116,6 +116,8 @@ struct SidebarProjectRow: View, Equatable {
     let showsServerName: Bool
     let serverName: String
     let onSelect: () -> Void
+    /// 双击项目行或右键「在新窗口中打开」：打开项目独立窗口（搜索结果等无入口场景传 nil）
+    let onOpenWindow: (() -> Void)?
 
     nonisolated static func == (lhs: SidebarProjectRow, rhs: SidebarProjectRow) -> Bool {
         lhs.data == rhs.data
@@ -129,11 +131,25 @@ struct SidebarProjectRow: View, Equatable {
     }
 
     var body: some View {
-        Button(action: onSelect) {
+        Button {
+            if NSApp.currentEvent?.clickCount == 2, let onOpenWindow {
+                onOpenWindow()
+            } else {
+                onSelect()
+            }
+        } label: {
             rowContent
         }
         .buttonStyle(.plain)
         .help(helpText)
+        .nativeContextActions {
+            guard let onOpenWindow else { return MenuModel(elements: []) }
+            return MenuModel(elements: [
+                .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
+                    onOpenWindow()
+                },
+            ])
+        }
         .background(isSelected ? AnyShapeStyle(BrandTheme.selectionTintFill) : AnyShapeStyle(.clear), in: shape)
         .hoverRow(in: shape, isSelected: isSelected)
     }
@@ -190,10 +206,11 @@ struct SidebarProjectRow: View, Equatable {
     }
 }
 
-/// 侧栏已归档项目行：紧凑单行，点击进入只读项目主页
+/// 侧栏已归档项目行：紧凑单行，点击进入只读项目主页，双击在项目独立窗口中打开
 struct SidebarArchivedProjectRow: View {
     let data: ProjectListItemData
     let serverName: String
+    let onOpenWindow: () -> Void
     let onSelect: () -> Void
 
     private var shape: RoundedRectangle {
@@ -201,7 +218,13 @@ struct SidebarArchivedProjectRow: View {
     }
 
     var body: some View {
-        Button(action: onSelect) {
+        Button {
+            if NSApp.currentEvent?.clickCount == 2 {
+                onOpenWindow()
+            } else {
+                onSelect()
+            }
+        } label: {
             HStack(alignment: .center, spacing: DS.Spacing.md) {
                 ProjectIcon(size: DS.Avatar.md, cornerRadius: DS.Radius.xs)
                 VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
@@ -230,6 +253,13 @@ struct SidebarArchivedProjectRow: View {
         }
         .buttonStyle(.plain)
         .help(data.project.name)
+        .nativeContextActions {
+            MenuModel(elements: [
+                .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
+                    onOpenWindow()
+                },
+            ])
+        }
         .hoverRow(in: shape, isSelected: false)
     }
 }

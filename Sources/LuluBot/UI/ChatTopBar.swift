@@ -216,7 +216,13 @@ struct ConversationTopBar: View {
                 onOpenWindow(ref)
             })
         }
-        if let onFocusInMainWindow = actions.onFocusInMainWindow, let ref = context.ref {
+        if let projectWindow = context.projectWindowState,
+           let onFocusProject = actions.onFocusProjectInMainWindow,
+           let ref = context.ref {
+            elements.append(.action(title: L("在主窗口中打开", "Open in Main Window"), icon: .systemImage("macwindow")) {
+                onFocusProject(projectWindow.projectRef, ref)
+            })
+        } else if let onFocusInMainWindow = actions.onFocusInMainWindow, let ref = context.ref {
             elements.append(.action(title: L("在主窗口中打开", "Open in Main Window"), icon: .systemImage("macwindow")) {
                 onFocusInMainWindow(ref)
             })
@@ -333,7 +339,11 @@ struct ConversationTopBar: View {
                 keyEquivalent: "o",
                 keyEquivalentModifiers: openModifiers
             ) {
-                actions.onFocusInMainWindow?(ref)
+                if let projectWindow = context.projectWindowState {
+                    actions.onFocusProjectInMainWindow?(projectWindow.projectRef, ref)
+                } else {
+                    actions.onFocusInMainWindow?(ref)
+                }
             })
         } else {
             elements.append(.action(

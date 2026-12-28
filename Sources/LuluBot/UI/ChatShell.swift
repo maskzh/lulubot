@@ -17,12 +17,22 @@ enum ChatShell {
         MainWindowController(state: state, actions: actions)
     }
 
-    /// 独立窗口：固定一个跨服会话，无侧栏
+    /// Bot 独立窗口：固定一个跨服会话，无侧栏
     @MainActor
     static func standaloneController(state: AppState, conversationRef: ConversationRef, actions: ChatWindowActions) -> NSViewController {
-        let context = ChatWindowContext(state: state, standaloneRef: conversationRef)
+        let context = ChatWindowContext(state: state, mode: .standaloneBot(conversationRef))
         let pane = ConversationPaneController(state: state, context: context, actions: actions)
         return StandaloneWindowController(state: state, context: context, pane: pane)
+    }
+
+    /// 项目独立窗口：左侧项目会话列表 + 右侧聊天区（两栏）
+    @MainActor
+    static func standaloneProjectController(
+        state: AppState,
+        projectWindowState: ProjectWindowState,
+        actions: ChatWindowActions
+    ) -> NSViewController {
+        ProjectStandaloneWindowController(state: state, projectWindowState: projectWindowState, actions: actions)
     }
 }
 
@@ -43,7 +53,7 @@ final class MainWindowController: NSSplitViewController {
     private var didSetInitialSidebarWidth = false
 
     init(state: AppState, actions: ChatWindowActions) {
-        let context = ChatWindowContext(state: state, standaloneRef: nil)
+        let context = ChatWindowContext(state: state, mode: .main)
         self.state = state
         self.context = context
         self.actions = actions

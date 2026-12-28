@@ -69,6 +69,8 @@ public enum ComposerEditAction: Equatable, Sendable {
 public enum AppShortcutScope: Equatable, Sendable {
     case mainChat
     case standaloneBot
+    /// 项目独立窗口（左侧项目会话列表 + 右侧聊天区）
+    case standaloneProject
     case settings
     case other
 }
@@ -195,6 +197,14 @@ public enum KeyboardShortcutMatcher {
     }
 
     /// 解析应用内窗口级快捷键（`⌘,`、`⌘W`、`⌘Q`、`⌘K`、`⌘L`、`⌘.`、`⌘1`–`⌘9`、`⌃Tab`/`⌘⇧[`/`⌘⇧]` 等，兼容中文输入法标点）
+    /// 是否为聊天类窗口作用域（主窗口 / Bot 独立窗口 / 项目独立窗口）
+    private static func isChatWindowScope(_ scope: AppShortcutScope) -> Bool {
+        switch scope {
+        case .mainChat, .standaloneBot, .standaloneProject: return true
+        case .settings, .other: return false
+        }
+    }
+
     public static func appAction(
         keyCode: UInt16,
         characters: String?,
@@ -202,9 +212,10 @@ public enum KeyboardShortcutMatcher {
         scope: AppShortcutScope
     ) -> AppShortcutAction? {
         let lower = characters?.lowercased()
+        let isChatScope = isChatWindowScope(scope)
 
-        // 主聊天窗口切换上一个 / 下一个 Bot：⌃Tab / ⌃⇧Tab 或 ⌘⇧[ / ⌘⇧]
-        if scope == .mainChat {
+        // 主窗口与项目独立窗口切换上一个 / 下一个会话：⌃Tab / ⌃⇧Tab 或 ⌘⇧[ / ⌘⇧]
+        if scope == .mainChat || scope == .standaloneProject {
             if keyCode == KeyCode.tab {
                 if modifiers == .control { return .selectNextBot }
                 if modifiers == [.control, .shift] { return .selectPreviousBot }
@@ -220,7 +231,7 @@ public enum KeyboardShortcutMatcher {
         }
 
         // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 打开会话终端、⌥⌘N 开启新话题
-        if scope == .mainChat || scope == .standaloneBot {
+        if isChatScope {
             if modifiers == [.command, .option] {
                 if lower == "o" || keyCode == KeyCode.ansiO {
                     return .togglePopoutWindow
@@ -234,14 +245,14 @@ public enum KeyboardShortcutMatcher {
             }
         }
 
-        // 独立 Bot 窗口置顶：⌥⌘P（主窗口没有置顶，不响应）
-        if scope == .standaloneBot, modifiers == [.command, .option],
+        // 独立窗口（Bot / 项目）置顶：⌥⌘P（主窗口没有置顶，不响应）
+        if scope == .standaloneBot || scope == .standaloneProject, modifiers == [.command, .option],
            lower == "p" || keyCode == KeyCode.ansiP {
             return .toggleWindowPin
         }
 
         // 聊天窗口（主窗口 / 独立窗口）字号缩放：⌘+（含 ⌘= 与 ⌘⇧=）、⌘-、⌘0
-        if scope == .mainChat || scope == .standaloneBot {
+        if isChatScope {
             if modifiers == .command || modifiers == [.command, .shift] {
                 if lower == "+" || lower == "=" || keyCode == KeyCode.ansiEqual || keyCode == KeyCode.keypadPlus {
                     return .increaseFontSize
@@ -268,24 +279,22 @@ public enum KeyboardShortcutMatcher {
         if lower == "q" {
             return .quitApp
         }
-        if lower == "k", scope == .mainChat || scope == .standaloneBot {
+        if lower == "k", isChatScope {
             return .toggleMoreMenu
         }
-        if lower == "u", scope == .mainChat || scope == .standaloneBot {
+        if lower == "u", isChatScope {
             return .toggleAddMenu
         }
-        if (lower == "/" || lower == "、" || keyCode == KeyCode.ansiSlash),
-           scope == .mainChat || scope == .standaloneBot {
+        if (lower == "/" || lower == "、" || keyCode == KeyCode.ansiSlash), isChatScope {
             return .showShortcuts
         }
-        if lower == "l", scope == .mainChat || scope == .standaloneBot {
+        if lower == "l", isChatScope {
             return .focusComposer
         }
         if lower == "f" || keyCode == KeyCode.ansiF, scope == .mainChat {
             return .focusSidebarSearch
         }
-        if (lower == "." || lower == "。" || keyCode == KeyCode.ansiPeriod),
-           scope == .mainChat || scope == .standaloneBot {
+        if (lower == "." || lower == "。" || keyCode == KeyCode.ansiPeriod), isChatScope {
             return .stopRunningTask
         }
 

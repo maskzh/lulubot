@@ -212,9 +212,10 @@ struct ChatToastPane: View {
         let remoteFiles = context.remoteFiles
         let download = remoteFiles.activeDownload
         let toast = context.connection?.session.toast(visibleIn: context.target?.id)
-        let archivedProject = context.target.flatMap { target in
+        // 项目独立窗口已在侧栏展示只读提示，聊天区不再重复提示
+        let archivedProject: Project? = context.projectWindowState == nil ? context.target.flatMap { target in
             context.connection?.session.mirror.project(for: target.thread).flatMap { $0.status != .active ? $0 : nil }
-        }
+        } : nil
         VStack(spacing: DS.Spacing.md) {
             if let archivedProject {
                 ProjectReadOnlyNotice(project: archivedProject)

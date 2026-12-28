@@ -52,7 +52,7 @@ struct MacSidebarPane: View {
         .background(DS.Surface.sidebarBackground.ignoresSafeArea())
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(DS.Stroke.subtleBorder)
+                .fill(DS.Stroke.sidebarSeparator)
                 .frame(width: DS.Stroke.thin)
                 .allowsHitTesting(false)
         }
@@ -124,7 +124,9 @@ struct MacSidebarPane: View {
                     }
                 )
             case .projects:
-                SidebarProjectList(state: state)
+                SidebarProjectList(state: state) { projectRef in
+                    actions.onOpenProjectWindow?(projectRef, nil)
+                }
             case .artifacts:
                 SidebarArtifactFilterList(state: state)
             }

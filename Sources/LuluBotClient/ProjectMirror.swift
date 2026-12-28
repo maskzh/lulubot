@@ -196,6 +196,31 @@ extension EngineMirror {
         }
     }
 
+    /// 项目独立窗口会话列表行：本地未发送草稿会话（置顶，显示为「新会话」）+ 项目主页开放会话行
+    public func projectWindowRows(projectId: String) -> [ProjectHomeRow] {
+        let drafts = draftThreads.values
+            .filter { $0.projectId == projectId }
+            .sorted { lhs, rhs in
+                lhs.lastActiveAt != rhs.lastActiveAt ? lhs.lastActiveAt > rhs.lastActiveAt : lhs.id < rhs.id
+            }
+            .map { thread in
+                let bot = bots.first { $0.id == thread.botId }
+                return ProjectHomeRow(
+                    thread: thread,
+                    bot: bot,
+                    dispatcher: nil,
+                    statusLevel: .idle,
+                    statusText: L("新会话", "New Session"),
+                    prefixText: bot?.name ?? thread.botId,
+                    summary: L("尚未发送", "Not sent yet"),
+                    unreadCount: 0,
+                    isClosed: false,
+                    lastActiveAt: thread.lastActiveAt
+                )
+            }
+        return drafts + projectHomeRows(projectId: projectId)
+    }
+
     /// 项目主页「已完成」分组行（按服务端分页顺序展示）
     public func closedProjectRows(projectId: String) -> [ProjectHomeRow] {
         (closedThreadsByProject[projectId] ?? []).map { makeProjectHomeRow(thread: $0, isClosed: true) }

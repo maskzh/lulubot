@@ -1,0 +1,352 @@
+import LuluBotClient
+import LuluBotCore
+import LuluBotDesign
+import SwiftUI
+
+/// 项目独立窗口左侧栏：不透明纯色底 + 红绿灯安全区 + 项目信息 + 平铺项目会话列表（无毛玻璃）
+struct ProjectWindowSidebar: View {
+    @Bindable var state: AppState
+    let projectWindowState: ProjectWindowState
+
+    @State private var isProjectInfoPresented = false
+    @State private var pendingRenameThread: BotThread?
+    @State private var renameTitle = ""
+
+    private var connection: MacConnection? {
+        state.pool.connection(for: projectWindowState.projectRef.serverId)
+    }
+
+    var body: some View {
+        let _ = state.clientPreferences.language
+        let project = connection?.session.mirror.project(id: projectWindowState.projectRef.projectId)
+        VStack(spacing: 0) {
+            header(project: project, connection: connection)
+            if let project, project.status != .active {
+                ProjectReadOnlyNotice(project: project)
+                    .padding(.horizontal, SidebarMetrics.horizontalPadding)
+                    .padding(.bottom, DS.Spacing.sm)
+            }
+            Rectangle()
+                .fill(DS.Stroke.sidebarSeparator)
+                .frame(height: DS.Stroke.thin)
+            listContent(project: project, connection: connection)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DS.Surface.sidebarBackground.ignoresSafeArea())
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(DS.Stroke.sidebarSeparator)
+                .frame(width: DS.Stroke.thin)
+                .allowsHitTesting(false)
+        }
+        .environment(\.remoteFiles, connection?.session.remoteFiles ?? state.fallbackRemoteFiles)
+        .alert(
+            L("重命名会话", "Rename Session"),
+            isPresented: Binding(
+                get: { pendingRenameThread != nil },
+                set: { if !$0 { pendingRenameThread = nil } }
+            ),
+            presenting: pendingRenameThread
+        ) { thread in
+            TextField(L("会话名称", "Session Name"), text: $renameTitle)
+            Button(L("取消", "Cancel"), role: .cancel) { pendingRenameThread = nil }
+            Button(L("确定", "OK")) {
+                let trimmed = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    connection?.session.perform(.renameThread(threadId: thread.id, title: trimmed))
+                }
+                pendingRenameThread = nil
+            }
+        }
+    }
+
+    /// 顶部：红绿灯安全区 + 同行右侧新建会话按钮 + 项目信息行
+    private func header(project: Project?, connection: MacConnection?) -> some View {
+        VStack(spacing: DS.Spacing.md) {
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                if let project, project.status == .active, let connection {
+                    Button {
+                        state.startProjectDraft(
+                            projectId: project.id,
+                            botId: project.leadBotId,
+                            on: connection,
+                            in: projectWindowState
+                        )
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: DS.FontSize.lg, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: SidebarMetrics.createButtonSize, height: SidebarMetrics.createButtonSize)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel(L("新建会话", "New Session"))
+                    .help(L("新建会话", "New Session"))
+                }
+            }
+            .frame(height: WindowLayout.controlHeight)
+            .padding(.top, WindowLayout.edgeVerticalInset)
+            if let project, let connection {
+                projectInfoRow(project: project, connection: connection)
+            }
+        }
+        .padding(.horizontal, SidebarMetrics.horizontalPadding)
+        .padding(.bottom, DS.Spacing.md)
+    }
+
+    /// 项目信息行：圆角方形图标 + 单行项目名，点击弹出项目信息 popover
+    private func projectInfoRow(project: Project, connection: MacConnection) -> some View {
+        let overview = connection.session.mirror.projectOverview(projectId: project.id)
+        let shape = RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
+        return Button {
+            isProjectInfoPresented.toggle()
+        } label: {
+            HStack(spacing: DS.Spacing.md) {
+                ProjectIcon(
+                    size: DS.Avatar.md,
+                    isBusy: overview?.isBusy ?? false,
+                    hasWaitingConfirmation: overview?.hasWaitingConfirmation ?? false
+                )
+                Text(project.name)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
+            .padding(.vertical, DS.Spacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .hoverRow(in: shape, isSelected: false)
+        .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            ProjectInfoView(session: connection.session, projectId: project.id)
+                .frame(width: DS.Layout.popoverWidth)
+                .frame(maxHeight: DS.Layout.popoverMaxHeight)
+        }
+        .accessibilityLabel(project.name)
+        .help(project.name)
+    }
+
+    /// 会话列表主体：平铺项目主页开放会话行，空项目 / 已删除项目给出占位提示
+    @ViewBuilder
+    private func listContent(project: Project?, connection: MacConnection?) -> some View {
+        if let connection {
+            let rows = project.map { connection.session.mirror.projectWindowRows(projectId: $0.id) } ?? []
+            if rows.isEmpty {
+                emptyHint(project: project)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: SidebarMetrics.rowSpacing) {
+                        ForEach(rows) { row in
+                            ProjectWindowThreadRow(
+                                row: row,
+                                isSelected: projectWindowState.selectedThreadId == row.id,
+                                isProjectActive: project?.status == .active,
+                                onSelect: {
+                                    state.selectProjectWindowThread(row.id, in: projectWindowState, on: connection)
+                                },
+                                menu: { rowMenu(for: row, project: project, connection: connection) }
+                            )
+                            .equatable()
+                            .environment(\.remoteFiles, connection.session.remoteFiles)
+                        }
+                    }
+                    .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
+                    .padding(.vertical, DS.Spacing.sm)
+                }
+                .scrollIndicators(.never)
+                .scrollEdgeEffectStyle(.soft, for: .all)
+            }
+        } else {
+            SidebarEmptyHint(
+                symbol: "folder.badge.questionmark",
+                title: L("项目已不存在", "Project Not Found"),
+                message: L("该项目所在的服务器已移除", "The server for this project was removed")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    /// 项目为空 / 已归档 / 已删除时的侧栏占位提示
+    private func emptyHint(project: Project?) -> some View {
+        if let project {
+            if project.status == .active {
+                return SidebarEmptyHint(
+                    symbol: "bubble.left.and.bubble.right",
+                    title: L("还没有会话", "No Sessions Yet"),
+                    message: L("点右上角 + 新建会话", "Click + at the top to start a new session")
+                )
+            }
+            return SidebarEmptyHint(
+                symbol: "bubble.left.and.bubble.right",
+                title: L("暂无开放会话", "No Open Sessions"),
+                message: L("已归档项目仅可查看历史会话", "Archived projects are read-only")
+            )
+        }
+        return SidebarEmptyHint(
+            symbol: "folder.badge.questionmark",
+            title: L("项目已不存在", "Project Not Found"),
+            message: L("该项目可能已被删除", "This project may have been deleted")
+        )
+    }
+
+    /// 会话行原生右键菜单：重命名 / 完成 / 在 Rex 或终端中打开会话
+    private func rowMenu(for row: ProjectHomeRow, project: Project?, connection: MacConnection) -> MenuModel {
+        var elements: [MenuElement] = []
+        if project?.status == .active {
+            elements.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
+                renameTitle = row.thread.title
+                pendingRenameThread = row.thread
+            })
+            if !row.thread.isDefault {
+                elements.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark.circle")) {
+                    Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
+                })
+            }
+        }
+        if let bot = row.bot {
+            let entry = state.sessionTerminalEntry(for: connection)
+            let title = switch entry {
+            case .rex: L("在 Rex 中打开会话", "Open Session in Rex")
+            case .terminal: L("在终端中打开会话", "Open Session in Terminal")
+            }
+            elements.append(.action(title: title, icon: .systemImage(SessionTerminalEntry.symbolName)) {
+                state.sessionTerminalAction(for: row.thread, owner: bot, connection: connection).action()
+            })
+        }
+        return MenuModel(elements: elements)
+    }
+}
+
+/// 项目独立窗口侧栏会话行（桌面紧凑行）：成员头像 + 状态点、会话标题、相对时间、实时动态 / 等你确认橙色突出、未读角标
+struct ProjectWindowThreadRow: View, Equatable {
+    let row: ProjectHomeRow
+    let isSelected: Bool
+    let isProjectActive: Bool
+    let onSelect: @MainActor () -> Void
+    let menu: @MainActor () -> MenuModel
+
+    /// 仅按展示数据比较，事件刷新时未变化的行跳过重建（闭包不参与比较）
+    nonisolated static func == (lhs: ProjectWindowThreadRow, rhs: ProjectWindowThreadRow) -> Bool {
+        lhs.row == rhs.row && lhs.isSelected == rhs.isSelected && lhs.isProjectActive == rhs.isProjectActive
+    }
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
+    }
+
+    var body: some View {
+        Button(action: onSelect) {
+            rowContent
+        }
+        .buttonStyle(.plain)
+        .help(row.previewText)
+        .nativeContextActions(menu)
+        .background(isSelected ? AnyShapeStyle(BrandTheme.selectionTintFill) : AnyShapeStyle(.clear), in: shape)
+        .hoverRow(in: shape, isSelected: isSelected)
+    }
+
+    private var rowContent: some View {
+        HStack(alignment: .top, spacing: DS.Spacing.md) {
+            avatar
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                HStack(alignment: .center, spacing: DS.Spacing.xs) {
+                    Text(row.thread.title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    Spacer(minLength: DS.Spacing.xxs)
+                    Text(ChatTimeFormat.listStamp(row.lastActiveAt))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                HStack(alignment: .top, spacing: DS.Spacing.xs) {
+                    detailLine
+                        .font(.caption)
+                        .lineSpacing(DS.Spacing.xxs)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if row.unreadCount > 0 {
+                        UnreadCountBadge(count: row.unreadCount)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
+        .padding(.vertical, SidebarMetrics.rowVerticalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(shape)
+    }
+
+    /// 副标题：前缀次要色 + 实时动态正文（等你确认橙色突出、工作中主色、空闲次要色）
+    private var detailLine: Text {
+        Text("\(Text("\(row.prefixText)\(L("：", ": "))").foregroundStyle(Color.secondary))\(Text(row.detailText).foregroundStyle(detailColor))")
+    }
+
+    private var detailColor: Color {
+        switch row.statusLevel {
+        case .waitingConfirmation: return .orange
+        case .working: return .primary
+        case .idle, .closed: return .secondary
+        }
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if let bot = row.bot {
+            BotAvatar(bot: bot, size: SidebarMetrics.avatarSize, status: avatarStatus)
+        } else {
+            Circle()
+                .fill(DS.Surface.avatarNeutralFill)
+                .frame(width: SidebarMetrics.avatarSize, height: SidebarMetrics.avatarSize)
+        }
+    }
+
+    /// 头像状态圆点：等你确认 / 工作中对应运行时状态，空闲与已完成不显示
+    private var avatarStatus: BotRuntimeState? {
+        switch row.statusLevel {
+        case .waitingConfirmation: return .blocked
+        case .working: return .working
+        case .idle, .closed: return nil
+        }
+    }
+}
+
+/// 项目独立窗口右侧空态（项目暂无会话 / 非活跃 / 已删除）
+struct ProjectWindowEmptyView: View {
+    let project: Project?
+    let onNewDraft: () -> Void
+
+    var body: some View {
+        Group {
+            if let project {
+                if project.status == .active {
+                    ContentUnavailableView {
+                        Label(L("还没有会话", "No Sessions Yet"), systemImage: "bubble.left.and.bubble.right")
+                    } description: {
+                        Text(L("点右上角 + 或下方按钮新建会话", "Click + or the button below to start a new session"))
+                    } actions: {
+                        Button(L("新建会话", "New Session"), action: onNewDraft)
+                            .buttonStyle(.bordered)
+                    }
+                } else {
+                    ContentUnavailableView(L("暂无开放会话", "No Open Sessions"), systemImage: "bubble.left.and.bubble.right")
+                }
+            } else {
+                ContentUnavailableView(L("项目已不存在", "Project Not Found"), systemImage: "folder.badge.questionmark")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

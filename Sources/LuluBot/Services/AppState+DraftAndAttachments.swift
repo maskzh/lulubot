@@ -91,6 +91,16 @@ extension AppState {
         }
     }
 
+    /// 项目独立窗口输入框聚焦修订号（按窗口隔离键独立计数，不随主窗口切换联动）
+    func focusRevision(forWindowKey key: String) -> Int {
+        focusRevisionsByWindowKey[key] ?? 0
+    }
+
+    /// 聚焦项目独立窗口的输入框
+    func bumpFocus(forWindowKey key: String) {
+        focusRevisionsByWindowKey[key, default: 0] += 1
+    }
+
     // MARK: - 桌面上下文采集
 
     /// 通过原生系统文件选择器添加文件、图片或目录到当前对话输入框
