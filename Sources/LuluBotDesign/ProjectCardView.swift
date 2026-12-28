@@ -8,8 +8,6 @@ public struct ProjectCardView: View {
     /// 多服务器且未按单服筛选时展示在元信息末尾的服务器名
     let serverName: String?
 
-    /// 成员叠放头像最多展示人数
-    private static let maxVisibleMembers = 3
     /// 卡片头部项目图标边长
     private static var iconSize: CGFloat { DS.Avatar.md }
 
@@ -31,7 +29,6 @@ public struct ProjectCardView: View {
             Divider()
             metaRow
         }
-        .padding(.vertical, DS.Spacing.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -180,33 +177,13 @@ public struct ProjectCardView: View {
         return result
     }
 
-    /// 成员叠放头像组：最多 3 个，超出以 +N 小圆胶囊收尾，描边与卡片底色一致防粘连
-    @ViewBuilder
+    /// 成员叠放头像组：复用共享稳定组件 `BotAvatarStack`
     private var memberAvatars: some View {
-        let visible = Array(overview.memberBots.prefix(Self.maxVisibleMembers))
-        let overflow = overview.memberBots.count - visible.count
-        if !visible.isEmpty || overflow > 0 {
-            HStack(spacing: -DS.Spacing.xs) {
-                ForEach(visible) { bot in
-                    BotAvatar(bot: bot, size: DS.Avatar.sm)
-                        .overlay {
-                            Circle().strokeBorder(DS.Surface.groupedCardBackground, lineWidth: DS.Avatar.stackedRimWidth)
-                        }
-                }
-                if overflow > 0 {
-                    Text("+\(overflow)")
-                        .font(.system(size: DS.FontSize.xs, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: DS.Avatar.sm, height: DS.Avatar.sm)
-                        .background(DS.Surface.avatarNeutralFill, in: Circle())
-                        .overlay {
-                            Circle().strokeBorder(DS.Surface.groupedCardBackground, lineWidth: DS.Avatar.stackedRimWidth)
-                        }
-                        .accessibilityLabel(L("另有 \(overflow) 位成员", "\(overflow) more members"))
-                }
-            }
-            .fixedSize()
-        }
+        BotAvatarStack(
+            bots: overview.memberBots,
+            avatarSize: DS.Avatar.sm,
+            rimColor: DS.Surface.groupedCardBackground
+        )
     }
 }
 

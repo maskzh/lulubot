@@ -62,9 +62,6 @@ public struct MessageSearchHitRow: View {
 public struct SearchResultGroupHeader: View {
     let group: MessageSearchGroup
 
-    /// 搜索分组小头像里 emoji 字号占直径的比例（比列表大头像更收敛，避免 emoji 撑满圆圈）
-    private static let avatarEmojiScale: CGFloat = 0.44
-
     public init(group: MessageSearchGroup) {
         self.group = group
     }
@@ -73,7 +70,7 @@ public struct SearchResultGroupHeader: View {
         HStack(spacing: DS.Spacing.sm) {
             switch group.avatar {
             case .bot(let bot):
-                BotAvatar(bot: bot, size: DS.Avatar.sm, emojiScale: Self.avatarEmojiScale)
+                BotAvatar(bot: bot, size: DS.Avatar.sm)
             case .none:
                 EmptyView()
             }

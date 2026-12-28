@@ -62,21 +62,35 @@ public struct LuluAvatar: View {
 }
 
 /// Bot 头像：鹿鹿角色、自定义图片（由各端加载后传入）、emoji，或名字首字
+///
+/// **稳定比例不变量**：emoji 相对圆形背景的视觉留白始终与首页大头像对齐，由 `emojiScale(for:)` 按尺寸自动收敛
+/// （小头像 `<= DS.Avatar.md` 取 `0.44`，大头像 `>= DS.Avatar.xl` 取 `0.56`，中间线性过渡），调用方无需也不应手调比例。
 public struct BotAvatarView: View {
-    /// emoji 字号占头像直径的默认比例
+    /// 大头像（`>= DS.Avatar.xl`，含首页 48pt 列表头像）emoji 字号占圆形直径的比例
     public static let defaultEmojiScale: CGFloat = 0.56
+    /// 小头像（`<= DS.Avatar.md`）emoji 字号占圆形直径的比例：补偿 Apple Color Emoji 小字号光学偏大，使圆形留白比例与首页一致
+    public static let compactEmojiScale: CGFloat = 0.44
+    /// 按头像圆形直径返回与首页视觉留白一致的 emoji 缩放比例
+    public static func emojiScale(for size: CGFloat) -> CGFloat {
+        let lower = DS.Avatar.md
+        let upper = DS.Avatar.xl
+        if size <= lower { return compactEmojiScale }
+        if size >= upper { return defaultEmojiScale }
+        let progress = (size - lower) / (upper - lower)
+        return compactEmojiScale + (defaultEmojiScale - compactEmojiScale) * progress
+    }
     let bot: Bot
     let size: CGFloat
     /// 自定义头像图片（头像为图片路径时由调用方加载）
     let image: Image?
-    /// emoji 字号占头像直径的比例（小头像可调小，避免 emoji 视觉上撑满圆圈）
+    /// emoji 字号占头像直径的比例（默认由 `emojiScale(for:)` 按尺寸自动派生）
     let emojiScale: CGFloat
 
-    public init(bot: Bot, size: CGFloat, image: Image? = nil, emojiScale: CGFloat = Self.defaultEmojiScale) {
+    public init(bot: Bot, size: CGFloat, image: Image? = nil, emojiScale: CGFloat? = nil) {
         self.bot = bot
         self.size = size
         self.image = image
-        self.emojiScale = emojiScale
+        self.emojiScale = emojiScale ?? Self.emojiScale(for: size)
     }
 
     public var body: some View {
@@ -129,7 +143,7 @@ public struct BotAvatar: View {
     var size: CGFloat = 28
     var status: BotRuntimeState?
     var unreadCount: Int = 0
-    var emojiScale: CGFloat = BotAvatarView.defaultEmojiScale
+    var emojiScale: CGFloat?
     @Environment(\.remoteFiles) private var remoteFiles
 
     public init(
@@ -137,7 +151,7 @@ public struct BotAvatar: View {
         size: CGFloat = 28,
         status: BotRuntimeState? = nil,
         unreadCount: Int = 0,
-        emojiScale: CGFloat = BotAvatarView.defaultEmojiScale
+        emojiScale: CGFloat? = nil
     ) {
         self.bot = bot
         self.size = size
@@ -159,6 +173,63 @@ public struct BotAvatar: View {
                 .botStatusBadge(state: .idle, avatarSize: size, isLead: bot.isLead, unreadCount: unreadCount)
         } else {
             BotAvatarView(bot: bot, size: size, image: image, emojiScale: emojiScale)
+        }
+    }
+}
+
+/// 叠放成员头像组（Mac 与 iOS 共用稳定组件）：
+/// 每个头像保留完整 `avatarSize` 圆形背景，分隔描边画在圆外（`.padding(rimWidth)` + 外层底色圆），
+/// 严禁使用 `.strokeBorder` 内缩挤压圆形背景；超出 `maxVisible` 时以独立胶囊展示 `+N`。
+public struct BotAvatarStack: View {
+    let bots: [Bot]
+    let avatarSize: CGFloat
+    let maxVisible: Int
+    let rimColor: Color
+    let rimWidth: CGFloat
+
+    /// 默认最多展示的头像个数
+    public static let defaultMaxVisible = 3
+
+    public init(
+        bots: [Bot],
+        avatarSize: CGFloat = DS.Avatar.sm,
+        maxVisible: Int = Self.defaultMaxVisible,
+        rimColor: Color = DS.Surface.groupedCardBackground,
+        rimWidth: CGFloat = DS.Avatar.stackedRimWidth
+    ) {
+        self.bots = bots
+        self.avatarSize = avatarSize
+        self.maxVisible = maxVisible
+        self.rimColor = rimColor
+        self.rimWidth = rimWidth
+    }
+
+    public var body: some View {
+        let visible = Array(bots.prefix(maxVisible))
+        let overflow = bots.count - visible.count
+        if !visible.isEmpty || overflow > 0 {
+            HStack(spacing: DS.Spacing.xs) {
+                if !visible.isEmpty {
+                    HStack(spacing: -(DS.Spacing.xs + rimWidth)) {
+                        ForEach(visible) { bot in
+                            BotAvatar(bot: bot, size: avatarSize)
+                                .padding(rimWidth)
+                                .background(rimColor, in: Circle())
+                        }
+                    }
+                }
+                if overflow > 0 {
+                    Text("+\(overflow)")
+                        .font(.system(size: DS.FontSize.avatarOverflow, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, DS.Spacing.sm)
+                        .frame(minWidth: avatarSize, minHeight: avatarSize, maxHeight: avatarSize)
+                        .background(DS.Surface.avatarNeutralFill, in: Capsule())
+                        .accessibilityLabel(L("另有 \(overflow) 位成员", "\(overflow) more members"))
+                }
+            }
+            .fixedSize()
         }
     }
 }

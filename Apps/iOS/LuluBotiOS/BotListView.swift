@@ -158,7 +158,8 @@ struct BotListView: View {
         if section == .projects {
             projectList
                 .listStyle(.insetGrouped)
-                .listSectionSpacing(DS.Spacing.section)
+                .listSectionSpacing(DS.Spacing.lg)
+                .contentMargins(.top, DS.Spacing.md, for: .scrollContent)
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .scrollDismissesKeyboard(.interactively)
         } else {
@@ -235,6 +236,12 @@ struct BotListView: View {
         }
         .tint(.primary)
         .environment(\.remoteFiles, item.connection.session.remoteFiles)
+        .listRowInsets(EdgeInsets(
+            top: DS.Spacing.lg,
+            leading: DS.Spacing.xl,
+            bottom: DS.Spacing.lg,
+            trailing: DS.Spacing.xl
+        ))
         .listRowSeparator(.hidden)
     }
 
@@ -543,8 +550,6 @@ enum BotListRowMetrics {
     static let headerMetaSpacing: CGFloat = 4
     /// 标题右侧 Agent 品牌图标尺寸（略小于标题字高，与定时任务胶囊协调）
     static let agentIconSize: CGFloat = DS.FontSize.sm
-    /// 搜索结果分组小头像里 emoji 字号占直径的比例（比列表大头像更收敛，避免 emoji 显得撑满圆圈）
-    static let searchAvatarEmojiScale: CGFloat = 0.44
 }
 
 /// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行（含名称、附带图标与右侧置顶/时间），下方固定两行摘要与右侧未读胶囊
