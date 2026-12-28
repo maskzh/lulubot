@@ -3,7 +3,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 输入框实际宽度（由 ChatShell 布局时回写）：
+/// 输入框实际宽度（由对话面板布局时回写）：
 /// NSHostingView 的 intrinsicContentSize 不带宽度约束，多行文字会按单行算高，窗口较窄时卡片底部被裁
 @MainActor
 @Observable
