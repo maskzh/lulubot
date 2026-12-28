@@ -8,38 +8,25 @@ extension View {
     /// 在 Mac 上以窗口级居中 Sheet 呈现内容（不依赖所在 NSHostingView 承载 sheet，适合 NSTableView cell 等复用宿主）
     func macWindowSheet<SheetContent: View>(
         isPresented: Binding<Bool>,
-        width: CGFloat,
-        maxHeight: CGFloat,
-        heightRatio: CGFloat = 1,
+        sizing: MacSheetSizing,
         @ViewBuilder content: @escaping (MacSheetContext) -> SheetContent
     ) -> some View {
         modifier(MacWindowSheetModifier(
             isPresented: isPresented,
-            width: width,
-            maxHeight: maxHeight,
-            heightRatio: heightRatio,
+            sizing: sizing,
             sheetContent: content
         ))
     }
 
-    /// 让 Mac 原生 `.sheet` 支持点击 Sheet 外遮罩关闭（挂在 sheet 内容根视图上）
-    public func macSheetBackdropDismiss(isPresented: Binding<Bool>) -> some View {
-        modifier(MacSheetBackdropDismissModifier(isPresented: isPresented))
-    }
-
-    /// 让 Mac 原生 `.sheet` 按父窗口尺寸封顶内容宽高并支持点击遮罩关闭
+    /// 让 Mac 原生 `.sheet` 按父窗口尺寸与档位动态伸缩并支持点击遮罩关闭
     public func macSheet<SheetContent: View>(
         isPresented: Binding<Bool>,
-        idealWidth: CGFloat,
-        maxHeight: CGFloat,
-        heightRatio: CGFloat = 1,
+        sizing: MacSheetSizing,
         @ViewBuilder content: @escaping (CGSize) -> SheetContent
     ) -> some View {
         modifier(MacNativeSheetModifier(
             isPresented: isPresented,
-            idealWidth: idealWidth,
-            maxHeight: maxHeight,
-            heightRatio: heightRatio,
+            sizing: sizing,
             sheetContent: content
         ))
     }
@@ -47,17 +34,13 @@ extension View {
 
 private struct MacWindowSheetModifier<SheetContent: View>: ViewModifier {
     @Binding var isPresented: Bool
-    let width: CGFloat
-    let maxHeight: CGFloat
-    let heightRatio: CGFloat
+    let sizing: MacSheetSizing
     let sheetContent: (MacSheetContext) -> SheetContent
 
     func body(content: Content) -> some View {
         content.background(MacWindowSheetAnchorView(
             isPresented: $isPresented,
-            width: width,
-            maxHeight: maxHeight,
-            heightRatio: heightRatio,
+            sizing: sizing,
             sheetContent: sheetContent
         ))
     }
@@ -65,9 +48,7 @@ private struct MacWindowSheetModifier<SheetContent: View>: ViewModifier {
 
 private struct MacWindowSheetAnchorView<SheetContent: View>: NSViewRepresentable {
     @Binding var isPresented: Bool
-    let width: CGFloat
-    let maxHeight: CGFloat
-    let heightRatio: CGFloat
+    let sizing: MacSheetSizing
     let sheetContent: (MacSheetContext) -> SheetContent
 
     func makeCoordinator() -> Coordinator {
@@ -86,7 +67,7 @@ private struct MacWindowSheetAnchorView<SheetContent: View>: NSViewRepresentable
         let coordinator = context.coordinator
         coordinator.isPresented = isPresented
         coordinator.binding = $isPresented
-        coordinator.request = SheetRequest(width: width, maxHeight: maxHeight, heightRatio: heightRatio) { context in
+        coordinator.request = SheetRequest(sizing: sizing) { context in
             AnyView(sheetContent(context))
         }
         coordinator.windowDidChange(view.window)
@@ -98,9 +79,7 @@ private struct MacWindowSheetAnchorView<SheetContent: View>: NSViewRepresentable
 
     /// 窗口级 Sheet 的呈现请求
     struct SheetRequest {
-        let width: CGFloat
-        let maxHeight: CGFloat
-        let heightRatio: CGFloat
+        let sizing: MacSheetSizing
         let content: @MainActor (MacSheetContext) -> AnyView
     }
 
@@ -122,9 +101,7 @@ private struct MacWindowSheetAnchorView<SheetContent: View>: NSViewRepresentable
                 guard presenter == nil, let window, let request else { return }
                 presenter = MacSheetPresenter.present(
                     on: window,
-                    width: request.width,
-                    maxHeight: request.maxHeight,
-                    heightRatio: request.heightRatio,
+                    sizing: request.sizing,
                     onDismiss: { [weak self] in
                         guard let self else { return }
                         self.presenter = nil
@@ -160,16 +137,96 @@ private struct MacWindowSheetAnchorView<SheetContent: View>: NSViewRepresentable
     }
 }
 
-private struct MacSheetBackdropDismissModifier: ViewModifier {
-    let isPresented: Binding<Bool>
+/// 触发视图所在父窗口的弱引用盒子（不刷新 SwiftUI 状态）
+private final class MacParentWindowBox {
+    weak var window: NSWindow?
+}
 
-    func body(content: Content) -> some View {
-        content.background(MacSheetBackdropProbe(isPresented: isPresented))
+/// 只记录所在父窗口的轻量锚点：不注册通知、不触发视图刷新，Sheet 打开时同步读取最新父窗口尺寸
+private struct MacParentWindowAnchor: NSViewRepresentable {
+    let box: MacParentWindowBox
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.box = box
+        return view
+    }
+
+    func updateNSView(_ view: AnchorView, context: Context) {
+        view.box = box
+    }
+
+    final class AnchorView: NSView {
+        var box: MacParentWindowBox?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            box?.window = window
+        }
     }
 }
 
-private struct MacSheetBackdropProbe: NSViewRepresentable {
-    let isPresented: Binding<Bool>
+private struct MacNativeSheetModifier<SheetContent: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let sizing: MacSheetSizing
+    let sheetContent: (CGSize) -> SheetContent
+    @State private var anchorBox = MacParentWindowBox()
+
+    func body(content: Content) -> some View {
+        content
+            .background(MacParentWindowAnchor(box: anchorBox))
+            .sheet(isPresented: $isPresented) {
+                MacNativeSheetHost(
+                    isPresented: $isPresented,
+                    sizing: sizing,
+                    fallbackParent: anchorBox.window,
+                    sheetContent: sheetContent
+                )
+            }
+    }
+}
+
+/// 原生 `.sheet` 内部宿主：打开瞬间同步读取父窗口尺寸，打开期间随父窗口缩放实时更新
+private struct MacNativeSheetHost<SheetContent: View>: View {
+    @Binding var isPresented: Bool
+    let sizing: MacSheetSizing
+    let fallbackParent: NSWindow?
+    let sheetContent: (CGSize) -> SheetContent
+    @State private var parentSize: CGSize
+
+    init(
+        isPresented: Binding<Bool>,
+        sizing: MacSheetSizing,
+        fallbackParent: NSWindow?,
+        @ViewBuilder sheetContent: @escaping (CGSize) -> SheetContent
+    ) {
+        self._isPresented = isPresented
+        self.sizing = sizing
+        self.fallbackParent = fallbackParent
+        self.sheetContent = sheetContent
+        _parentSize = State(initialValue: fallbackParent.map(MacSheetLayout.parentContentSize(of:)) ?? .zero)
+    }
+
+    var body: some View {
+        // 先读取 parentSize 建立 SwiftUI 依赖，避免 `??` 短路导致父窗口缩放时 body 不重算
+        let tracked = parentSize
+        let liveParentSize = fallbackParent.map(MacSheetLayout.parentContentSize(of:)) ?? tracked
+        let size = MacSheetLayout.size(for: sizing, parentSize: liveParentSize)
+        sheetContent(size)
+            .frame(width: size.width)
+            .background(MacSheetWindowProbe(
+                isPresented: $isPresented,
+                fallbackParent: fallbackParent,
+                parentSize: $parentSize
+            ))
+    }
+}
+
+/// 原生 `.sheet` 内部窗口探针：打开期间监听父窗口缩放、同步最新父窗口尺寸并承载点击遮罩关闭
+private struct MacSheetWindowProbe: NSViewRepresentable {
+    @Binding var isPresented: Bool
+    let fallbackParent: NSWindow?
+    @Binding var parentSize: CGSize
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -184,141 +241,112 @@ private struct MacSheetBackdropProbe: NSViewRepresentable {
     }
 
     func updateNSView(_ view: ProbeView, context: Context) {
-        context.coordinator.isPresented = isPresented.wrappedValue
-        context.coordinator.dismiss = { isPresented.wrappedValue = false }
-        context.coordinator.windowDidChange(view.window)
-        context.coordinator.sync()
+        let coordinator = context.coordinator
+        coordinator.isPresented = isPresented
+        coordinator.fallbackParent = fallbackParent
+        coordinator.parentSize = $parentSize
+        coordinator.dismiss = { isPresented = false }
+        coordinator.windowDidChange(view.window)
     }
 
     static func dismantleNSView(_ nsView: ProbeView, coordinator: Coordinator) {
-        coordinator.stop()
+        coordinator.tearDown()
     }
 
     @MainActor
-    final class Coordinator {
+    final class Coordinator: NSObject {
         weak var window: NSWindow?
         var isPresented = false
+        weak var fallbackParent: NSWindow?
+        var parentSize: Binding<CGSize>?
         var dismiss: (() -> Void)?
+        private weak var observedParent: NSWindow?
         private var monitor: MacSheetBackdropDismissMonitor?
 
         func windowDidChange(_ next: NSWindow?) {
             window = next
-            sync()
+            syncBackdrop()
+            syncParentObserver()
+            report()
+            if window?.sheetParent == nil, fallbackParent == nil {
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.syncParentObserver()
+                        self.report()
+                    }
+                }
+            }
         }
 
-        func sync() {
+        func syncBackdrop() {
             guard isPresented, let window else {
-                stop()
+                monitor?.stop()
+                monitor = nil
                 return
             }
             guard monitor == nil else { return }
             monitor = MacSheetBackdropDismissMonitor(sheetWindow: window) { [weak self] in
                 guard let self else { return }
-                self.stop()
+                self.monitor?.stop()
+                self.monitor = nil
                 self.isPresented = false
                 self.dismiss?()
             }
         }
 
-        func stop() {
-            monitor?.stop()
-            monitor = nil
-        }
-    }
-
-    final class ProbeView: NSView {
-        var onWindowChange: ((NSWindow?) -> Void)?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            onWindowChange?(window)
-        }
-    }
-}
-
-private struct MacNativeSheetModifier<SheetContent: View>: ViewModifier {
-    @Binding var isPresented: Bool
-    let idealWidth: CGFloat
-    let maxHeight: CGFloat
-    let heightRatio: CGFloat
-    let sheetContent: (CGSize) -> SheetContent
-    @State private var parentSize: CGSize = .zero
-
-    func body(content: Content) -> some View {
-        content
-            .background(MacWindowSizeProbe(size: $parentSize))
-            .sheet(isPresented: $isPresented) {
-                let size = MacSheetLayout.constrainedSize(
-                    idealWidth: idealWidth,
-                    maxHeight: maxHeight,
-                    parentSize: parentSize,
-                    heightRatio: heightRatio
-                )
-                sheetContent(size)
-                    .frame(width: size.width)
-                    .macSheetBackdropDismiss(isPresented: $isPresented)
-            }
-    }
-}
-
-private struct MacWindowSizeProbe: NSViewRepresentable {
-    @Binding var size: CGSize
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(size: $size)
-    }
-
-    func makeNSView(context: Context) -> ProbeView {
-        let view = ProbeView()
-        view.onWindowChange = { [weak coordinator = context.coordinator] window in
-            coordinator?.observe(window)
-        }
-        return view
-    }
-
-    func updateNSView(_ view: ProbeView, context: Context) {
-        context.coordinator.observe(view.window)
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        private let size: Binding<CGSize>
-        private weak var window: NSWindow?
-
-        init(size: Binding<CGSize>) {
-            self.size = size
-        }
-
-        func observe(_ next: NSWindow?) {
-            guard window !== next else {
-                report()
+        func syncParentObserver() {
+            guard isPresented, let parent = window?.sheetParent ?? fallbackParent else {
+                stopObservingParent()
                 return
             }
-            if let window {
-                NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: window)
-            }
-            window = next
-            guard let next else { return }
-            NotificationCenter.default.addObserver(self, selector: #selector(windowDidResize), name: NSWindow.didResizeNotification, object: next)
+            guard observedParent !== parent else { return }
+            stopObservingParent()
+            observedParent = parent
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(parentDidResize),
+                name: NSWindow.didResizeNotification,
+                object: parent
+            )
             report()
         }
 
-        @objc private func windowDidResize() {
+        @objc private func parentDidResize() {
             report()
         }
 
         private func report() {
-            guard let window else { return }
-            let next = MacSheetLayout.parentContentSize(of: window)
-            guard size.wrappedValue != next else { return }
-            DispatchQueue.main.async { [size] in
+            guard let parent = window?.sheetParent ?? fallbackParent, let parentSize else { return }
+            let next = MacSheetLayout.parentContentSize(of: parent)
+            guard parentSize.wrappedValue != next else { return }
+            DispatchQueue.main.async { [parentSize] in
                 MainActor.assumeIsolated {
-                    size.wrappedValue = next
+                    if parentSize.wrappedValue != next {
+                        parentSize.wrappedValue = next
+                    }
                 }
             }
         }
 
-        deinit {
+        private func stopObservingParent() {
+            if let observedParent {
+                NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: observedParent)
+            }
+            observedParent = nil
+        }
+
+        func tearDown() {
+            stopObservingParent()
+            monitor?.stop()
+            monitor = nil
+            window = nil
+            fallbackParent = nil
+            parentSize = nil
+            dismiss = nil
+        }
+
+        isolated deinit {
             NotificationCenter.default.removeObserver(self)
         }
     }

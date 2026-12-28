@@ -10,14 +10,12 @@ import LuluBotCore
 @Suite("文本详情弹窗布局")
 struct TextDetailPopoverLayoutTests {
     #if os(macOS)
-    /// 用与 Sheet 呈现器相同的约束尺寸测量视图拟合大小
+    /// 用与 Sheet 呈现器相同的 `NSHostingController.sizeThatFits` 路径测量视图尺寸
     @MainActor
     private func measuredSize(for view: some View, width: CGFloat, maxHeight: CGFloat) -> CGSize {
-        let hosting = NSHostingView(rootView: view)
-        hosting.invalidateIntrinsicContentSize()
-        hosting.layoutSubtreeIfNeeded()
-        let fitting = hosting.fittingSize
-        return CGSize(width: min(fitting.width, width), height: min(fitting.height, maxHeight))
+        let hosting = NSHostingController(rootView: view)
+        let fitting = hosting.sizeThatFits(in: CGSize(width: width, height: maxHeight))
+        return CGSize(width: min(max(fitting.width, 1), width), height: min(max(fitting.height, 1), maxHeight))
     }
 
     @MainActor
@@ -35,13 +33,19 @@ struct TextDetailPopoverLayoutTests {
         return root.subviews.contains { containsMarkdownView(in: $0) }
     }
 
-    @Test("TextDetailPopover 超长文本受 macDetailSheetMaxHeight 约束不撑爆，短文本紧贴自然高度")
+    /// 900×700 父窗口下阅读 / 详情档的动态宽高
+    private static func detailSheetSize(parentSize: CGSize = CGSize(width: 900, height: 700)) -> CGSize {
+        MacSheetLayout.size(for: .detail, parentSize: parentSize)
+    }
+
+    @Test("TextDetailPopover 超长文本受详情档 Sheet 高度上限约束不撑爆，短文本紧贴自然高度")
     @MainActor
     func textDetailPopoverHeightBoundedForLongTextAndCompactForShortText() {
-        let width = DS.Layout.macSheetWidth
-        let maxHeight = DS.Layout.macDetailSheetMaxHeight
+        let sheetSize = Self.detailSheetSize()
+        let width = sheetSize.width
+        let maxHeight = sheetSize.height
         func measuredHeight(for text: String) -> CGFloat {
-            let view = TextDetailPopover(text: text, maxWidth: width, maxHeight: maxHeight) {
+            let view = TextDetailPopover(text: text, maxWidth: width) {
                 Text("原文")
                     .font(.headline)
             }
@@ -64,10 +68,11 @@ struct TextDetailPopoverLayoutTests {
     @Test("超长内容滚动容器贴满弹窗左右与底边，滚动条不内缩且底部不被外边距截断")
     @MainActor
     func longContentScrollViewTouchesPopoverEdges() throws {
-        let width = DS.Layout.macSheetWidth
-        let maxHeight = DS.Layout.macDetailSheetMaxHeight
+        let sheetSize = Self.detailSheetSize()
+        let width = sheetSize.width
+        let maxHeight = sheetSize.height
         let longText = (1...40).map { "第 \($0) 行：验证滚动条贴边与底部无外边距截断。" }.joined(separator: "\n")
-        let view = TextDetailPopover(text: longText, maxWidth: width, maxHeight: maxHeight) {
+        let view = TextDetailPopover(text: longText, maxWidth: width) {
             Text("原文")
                 .font(.headline)
         }
@@ -90,10 +95,11 @@ struct TextDetailPopoverLayoutTests {
     @Test("开启 rendersMarkdown 时使用原生 TranscriptMarkdownView 渲染且高度约束正常")
     @MainActor
     func markdownDetailPopoverUsesTranscriptMarkdownViewAndBoundsHeight() throws {
-        let width = DS.Layout.macSheetWidth
-        let maxHeight = DS.Layout.macDetailSheetMaxHeight
+        let sheetSize = Self.detailSheetSize()
+        let width = sheetSize.width
+        let maxHeight = sheetSize.height
         func render(_ text: String) -> (hosting: NSHostingView<TextDetailPopover<Text>>, size: CGSize) {
-            let view = TextDetailPopover(text: text, maxWidth: width, maxHeight: maxHeight, rendersMarkdown: true) {
+            let view = TextDetailPopover(text: text, maxWidth: width, rendersMarkdown: true) {
                 Text("Lulu 回复")
                     .font(.headline)
             }
@@ -144,7 +150,11 @@ struct TextDetailPopoverLayoutTests {
         await settle()
         let quoteSheet = try #require(window.attachedSheet)
         #expect(containsMarkdownView(in: try #require(quoteSheet.contentViewController?.view)))
-        #expect(abs(quoteSheet.frame.width - DS.Layout.macSheetWidth) < 2)
+        let expectedWidth = MacSheetLayout.size(
+            for: .detail,
+            parentSize: MacSheetLayout.parentContentSize(of: window)
+        ).width
+        #expect(abs(quoteSheet.frame.width - expectedWidth) < 2)
         await Task.yield()
         quotePresenter.dismiss()
         await settle()
@@ -166,7 +176,11 @@ struct TextDetailPopoverLayoutTests {
         await settle()
         let selectionSheet = try #require(window.attachedSheet)
         #expect(!containsMarkdownView(in: try #require(selectionSheet.contentViewController?.view)))
-        #expect(selectionSheet.frame.height <= DS.Layout.macDetailSheetMaxHeight + 1)
+        let maxHeight = MacSheetLayout.size(
+            for: .detail,
+            parentSize: MacSheetLayout.parentContentSize(of: window)
+        ).height
+        #expect(selectionSheet.frame.height <= maxHeight + 1)
         await Task.yield()
         selectionPresenter.dismiss()
         await settle()

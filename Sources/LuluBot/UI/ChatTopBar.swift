@@ -35,13 +35,13 @@ struct ShellShortcutsHost: View {
         let _ = state.clientPreferences.language
         Color.clear
             .onChange(of: context.shortcutsToggle) { _, _ in isPresented.toggle() }
-            .sheet(isPresented: $isPresented) {
+            .macSheet(isPresented: $isPresented, sizing: .form) { size in
                 ShortcutsReferenceSheet(
                     quickEntryDisplay: state.quickEntryHotKey?.display ?? L("未设置", "Not Set"),
                     rexInstalled: state.isRexInstalled,
+                    size: size,
                     onClose: { isPresented = false }
                 )
-                .macSheetBackdropDismiss(isPresented: $isPresented)
             }
     }
 }
@@ -157,12 +157,7 @@ struct ConversationTopBar: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .macSheet(
-            isPresented: $isBotInfoPresented,
-            idealWidth: DS.Layout.botDetailSheetWidth,
-            maxHeight: DS.Layout.formSheetMaxHeight,
-            heightRatio: DS.Layout.sheetHeightRatio
-        ) { size in
+        .macSheet(isPresented: $isBotInfoPresented, sizing: .form) { size in
             if let connection {
                 BotInfoSheet(
                     botId: target.bot.id,

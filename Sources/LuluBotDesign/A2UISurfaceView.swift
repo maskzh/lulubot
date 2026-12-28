@@ -381,11 +381,7 @@ public struct InlineA2UISurfaceCard: View {
             }
         }
         .modifier(InlineCardChrome(chrome: chrome, shape: shape, fill: cardSurfaceFill, border: cardBorderColor))
-        .transcriptDetail(
-            isPresented: $isDetailPresented,
-            width: A2UIMetrics.detailSheetWidth,
-            maxHeight: A2UIMetrics.detailSheetMaxHeight
-        ) {
+        .transcriptDetail(isPresented: $isDetailPresented) {
             // 详情里的完整卡片：不画卡片底色与描边，背景由 popover / sheet 提供
             InlineA2UISurfaceCard(surface: surface, chrome: .bare, isReadOnly: isReadOnly, showsFullContent: true, onAction: onAction)
         }

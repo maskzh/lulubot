@@ -111,12 +111,7 @@ struct ProjectWindowSidebar: View {
         }
         .buttonStyle(.plain)
         .hoverSidebarRow(in: shape, isSelected: false)
-        .macSheet(
-            isPresented: $isProjectInfoPresented,
-            idealWidth: DS.Layout.projectInfoSheetWidth,
-            maxHeight: DS.Layout.formSheetMaxHeight,
-            heightRatio: DS.Layout.sheetHeightRatio
-        ) { size in
+        .macSheet(isPresented: $isProjectInfoPresented, sizing: .form) { size in
             ProjectInfoSheet(
                 session: connection.session,
                 projectId: project.id,

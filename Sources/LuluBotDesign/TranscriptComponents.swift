@@ -317,11 +317,7 @@ public struct ReplyActionBar: View {
                 .hoverIconButton()
                 .accessibilityLabel(L("查看过程", "Show process"))
                 .help(L("查看过程", "Show process"))
-                .transcriptDetail(
-                    isPresented: $isProcessPresented,
-                    width: DS.Layout.macSheetWidth,
-                    maxHeight: DS.Layout.macDetailSheetMaxHeight
-                ) {
+                .transcriptDetail(isPresented: $isProcessPresented) {
                     TaskProcessDetail(title: process.summary, steps: process.steps)
                 }
             }

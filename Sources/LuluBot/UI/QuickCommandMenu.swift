@@ -9,6 +9,8 @@ struct ShortcutsReferenceSheet: View {
     let quickEntryDisplay: String
     /// 是否安装 Rex（决定是否展示「在 Rex 中打开会话」入口）
     let rexInstalled: Bool
+    /// 按父窗口动态伸缩后的 Sheet 内容尺寸
+    let size: CGSize
     let onClose: () -> Void
 
     private var sections: [ShortcutReferenceSection] {
@@ -63,7 +65,7 @@ struct ShortcutsReferenceSheet: View {
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
         }
-        .frame(width: 440, height: 500)
+        .frame(width: size.width, height: size.height)
         .background(DS.Surface.pageBackground)
     }
 }

@@ -185,12 +185,7 @@ private struct SidebarProjectNode: View {
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
         .hoverSidebarRow(in: shape, isSelected: isSelected)
         .nativeContextActions { contextMenu }
-        .macSheet(
-            isPresented: $isProjectInfoPresented,
-            idealWidth: DS.Layout.projectInfoSheetWidth,
-            maxHeight: DS.Layout.formSheetMaxHeight,
-            heightRatio: DS.Layout.sheetHeightRatio
-        ) { size in
+        .macSheet(isPresented: $isProjectInfoPresented, sizing: .form) { size in
             ProjectInfoSheet(
                 session: item.connection.session,
                 projectId: item.project.id,

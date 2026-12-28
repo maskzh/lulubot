@@ -155,20 +155,36 @@ public enum DS {
         #else
         public static let popoverWidth: CGFloat = pt(360)
         #endif
-        /// Mac Sheet 默认内容宽度（文本详情、对话内详情、新建项目）
-        public static let macSheetWidth: CGFloat = pt(360)
-        /// Mac Bot 详情 Sheet 内容宽度（固定宽度，折叠 / 展开区块时保持宽度恒定）
-        public static let botDetailSheetWidth: CGFloat = pt(420)
-        /// Mac 项目信息 Sheet 内容宽度
-        public static let projectInfoSheetWidth: CGFloat = pt(440)
-        /// Mac 文本详情 / 对话内详情 Sheet 的内容最大高度（超出在 Sheet 内滚动）
-        public static let macDetailSheetMaxHeight: CGFloat = pt(420)
-        /// Mac Bot 详情 / 项目信息表单 Sheet 的内容最大高度（再受父窗口比例封顶）
-        public static let formSheetMaxHeight: CGFloat = pt(640)
-        /// Mac Sheet 高度上限占父窗口内容高度的比例
-        public static let sheetHeightRatio: CGFloat = 0.82
-        /// Mac Sheet 与父窗口边缘保留的安全边距
+        /// Mac Sheet 与父窗口边缘保留的最小安全边距
         public static let sheetParentMargin: CGFloat = pt(16)
+        /// Mac Sheet 高度相对父窗口内容高度的比例
+        public static let sheetHeightRatio: CGFloat = 0.82
+        /// Mac Sheet 在大窗口下的高度上限，避免超大屏顶天立地
+        public static let sheetMaxHeight: CGFloat = pt(780)
+        /// 阅读 / 详情档 Sheet 宽度占父窗口宽度的比例
+        public static let detailSheetWidthRatio: CGFloat = 0.64
+        /// 阅读 / 详情档 Sheet 最小宽度
+        public static let detailSheetMinWidth: CGFloat = pt(440)
+        /// 阅读 / 详情档 Sheet 最大宽度（对齐聊天阅读区最大宽度）
+        public static let detailSheetMaxWidth: CGFloat = pt(720)
+        /// 阅读 / 详情档 Sheet 最小高度（仅作高度上限下限，短内容仍保持自然紧凑）
+        public static let detailSheetMinHeight: CGFloat = pt(360)
+        /// 表单 / 信息档 Sheet 宽度占父窗口宽度的比例
+        public static let formSheetWidthRatio: CGFloat = 0.58
+        /// 表单 / 信息档 Sheet 最小宽度
+        public static let formSheetMinWidth: CGFloat = pt(460)
+        /// 表单 / 信息档 Sheet 最大宽度
+        public static let formSheetMaxWidth: CGFloat = pt(640)
+        /// 表单 / 信息档 Sheet 最小高度
+        public static let formSheetMinHeight: CGFloat = pt(440)
+        /// 紧凑对话框档 Sheet 宽度占父窗口宽度的比例
+        public static let compactSheetWidthRatio: CGFloat = 0.48
+        /// 紧凑对话框档 Sheet 最小宽度
+        public static let compactSheetMinWidth: CGFloat = pt(420)
+        /// 紧凑对话框档 Sheet 最大宽度
+        public static let compactSheetMaxWidth: CGFloat = pt(520)
+        /// 紧凑对话框档 Sheet 最小高度
+        public static let compactSheetMinHeight: CGFloat = pt(320)
         /// 输入框 `@` 菜单最大宽度
         public static let mentionMenuWidth: CGFloat = pt(316)
         /// 输入框 `@` 菜单最大高度，超出滚动
@@ -177,8 +193,6 @@ public enum DS {
         public static let cardMinWidth: CGFloat = pt(260)
         /// 交互卡片最大宽度
         public static let cardMaxWidth: CGFloat = pt(460)
-        /// 交互卡片详情 Sheet 的最大高度（完整卡片常带图表，比文本 Sheet 高；超出滚动）
-        public static let cardDetailSheetMaxHeight: CGFloat = pt(520)
         /// 对话内原生 Artifact 作品卡片最大宽度（Mac 收敛至紧凑卡片；iOS 不设上限，铺满对话流可用宽度）
         #if os(iOS)
         public static let artifactCardMaxWidth: CGFloat = .infinity

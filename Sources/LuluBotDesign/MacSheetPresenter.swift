@@ -21,7 +21,63 @@ public struct MacSheetContext {
     }
 }
 
-/// Mac 居中 Sheet 的统一尺寸计算：按父窗口内容尺寸封顶理想宽高并保留安全边距
+/// Mac Sheet 的响应式尺寸档位：按父窗口尺寸在上下限之间等比伸缩
+public struct MacSheetSizing: Equatable, Sendable {
+    /// 宽度相对父窗口内容宽度的比例
+    public let widthRatio: CGFloat
+    /// 最小宽度
+    public let minWidth: CGFloat
+    /// 最大宽度
+    public let maxWidth: CGFloat
+    /// 最小高度（仅作高度上限下限，短内容仍保持自然紧凑）
+    public let minHeight: CGFloat
+    /// 高度相对父窗口内容高度的比例
+    public let heightRatio: CGFloat
+    /// 最大高度
+    public let maxHeight: CGFloat
+
+    public init(
+        widthRatio: CGFloat,
+        minWidth: CGFloat,
+        maxWidth: CGFloat,
+        minHeight: CGFloat,
+        heightRatio: CGFloat = DS.Layout.sheetHeightRatio,
+        maxHeight: CGFloat = DS.Layout.sheetMaxHeight
+    ) {
+        self.widthRatio = widthRatio
+        self.minWidth = minWidth
+        self.maxWidth = maxWidth
+        self.minHeight = minHeight
+        self.heightRatio = heightRatio
+        self.maxHeight = maxHeight
+    }
+
+    /// 阅读 / 详情档：文本详情、划词 / 引用原文、Bot 互聊全文、回复过程步骤、已提交交互卡片详情
+    public static let detail = MacSheetSizing(
+        widthRatio: DS.Layout.detailSheetWidthRatio,
+        minWidth: DS.Layout.detailSheetMinWidth,
+        maxWidth: DS.Layout.detailSheetMaxWidth,
+        minHeight: DS.Layout.detailSheetMinHeight
+    )
+
+    /// 表单 / 信息档：Bot 详情、项目信息、快捷键一览
+    public static let form = MacSheetSizing(
+        widthRatio: DS.Layout.formSheetWidthRatio,
+        minWidth: DS.Layout.formSheetMinWidth,
+        maxWidth: DS.Layout.formSheetMaxWidth,
+        minHeight: DS.Layout.formSheetMinHeight
+    )
+
+    /// 紧凑对话框档：新建项目
+    public static let compact = MacSheetSizing(
+        widthRatio: DS.Layout.compactSheetWidthRatio,
+        minWidth: DS.Layout.compactSheetMinWidth,
+        maxWidth: DS.Layout.compactSheetMaxWidth,
+        minHeight: DS.Layout.compactSheetMinHeight
+    )
+}
+
+/// Mac 居中 Sheet 的统一尺寸计算：按父窗口尺寸与档位比例动态伸缩并保留安全边距
 public enum MacSheetLayout {
     /// 父窗口内容区尺寸（用于 Sheet 宽高封顶）
     @MainActor
@@ -33,23 +89,19 @@ public enum MacSheetLayout {
         return window.frame.size
     }
 
-    /// 计算 Sheet 可用宽高：宽度不超过父窗口可用宽度，高度同时受 maxHeight、父窗口比例与安全边距约束
-    public static func constrainedSize(
-        idealWidth: CGFloat,
-        maxHeight: CGFloat,
-        parentSize: CGSize,
-        heightRatio: CGFloat = 1
-    ) -> CGSize {
+    /// 按档位与父窗口尺寸计算 Sheet 宽高：比例伸缩并夹在上下限之间，再受父窗口安全边距封顶
+    public static func size(for sizing: MacSheetSizing, parentSize: CGSize) -> CGSize {
         guard parentSize.width > 0, parentSize.height > 0 else {
-            return CGSize(width: idealWidth, height: maxHeight)
+            return CGSize(width: sizing.minWidth, height: sizing.minHeight)
         }
         let margin = DS.Layout.sheetParentMargin
-        let availableWidth = max(0, parentSize.width - margin * 2)
-        let availableHeight = max(0, parentSize.height - margin * 2)
-        let ratioLimitedHeight = max(0, parentSize.height * heightRatio)
-        let width = min(idealWidth, availableWidth)
-        let height = min(maxHeight, availableHeight, ratioLimitedHeight)
-        return CGSize(width: max(width, 1), height: max(height, 1))
+        let availableWidth = max(1, parentSize.width - margin * 2)
+        let availableHeight = max(1, parentSize.height - margin * 2)
+        let targetWidth = min(max(parentSize.width * sizing.widthRatio, sizing.minWidth), sizing.maxWidth)
+        let targetHeight = min(max(parentSize.height * sizing.heightRatio, sizing.minHeight), sizing.maxHeight)
+        let width = max(min(targetWidth, availableWidth).rounded(.down), 1)
+        let height = max(min(targetHeight, availableHeight).rounded(.down), 1)
+        return CGSize(width: width, height: height)
     }
 }
 
@@ -83,30 +135,25 @@ public final class MacSheetPresenter: NSObject {
     private static var active: [ObjectIdentifier: MacSheetPresenter] = [:]
 
     private let parentWindow: NSWindow
-    private let idealWidth: CGFloat
-    private let maxHeight: CGFloat
-    private let heightRatio: CGFloat
+    private let sizing: MacSheetSizing
     private let contentBuilder: @MainActor (MacSheetContext) -> AnyView
     private let onDismiss: (() -> Void)?
     private let previousFirstResponder: NSResponder?
     private let hostingController = NSHostingController(rootView: AnyView(EmptyView()))
     private var sheetWindow: MacSheetWindow?
     private var dismissMonitor: MacSheetBackdropDismissMonitor?
+    private var contextSize: CGSize = .zero
     private var didFinish = false
     private var isDismissing = false
 
     private init(
         parentWindow: NSWindow,
-        idealWidth: CGFloat,
-        maxHeight: CGFloat,
-        heightRatio: CGFloat,
+        sizing: MacSheetSizing,
         onDismiss: (() -> Void)?,
         contentBuilder: @escaping @MainActor (MacSheetContext) -> AnyView
     ) {
         self.parentWindow = parentWindow
-        self.idealWidth = idealWidth
-        self.maxHeight = maxHeight
-        self.heightRatio = heightRatio
+        self.sizing = sizing
         self.onDismiss = onDismiss
         self.previousFirstResponder = parentWindow.firstResponder
         self.contentBuilder = contentBuilder
@@ -117,17 +164,13 @@ public final class MacSheetPresenter: NSObject {
     @discardableResult
     public static func present<Content: View>(
         on parentWindow: NSWindow,
-        width: CGFloat,
-        maxHeight: CGFloat,
-        heightRatio: CGFloat = 1,
+        sizing: MacSheetSizing,
         onDismiss: (() -> Void)? = nil,
         @ViewBuilder content: @escaping (MacSheetContext) -> Content
     ) -> MacSheetPresenter {
         let presenter = MacSheetPresenter(
             parentWindow: parentWindow,
-            idealWidth: width,
-            maxHeight: maxHeight,
-            heightRatio: heightRatio,
+            sizing: sizing,
             onDismiss: onDismiss,
             contentBuilder: { context in AnyView(content(context)) }
         )
@@ -139,6 +182,7 @@ public final class MacSheetPresenter: NSObject {
     public func dismiss() {
         guard !isDismissing, !didFinish, let sheet = sheetWindow else { return }
         isDismissing = true
+        stopObservingParent()
         dismissMonitor?.stop()
         dismissMonitor = nil
         parentWindow.endSheet(sheet)
@@ -173,32 +217,56 @@ public final class MacSheetPresenter: NSObject {
         sheetWindow = sheet
         Self.active[ObjectIdentifier(parentWindow)] = self
         dismissMonitor = MacSheetBackdropDismissMonitor(sheetWindow: sheet) { [weak self] in self?.dismiss() }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(parentWindowDidResize),
+            name: NSWindow.didResizeNotification,
+            object: parentWindow
+        )
         parentWindow.beginSheet(sheet) { [weak self] _ in self?.finishDismiss() }
     }
 
     private func makeContext() -> MacSheetContext {
-        let size = MacSheetLayout.constrainedSize(
-            idealWidth: idealWidth,
-            maxHeight: maxHeight,
-            parentSize: MacSheetLayout.parentContentSize(of: parentWindow),
-            heightRatio: heightRatio
+        let size = MacSheetLayout.size(
+            for: sizing,
+            parentSize: MacSheetLayout.parentContentSize(of: parentWindow)
         )
+        contextSize = size
         return MacSheetContext(width: size.width, maxHeight: size.height) { [weak self] in self?.dismiss() }
+    }
+
+    /// 父窗口尺寸变化时按新尺寸重算内容与 Sheet 尺寸，短内容保持自然紧凑高度
+    @objc private func parentWindowDidResize() {
+        guard !isDismissing, !didFinish, let sheet = sheetWindow else { return }
+        let nextLayout = MacSheetLayout.size(
+            for: sizing,
+            parentSize: MacSheetLayout.parentContentSize(of: parentWindow)
+        )
+        guard nextLayout != contextSize else { return }
+        let context = makeContext()
+        let nextSize = fittedSize(root: contentBuilder(context), context: context)
+        let current = sheet.contentLayoutRect.size
+        guard abs(nextSize.width - current.width) >= 0.5 || abs(nextSize.height - current.height) >= 0.5 else { return }
+        sheet.setContentSize(nextSize)
     }
 
     private func fittedSize(root: AnyView, context: MacSheetContext) -> CGSize {
         hostingController.rootView = root
         hostingController.view.invalidateIntrinsicContentSize()
-        hostingController.view.layoutSubtreeIfNeeded()
-        let fitting = hostingController.view.fittingSize
+        let fitting = hostingController.sizeThatFits(in: CGSize(width: context.width, height: context.maxHeight))
         let width = min(max(fitting.width, 1), context.width)
         let height = min(max(fitting.height, 1), context.maxHeight)
         return CGSize(width: width, height: height)
     }
 
+    private func stopObservingParent() {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: parentWindow)
+    }
+
     private func finishDismiss() {
         guard !didFinish else { return }
         didFinish = true
+        stopObservingParent()
         dismissMonitor?.stop()
         dismissMonitor = nil
         sheetWindow = nil
@@ -211,6 +279,10 @@ public final class MacSheetPresenter: NSObject {
             parentWindow.makeFirstResponder(previousFirstResponder)
         }
         onDismiss?()
+    }
+
+    isolated deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 }
 

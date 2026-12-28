@@ -16,6 +16,12 @@ struct BotToolGroupsDisclosureLayoutTests {
     /// BotInfoSheet 的内容内边距（与 BotSettingsView 保持一致）
     private static let sheetContentPadding: CGFloat = 18
 
+    /// 默认主窗口（920×640）下表单一档的动态 Sheet 宽度
+    private static let sheetWidth: CGFloat = MacSheetLayout.size(
+        for: .form,
+        parentSize: CGSize(width: 920, height: 640)
+    ).width
+
     /// 在与 BotInfoSheet 等效的固定宽度、左上锚定容器中测量离屏拟合尺寸
     private func measurePopoverFittingSize(bot: Bot, isExpanded: Bool) -> CGSize {
         let host = NSHostingView(
@@ -25,9 +31,9 @@ struct BotToolGroupsDisclosureLayoutTests {
                 onToggleGroup: { _, _ in }
             )
             .padding(Self.sheetContentPadding)
-            .frame(width: DS.Layout.botDetailSheetWidth, alignment: .topLeading)
+            .frame(width: Self.sheetWidth, alignment: .topLeading)
         )
-        host.frame = NSRect(x: 0, y: 0, width: DS.Layout.botDetailSheetWidth, height: 600)
+        host.frame = NSRect(x: 0, y: 0, width: Self.sheetWidth, height: 600)
         host.layoutSubtreeIfNeeded()
         return host.fittingSize
     }
@@ -41,8 +47,8 @@ struct BotToolGroupsDisclosureLayoutTests {
         let collapsedSecond = measurePopoverFittingSize(bot: bot, isExpanded: false)
         let expandedSecond = measurePopoverFittingSize(bot: bot, isExpanded: true)
 
-        #expect(collapsedFirst.width == DS.Layout.botDetailSheetWidth)
-        #expect(expandedFirst.width == DS.Layout.botDetailSheetWidth)
+        #expect(collapsedFirst.width == Self.sheetWidth)
+        #expect(expandedFirst.width == Self.sheetWidth)
         #expect(expandedFirst.height > collapsedFirst.height, "展开态高度应大于折叠态")
         #expect(collapsedSecond == collapsedFirst, "折叠态往返尺寸不应漂移")
         #expect(expandedSecond == expandedFirst, "展开态往返尺寸不应漂移")

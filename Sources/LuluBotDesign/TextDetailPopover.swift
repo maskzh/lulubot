@@ -16,8 +16,6 @@ struct TextDetailPopover<Header: View>: View {
     let copyHelp: String
     /// 内容宽度（Mac Sheet 按父窗口封顶；iOS sheet 忽略）
     let maxWidth: CGFloat
-    /// 内容最大高度（Mac Sheet 按父窗口封顶；iOS sheet 忽略）
-    let maxHeight: CGFloat
     /// 是否用原生 `NativeMarkdownText`（`TranscriptMarkdownView`）渲染正文（如 Bot 互聊消息）
     let rendersMarkdown: Bool
     /// Mac Sheet 关闭动作；iOS 无关闭按钮（下滑 / 拖动关闭）
@@ -29,8 +27,7 @@ struct TextDetailPopover<Header: View>: View {
     init(
         text: String,
         copyHelp: String = L("拷贝原文", "Copy Text"),
-        maxWidth: CGFloat = DS.Layout.macSheetWidth,
-        maxHeight: CGFloat = DS.Layout.macDetailSheetMaxHeight,
+        maxWidth: CGFloat = DS.Layout.detailSheetMinWidth,
         rendersMarkdown: Bool = false,
         onClose: (() -> Void)? = nil,
         @ViewBuilder header: () -> Header
@@ -38,7 +35,6 @@ struct TextDetailPopover<Header: View>: View {
         self.text = text
         self.copyHelp = copyHelp
         self.maxWidth = maxWidth
-        self.maxHeight = maxHeight
         self.rendersMarkdown = rendersMarkdown
         self.onClose = onClose
         self.header = header()
@@ -95,7 +91,6 @@ struct TextDetailPopover<Header: View>: View {
         }
         #if os(macOS)
         .frame(width: maxWidth)
-        .frame(maxHeight: maxHeight, alignment: .top)
         #endif
     }
 }
@@ -119,15 +114,13 @@ private struct InlineTokenDetailHeader: View {
 private struct InlineTokenDetailContent: View {
     let token: InlineToken
     let text: String
-    var maxWidth: CGFloat = DS.Layout.macSheetWidth
-    var maxHeight: CGFloat = DS.Layout.macDetailSheetMaxHeight
+    var maxWidth: CGFloat = DS.Layout.detailSheetMinWidth
     var onClose: (() -> Void)? = nil
 
     var body: some View {
         TextDetailPopover(
             text: text,
             maxWidth: maxWidth,
-            maxHeight: maxHeight,
             rendersMarkdown: token.kind == .quote,
             onClose: onClose
         ) {
@@ -150,15 +143,10 @@ public extension View {
                 .detailSheetPresentation()
         }
         #else
-        macWindowSheet(
-            isPresented: isPresented,
-            width: DS.Layout.macSheetWidth,
-            maxHeight: DS.Layout.macDetailSheetMaxHeight
-        ) { context in
+        macWindowSheet(isPresented: isPresented, sizing: .detail) { context in
             TextDetailPopover(
                 text: text,
                 maxWidth: context.width,
-                maxHeight: context.maxHeight,
                 rendersMarkdown: rendersMarkdown,
                 onClose: context.close,
                 header: header
@@ -183,15 +171,13 @@ public extension View {
                 get: { token.wrappedValue != nil },
                 set: { if !$0 { token.wrappedValue = nil } }
             ),
-            width: DS.Layout.macSheetWidth,
-            maxHeight: DS.Layout.macDetailSheetMaxHeight
+            sizing: .detail
         ) { context in
             if let current = token.wrappedValue, let text = current.previewableDetailText {
                 InlineTokenDetailContent(
                     token: current,
                     text: text,
                     maxWidth: context.width,
-                    maxHeight: context.maxHeight,
                     onClose: context.close
                 )
             }
@@ -214,15 +200,13 @@ public enum MacTextDetailSheet {
         guard let text = token.previewableDetailText else { return nil }
         return MacSheetPresenter.present(
             on: parentWindow,
-            width: DS.Layout.macSheetWidth,
-            maxHeight: DS.Layout.macDetailSheetMaxHeight,
+            sizing: .detail,
             onDismiss: onDismiss
         ) { context in
             InlineTokenDetailContent(
                 token: token,
                 text: text,
                 maxWidth: context.width,
-                maxHeight: context.maxHeight,
                 onClose: context.close
             )
         }

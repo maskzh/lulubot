@@ -208,7 +208,7 @@ struct DesignTokenUsageTests {
                 }
             }
         }
-        #expect(offenders.isEmpty, "Mac Sheet 遮罩关闭监听只能在 MacSheetPresenter.swift 统一实现，其余代码请用 macSheet / macSheetBackdropDismiss（禁止散落 NSEvent.addLocalMonitorForEvents）：\(offenders)")
+        #expect(offenders.isEmpty, "Mac Sheet 遮罩关闭监听只能在 MacSheetPresenter.swift 统一实现，其余代码请用 macSheet（禁止散落 NSEvent.addLocalMonitorForEvents）：\(offenders)")
     }
 
     @Test("文本详情弹窗只能经统一入口（textDetailPopover / MacTextDetailSheet）展示")
