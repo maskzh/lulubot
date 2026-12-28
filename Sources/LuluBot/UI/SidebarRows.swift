@@ -152,7 +152,7 @@ struct SidebarProjectRow: View, Equatable {
     }
 
     private var helpText: String {
-        var parts = [data.project.name, data.subtitle, data.secondarySubtitle]
+        var parts = [data.project.name, data.cleanSubtitle]
         if showsServerName { parts.append(serverName) }
         return parts.joined(separator: " · ")
     }
@@ -160,6 +160,7 @@ struct SidebarProjectRow: View, Equatable {
     private var rowContent: some View {
         HStack(alignment: .center, spacing: DS.Spacing.md) {
             ProjectIcon(
+                name: data.project.name,
                 size: SidebarMetrics.avatarSize,
                 isBusy: data.isBusy,
                 hasWaitingConfirmation: data.hasWaitingConfirmation,
@@ -180,14 +181,10 @@ struct SidebarProjectRow: View, Equatable {
                             .fixedSize()
                     }
                 }
-                Text(data.subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
-                    Text(data.secondarySubtitle)
+                    Text(data.cleanSubtitle)
                         .font(.subheadline)
-                        .foregroundStyle(data.hasWaitingConfirmation ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if data.unreadCount > 0 {

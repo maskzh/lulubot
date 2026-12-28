@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import LuluBotClient
 import LuluBotCore
 import SwiftUI
 import Testing
@@ -60,6 +61,20 @@ struct FixedPreviewLinesTests {
         #expect(twoLineDetail == expected)
     }
 
+    @Test("ProjectIcon 首字派生：去首尾空白取首字符、拉丁字母大写、空串回退")
+    func projectIconInitialDerivation() {
+        #expect(ProjectIcon.initial(for: "lulubot") == "L")
+        #expect(ProjectIcon.initial(for: "有赞龙虾") == "有")
+        #expect(ProjectIcon.initial(for: "  spaced name ") == "S")
+        #expect(ProjectIcon.initial(for: "  \n ") == nil)
+        #expect(ProjectIcon.initial(for: "") == nil)
+        // 空项目名渲染回退分支不崩溃且保持图标尺寸
+        let emptyHeight = Self.measureHeight(ProjectIcon(name: "", size: DS.Avatar.md))
+        let initialHeight = Self.measureHeight(ProjectIcon(name: "lulubot", size: DS.Avatar.md))
+        #expect(emptyHeight > 0)
+        #expect(emptyHeight == initialHeight)
+    }
+
     @Test("ProjectListRow 单行、两行与空描述高度完全一致")
     func projectListRowMatchesHeightAcrossLineCounts() {
         let project = Self.makeProject()
@@ -79,6 +94,63 @@ struct FixedPreviewLinesTests {
         #expect(oneLineEN == twoLineZH)
         #expect(twoLineEN == twoLineZH)
         #expect(oneLineZH == twoLineZH)
+    }
+
+    @Test("ProjectCardView 在无会话、归档中、多状态并存与成员超出三种时均可正常排版")
+    func projectCardViewBoundaryStatesMeasure() {
+        let project = Project(id: "prj-card", name: "测试项目", leadBotId: "lead")
+        let members = (0..<5).map { index in
+            Bot(id: "bot-\(index)", name: "成员\(index)", agentId: "codex", workspacePath: "/tmp/\(index)", isLead: index == 0)
+        }
+        func card(
+            project: Project = project,
+            headline: ProjectHomeRow? = nil,
+            waiting: Int = 0,
+            working: Int = 0,
+            open: Int = 0,
+            schedules: Int = 0,
+            failedSchedule: Bool = false,
+            serverName: String? = nil
+        ) -> some View {
+            let overview = ProjectOverview(
+                project: project,
+                leadName: "成员0",
+                memberCount: members.count,
+                hasWaitingConfirmation: waiting > 0,
+                isBusy: working > 0,
+                unreadCount: 0,
+                openThreadCount: open,
+                waitingConfirmationCount: waiting,
+                workingThreadCount: working,
+                headline: headline,
+                memberBots: members,
+                enabledScheduleCount: schedules,
+                hasFailedSchedule: failedSchedule
+            )
+            let data = ProjectListItemData(project: project, overview: overview, latestActivity: Date(timeIntervalSince1970: 1_800_000_000))
+            return ProjectCardView(data: data, serverName: serverName).frame(width: 320)
+        }
+        let thread = BotThread(id: "t-1", botId: "bot-1", projectId: project.id, title: "会话", kind: .user)
+        let waitingRow = ProjectHomeRow(
+            thread: thread, bot: members[1], dispatcher: nil, statusLevel: .waitingConfirmation,
+            statusText: "等你确认", prefixText: nil, summary: "", unreadCount: 2,
+            isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        let workingRow = ProjectHomeRow(
+            thread: thread, bot: members[1], dispatcher: members[0], statusLevel: .working,
+            statusText: "正在编码…", prefixText: "成员0 → 成员1", summary: "", unreadCount: 0,
+            isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        var archiving = project
+        archiving.status = .archiving
+
+        let states: [CGFloat] = [
+            Self.measureHeight(card()),
+            Self.measureHeight(card(headline: waitingRow, waiting: 1, working: 1, open: 5, schedules: 2, failedSchedule: true, serverName: "远程服务器")),
+            Self.measureHeight(card(headline: workingRow, working: 1, open: 1)),
+            Self.measureHeight(card(project: archiving)),
+        ]
+        #expect(states.allSatisfy { $0 > 0 })
     }
 }
 #endif

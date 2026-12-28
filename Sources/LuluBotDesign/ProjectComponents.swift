@@ -2,25 +2,36 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目圆角方形图标（与长期 Bot 圆形头像区分；品牌浅底 + 文件夹符号，徽标表示等你确认 / 忙碌）
+/// 项目圆角方形图标（与长期 Bot 圆形头像区分；品牌浅底 + 项目名首字，空名回退文件夹符号，徽标表示等你确认 / 忙碌）
 public struct ProjectIcon: View {
+    let name: String
     let size: CGFloat
     let isBusy: Bool
     /// 是否存在等你确认的话题（橙色圆点，优先于忙碌点）
     let hasWaitingConfirmation: Bool
     let cornerRadius: CGFloat
-    /// 图标符号边长占图标框的比例
+    /// 首字字号占图标边长的比例
+    private static let initialFontRatio: CGFloat = 0.46
+    /// 空项目名回退文件夹符号占图标边长的比例
     private static let symbolRatio: CGFloat = 0.46
     public init(
+        name: String,
         size: CGFloat,
         isBusy: Bool = false,
         hasWaitingConfirmation: Bool = false,
         cornerRadius: CGFloat = DS.Radius.md
     ) {
+        self.name = name
         self.size = size
         self.isBusy = isBusy
         self.hasWaitingConfirmation = hasWaitingConfirmation
         self.cornerRadius = cornerRadius
+    }
+    /// 项目名首字：去首尾空白后取首字符，拉丁字母转大写；空串返回 nil
+    public static func initial(for name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return nil }
+        return String(first).uppercased()
     }
     private var badgeState: BotRuntimeState {
         if hasWaitingConfirmation { return .blocked }
@@ -31,7 +42,16 @@ public struct ProjectIcon: View {
             .fill(BrandTheme.subtleTintFill)
             .frame(width: size, height: size)
             .overlay {
-                Image(systemName: "folder.fill").font(.system(size: size * Self.symbolRatio, weight: .semibold)).foregroundStyle(BrandTheme.accent)
+                if let initial = Self.initial(for: name) {
+                    Text(initial)
+                        .font(.system(size: size * Self.initialFontRatio, weight: .semibold, design: .rounded))
+                        .foregroundStyle(BrandTheme.accent)
+                        .lineLimit(1)
+                } else {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: size * Self.symbolRatio, weight: .semibold))
+                        .foregroundStyle(BrandTheme.accent)
+                }
             }
             .botStatusBadge(state: badgeState, avatarSize: size).accessibilityHidden(true)
     }
@@ -101,6 +121,7 @@ public struct ProjectListRow: View {
     public var body: some View {
         HStack(alignment: .center, spacing: DS.Spacing.xl) {
             ProjectIcon(
+                name: project.name,
                 size: Self.iconSize,
                 isBusy: isBusy,
                 hasWaitingConfirmation: hasWaitingConfirmation

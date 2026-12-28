@@ -248,6 +248,7 @@ public struct ArchivedProjectsView<Models: ServerConversationModels>: View {
                         }
                         .buttonStyle(.plain)
                         .tint(.primary)
+                        .environment(\.remoteFiles, item.connection.session.remoteFiles)
                     }
                 }
                 #if os(iOS)

@@ -20,10 +20,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
     let createAccessibilityLabel: String
     let createMenu: @MainActor () -> MenuModel
     let filterMenu: @MainActor () -> MenuModel
-    /// 项目分区是否显示最右侧「更多」按钮（对话分区不显示）
-    let showsMore: Bool
-    let moreMenu: @MainActor () -> MenuModel
-    /// 是否显示顶栏服务器连接状态按钮（项目分区隐藏，仅保留「+」与筛选 / 更多）
+    /// 是否显示顶栏服务器连接状态按钮（项目分区隐藏，仅保留「+」与筛选）
     let showsServerStatus: Bool
 
     func makeUIViewController(context: Context) -> Controller {
@@ -43,8 +40,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             createAccessibilityLabel: createAccessibilityLabel,
             createMenu: createMenu,
             filterMenu: filterMenu,
-            showsMore: showsMore,
-            moreMenu: moreMenu,
             showsServerStatus: showsServerStatus
         )
     }
@@ -65,8 +60,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var createAccessibilityLabel = L("新建", "New")
         private var createMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var filterMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
-        private var showsMore = false
-        private var moreMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var showsServerStatus = true
         private var statusItem: UIBarButtonItem?
         private var lastShownStatus: ServerConnectionStatus?
@@ -75,7 +68,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         /// 「+」按钮当前形态：true 为直接动作，false 为菜单，nil 为尚未创建
         private var lastCreateIsAction: Bool?
         private var filterItem: UIBarButtonItem?
-        private var moreItem: UIBarButtonItem?
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
@@ -117,8 +109,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             createAccessibilityLabel: String,
             createMenu: @escaping @MainActor () -> MenuModel,
             filterMenu: @escaping @MainActor () -> MenuModel,
-            showsMore: Bool,
-            moreMenu: @escaping @MainActor () -> MenuModel,
             showsServerStatus: Bool
         ) {
             self.serverIcon = serverIcon
@@ -132,8 +122,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             self.createAccessibilityLabel = createAccessibilityLabel
             self.createMenu = createMenu
             self.filterMenu = filterMenu
-            self.showsMore = showsMore
-            self.moreMenu = moreMenu
             self.showsServerStatus = showsServerStatus
             applyToolbarIfAttached()
         }
@@ -142,8 +130,8 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private func applyToolbarIfAttached() {
             guard let parent else { return }
             let navItem = parent.navigationItem
-            // rightBarButtonItems 第一个最靠右：视觉顺序为「+」、服务器、筛选（、更多，项目分区），服务器 / 筛选 / 更多相邻同组
-            let rightItems = [makeMoreItem(), makeFilterItem(), showsServerStatus ? makeStatusItem() : nil, makeCreateItem()].compactMap { $0 }
+            // rightBarButtonItems 第一个最靠右：视觉顺序为「+」、服务器、筛选，服务器 / 筛选相邻同组
+            let rightItems = [makeFilterItem(), showsServerStatus ? makeStatusItem() : nil, makeCreateItem()].compactMap { $0 }
             let currentRight = navItem.rightBarButtonItems ?? []
             if currentRight.count != rightItems.count || zip(currentRight, rightItems).contains(where: { $0 !== $1 }) {
                 navItem.rightBarButtonItems = rightItems.isEmpty ? nil : rightItems
@@ -199,23 +187,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             createItem?.accessibilityLabel = createAccessibilityLabel
             createItem?.isEnabled = canCreate
             return createItem
-        }
-
-        /// 「更多」按钮（项目分区最右侧，与服务器 / 筛选按钮共享同一玻璃背景；菜单延迟构建）
-        private func makeMoreItem() -> UIBarButtonItem? {
-            guard showsMore else {
-                moreItem = nil
-                return nil
-            }
-            if moreItem == nil {
-                let item = UIBarButtonItem(
-                    image: UIImage(systemName: "ellipsis"),
-                    menu: deferredMenu { [weak self] in self?.moreMenu() ?? MenuModel(elements: []) }
-                )
-                item.accessibilityLabel = L("更多", "More")
-                moreItem = item
-            }
-            return moreItem
         }
 
         /// 服务器筛选按钮（顶栏右侧「服务器 + 筛选」按钮组的右位，仅多服显示；菜单延迟构建；选中具体服务器时系统激活态 + 品牌色）

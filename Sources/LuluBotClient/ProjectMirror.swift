@@ -34,6 +34,14 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
     public let waitingConfirmationCount: Int
     /// 活跃项目中处于工作中的话题数（非活跃项目为 0）
     public let workingThreadCount: Int
+    /// 最紧要的一条会话动态（活跃项目取 projectHomeRows 首条，非活跃项目为 nil）
+    public let headline: ProjectHomeRow?
+    /// 项目成员 Bot（负责人在前）
+    public let memberBots: [Bot]
+    /// 已启用的项目定时任务数
+    public let enabledScheduleCount: Int
+    /// 项目定时任务是否存在触发失败
+    public let hasFailedSchedule: Bool
     public var id: String { project.id }
     public init(
         project: Project,
@@ -44,7 +52,11 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
         unreadCount: Int,
         openThreadCount: Int = 0,
         waitingConfirmationCount: Int = 0,
-        workingThreadCount: Int = 0
+        workingThreadCount: Int = 0,
+        headline: ProjectHomeRow? = nil,
+        memberBots: [Bot] = [],
+        enabledScheduleCount: Int = 0,
+        hasFailedSchedule: Bool = false
     ) {
         self.project = project
         self.leadName = leadName
@@ -55,6 +67,10 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
         self.openThreadCount = openThreadCount
         self.waitingConfirmationCount = waitingConfirmationCount
         self.workingThreadCount = workingThreadCount
+        self.headline = headline
+        self.memberBots = memberBots
+        self.enabledScheduleCount = enabledScheduleCount
+        self.hasFailedSchedule = hasFailedSchedule
     }
 }
 
@@ -334,16 +350,25 @@ extension EngineMirror {
         guard let project = project(id: projectId) else { return nil }
         let rows = projectHomeRows(projectId: projectId)
         let isActive = project.status == .active
+        let projectMembers = members(of: projectId)
+        let projectSchedules = schedules(forProject: projectId)
         return ProjectOverview(
             project: project,
             leadName: bots.first { $0.id == project.leadBotId }?.name,
-            memberCount: members(of: projectId).count,
+            memberCount: projectMembers.count,
             hasWaitingConfirmation: hasWaitingConfirmation(projectId: projectId),
             isBusy: isProjectBusy(projectId: projectId),
             unreadCount: projectUnreadCount(projectId: projectId),
             openThreadCount: project.status == .archived ? 0 : rows.count,
             waitingConfirmationCount: isActive ? rows.filter { $0.statusLevel == .waitingConfirmation }.count : 0,
-            workingThreadCount: isActive ? rows.filter { $0.statusLevel == .working }.count : 0
+            workingThreadCount: isActive ? rows.filter { $0.statusLevel == .working }.count : 0,
+            headline: isActive ? rows.first : nil,
+            memberBots: projectMembers.map(\.bot),
+            enabledScheduleCount: projectSchedules.filter(\.enabled).count,
+            hasFailedSchedule: projectSchedules.contains { schedule in
+                if case .failed = schedule.lastStatus { return true }
+                return false
+            }
         )
     }
 

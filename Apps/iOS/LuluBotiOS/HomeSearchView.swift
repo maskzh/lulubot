@@ -90,8 +90,7 @@ struct HomeSearchView: View {
         } label: {
             ProjectListRow(
                 project: row.project,
-                subtitle: row.subtitle,
-                secondarySubtitle: row.secondarySubtitle,
+                subtitle: row.cleanSubtitle,
                 unreadCount: row.unreadCount,
                 isBusy: row.isBusy,
                 hasWaitingConfirmation: row.hasWaitingConfirmation
@@ -99,6 +98,7 @@ struct HomeSearchView: View {
         }
         .buttonStyle(.plain)
         .tint(.primary)
+        .environment(\.remoteFiles, item.connection.session.remoteFiles)
         .listRowBackground(DS.Surface.pageBackground)
     }
 

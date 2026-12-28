@@ -91,34 +91,7 @@ struct BotListView: View {
     }
 
     var body: some View {
-        let allEntries = entries
-        let activeProjects = filteredProjectItems()
-        let archivedItems = filteredArchivedItems()
-        List {
-            if section == .chats {
-                ForEach(allEntries) { entry in
-                    entryButton(entry, isFirst: entry.id == allEntries.first?.id)
-                }
-            } else {
-                ForEach(activeProjects, id: \.id) { item in
-                    projectRow(item, isFirst: item.id == activeProjects.first?.id)
-                }
-            }
-        }
-        .listStyle(.plain)
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .scrollContentBackground(.hidden)
-        .background(DS.Surface.pageBackground)
-        .scrollDismissesKeyboard(.interactively)
-        .overlay {
-            if section == .chats {
-                if allEntries.isEmpty {
-                    listOverlay(isEmpty: true)
-                }
-            } else if activeProjects.isEmpty {
-                projectEmptyOverlay()
-            }
-        }
+        listContent
         .onChange(of: connections.map(\.id), initial: true) { _, _ in
             filter.reconcile(with: connections)
         }
@@ -137,8 +110,6 @@ struct BotListView: View {
                     : L("新建 Bot", "New Bot"),
                 createMenu: toolbarCreateMenu,
                 filterMenu: toolbarFilterMenu,
-                showsMore: section == .projects,
-                moreMenu: toolbarMoreMenu,
                 showsServerStatus: section == .chats
             )
             .allowsHitTesting(false)
@@ -163,8 +134,9 @@ struct BotListView: View {
             }
         }
         .sheet(isPresented: $isArchivedSheetPresented) {
+            let items = filteredArchivedItems()
             ArchivedProjectsSheet(
-                items: archivedItems,
+                items: items,
                 serverName: { state.serverTitle(for: $0.connection.id) },
                 onSelect: { item in
                     isArchivedSheetPresented = false
@@ -180,11 +152,70 @@ struct BotListView: View {
         }
     }
 
+    /// 首页两个分区各自的原生列表样式：对话通栏 plain，项目原生分组卡片
+    @ViewBuilder
+    private var listContent: some View {
+        if section == .projects {
+            projectList
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(DS.Spacing.section)
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollDismissesKeyboard(.interactively)
+        } else {
+            chatList
+                .listStyle(.plain)
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollContentBackground(.hidden)
+                .background(DS.Surface.pageBackground)
+                .scrollDismissesKeyboard(.interactively)
+        }
+    }
+
+    // MARK: - 对话分区列表
+
+    private var chatList: some View {
+        let allEntries = entries
+        return List {
+            ForEach(allEntries) { entry in
+                entryButton(entry, isFirst: entry.id == allEntries.first?.id)
+            }
+        }
+        .overlay {
+            if allEntries.isEmpty {
+                listOverlay(isEmpty: true)
+            }
+        }
+    }
+
     // MARK: - 项目分区
+
+    /// 项目分区：原生 insetGrouped 卡片，每个活跃项目一张独立卡片，末尾按需附归档入口
+    private var projectList: some View {
+        let activeProjects = filteredProjectItems()
+        let archivedItems = filteredArchivedItems()
+        let showsServerName = isMultiServer && activeServerFilterId == nil
+        return List {
+            ForEach(activeProjects, id: \.id) { item in
+                Section {
+                    projectCard(item, showsServerName: showsServerName)
+                }
+            }
+            if !archivedItems.isEmpty {
+                Section {
+                    archivedEntryRow(count: archivedItems.count)
+                }
+            }
+        }
+        .overlay {
+            if activeProjects.isEmpty && archivedItems.isEmpty {
+                projectEmptyOverlay()
+            }
+        }
+    }
 
     private func filteredProjectItems() -> [ServerProjectItem<ConversationModels>] {
         let visibleIds = Set(filteredConnections.map(\.id))
-        return state.pool.activeProjectItems().filter { visibleIds.contains($0.connection.id) }
+        return state.pool.activeProjectItemsByRecentActivity().filter { visibleIds.contains($0.connection.id) }
     }
 
     private func filteredArchivedItems() -> [ServerProjectItem<ConversationModels>] {
@@ -192,33 +223,44 @@ struct BotListView: View {
         return state.pool.archivedProjectItems().filter { visibleIds.contains($0.connection.id) }
     }
 
-    /// 项目行与 Bot 会话行完全同构：48pt 项目图标、同样的行距、两行副标题、右侧最近时间与未读角标
-    private func projectRow(_ item: ServerProjectItem<ConversationModels>, isFirst: Bool) -> some View {
-        let row = item.listItem
-        return Button {
+    /// 单张项目卡片：整卡可点击进入项目主页，保留原生行点击高亮
+    private func projectCard(_ item: ServerProjectItem<ConversationModels>, showsServerName: Bool) -> some View {
+        Button {
             onOpenProject(item.connection, item.project.id)
         } label: {
-            ConversationRow(
-                title: row.project.name,
-                subtitle: row.subtitle,
-                secondarySubtitle: row.secondarySubtitle,
-                date: row.latestActivity,
-                isPinned: false,
-                unreadCount: row.unreadCount
-            ) {
-                ProjectIcon(
-                    size: Self.avatarSize,
-                    isBusy: row.isBusy,
-                    hasWaitingConfirmation: row.hasWaitingConfirmation
-                )
-            } titleAccessory: {
-                EmptyView()
-            }
+            ProjectCardView(
+                data: item.listItem,
+                serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil
+            )
         }
         .tint(.primary)
-        .listRowInsets(Self.rowInsets)
-        .listRowSeparator(.hidden, edges: isFirst ? .top : [])
-        .listRowBackground(DS.Surface.pageBackground)
+        .environment(\.remoteFiles, item.connection.session.remoteFiles)
+        .listRowSeparator(.hidden)
+    }
+
+    /// 列表末尾归档入口行（仅存在已归档项目时显示）
+    private func archivedEntryRow(count: Int) -> some View {
+        Button {
+            isArchivedSheetPresented = true
+        } label: {
+            HStack(spacing: DS.Spacing.md) {
+                Image(systemName: "archivebox")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                Text(L("已归档项目", "Archived Projects"))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: DS.Spacing.xs)
+                Text("\(count)")
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .tint(.primary)
+        .listRowSeparator(.hidden)
     }
 
     @ViewBuilder
@@ -336,20 +378,6 @@ struct BotListView: View {
             })
         }
         return MenuModel(elements: elements)
-    }
-
-    /// 项目分区顶栏「⋯」菜单：已归档项目入口（带归档数量副标题）
-    private func toolbarMoreMenu() -> MenuModel {
-        let count = filteredArchivedItems().count
-        return MenuModel(elements: [
-            .action(
-                title: L("已归档项目", "Archived Projects"),
-                subtitle: count > 0 ? L("\(count) 个", "\(count) archived") : nil,
-                icon: .systemImage("archivebox")
-            ) {
-                isArchivedSheetPresented = true
-            }
-        ])
     }
 
     /// 顶栏「+」菜单：对话分区只列新建 Bot（多服按服务器分组）；项目分区只列各服务器的「新建项目」

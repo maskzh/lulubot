@@ -157,6 +157,7 @@ private struct SidebarProjectNode: View {
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .frame(width: DS.FontSize.md)
                     ProjectIcon(
+                        name: data.project.name,
                         size: DS.Avatar.md,
                         isBusy: data.isBusy,
                         hasWaitingConfirmation: data.hasWaitingConfirmation,
@@ -238,7 +239,7 @@ private struct SidebarProjectNode: View {
     }
 
     private var helpText: String {
-        var parts = [data.project.name, data.secondarySubtitle]
+        var parts = [data.project.name, data.cleanSubtitle]
         if state.isMultiServer { parts.append(state.serverTitle(for: item.connection.id)) }
         return parts.joined(separator: " · ")
     }

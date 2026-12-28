@@ -135,12 +135,14 @@ public enum MenuBarMenuBuilder {
     private static let projectIconBackgroundColor = CGColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 0.16)
     /// 项目图标圆角半径占图标边长比例
     private static let projectIconCornerRatio: CGFloat = 0.25
-    /// 项目图标文件夹符号占图标边长比例（与侧栏 ProjectIcon 一致的 0.46）
+    /// 项目图标首字字号占图标边长比例（与侧栏 ProjectIcon 一致的 0.46）
+    private static let projectIconInitialFontRatio: CGFloat = 0.46
+    /// 空项目名回退文件夹符号占图标边长比例（与侧栏 ProjectIcon 一致的 0.46）
     private static let projectIconSymbolRatio: CGFloat = 0.46
 
     private static var symbolCache: [String: NSImage] = [:]
     private static var avatarCache: [String: NSImage] = [:]
-    private static var projectIconCache: NSImage?
+    private static var projectIconCache: [String: NSImage] = [:]
 
     /// 填充下拉菜单：打开主窗口 + 全部 Bot（左侧头像 + 名称 + 右侧未读数字）+ 活跃项目 + 设置 + 退出
     public static func populate(
@@ -202,7 +204,7 @@ public enum MenuBarMenuBuilder {
                 )
                 item.target = target
                 item.tag = index
-                item.image = projectIcon()
+                item.image = projectIcon(name: project.name)
                 // macOS 27 起菜单图片默认隐藏，项目图标要始终显示
                 if #available(macOS 27.0, *) {
                     item.preferredImageVisibility = .visible
@@ -255,13 +257,27 @@ public enum MenuBarMenuBuilder {
         return image
     }
 
-    /// 绘制 16×16pt @2x 圆角方形项目图标（浅焦糖底 + 焦糖 `folder.fill`），带内存缓存
-    public static func projectIcon() -> NSImage {
-        if let cached = projectIconCache { return cached }
+    /// 绘制 16×16pt @2x 圆角方形项目图标（浅焦糖底 + 焦糖项目名首字，空名回退 `folder.fill`），按项目名缓存
+    public static func projectIcon(name: String) -> NSImage {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cached = projectIconCache[trimmed] { return cached }
+        if projectIconCache.count >= maxAvatarCacheCount {
+            projectIconCache.removeAll(keepingCapacity: true)
+        }
         let image = renderAvatarBitmap(size: itemIconSize) { _, bounds in
             let radius = bounds.width * projectIconCornerRatio
             NSColor(cgColor: projectIconBackgroundColor)?.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            if let first = trimmed.first {
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: bounds.width * projectIconInitialFontRatio, weight: .semibold),
+                    .foregroundColor: brandAccentColor,
+                ]
+                let str = NSAttributedString(string: String(first).uppercased(), attributes: attrs)
+                let size = str.size()
+                str.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+                return
+            }
             let config = NSImage.SymbolConfiguration(
                 pointSize: bounds.width * projectIconSymbolRatio,
                 weight: .semibold
@@ -280,7 +296,7 @@ public enum MenuBarMenuBuilder {
             )
             glyph.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
         }
-        projectIconCache = image
+        projectIconCache[trimmed] = image
         return image
     }
 

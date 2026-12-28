@@ -133,6 +133,8 @@ public enum DS {
         public static let xl: CGFloat = pt(36)
         /// iOS 会话详情页顶部大头像（iOS 108pt）
         public static let detail: CGFloat = pt(88)
+        /// 叠放成员头像之间的卡片底色描边宽度（防止头像粘连并透出卡片底）
+        public static let stackedRimWidth: CGFloat = pt(1.5)
     }
 
     /// 固定点数字号阶梯：仅用于需要精确字号的紧凑元素（卡片、角标），其余一律用系统语义字号
@@ -359,6 +361,11 @@ public enum DS {
             light: InlineTokenRGBA(0.949, 0.949, 0.969, 1),
             dark: InlineTokenRGBA(0.110, 0.110, 0.118, 1)
         )
+        /// 原生分组列表卡片底色（对齐 iOS .insetGrouped 的卡片：浅色白、深色 #1C1C1E）
+        public static let groupedCardBackground = dynamicColor(
+            light: InlineTokenRGBA(1, 1, 1, 1),
+            dark: InlineTokenRGBA(0.110, 0.110, 0.118, 1)
+        )
         /// 制品卡片角标底色（等效 iOS 的 systemBackground 88% 不透明：浅色白、深色黑）
         public static let artifactBadgeFill = dynamicColor(
             light: InlineTokenRGBA(1, 1, 1, 0.88),
@@ -428,6 +435,8 @@ public enum DS {
         public static let lineSpacing: CGFloat = pt(3)
         /// 代码块行距
         public static let codeLineSpacing: CGFloat = pt(2)
+        /// 单行紧凑元信息在窄屏或多段并存时的最小缩放比例（缩放后仍放不下才截断）
+        public static let compactMetaMinimumScale: CGFloat = 0.75
     }
 
     /// 所有浮动菜单（`+`、`@`、`⌘K`、侧栏新建 Bot）共享的同心几何规范

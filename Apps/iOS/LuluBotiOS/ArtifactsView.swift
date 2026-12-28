@@ -81,8 +81,6 @@ struct ArtifactsView: View {
                 createAccessibilityLabel: L("新建", "New"),
                 createMenu: { MenuModel(elements: []) },
                 filterMenu: toolbarFilterMenu,
-                showsMore: false,
-                moreMenu: { MenuModel(elements: []) },
                 showsServerStatus: false
             )
             .allowsHitTesting(false)

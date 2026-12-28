@@ -1,47 +1,14 @@
 import Foundation
 import LuluBotCore
 
-/// 项目摘要副标题文案（负责人、成员数与项目级话题汇总）
+/// 已归档项目列表副标题文案（归档列表专用）
 public enum ProjectSubtitle {
-    /// 活跃项目列表第一行副标题：负责人 + 成员数
-    public static func forOverview(_ overview: ProjectOverview) -> String {
-        var parts: [String] = []
-        if let lead = overview.leadName { parts.append(L("负责人：\(lead)", "Lead: \(lead)")) }
-        parts.append(L("\(overview.memberCount) 位成员", "\(overview.memberCount) members"))
-        return parts.joined(separator: " · ")
-    }
     /// 已归档项目列表第一行副标题：已归档 + 负责人 + 服务器名
     public static func forArchived(overview: ProjectOverview, serverName: String?) -> String {
         var parts: [String] = [L("已归档", "Archived")]
         if let lead = overview.leadName { parts.append(L("负责人：\(lead)", "Lead: \(lead)")) }
         if let serverName, !serverName.isEmpty { parts.append(serverName) }
         return parts.joined(separator: " · ")
-    }
-    /// 活跃项目第二行：纯项目级话题汇总（等你确认 / 工作中的话题数与开放话题数），不展示单个会话动态
-    public static func secondaryForOverview(_ overview: ProjectOverview) -> String {
-        let open = overview.openThreadCount
-        let waiting = overview.waitingConfirmationCount
-        let working = overview.workingThreadCount
-        if overview.project.status == .archiving {
-            return L("正在归档", "Archiving")
-        }
-        if waiting > 0 && working > 0 {
-            return L("\(waiting) 个等你确认 · \(working) 个工作中", "\(waiting) needs input · \(working) working")
-        }
-        if waiting > 0 {
-            return open > waiting
-                ? L("\(open) 个会话 · \(waiting) 个等你确认", "\(open) sessions · \(waiting) needs input")
-                : L("\(waiting) 个等你确认", "\(waiting) needs input")
-        }
-        if working > 0 {
-            return open > working
-                ? L("\(open) 个会话 · \(working) 个工作中", "\(open) sessions · \(working) working")
-                : L("\(working) 个工作中", "\(working) working")
-        }
-        if open > 0 {
-            return L("\(open) 个会话", open == 1 ? "1 session" : "\(open) sessions")
-        }
-        return L("暂无会话", "No sessions yet")
     }
     /// 已归档项目第二行：纯项目级成员数
     public static func secondaryForArchived(_ overview: ProjectOverview) -> String {
@@ -103,11 +70,17 @@ public struct ProjectListItemData: Equatable, Sendable {
         self.latestActivity = latestActivity
     }
 
-    public var subtitle: String { ProjectSubtitle.forOverview(overview) }
-    public var secondarySubtitle: String { ProjectSubtitle.secondaryForOverview(overview) }
+    /// 搜索与侧栏单行干净副标题：最紧要会话动态，无会话回退占位
+    public var cleanSubtitle: String {
+        overview.headline?.previewText ?? L("还没有会话", "No Sessions Yet")
+    }
     public var unreadCount: Int { overview.unreadCount }
     public var isBusy: Bool { overview.isBusy }
     public var hasWaitingConfirmation: Bool { overview.hasWaitingConfirmation }
+    public var headline: ProjectHomeRow? { overview.headline }
+    public var memberBots: [Bot] { overview.memberBots }
+    public var enabledScheduleCount: Int { overview.enabledScheduleCount }
+    public var hasFailedSchedule: Bool { overview.hasFailedSchedule }
 }
 
 public extension EngineMirror {

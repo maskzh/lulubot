@@ -469,18 +469,27 @@ struct ProjectClientTests {
             "t-waiting": BotRuntimeStatus(state: .blocked, message: "等待确认授权"),
             "t-working": BotRuntimeStatus(state: .working)
         ]))
+        mirror.apply(.schedules([
+            BotSchedule(id: "ps-1", botId: "role", projectId: "prj-1", name: "日报", kind: .cron(expression: "0 9 * * *"), prompt: "汇报", enabled: true, lastStatus: .triggered),
+            BotSchedule(id: "ps-2", botId: "role", projectId: "prj-1", name: "周报", kind: .cron(expression: "0 9 * * 1"), prompt: "汇报", enabled: false, lastStatus: .failed(message: "失败")),
+            BotSchedule(id: "bs-1", botId: "lead", name: "Bot 级", kind: .cron(expression: "0 9 * * *"), prompt: "汇报", enabled: true, lastStatus: .failed(message: "不计入")),
+        ]))
 
         // 活跃项目：只统计开放且有消息的非系统后台会话（项目定时会话为普通可见项目会话，计入统计）
         let active = mirror.projectOverview(projectId: "prj-1")!
         #expect(active.openThreadCount == 4)
         #expect(active.waitingConfirmationCount == 1)
         #expect(active.workingThreadCount == 1)
-        let subtitle = ProjectSubtitle.secondaryForOverview(active)
-        #expect(subtitle == L("1 个等你确认 · 1 个工作中", "1 needs input · 1 working"))
-        // 项目列表副标题不含任何单会话动态
-        #expect(!subtitle.contains("阻塞旧回复") && !subtitle.contains("空闲回复"))
+        // headline 取 projectHomeRows 排序后的首条（等你确认优先）
+        #expect(active.headline?.thread.id == "t-waiting")
+        #expect(active.headline?.statusLevel == .waitingConfirmation)
+        // 成员负责人在前
+        #expect(active.memberBots.map(\.id) == ["lead", "role"])
+        // 定时任务摘要只统计项目定时任务，失败状态复用 lastStatus 判定
+        #expect(active.enabledScheduleCount == 1)
+        #expect(active.hasFailedSchedule)
 
-        // 归档中：保留开放话题数，等你确认与工作中清零
+        // 归档中：保留开放话题数，等你确认与工作中清零，headline 为空
         var archivingProject = project
         archivingProject.status = .archiving
         mirror.apply(.projects([archivingProject]))
@@ -488,9 +497,10 @@ struct ProjectClientTests {
         #expect(archiving.openThreadCount == 4)
         #expect(archiving.waitingConfirmationCount == 0)
         #expect(archiving.workingThreadCount == 0)
-        #expect(ProjectSubtitle.secondaryForOverview(archiving) == L("正在归档", "Archiving"))
+        #expect(archiving.headline == nil)
+        #expect(archiving.memberBots.map(\.id) == ["lead", "role"])
 
-        // 已归档：全部计数清零
+        // 已归档：全部计数清零，headline 为空
         var archivedProject = project
         archivedProject.status = .archived
         archivedProject.archivedAt = baseDate.addingTimeInterval(10)
@@ -499,75 +509,53 @@ struct ProjectClientTests {
         #expect(archived.openThreadCount == 0)
         #expect(archived.waitingConfirmationCount == 0)
         #expect(archived.workingThreadCount == 0)
+        #expect(archived.headline == nil)
         #expect(ProjectSubtitle.secondaryForArchived(archived) == L("2 位成员", "2 members"))
     }
 
-    @Test("ProjectSubtitle 第二行只展示项目级汇总，覆盖全部文案分支")
-    func projectSubtitleSecondLineBranches() {
+    @Test("ProjectOverview 默认值、归档副标题与定时任务无失败分支")
+    func projectOverviewDefaultsAndArchivedSubtitle() {
         let active = makeProject("prj-1", leadBotId: "lead")
-        func overview(
-            status: ProjectStatus = .active,
-            open: Int,
-            waiting: Int = 0,
-            working: Int = 0,
-            members: Int = 2
-        ) -> ProjectOverview {
-            var project = active
-            project.status = status
-            return ProjectOverview(
-                project: project, leadName: "Lumi", memberCount: members,
-                isBusy: working > 0, unreadCount: 0,
-                openThreadCount: open, waitingConfirmationCount: waiting, workingThreadCount: working
-            )
-        }
-
-        // 归档中优先于一切计数
-        #expect(
-            ProjectSubtitle.secondaryForOverview(overview(status: .archiving, open: 2, waiting: 1, working: 1))
-                == L("正在归档", "Archiving")
+        var archived = active
+        archived.status = .archived
+        let archivedOverview = ProjectOverview(
+            project: archived, leadName: "Lumi", memberCount: 4,
+            isBusy: false, unreadCount: 0,
+            openThreadCount: 3, waitingConfirmationCount: 1, workingThreadCount: 1
         )
-        // 等你确认与工作中并存
-        #expect(
-            ProjectSubtitle.secondaryForOverview(overview(open: 2, waiting: 1, working: 1))
-                == L("1 个等你确认 · 1 个工作中", "1 needs input · 1 working")
-        )
-        // 仅等你确认：有额外普通话题 / 全部话题都在等你确认
-        #expect(
-            ProjectSubtitle.secondaryForOverview(overview(open: 3, waiting: 1))
-                == L("3 个会话 · 1 个等你确认", "3 sessions · 1 needs input")
-        )
-        #expect(
-            ProjectSubtitle.secondaryForOverview(overview(open: 2, waiting: 2))
-                == L("2 个等你确认", "2 needs input")
-        )
-        // 仅工作中：有额外普通话题 / 全部话题都在工作中
-        #expect(
-            ProjectSubtitle.secondaryForOverview(overview(open: 4, working: 1))
-                == L("4 个会话 · 1 个工作中", "4 sessions · 1 working")
-        )
-        #expect(
-            ProjectSubtitle.secondaryForOverview(overview(open: 1, working: 1))
-                == L("1 个工作中", "1 working")
-        )
-        // 仅开放话题：单复数
-        #expect(ProjectSubtitle.secondaryForOverview(overview(open: 1)) == L("1 个会话", "1 session"))
-        #expect(ProjectSubtitle.secondaryForOverview(overview(open: 3)) == L("3 个会话", "3 sessions"))
-        // 空项目
-        #expect(ProjectSubtitle.secondaryForOverview(overview(open: 0)) == L("暂无会话", "No sessions yet"))
         // 已归档第二行固定显示成员数，不展示任何单会话动态
         #expect(
-            ProjectSubtitle.secondaryForArchived(overview(status: .archived, open: 3, waiting: 1, working: 1, members: 4))
+            ProjectSubtitle.secondaryForArchived(archivedOverview)
                 == L("4 位成员", "4 members")
         )
+        #expect(
+            ProjectSubtitle.forArchived(overview: archivedOverview, serverName: "本机")
+                == L("已归档 · 负责人：Lumi · 本机", "Archived · Lead: Lumi · 本机")
+        )
 
-        // 省略计数时默认全部为 0
+        // 省略计数时默认全部为 0，新字段为空
         let defaults = ProjectOverview(
             project: active, leadName: nil, memberCount: 1, isBusy: false, unreadCount: 0
         )
         #expect(defaults.openThreadCount == 0)
         #expect(defaults.waitingConfirmationCount == 0)
         #expect(defaults.workingThreadCount == 0)
-        #expect(ProjectSubtitle.secondaryForOverview(defaults) == L("暂无会话", "No sessions yet"))
+        #expect(defaults.headline == nil)
+        #expect(defaults.memberBots.isEmpty)
+        #expect(defaults.enabledScheduleCount == 0)
+        #expect(!defaults.hasFailedSchedule)
+
+        // 项目定时任务全部正常时 hasFailedSchedule 为 false
+        let mirror = EngineMirror()
+        let project = makeProject("prj-2", leadBotId: "lead")
+        mirror.apply(.bots([makeBot("lead", isLead: true)]))
+        mirror.apply(.projects([project]))
+        mirror.apply(.schedules([
+            BotSchedule(id: "ok", botId: "lead", projectId: "prj-2", name: "正常", kind: .cron(expression: "0 9 * * *"), prompt: "汇报", enabled: true, lastStatus: .triggered)
+        ]))
+        let overview = mirror.projectOverview(projectId: "prj-2")!
+        #expect(overview.enabledScheduleCount == 1)
+        #expect(!overview.hasFailedSchedule)
     }
 }
 

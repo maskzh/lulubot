@@ -237,6 +237,14 @@ struct DesignTokenUsageTests {
         return result
     }
 
+    @Test("原生分组项目卡片所需令牌集中定义在 DesignTokens（卡片底色与叠放头像描边）")
+    func groupedProjectCardTokens() throws {
+        let tokenURL = Self.repoRoot.appendingPathComponent(Self.tokenFile)
+        let source = try String(contentsOf: tokenURL, encoding: .utf8)
+        #expect(source.contains("public static let groupedCardBackground = dynamicColor("))
+        #expect(source.contains("public static let stackedRimWidth: CGFloat = pt(1.5)"))
+    }
+
     @Test("菜单统一走共享模型，禁止 SwiftUI Menu 与 .contextMenu")
     func noSwiftUIMenus() throws {
         let patterns = [

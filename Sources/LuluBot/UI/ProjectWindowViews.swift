@@ -93,6 +93,7 @@ struct ProjectWindowSidebar: View {
         } label: {
             HStack(spacing: DS.Spacing.md) {
                 ProjectIcon(
+                    name: project.name,
                     size: DS.Avatar.md,
                     isBusy: overview?.isBusy ?? false,
                     hasWaitingConfirmation: overview?.hasWaitingConfirmation ?? false

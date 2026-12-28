@@ -58,7 +58,7 @@ struct ListRowDataTests {
         #expect(data.scheduleAlertLevel == mirror.scheduleAlertLevel(for: bot))
     }
 
-    @Test("项目行数据带项目概览双行副标题与开放话题最新活跃时间")
+    @Test("项目行数据带概览、标题行、成员与定时任务摘要及开放话题最新活跃时间")
     func projectRowData() throws {
         let pool = makePool()
         defer { pool.stopAll() }
@@ -74,10 +74,21 @@ struct ListRowDataTests {
             id: "t-late", botId: "lead", projectId: "prj-1", title: "晚", kind: .user,
             lastActiveAt: Date(timeIntervalSince1970: 300)
         )
+        var task = DispatchTask(
+            id: "t1", botId: "lead", botName: "负责人", prompt: "问题", threadId: "t-late",
+            createdAt: Date(timeIntervalSince1970: 300), status: .completed
+        )
+        task.reply = TaskReply(text: "晚回复", createdAt: Date(timeIntervalSince1970: 305))
         mirror.apply(.agents([ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)]))
         mirror.apply(.bots([lead]))
         mirror.apply(.projects([project]))
         mirror.apply(.threads(ThreadDelta(upserted: [earlyThread, lateThread], removedIds: [])))
+        mirror.apply(.tasks([task]))
+        mirror.apply(.schedules([
+            BotSchedule(id: "ps-1", botId: "lead", projectId: "prj-1", name: "日报", kind: .cron(expression: "0 9 * * *"), prompt: "汇报", enabled: true, lastStatus: .failed(message: "失败")),
+            BotSchedule(id: "ps-2", botId: "lead", projectId: "prj-1", name: "周报", kind: .cron(expression: "0 9 * * 1"), prompt: "汇报", enabled: false),
+            BotSchedule(id: "bs-1", botId: "lead", name: "Bot 级", kind: .cron(expression: "0 9 * * *"), prompt: "汇报", enabled: true, lastStatus: .triggered),
+        ]))
 
         let overview = try #require(mirror.projectOverview(projectId: project.id))
         let item = ServerProjectItem(connection: connection, project: project, overview: overview)
@@ -85,10 +96,62 @@ struct ListRowDataTests {
         #expect(data.project == project)
         #expect(data.overview == overview)
         #expect(data.latestActivity == Date(timeIntervalSince1970: 300))
-        #expect(data.subtitle == ProjectSubtitle.forOverview(overview))
-        #expect(data.secondarySubtitle == ProjectSubtitle.secondaryForOverview(overview))
+        #expect(data.headline?.thread.id == "t-late")
+        #expect(data.cleanSubtitle == "晚回复")
+        #expect(data.memberBots.map(\.id) == ["lead"])
+        #expect(data.enabledScheduleCount == 1)
+        #expect(data.hasFailedSchedule)
         #expect(data.unreadCount == overview.unreadCount)
         #expect(data.isBusy == overview.isBusy)
         #expect(data.hasWaitingConfirmation == overview.hasWaitingConfirmation)
+    }
+
+    @Test("跨服活跃项目按最近活跃倒序，无活跃时间沉底按创建时间倒序")
+    func activeProjectItemsByRecentActivityOrder() throws {
+        let pool = makePool()
+        defer { pool.stopAll() }
+        let first = try #require(pool.connections.first)
+        let second = try #require(pool.add(address: "127.0.0.1:2"))
+
+        func configure(
+            _ connection: ServerConnection<ConversationModels>,
+            projects: [(id: String, createdAt: TimeInterval)],
+            threads: [(id: String, projectId: String, seconds: TimeInterval)]
+        ) {
+            let mirror = connection.session.mirror
+            let lead = Bot(id: "lead-\(connection.id)", name: "负责人", agentId: "codex", workspacePath: "/tmp/lead", isLead: true)
+            mirror.apply(.agents([ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)]))
+            mirror.apply(.bots([lead]))
+            mirror.apply(.projects(projects.map { entry in
+                Project(
+                    id: entry.id, name: entry.id, leadBotId: lead.id,
+                    createdAt: Date(timeIntervalSince1970: entry.createdAt)
+                )
+            }))
+            mirror.apply(.threads(ThreadDelta(
+                upserted: threads.map { entry in
+                    BotThread(
+                        id: entry.id, botId: lead.id, projectId: entry.projectId, title: entry.id,
+                        kind: .user, lastActiveAt: Date(timeIntervalSince1970: entry.seconds)
+                    )
+                },
+                removedIds: []
+            )))
+        }
+        configure(first, projects: [("p1", 10), ("p3", 30)], threads: [("t1", "p1", 100)])
+        configure(second, projects: [("p2", 20), ("p4", 40)], threads: [("t2", "p2", 300)])
+
+        // 原有顺序保持不变（连接顺序 + 单连接内创建时间升序）
+        #expect(pool.activeProjectItems().map(\.project.id) == ["p1", "p3", "p2", "p4"])
+        // 最近活跃倒序；无活跃时间的按创建时间倒序沉底
+        #expect(
+            pool.activeProjectItemsByRecentActivity().map { "\($0.connection.id)/\($0.project.id)" }
+                == [
+                    "\(second.id)/p2",
+                    "\(first.id)/p1",
+                    "\(second.id)/p4",
+                    "\(first.id)/p3",
+                ]
+        )
     }
 }

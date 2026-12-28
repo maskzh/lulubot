@@ -187,6 +187,35 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
         }
     }
 
+    /// 跨服活跃项目（iOS 项目 Tab 用）：按项目开放话题最新活跃时间倒序，
+    /// 无活跃时间的项目沉底并按创建时间倒序（平局按复合 id）；等你确认项目不置顶跳位
+    public func activeProjectItemsByRecentActivity() -> [ServerProjectItem<Models>] {
+        let entries = connections.flatMap { connection -> [(item: ServerProjectItem<Models>, latest: Date?)] in
+            let mirror = connection.session.mirror
+            return mirror.activeProjects.compactMap { project in
+                guard let overview = mirror.projectOverview(projectId: project.id) else { return nil }
+                let latest = mirror.projectThreads(projectId: project.id).map(\.lastActiveAt).max()
+                return (ServerProjectItem(connection: connection, project: project, overview: overview), latest)
+            }
+        }
+        return entries.sorted { lhs, rhs in
+            switch (lhs.latest, rhs.latest) {
+            case let (l?, r?) where l != r:
+                return l > r
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            default:
+                break
+            }
+            if lhs.item.project.createdAt != rhs.item.project.createdAt {
+                return lhs.item.project.createdAt > rhs.item.project.createdAt
+            }
+            return lhs.item.id < rhs.item.id
+        }.map(\.item)
+    }
+
     /// 跨服已归档项目（按连接顺序；单连接内最近归档在前）
     public func archivedProjectItems() -> [ServerProjectItem<Models>] {
         connections.flatMap { connection -> [ServerProjectItem<Models>] in
