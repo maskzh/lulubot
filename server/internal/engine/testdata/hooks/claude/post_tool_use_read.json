@@ -1,0 +1,23 @@
+{
+  "session_id": "claude-session-1",
+  "transcript_path": "/tmp/claude-session.jsonl",
+  "cwd": "/tmp/workspace",
+  "permission_mode": "auto",
+  "hook_event_name": "PostToolUse",
+  "model": "claude-sonnet-4-6",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "/tmp/workspace/note.txt"
+  },
+  "tool_response": {
+    "type": "text",
+    "file": {
+      "filePath": "/tmp/workspace/note.txt",
+      "content": "hello world\n",
+      "numLines": 1,
+      "startLine": 1,
+      "totalLines": 1
+    }
+  },
+  "tool_use_id": "call_read_1"
+}

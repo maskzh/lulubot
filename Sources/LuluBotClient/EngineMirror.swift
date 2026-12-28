@@ -425,6 +425,15 @@ public final class EngineMirror {
         return status(of: thread)
     }
 
+    /// 指定话题当前实时步骤号（仅会话内思考行展示；无进行中任务或活动过期时返回 nil）
+    public func activityStep(forThread threadId: String) -> Int? {
+        let reported = threadStatuses[threadId] ?? .offline
+        let earliestPendingAt = earliestPendingByThread[threadId]
+        let hasPendingTasks = earliestPendingAt != nil
+        guard hasPendingTasks || reported.state == .working, reported.state != .offline, reported.state != .blocked else { return nil }
+        return freshActivity(for: threadId, earliestPendingAt: earliestPendingAt)?.step
+    }
+
     /// Bot 的汇总展示状态：任一话题阻塞或工作中即视为忙态，用于头像忙闲徽标
     public func status(of bot: Bot) -> BotRuntimeStatus {
         let ownThreads = threads(for: bot.id)

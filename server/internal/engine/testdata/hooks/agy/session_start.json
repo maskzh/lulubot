@@ -1,0 +1,13 @@
+{
+  "artifactDirectoryPath": "/tmp/agy-brain/agy-conv-1",
+  "conversationId": "agy-conv-1",
+  "cwd": "/tmp/workspace",
+  "hookEventName": "SessionStart",
+  "lastUserInput": "inspect note.txt",
+  "modelName": "gemini-4-neon-high",
+  "rootConversationId": "agy-conv-1",
+  "transcriptPath": "/tmp/agy-brain/agy-conv-1/transcript.jsonl",
+  "workspacePaths": [
+    "/tmp/workspace"
+  ]
+}

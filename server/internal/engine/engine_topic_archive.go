@@ -392,8 +392,7 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 
 		delete(e.sessionTitles, thread.ID)
 		e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
-		if _, ok := e.threadActivities[thread.ID]; ok {
-			delete(e.threadActivities, thread.ID)
+		if e.clearThreadProgressLocked(thread.ID) {
 			e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
 		}
 		if _, ok := e.subagentsByThread[thread.ID]; ok {

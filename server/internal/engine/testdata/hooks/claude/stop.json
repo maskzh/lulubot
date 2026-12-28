@@ -1,0 +1,9 @@
+{
+  "session_id": "claude-session-1",
+  "transcript_path": "/tmp/claude-session.jsonl",
+  "cwd": "/tmp/workspace",
+  "hook_event_name": "Stop",
+  "model": "claude-sonnet-4-6",
+  "stop_hook_active": false,
+  "last_assistant_message": "done"
+}

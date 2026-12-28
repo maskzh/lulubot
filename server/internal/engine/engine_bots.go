@@ -442,7 +442,7 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 			delete(e.workers, thID)
 			e.notifyThreadStoppedLocked(thID, 0, nil)
 			delete(e.threadStatuses, thID)
-			delete(e.threadActivities, thID)
+			e.clearThreadProgressLocked(thID)
 			delete(e.subagentsByThread, thID)
 			delete(e.sessionTitles, thID)
 			delete(e.readCursors, thID)

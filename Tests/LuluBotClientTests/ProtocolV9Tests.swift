@@ -14,9 +14,9 @@ struct ProtocolV9Tests {
         String(decoding: try EngineProtocol.encode(value), as: UTF8.self)
     }
 
-    @Test("协议版本号为 15")
+    @Test("协议版本号为 16")
     func protocolVersionIsFifteen() {
-        #expect(EngineProtocol.version == 15)
+        #expect(EngineProtocol.version == 16)
     }
 
     @Test("RFC3339 编解码保留毫秒精度并兼容整秒、微秒、纳秒与时区偏移")

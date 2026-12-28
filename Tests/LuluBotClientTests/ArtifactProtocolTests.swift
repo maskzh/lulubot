@@ -4,7 +4,7 @@ import LuluBotCore
 @testable import LuluBotKit
 @testable import LuluBotClient
 
-@Suite("制品统一协议模型（artifacts / deleteArtifact / Protocol v15）")
+@Suite("制品统一协议模型（artifacts / deleteArtifact / Protocol v16）")
 struct ArtifactProtocolTests {
     @Test("ArtifactMeta 要求 kind 必填，未知 kind 原样解码不失败")
     func artifactMetaDecode() throws {
@@ -61,7 +61,7 @@ struct ArtifactProtocolTests {
             return
         }
         #expect(id == "img-abc")
-        #expect(EngineProtocol.version == 15)
+        #expect(EngineProtocol.version == 16)
     }
 
     @Test("制品引用使用 /artifacts/ 前缀；parse 只认 artifact:// 与 /artifacts/")

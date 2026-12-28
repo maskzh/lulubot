@@ -230,7 +230,7 @@ extension EngineEvent: Codable {
         case data
     }
 
-    /// 全部已知事件名（与 Protocol v15 规范一一对应）
+    /// 全部已知事件名（与 Protocol v16 规范一一对应）
     enum EventName: String {
         case bots
         case agents

@@ -440,8 +440,17 @@ type TaskReply struct {
 
 // TaskStep 任务过程中的一步动作记录。
 type TaskStep struct {
-	Text      string    `json:"text"`
+	// ID 工具调用唯一标识（兼容各家原生 callID；缺省时按动作匹配）
+	ID string `json:"id,omitempty"`
+	// Kind 归一化动作类型（与 BotActivity.Kind 枚举一致）
+	Kind string `json:"kind,omitempty"`
+	// Detail 动作展示参数（文件名、搜索词、命令摘要等）
+	Detail string `json:"detail,omitempty"`
+	// Text 历史旧数据的纯文本步骤描述（仅兼容磁盘旧数据，新数据不再写入）
+	Text      string    `json:"text,omitempty"`
 	CreatedAt Timestamp `json:"createdAt"`
+	// EndedAt 动作结束时间（收到 PostToolUse 时写入；进行中为空）
+	EndedAt *Timestamp `json:"endedAt,omitempty"`
 }
 
 // DispatchTask 投递给 Bot 的任务记录（state/tasks.json 与 history.jsonl）。

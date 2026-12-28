@@ -10,31 +10,41 @@ import SwiftUI
 
 // 思考态指示：扫光状态文字、进度胶囊与耗时（Mac 与 iOS 共用）。扫光由 Core Animation 驱动，避免整窗逐帧更新
 
-/// 思考态一行：扫光状态文字（等待用户时为橙色）+ 可选进度 + 耗时，固定 24pt 高度零抖动
+/// 思考态一行：可选步骤号 + 扫光状态文字（等待用户时为橙色）+ 可选进度 + 耗时，固定 24pt 高度零抖动
 public struct ThinkingStatusLine: View {
     let label: String
     let isWaitingForUser: Bool
     let progress: Int?
     let startedAt: Date
+    /// 会话内展示的第 N 步（仅 > 0 时显示，不拼进扫光文案）
+    let step: Int?
 
-    public init(label: String, isWaitingForUser: Bool, progress: Int?, startedAt: Date) {
+    public init(label: String, isWaitingForUser: Bool, progress: Int?, startedAt: Date, step: Int? = nil) {
         self.label = label
         self.isWaitingForUser = isWaitingForUser
         self.progress = progress
         self.startedAt = startedAt
+        self.step = step
     }
 
 
     public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
-            if isWaitingForUser {
-                Text(label)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.orange)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            if let step, step > 0, !isWaitingForUser {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.xs) {
+                    Text(L("第 \(step) 步", "Step \(step)"))
+                        .font(.callout.weight(.medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                    Text("·")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    statusLabel
+                }
             } else {
-                ShimmeringStatusText(text: label)
+                statusLabel
             }
             if let progress, !isWaitingForUser {
                 MiniProgressPill(progress: progress)
@@ -44,6 +54,19 @@ public struct ThinkingStatusLine: View {
                 .fixedSize()
         }
         .frame(minHeight: DS.Layout.indicatorRowHeight, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var statusLabel: some View {
+        if isWaitingForUser {
+            Text(label)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.orange)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        } else {
+            ShimmeringStatusText(text: label)
+        }
     }
 }
 

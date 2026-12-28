@@ -1,0 +1,7 @@
+{
+  "session_id": "claude-session-1",
+  "transcript_path": "/tmp/claude-session.jsonl",
+  "cwd": "/tmp/workspace",
+  "hook_event_name": "SessionStart",
+  "source": "startup"
+}

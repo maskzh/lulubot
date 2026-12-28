@@ -211,9 +211,11 @@ func TestAuditRegression_HookCodexApplyPatchAndCommandArray(t *testing.T) {
 			"command": "*** Begin Patch\n*** Add File: src/new_file.go\n+package p\n*** End Patch",
 		},
 	}
-	act, cleared := processHookActivity(addRaw, "bot-1", nil, now)
-	if cleared || act == nil || act.Kind != "writingFile" || act.Detail == nil || *act.Detail != "new_file.go" {
-		t.Fatalf("apply_patch Add File 应映射为 writingFile new_file.go，实际=%+v cleared=%v", act, cleared)
+	_ = now
+	addInput, _ := addRaw["tool_input"].(map[string]any)
+	act := normalizeHookAction(protocol.IntegrationCodex, "apply_patch", addInput)
+	if act == nil || act.Kind != "writingFile" || act.Detail == nil || *act.Detail != "new_file.go" || !act.Step {
+		t.Fatalf("apply_patch Add File 应映射为 writingFile new_file.go，实际=%+v", act)
 	}
 
 	cmdRaw := map[string]any{
@@ -223,9 +225,10 @@ func TestAuditRegression_HookCodexApplyPatchAndCommandArray(t *testing.T) {
 			"command": []any{"bash", "-lc", "go test ./..."},
 		},
 	}
-	act2, cleared2 := processHookActivity(cmdRaw, "bot-1", nil, now)
-	if cleared2 || act2 == nil || act2.Kind != "runningCommand" || act2.Detail == nil || *act2.Detail != "bash -lc go test ./..." {
-		t.Fatalf("数组形态 command 应拼接为 runningCommand，实际=%+v cleared=%v", act2, cleared2)
+	cmdInput, _ := cmdRaw["tool_input"].(map[string]any)
+	act2 := normalizeHookAction(protocol.IntegrationCodex, "shell", cmdInput)
+	if act2 == nil || act2.Kind != "runningCommand" || act2.Detail == nil || *act2.Detail != "bash -lc go test ./..." || !act2.Step {
+		t.Fatalf("数组形态 command 应拼接为 runningCommand，实际=%+v", act2)
 	}
 }
 

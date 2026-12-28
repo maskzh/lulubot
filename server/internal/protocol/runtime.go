@@ -56,13 +56,15 @@ type BotRuntimeStatus struct {
 
 // BotActivity Bot 实时过程活动快照（仅存于引擎内存，不落盘）。
 type BotActivity struct {
-	BotID          string    `json:"botId"`
-	Kind           string    `json:"kind"`
-	Detail         *string   `json:"detail,omitempty"`
-	Step           *int      `json:"step,omitempty"`
-	PreviousKind   *string   `json:"previousKind,omitempty"`
-	PreviousDetail *string   `json:"previousDetail,omitempty"`
-	UpdatedAt      Timestamp `json:"updatedAt"`
+	BotID          string  `json:"botId"`
+	Kind           string  `json:"kind"`
+	Detail         *string `json:"detail,omitempty"`
+	Step           *int    `json:"step,omitempty"`
+	PreviousKind   *string `json:"previousKind,omitempty"`
+	PreviousDetail *string `json:"previousDetail,omitempty"`
+	// ActiveCount 并行进行中的工具数（仅大于 1 时填写）
+	ActiveCount *int      `json:"activeCount,omitempty"`
+	UpdatedAt   Timestamp `json:"updatedAt"`
 }
 
 // SubagentTerminalInfo 编码子代理终端快照。

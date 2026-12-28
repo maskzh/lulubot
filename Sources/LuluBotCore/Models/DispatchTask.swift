@@ -81,12 +81,71 @@ public struct TaskReply: Codable, Equatable, Sendable {
 
 /// 任务过程中的一步动作（读文件、运行命令等），回复后可展开查看
 public struct TaskStep: Codable, Equatable, Sendable {
+    /// 历史旧数据的纯文本步骤描述（新数据为空时使用 kind + detail 渲染）
     public let text: String
     public let createdAt: Date
+    /// 工具调用唯一标识（callID）
+    public let id: String?
+    /// 归一化动作类型；未知字符串宽松回落为 `.callingTool`
+    public let kind: BotActivity.Kind?
+    /// 动作展示参数（文件名、搜索词、命令摘要等）
+    public let detail: String?
+    /// 动作结束时间（仅结束时写入）
+    public let endedAt: Date?
 
-    public init(text: String, createdAt: Date = Date()) {
+    public init(
+        text: String = "",
+        createdAt: Date = Date(),
+        id: String? = nil,
+        kind: BotActivity.Kind? = nil,
+        detail: String? = nil,
+        endedAt: Date? = nil
+    ) {
         self.text = text
         self.createdAt = createdAt
+        self.id = id
+        self.kind = kind
+        self.detail = detail
+        self.endedAt = endedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case text, createdAt, id, kind, detail, endedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        id = try container.decodeIfPresent(String.self, forKey: .id)
+        kind = try container.decodeIfPresent(BotActivity.Kind.self, forKey: .kind)
+        detail = try container.decodeIfPresent(String.self, forKey: .detail)
+        endedAt = try container.decodeIfPresent(Date.self, forKey: .endedAt)
+    }
+
+    /// 过程详情展示文案：优先 kind + detail，历史旧数据无 kind 时回退展示 text
+    public var localizedMessage: String {
+        if let kind {
+            if kind == .callingTool, detail == nil, !text.isEmpty {
+                return text
+            }
+            return ActivityText.localized(kind: kind, detail: detail)
+        }
+        if !text.isEmpty {
+            return text
+        }
+        return ActivityText.localized(kind: .callingTool, detail: nil)
+    }
+
+    /// 单步耗时展示：仅当有 endedAt 且耗时不少于 1 秒时返回（如 12s / 1m 5s）
+    public var durationLabel: String? {
+        guard let endedAt else { return nil }
+        let interval = endedAt.timeIntervalSince(createdAt)
+        guard interval >= 1 else { return nil }
+        let total = Int(interval.rounded())
+        if total < 60 { return "\(total)s" }
+        let (minutes, seconds) = (total / 60, total % 60)
+        return seconds == 0 ? "\(minutes)m" : "\(minutes)m \(seconds)s"
     }
 }
 

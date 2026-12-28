@@ -1,0 +1,13 @@
+{
+  "session_id": "claude-session-1",
+  "transcript_path": "/tmp/claude-session.jsonl",
+  "cwd": "/tmp/workspace",
+  "permission_mode": "auto",
+  "hook_event_name": "PreToolUse",
+  "model": "claude-sonnet-4-6",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "/tmp/workspace/note.txt"
+  },
+  "tool_use_id": "call_read_1"
+}

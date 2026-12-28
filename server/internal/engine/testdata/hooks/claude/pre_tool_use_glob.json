@@ -1,0 +1,12 @@
+{
+  "session_id": "claude-session-1",
+  "transcript_path": "/tmp/claude-session.jsonl",
+  "cwd": "/tmp/workspace",
+  "hook_event_name": "PreToolUse",
+  "model": "claude-sonnet-4-6",
+  "tool_name": "Glob",
+  "tool_input": {
+    "pattern": "*.txt"
+  },
+  "tool_use_id": "call_glob_1"
+}

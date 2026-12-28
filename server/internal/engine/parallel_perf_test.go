@@ -232,7 +232,7 @@ func TestHookStepsStayInMemoryUntilReplyOrStop(t *testing.T) {
 			break
 		}
 	}
-	if diskTask2 == nil || len(diskTask2.Steps) == 0 || !strings.Contains(diskTask2.Steps[0].Text, "shutdown.go") {
+	if diskTask2 == nil || len(diskTask2.Steps) == 0 || !strings.Contains(diskTask2.Steps[0].Detail, "shutdown.go") {
 		t.Fatalf("Stop() 未落盘进行中任务步骤: %+v", diskTask2)
 	}
 }

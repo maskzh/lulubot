@@ -109,8 +109,12 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 			}
 			pruned := false
 			for threadID := range e.threadActivities {
-				if _, ok := liveThreads[threadID]; !ok {
-					delete(e.threadActivities, threadID)
+				if _, ok := liveThreads[threadID]; !ok && e.clearThreadProgressLocked(threadID) {
+					pruned = true
+				}
+			}
+			for threadID := range e.threadProgress {
+				if _, ok := liveThreads[threadID]; !ok && e.clearThreadProgressLocked(threadID) {
 					pruned = true
 				}
 			}

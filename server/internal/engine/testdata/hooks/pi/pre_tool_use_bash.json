@@ -1,0 +1,10 @@
+{
+  "session_id": "pi-session-1",
+  "model": "auto/deepseek-flash",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "bash",
+  "tool_use_id": "call_pi_bash_1",
+  "tool_input": {
+    "command": "cat note.txt"
+  }
+}

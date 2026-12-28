@@ -210,6 +210,7 @@ type Engine struct {
 	threadStatuses             map[string]protocol.BotRuntimeStatus
 	sessionTitles              map[string]string
 	threadActivities           map[string]protocol.BotActivity
+	threadProgress             map[string]*threadProgressState
 	subagentsByThread          map[string][]protocol.SubagentTerminalInfo
 	imStatuses                 []protocol.IMChannelStatusEntry
 	serverSettings             protocol.ServerSettings
@@ -437,6 +438,7 @@ func New(st store.Store, opts Options) *Engine {
 		threadStatuses:             map[string]protocol.BotRuntimeStatus{},
 		sessionTitles:              map[string]string{},
 		threadActivities:           map[string]protocol.BotActivity{},
+		threadProgress:             map[string]*threadProgressState{},
 		subagentsByThread:          map[string][]protocol.SubagentTerminalInfo{},
 		imStatuses:                 []protocol.IMChannelStatusEntry{},
 		serverSettings:             protocol.DefaultServerSettings(),
@@ -785,6 +787,7 @@ func (e *Engine) bootstrapLocked() error {
 	}
 	e.cleanupTerminalDeliveries(e.clock().UTC().UnixMilli())
 	e.threadActivities = make(map[string]protocol.BotActivity)
+	e.threadProgress = make(map[string]*threadProgressState)
 	e.initializeReadCursorsIfNeededLocked(e.clock().UTC())
 	for _, sf := range e.surfaces {
 		if sf.Mode == protocol.SurfaceModeBlocking && sf.Status == protocol.SurfaceStatusActive {

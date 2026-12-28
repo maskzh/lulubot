@@ -1,0 +1,5 @@
+{
+  "session_id": "pi-session-1",
+  "model": "auto/deepseek-flash",
+  "hook_event_name": "UserPromptSubmit"
+}

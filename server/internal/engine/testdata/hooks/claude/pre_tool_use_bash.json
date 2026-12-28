@@ -1,0 +1,14 @@
+{
+  "session_id": "claude-session-1",
+  "transcript_path": "/tmp/claude-session.jsonl",
+  "cwd": "/tmp/workspace",
+  "permission_mode": "auto",
+  "hook_event_name": "PreToolUse",
+  "model": "claude-sonnet-4-6",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo hi",
+    "description": "Print hi"
+  },
+  "tool_use_id": "call_bash_1"
+}

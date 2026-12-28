@@ -207,7 +207,6 @@ func WritePiExtension(workspace string) error {
 import { spawn } from "node:child_process";
 
 const SCRIPT = %s;
-const TOOL_NAMES: Record<string, string> = { read: "Read", edit: "Edit", write: "Write", bash: "Bash", grep: "Grep", find: "Glob", ls: "LS" };
 
 export default function (pi: any) {
   const args = new Map<string, unknown>();
@@ -222,7 +221,6 @@ export default function (pi: any) {
       child.unref();
     } catch {}
   };
-  const tool = (name: string) => TOOL_NAMES[name] ?? name;
   pi.on("session_start", (_event: any, ctx: any) => { report({ hook_event_name: "SessionStart" }, ctx); });
   pi.on("model_select", (event: any, ctx: any) => {
     const selected = modelId(event?.model);
@@ -231,12 +229,12 @@ export default function (pi: any) {
   pi.on("before_agent_start", (_event: any, ctx: any) => { report({ hook_event_name: "UserPromptSubmit" }, ctx); });
   pi.on("tool_execution_start", (event: any, ctx: any) => {
     args.set(event.toolCallId, event.args ?? {});
-    report({ hook_event_name: "PreToolUse", tool_name: tool(event.toolName), tool_input: event.args ?? {} }, ctx);
+    report({ hook_event_name: "PreToolUse", tool_name: event.toolName, tool_use_id: event.toolCallId, tool_input: event.args ?? {} }, ctx);
   });
   pi.on("tool_execution_end", (event: any, ctx: any) => {
     const input = args.get(event.toolCallId) ?? {};
     args.delete(event.toolCallId);
-    report({ hook_event_name: "PostToolUse", tool_name: tool(event.toolName), tool_input: input }, ctx);
+    report({ hook_event_name: "PostToolUse", tool_name: event.toolName, tool_use_id: event.toolCallId, tool_input: input }, ctx);
   });
   pi.on("agent_settled", (_event: any, ctx: any) => { report({ hook_event_name: "Stop" }, ctx); });
 }

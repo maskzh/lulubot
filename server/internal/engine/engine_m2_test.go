@@ -914,7 +914,7 @@ func TestM2HookAndStatusLine(t *testing.T) {
 	}
 	foundStep := false
 	for _, tk := range snap.Tasks {
-		if tk.BotID == bot.ID && len(tk.Steps) > 0 && strings.Contains(tk.Steps[0].Text, "main.go") {
+		if tk.BotID == bot.ID && len(tk.Steps) > 0 && tk.Steps[0].Kind == "readingFile" && tk.Steps[0].Detail == "main.go" {
 			foundStep = true
 			break
 		}

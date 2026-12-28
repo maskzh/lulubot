@@ -1,0 +1,10 @@
+{
+  "session_id": "pi-session-1",
+  "model": "auto/deepseek-flash",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "read",
+  "tool_use_id": "call_pi_read_1",
+  "tool_input": {
+    "path": "note.txt"
+  }
+}

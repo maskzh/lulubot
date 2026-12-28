@@ -468,8 +468,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 			st := r.status
 			if !curTh.IsOpen() {
 				// 已关闭但仍运行的会话：只跟踪本轮是否结束，结束后交由回收流程停止终端
-				if _, ok := e.threadActivities[threadID]; ok {
-					delete(e.threadActivities, threadID)
+				if e.clearThreadProgressLocked(threadID) {
 					activitiesChanged = true
 				}
 				if curTh.Run != nil && curTh.Run.Generation > 0 && (st.State == protocol.BotStateIdle || st.State == protocol.BotStateOffline) {
@@ -536,8 +535,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 				}
 			}
 			if !hasPending && st.State != protocol.BotStateWorking {
-				if _, ok := e.threadActivities[threadID]; ok {
-					delete(e.threadActivities, threadID)
+				if e.clearThreadProgressLocked(threadID) {
 					activitiesChanged = true
 				}
 			}
@@ -546,7 +544,6 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 				e.threadStatuses[threadID] = st
 				statusesChanged = true
 			}
-			e.recordProcessStepLocked(threadID)
 			e.settlePendingTasksLocked(threadID, st)
 
 			if th.Run != nil && th.Run.TerminalName != "" {

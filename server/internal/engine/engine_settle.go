@@ -264,8 +264,7 @@ func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
 			return
 		}
 	}
-	if _, ok := e.threadActivities[threadID]; ok {
-		delete(e.threadActivities, threadID)
+	if e.clearThreadProgressLocked(threadID) {
 		e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
 	}
 	if task.Reply != nil && e.activeMainScheduleIDs[threadID] == "" {

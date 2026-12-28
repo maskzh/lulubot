@@ -79,7 +79,8 @@ struct ChatThinkingTailView: View {
         let status = mirror.status(ofThread: threadId)
         let isWaitingForUser = mirror.isWaitingForUser(threadId: threadId)
         let label = status.thinkingLabel(agentName: mirror.agent(for: bot)?.name, isWaitingForUser: isWaitingForUser)
-        ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt)
+        let step = mirror.activityStep(forThread: threadId)
+        ThinkingStatusLine(label: label, isWaitingForUser: isWaitingForUser, progress: status.progress, startedAt: startedAt, step: step)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

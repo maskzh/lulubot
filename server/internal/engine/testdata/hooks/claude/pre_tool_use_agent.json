@@ -1,0 +1,15 @@
+{
+  "session_id": "claude-session-1",
+  "transcript_path": "/tmp/claude-session.jsonl",
+  "cwd": "/tmp/workspace",
+  "hook_event_name": "PreToolUse",
+  "model": "claude-sonnet-4-6",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "read note",
+    "prompt": "Read /tmp/workspace/note.txt",
+    "subagent_type": "Explore",
+    "run_in_background": false
+  },
+  "tool_use_id": "call_agent_1"
+}

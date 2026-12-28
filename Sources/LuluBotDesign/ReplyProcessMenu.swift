@@ -68,10 +68,18 @@ struct TaskProcessDetail: View {
                 .font(.subheadline.weight(.semibold))
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                    Text(step.text)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
+                        Text(step.localizedMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let duration = step.durationLabel {
+                            Text(duration)
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                                .fixedSize()
+                        }
+                    }
                 }
             }
             .textSelection(.enabled)

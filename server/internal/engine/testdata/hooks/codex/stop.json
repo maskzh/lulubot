@@ -1,0 +1,11 @@
+{
+  "session_id": "codex-session-1",
+  "transcript_path": "/tmp/codex-session.jsonl",
+  "cwd": "/tmp/workspace",
+  "hook_event_name": "Stop",
+  "model": "gpt-6.3-astra",
+  "permission_mode": "default",
+  "turn_id": "turn-1",
+  "stop_hook_active": false,
+  "last_assistant_message": "done"
+}
