@@ -21,6 +21,9 @@ public struct ProjectCardView: View {
     private var project: Project { data.project }
     private var overview: ProjectOverview { data.overview }
 
+    /// 卡片未读角标数：取项目整体未读，覆盖非 headline 会话的未读
+    var unreadBadgeCount: Int { overview.unreadCount }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             headerRow
@@ -77,8 +80,8 @@ public struct ProjectCardView: View {
                     .lineLimit(1)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if headline.unreadCount > 0 {
-                    UnreadCountBadge(count: headline.unreadCount)
+                if unreadBadgeCount > 0 {
+                    UnreadCountBadge(count: unreadBadgeCount)
                 }
             }
         } else {
@@ -93,12 +96,7 @@ public struct ProjectCardView: View {
     /// 会话动态文案：跨 Bot 派单用「派单方 → 成员」，普通会话用负责成员名，前缀次要色、正文按状态着色
     private func headlineLine(_ row: ProjectHomeRow) -> Text {
         let detail = Text(row.detailText).foregroundStyle(statusColor(row.statusLevel))
-        let prefix: String? = if let prefixText = row.prefixText, !prefixText.isEmpty {
-            prefixText
-        } else {
-            row.bot?.name
-        }
-        guard let prefix, !prefix.isEmpty else { return detail }
+        guard let prefix = row.displayPrefix else { return detail }
         let prefixText = Text("\(prefix)\(L("：", ": "))").foregroundStyle(Color.secondary)
         return Text("\(prefixText)\(detail)")
     }
@@ -138,7 +136,13 @@ public struct ProjectCardView: View {
         }
         if overview.workingThreadCount > 0 {
             let count = overview.workingThreadCount
-            segments.append(MetaSegment(symbol: "circle.fill", text: L("\(count) 工作中", "\(count) working"), color: .primary))
+            segments.append(MetaSegment(
+                symbol: "circle.fill",
+                symbolColor: BrandTheme.accent,
+                symbolFontSize: DS.FontSize.xxs,
+                text: L("\(count) 工作中", "\(count) working"),
+                color: .primary
+            ))
         }
         if overview.openThreadCount > 0 {
             let count = overview.openThreadCount
@@ -164,13 +168,15 @@ public struct ProjectCardView: View {
             if index > 0 {
                 result = Text("\(result)\(Text(" · ").foregroundStyle(.tertiary))")
             }
-            let text = Text(segment.text)
-            let content: Text = if let symbol = segment.symbol {
-                Text("\(Text(Image(systemName: symbol))) \(text)")
+            let text = Text(segment.text).foregroundStyle(segment.color)
+            if let symbol = segment.symbol {
+                var icon = Text(Image(systemName: symbol))
+                if let symbolColor = segment.symbolColor { icon = icon.foregroundStyle(symbolColor) }
+                if let symbolFontSize = segment.symbolFontSize { icon = icon.font(.system(size: symbolFontSize)) }
+                result = Text("\(result)\(icon) \(text)")
             } else {
-                text
+                result = Text("\(result)\(text)")
             }
-            result = Text("\(result)\(content.foregroundStyle(segment.color))")
         }
         return result
     }
@@ -205,9 +211,11 @@ public struct ProjectCardView: View {
     }
 }
 
-/// 单段态势元信息（可选图标、文案与语义色）
+/// 单段态势元信息（可选图标、图标独立配色/字号、文案与语义色）
 private struct MetaSegment {
-    let symbol: String?
+    var symbol: String? = nil
+    var symbolColor: Color? = nil
+    var symbolFontSize: CGFloat? = nil
     let text: String
     let color: Color
 }

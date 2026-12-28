@@ -70,9 +70,9 @@ public struct ProjectListItemData: Equatable, Sendable {
         self.latestActivity = latestActivity
     }
 
-    /// 搜索与侧栏单行干净副标题：最紧要会话动态，无会话回退占位
+    /// 搜索与侧栏单行副标题：最紧要会话动态（含负责成员前缀），无会话回退占位
     public var cleanSubtitle: String {
-        overview.headline?.previewText ?? L("还没有会话", "No Sessions Yet")
+        overview.headline?.displayText ?? L("还没有会话", "No Sessions Yet")
     }
     public var unreadCount: Int { overview.unreadCount }
     public var isBusy: Bool { overview.isBusy }

@@ -97,7 +97,7 @@ struct ListRowDataTests {
         #expect(data.overview == overview)
         #expect(data.latestActivity == Date(timeIntervalSince1970: 300))
         #expect(data.headline?.thread.id == "t-late")
-        #expect(data.cleanSubtitle == "晚回复")
+        #expect(data.cleanSubtitle == "负责人\(L("：", ": "))晚回复")
         #expect(data.memberBots.map(\.id) == ["lead"])
         #expect(data.enabledScheduleCount == 1)
         #expect(data.hasFailedSchedule)

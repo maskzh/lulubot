@@ -139,6 +139,8 @@ public enum DS {
 
     /// 固定点数字号阶梯：仅用于需要精确字号的紧凑元素（卡片、角标），其余一律用系统语义字号
     public enum FontSize {
+        /// 极紧凑行内状态圆点字号（元信息行里的「工作中」小圆点，略小于正文避免喧宾夺主）
+        public static let xxs: CGFloat = pt(7.5)
         public static let xs: CGFloat = pt(11)
         public static let sm: CGFloat = pt(11.5)
         public static let md: CGFloat = pt(12.5)

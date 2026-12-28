@@ -75,6 +75,67 @@ struct FixedPreviewLinesTests {
         #expect(emptyHeight == initialHeight)
     }
 
+    @Test("ProjectIcon 默认圆角按尺寸等比派生，显式传入时尊重调用方")
+    func projectIconCornerRadius() {
+        let small = ProjectIcon(name: "lulubot", size: 30)
+        #expect(small.cornerRadius > 0)
+        #expect(small.cornerRadius < 30 / 2)
+        #expect(ProjectIcon(name: "lulubot", size: 30, cornerRadius: DS.Radius.sm).cornerRadius == DS.Radius.sm)
+    }
+
+    @Test("ProjectHomeRow 展示前缀统一：派单取 prefixText，普通会话取负责成员名")
+    func projectHomeRowDisplayText() {
+        let bot = Bot(id: "bot-lumi", name: "Lumi", agentId: "codex", workspacePath: "/tmp/lumi")
+        let thread = BotThread(id: "t-1", botId: bot.id, projectId: "prj-1", title: "会话", kind: .user)
+        let dispatch = ProjectHomeRow(
+            thread: thread, bot: bot, dispatcher: nil, statusLevel: .working,
+            statusText: "正在编码…", prefixText: "Claude → Lumi", summary: "",
+            unreadCount: 0, isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1)
+        )
+        #expect(dispatch.displayPrefix == "Claude → Lumi")
+        #expect(dispatch.displayText == "Claude → Lumi\(L("：", ": "))正在编码…")
+
+        let ordinary = ProjectHomeRow(
+            thread: thread, bot: bot, dispatcher: nil, statusLevel: .working,
+            statusText: "思考中", prefixText: nil, summary: "",
+            unreadCount: 0, isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1)
+        )
+        #expect(ordinary.displayPrefix == "Lumi")
+        #expect(ordinary.displayText == "Lumi\(L("：", ": "))思考中")
+
+        let idle = ProjectHomeRow(
+            thread: thread, bot: bot, dispatcher: nil, statusLevel: .idle,
+            statusText: "空闲", prefixText: nil, summary: "最新回复",
+            unreadCount: 0, isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1)
+        )
+        #expect(idle.displayText == "Lumi\(L("：", ": "))最新回复")
+    }
+
+    @Test("ProjectCardView 未读角标取项目整体未读：headline 未读为 0 而其他会话未读为 2 时显示 2")
+    func projectCardViewUnreadUsesProjectOverview() {
+        let project = Project(id: "prj-card", name: "测试项目", leadBotId: "lead")
+        let members = [
+            Bot(id: "lead", name: "成员0", agentId: "codex", workspacePath: "/tmp/lead", isLead: true),
+            Bot(id: "member", name: "成员1", agentId: "codex", workspacePath: "/tmp/member"),
+        ]
+        let thread = BotThread(id: "t-1", botId: "member", projectId: project.id, title: "会话", kind: .user)
+        let headline = ProjectHomeRow(
+            thread: thread, bot: members[1], dispatcher: nil, statusLevel: .working,
+            statusText: "思考中", prefixText: nil, summary: "", unreadCount: 0,
+            isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1)
+        )
+        let overview = ProjectOverview(
+            project: project, leadName: members[0].name, memberCount: members.count,
+            isBusy: true, unreadCount: 2,
+            openThreadCount: 2, workingThreadCount: 1,
+            headline: headline, memberBots: members
+        )
+        let data = ProjectListItemData(project: project, overview: overview, latestActivity: Date(timeIntervalSince1970: 1))
+        let card = ProjectCardView(data: data)
+        #expect(headline.unreadCount == 0)
+        #expect(card.unreadBadgeCount == 2)
+    }
+
     @Test("ProjectListRow 单行、两行与空描述高度完全一致")
     func projectListRowMatchesHeightAcrossLineCounts() {
         let project = Self.makeProject()

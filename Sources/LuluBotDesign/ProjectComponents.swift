@@ -14,18 +14,20 @@ public struct ProjectIcon: View {
     private static let initialFontRatio: CGFloat = 0.46
     /// 空项目名回退文件夹符号占图标边长的比例
     private static let symbolRatio: CGFloat = 0.46
+    /// 默认圆角半径占图标边长的比例（连续圆角方形，区别于 Bot 圆形头像）
+    private static let cornerRadiusRatio: CGFloat = 0.24
     public init(
         name: String,
         size: CGFloat,
         isBusy: Bool = false,
         hasWaitingConfirmation: Bool = false,
-        cornerRadius: CGFloat = DS.Radius.md
+        cornerRadius: CGFloat? = nil
     ) {
         self.name = name
         self.size = size
         self.isBusy = isBusy
         self.hasWaitingConfirmation = hasWaitingConfirmation
-        self.cornerRadius = cornerRadius
+        self.cornerRadius = cornerRadius ?? size * Self.cornerRadiusRatio
     }
     /// 项目名首字：去首尾空白后取首字符，拉丁字母转大写；空串返回 nil
     public static func initial(for name: String) -> String? {
