@@ -625,7 +625,7 @@ final class AppState {
 
     /// 首次启动引导：用选中的 Agent 创建 Lead「鹿鹿 / Lulu」并进入对话
     func createLead(agent: ExternalAgent) {
-        createAndSelect(.createLead(agent: agent), connection: localConnection)
+        createAndSelect(.createLead(agent: agent), connection: localConnection, enableInitialSelectionPopupTarget: true)
     }
 
     /// 用选中的 Agent 在指定服务器直接创建 Bot 并切换过去（默认本机服务器）
@@ -633,10 +633,20 @@ final class AppState {
         createAndSelect(.createBot(agent: agent), connection: connection ?? localConnection)
     }
 
-    private func createAndSelect(_ request: EngineRequest, connection: MacConnection) {
+    private func createAndSelect(
+        _ request: EngineRequest,
+        connection: MacConnection,
+        enableInitialSelectionPopupTarget: Bool = false
+    ) {
         Task { @MainActor in
             if let bot = await connection.session.createBot(request) {
-                selectConversation(ConversationRef(serverId: connection.id, conversationId: bot.id))
+                let ref = ConversationRef(serverId: connection.id, conversationId: bot.id)
+                if enableInitialSelectionPopupTarget {
+                    var updated = clientPreferences
+                    updated.enableInitialSelectionPopupTargetIfNeeded(ref)
+                    updateClientPreferences(updated)
+                }
+                selectConversation(ref)
             }
         }
     }

@@ -15,7 +15,7 @@ public struct ResolvedSelectionPopupTarget: Equatable, Sendable, Identifiable {
 }
 
 public extension ClientPreferences {
-    /// 按偏好顺序整理可用目标：已配置项保持配置顺序与开关状态，未配置的新目标按默认顺序追加到末尾并默认启用
+    /// 按偏好顺序整理可用目标：已配置项保持配置顺序与开关状态，未配置的新目标按默认顺序追加到末尾并默认关闭
     func resolvedSelectionPopupTargets(available: [ConversationRef]) -> [ResolvedSelectionPopupTarget] {
         let availableSet = Set(available)
         var seen: Set<ConversationRef> = []
@@ -26,9 +26,17 @@ public extension ClientPreferences {
             resolved.append(ResolvedSelectionPopupTarget(ref: ref, isEnabled: preference.isEnabled))
         }
         for ref in available where seen.insert(ref).inserted {
-            resolved.append(ResolvedSelectionPopupTarget(ref: ref, isEnabled: true))
+            resolved.append(ResolvedSelectionPopupTarget(ref: ref, isEnabled: false))
         }
         return resolved
+    }
+
+    /// 首次启动引导创建 Lead 后启用其划词浮条显示：仅当尚无任何目标配置时写入，已有配置时不覆盖
+    mutating func enableInitialSelectionPopupTargetIfNeeded(_ ref: ConversationRef) {
+        guard selectionPopupTargets.isEmpty else { return }
+        selectionPopupTargets = [
+            SelectionPopupTargetPreference(serverId: ref.serverId, conversationId: ref.conversationId, isEnabled: true)
+        ]
     }
 
     /// 写入当前可用目标的顺序与开关（保留当前不在线的服务器目标配置，避免临时断连丢失）

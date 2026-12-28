@@ -112,7 +112,7 @@ public struct SelectionPopupTargetPreference: Codable, Equatable, Sendable {
     public var conversationId: String
     public var isEnabled: Bool
 
-    public init(serverId: String, conversationId: String, isEnabled: Bool = true) {
+    public init(serverId: String, conversationId: String, isEnabled: Bool = false) {
         self.serverId = serverId
         self.conversationId = conversationId
         self.isEnabled = isEnabled
@@ -124,7 +124,7 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
     public var enableSelectionCapture: Bool
     /// 划选文字后在鼠标旁浮现 Bot 快捷发送浮条（Mac 专属，依赖辅助功能权限）
     public var enableSelectionPopup: Bool
-    /// 划词浮条中显示的目标及顺序（未配置的新目标默认启用并追加在末尾）
+    /// 划词浮条中显示的目标及顺序（未配置的新目标默认关闭并追加在末尾）
     public var selectionPopupTargets: [SelectionPopupTargetPreference]
     public var enableClipboardFallback: Bool
     public var enableScreenshot: Bool
