@@ -33,7 +33,7 @@ func (e *Engine) buildSnapshotLocked() protocol.EngineSnapshot {
 		Agents:                     append([]protocol.ExternalAgent{}, e.agents...),
 		Threads:                    e.openThreadsSnapshotLocked(),
 		Projects:                   e.projectSnapshotLocked(),
-		Tasks:                      protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation),
+		Tasks:                      e.openThreadTaskWindowLocked(),
 		Surfaces:                   append([]protocol.BotSurface{}, e.surfaces...),
 		Schedules:                  append([]protocol.BotSchedule{}, e.schedules...),
 		ThreadStatuses:             copyMap(e.threadStatuses),
@@ -292,10 +292,11 @@ func (e *Engine) reloadStateLocked(broadcast bool, reloadThreads bool) {
 		}
 	}
 
-	e.reloadTasksLocked(broadcast)
+	// 会话先于任务就绪，任务热内存按开放会话过滤
 	if reloadThreads {
 		e.reloadThreadsLocked(broadcast)
 	}
+	e.reloadTasksLocked(broadcast)
 	e.reloadProjectsLocked(broadcast)
 	e.reloadSurfacesLocked(broadcast)
 	e.reloadSchedulesLocked(broadcast, true)
@@ -326,12 +327,8 @@ func (e *Engine) reloadTasksLocked(broadcast bool) {
 		log.Printf("[engine] 读取任务列表失败，保留内存现状：%v", err)
 		return
 	}
-	nextTasks := make([]protocol.DispatchTask, len(records))
-	e.taskSeqs = make(map[string]int64, len(records))
-	for i, rec := range records {
-		nextTasks[i] = rec.Task
-		e.taskSeqs[rec.Task.ID] = rec.Seq
-	}
+	nextTasks, seqs := e.hotMemoryTaskRecordsLocked(records)
+	e.taskSeqs = seqs
 	e.lastCommitSeq = commitSeq
 	// 保留进行中任务仅存于内存的实时过程步骤，防止磁盘重载覆盖未结单步骤。
 	if len(e.tasks) > 0 {
@@ -352,9 +349,9 @@ func (e *Engine) reloadTasksLocked(broadcast bool) {
 	if reflect.DeepEqual(e.tasks, nextTasks) {
 		return
 	}
-	oldWindow := protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)
-	newWindow := protocol.RecentTasksPerConversation(nextTasks, protocol.HistoryLimitPerConversation)
+	oldWindow := e.openThreadTaskWindowLocked()
 	e.tasks = nextTasks
+	newWindow := e.openThreadTaskWindowLocked()
 	if !broadcast {
 		return
 	}

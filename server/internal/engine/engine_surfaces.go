@@ -116,8 +116,17 @@ func (e *Engine) normalizeStaleBlockingSurfacesTx(s *txSession) error {
 	}
 	_, err := e.dismissActiveBlockingSurfacesTx(s, func(sf protocol.BotSurface) bool {
 		if sf.TaskID != nil {
-			if _, known := knownTaskIDs[*sf.TaskID]; known {
-				_, pending := pendingTaskIDs[*sf.TaskID]
+			id := *sf.TaskID
+			if _, known := knownTaskIDs[id]; !known {
+				if rec, found, getErr := s.GetTask(id); getErr == nil && found {
+					knownTaskIDs[id] = struct{}{}
+					if protocol.IsPendingTaskStatus(rec.Task.Status) {
+						pendingTaskIDs[id] = struct{}{}
+					}
+				}
+			}
+			if _, known := knownTaskIDs[id]; known {
+				_, pending := pendingTaskIDs[id]
 				return !pending
 			}
 		}

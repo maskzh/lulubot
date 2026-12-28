@@ -486,19 +486,16 @@ func formatBoardFailureNotice(botName string, isCancel bool, reason string) stri
 
 // resolveUpstreamRequesterLocked 解析目标 Bot 醒来后应回传的上游 requester：
 // 协调者返回 nil（收口给用户）；非协调者优先沿父任务回溯其真实上游，缺省兜底协调者。
-func (e *Engine) resolveUpstreamRequesterLocked(task protocol.DispatchTask, targetBotID, coordinatorID string) *string {
+func (e *Engine) resolveUpstreamRequesterLocked(s *txSession, task protocol.DispatchTask, targetBotID, coordinatorID string) *string {
 	if targetBotID == "" || targetBotID == coordinatorID {
 		return nil
 	}
 	if task.ParentTaskID != nil && strings.TrimSpace(*task.ParentTaskID) != "" {
 		parentID := strings.TrimSpace(*task.ParentTaskID)
-		for _, tk := range e.tasks {
-			if tk.ID == parentID && tk.BotID == targetBotID {
-				if tk.FromBotID != nil && strings.TrimSpace(*tk.FromBotID) != "" && *tk.FromBotID != targetBotID {
-					u := strings.TrimSpace(*tk.FromBotID)
-					return &u
-				}
-				break
+		if tk, ok := e.findTaskInTxLocked(s, parentID); ok && tk.BotID == targetBotID {
+			if tk.FromBotID != nil && strings.TrimSpace(*tk.FromBotID) != "" && *tk.FromBotID != targetBotID {
+				u := strings.TrimSpace(*tk.FromBotID)
+				return &u
 			}
 		}
 	}
@@ -905,6 +902,7 @@ func escapeBoardClosingTags(text string) string {
 	return out
 }
 
+// findTaskLockedByID 在热内存中按任务 ID 查找。
 func (e *Engine) findTaskLockedByID(taskID string) (protocol.DispatchTask, bool) {
 	for _, tk := range e.tasks {
 		if tk.ID == taskID {
@@ -912,6 +910,21 @@ func (e *Engine) findTaskLockedByID(taskID string) (protocol.DispatchTask, bool)
 		}
 	}
 	return protocol.DispatchTask{}, false
+}
+
+// findTaskInTxLocked 先在热内存查找任务，未命中时回查当前写事务，覆盖已关闭会话的未归档任务。
+func (e *Engine) findTaskInTxLocked(s *txSession, taskID string) (protocol.DispatchTask, bool) {
+	if tk, ok := e.findTaskLockedByID(taskID); ok {
+		return tk, true
+	}
+	if s == nil {
+		return protocol.DispatchTask{}, false
+	}
+	rec, ok, err := s.GetTask(taskID)
+	if err != nil || !ok {
+		return protocol.DispatchTask{}, false
+	}
+	return rec.Task, true
 }
 
 func isProjectBoardKey(boardKey string) bool {

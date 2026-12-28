@@ -214,6 +214,7 @@ type Store interface {
 	CommitTasks(fn func(tx TaskTx) error) (TaskCommitResult, error)
 	TaskRetryEpoch(taskID string) (int, error)
 	LoadTasksWithSeq() ([]TaskRecord, uint64, error)
+	LoadThreadTasksWithSeq(threadID string) ([]TaskRecord, error)
 	LoadArchivedTasksForThread(threadID string) ([]protocol.DispatchTask, []protocol.BotSurface, error)
 	LoadArchivedTaskRecordsForThread(threadID string) ([]TaskRecord, []protocol.BotSurface, error)
 	PurgeBotStateForOverwrite(botID string) error

@@ -77,20 +77,37 @@ func (e *Engine) archiveTopicTaskLocked(task protocol.DispatchTask) {
 		writer = newTopicArchiveWriter(bot.WorkspacePath)
 		e.topicArchives[bot.ID] = writer
 	}
-	var topicStart *time.Time
-	for _, tk := range e.tasks {
+	topicStart := e.topicResetStartLocked(bot.ID, threadID, task.CreatedAt.Time)
+	writer.appendTask(task, bot.Name, threadID, topicStart, e.clock())
+}
+
+// topicResetStartLocked 查找会话内不晚于任务时间的最新清空上下文任务；关闭会话已移出热内存时回查 SQLite。
+func (e *Engine) topicResetStartLocked(botID, threadID string, taskCreated time.Time) *time.Time {
+	var latest *time.Time
+	consider := func(tk protocol.DispatchTask) {
 		tkThreadID := tk.ThreadID
 		if tkThreadID == "" {
 			tkThreadID = tk.BotID
 		}
-		if tk.BotID == bot.ID && tkThreadID == threadID && tk.Status == protocol.TaskStatusContextReset && !tk.CreatedAt.After(task.CreatedAt.Time) {
-			if topicStart == nil || tk.CreatedAt.After(*topicStart) {
-				t := tk.CreatedAt.Time
-				topicStart = &t
+		if tk.BotID != botID || tkThreadID != threadID || tk.Status != protocol.TaskStatusContextReset || tk.CreatedAt.After(taskCreated) {
+			return
+		}
+		if latest == nil || tk.CreatedAt.After(*latest) {
+			t := tk.CreatedAt.Time
+			latest = &t
+		}
+	}
+	for _, tk := range e.tasks {
+		consider(tk)
+	}
+	if latest == nil && !e.threadOpenLocked(threadID) {
+		if records, err := e.store.LoadThreadTasksWithSeq(threadID); err == nil {
+			for _, rec := range records {
+				consider(rec.Task)
 			}
 		}
 	}
-	writer.appendTask(task, bot.Name, threadID, topicStart, e.clock())
+	return latest
 }
 
 func (w *topicArchiveWriter) appendTask(task protocol.DispatchTask, botName, sessionID string, topicStart *time.Time, now time.Time) bool {

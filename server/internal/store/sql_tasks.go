@@ -364,6 +364,45 @@ func (s *SQLStore) LoadTasksWithSeq() ([]TaskRecord, uint64, error) {
 	}
 	return records, uint64(commitSeq), nil
 }
+
+// LoadThreadTasksWithSeq 读取指定会话未归档（含已关闭会话）任务及提交序号，按 (created_ms DESC, seq DESC) 返回。
+func (s *SQLStore) LoadThreadTasksWithSeq(threadID string) ([]TaskRecord, error) {
+	s.checkReadGuard()
+	tx, err := s.readDB.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.Query(`SELECT seq, body FROM tasks WHERE archived=0 AND thread_id=? ORDER BY created_ms DESC, seq DESC`, threadID)
+	if err != nil {
+		return nil, err
+	}
+	seqs := make([]int64, 0)
+	bodies := make([]string, 0)
+	for rows.Next() {
+		var seq int64
+		var body string
+		if err := rows.Scan(&seq, &body); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		seqs, bodies = append(seqs, seq), append(bodies, body)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	records := make([]TaskRecord, len(seqs))
+	for i := range records {
+		records[i].Seq = seqs[i]
+	}
+	if err := decodeTaskRecordsParallel(bodies, records); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
 func decodeTaskRecordsParallel(bodies []string, records []TaskRecord) error {
 	if len(bodies) <= 1 || len(bodies) < sqliteTaskLoadDecodeWorkers*4 {
 		for i := range bodies {

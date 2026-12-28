@@ -83,6 +83,7 @@ public final class ConversationModels {
     public func apply(_ event: EngineEvent) {
         switch event {
         case .bots, .threads, .threadsSnapshot:
+            pruneClosedOrDeletedConversationModels()
             // 首次快照中 .bots/.threads 先于 .tasks 到达，此时尚未载入历史任务；
             // 若提前以空任务创建模型，会消耗掉首次加载标记，紧随其后的 .tasks 会把历史最后一条回复误判为新回复到达
             if mirror.hasLoadedSnapshot {
@@ -107,6 +108,18 @@ public final class ConversationModels {
             for model in models.values { model.refreshArtifacts() }
         default:
             break
+        }
+    }
+
+    /// 清理已关闭/已删除会话的模型缓存；保留开放会话、Bot 主会话与本地草稿会话
+    private func pruneClosedOrDeletedConversationModels() {
+        var liveIDs = Set<String>()
+        liveIDs.formUnion(mirror.threads.map(\.id))
+        liveIDs.formUnion(mirror.bots.map(\.id))
+        liveIDs.formUnion(mirror.railIds)
+        liveIDs.formUnion(mirror.draftThreads.keys)
+        for id in models.keys where !liveIDs.contains(id) {
+            models.removeValue(forKey: id)
         }
     }
 

@@ -37,6 +37,76 @@ func (e *Engine) runOnLoop(fn func()) error {
 	return nil
 }
 
+// openThreadIDSetLocked 返回当前开放会话 ID 集合；缺失默认会话记录的 Bot 主会话（id == botId）不可关闭，按开放处理。
+func (e *Engine) openThreadIDSetLocked() map[string]struct{} {
+	open := make(map[string]struct{}, len(e.threads)+len(e.bots))
+	known := make(map[string]struct{}, len(e.threads))
+	for i := range e.threads {
+		known[e.threads[i].ID] = struct{}{}
+		if e.threads[i].IsOpen() {
+			open[e.threads[i].ID] = struct{}{}
+		}
+	}
+	for _, b := range e.bots {
+		if _, ok := known[b.ID]; !ok {
+			open[b.ID] = struct{}{}
+		}
+	}
+	return open
+}
+
+// threadOpenLocked 判断指定会话当前是否开放；缺失记录的 Bot 主会话按开放处理。
+func (e *Engine) threadOpenLocked(threadID string) bool {
+	for i := range e.threads {
+		if e.threads[i].ID == threadID {
+			return e.threads[i].IsOpen()
+		}
+	}
+	_, ok := e.findBotLocked(threadID)
+	return ok
+}
+
+// taskInHotMemoryLocked 判断任务是否应驻留热内存：所属会话开放，或仍处于待处理态。
+func (e *Engine) taskInHotMemoryLocked(tk protocol.DispatchTask) bool {
+	if protocol.IsPendingTaskStatus(tk.Status) {
+		return true
+	}
+	return e.threadOpenLocked(tk.ConversationID())
+}
+
+// openThreadTaskWindowLocked 返回开放会话的最近任务窗口（快照与全量任务广播统一口径）。
+func (e *Engine) openThreadTaskWindowLocked() []protocol.DispatchTask {
+	if len(e.tasks) == 0 {
+		return []protocol.DispatchTask{}
+	}
+	open := e.openThreadIDSetLocked()
+	openTasks := make([]protocol.DispatchTask, 0, len(e.tasks))
+	for _, tk := range e.tasks {
+		if _, ok := open[tk.ConversationID()]; ok {
+			openTasks = append(openTasks, tk)
+		}
+	}
+	return protocol.RecentTasksPerConversation(openTasks, protocol.HistoryLimitPerConversation)
+}
+
+// hotMemoryTaskRecordsLocked 从存储记录中筛选应驻留热内存的任务并返回对应提交序号，保持原顺序。
+func (e *Engine) hotMemoryTaskRecordsLocked(records []store.TaskRecord) ([]protocol.DispatchTask, map[string]int64) {
+	open := e.openThreadIDSetLocked()
+	nextTasks := make([]protocol.DispatchTask, 0, len(records))
+	seqs := make(map[string]int64, len(records))
+	for _, rec := range records {
+		tk := rec.Task
+		if !protocol.IsPendingTaskStatus(tk.Status) {
+			if _, ok := open[tk.ConversationID()]; !ok {
+				continue
+			}
+		}
+		nextTasks = append(nextTasks, tk)
+		seqs[tk.ID] = rec.Seq
+	}
+	return nextTasks, seqs
+}
+
 // taskWindowForConversationLocked 在有序内存镜像上按会话过滤最近 limit 条任务（攒够即停，按实际条数分配）。
 func (e *Engine) taskWindowForConversationLocked(conversationID string, limit int) []protocol.DispatchTask {
 	if limit <= 0 {
@@ -139,6 +209,13 @@ func (e *Engine) applyTaskUpsertMemoryLocked(task protocol.DispatchTask, seq int
 	}
 	if oldIdx >= 0 && protocol.IsPendingTaskStatus(task.Status) && len(e.tasks[oldIdx].Steps) > 0 {
 		task.Steps = append([]protocol.TaskStep(nil), e.tasks[oldIdx].Steps...)
+	}
+	if !e.taskInHotMemoryLocked(task) {
+		if oldIdx >= 0 {
+			e.tasks = append(e.tasks[:oldIdx], e.tasks[oldIdx+1:]...)
+		}
+		delete(e.taskSeqs, task.ID)
+		return
 	}
 	if oldIdx >= 0 {
 		old := e.tasks[oldIdx]

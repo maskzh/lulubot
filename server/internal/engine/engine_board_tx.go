@@ -251,7 +251,7 @@ func (e *Engine) findCompatibleQueuedWakeTaskTx(s *txSession, spec boardWakeSpec
 		if row.WakeTaskID == nil || strings.TrimSpace(*row.WakeTaskID) == "" {
 			continue
 		}
-		tk, ok := e.findTaskLockedByID(*row.WakeTaskID)
+		tk, ok := e.findTaskInTxLocked(s, *row.WakeTaskID)
 		if !ok || tk.ThreadID != targetThreadID {
 			continue
 		}
@@ -396,7 +396,7 @@ func (e *Engine) enqueueBoardWakeTx(s *txSession, spec boardWakeSpec) (bool, err
 	}
 	existingTask := false
 	if taskID != "" {
-		if _, ok := e.findTaskLockedByID(taskID); ok {
+		if _, ok := e.findTaskInTxLocked(s, taskID); ok {
 			existingTask = true
 		}
 	}
@@ -415,7 +415,7 @@ func (e *Engine) enqueueBoardWakeTx(s *txSession, spec boardWakeSpec) (bool, err
 			return false, appendErr
 		}
 		if !inserted && strings.TrimSpace(res.TaskID) != "" {
-			if _, ok := e.findTaskLockedByID(res.TaskID); ok {
+			if _, ok := e.findTaskInTxLocked(s, res.TaskID); ok {
 				taskID = res.TaskID
 				existingTask = true
 			} else if taskID == "" {
@@ -426,7 +426,7 @@ func (e *Engine) enqueueBoardWakeTx(s *txSession, spec boardWakeSpec) (bool, err
 	if taskID == "" {
 		taskID = makeTaskID(now)
 		existingTask = false
-	} else if _, ok := e.findTaskLockedByID(taskID); ok {
+	} else if _, ok := e.findTaskInTxLocked(s, taskID); ok {
 		existingTask = true
 	}
 	if !existingTask {
@@ -440,7 +440,7 @@ func (e *Engine) enqueueBoardWakeTx(s *txSession, spec boardWakeSpec) (bool, err
 			s.AfterCommit(func() { e.flushThreadQueueLocked(targetThreadID) })
 		}
 	} else {
-		existing, _ := e.findTaskLockedByID(taskID)
+		existing, _ := e.findTaskInTxLocked(s, taskID)
 		switch existing.Status {
 		case protocol.TaskStatusQueued, protocol.TaskStatusRunning:
 			if !s.bootstrap {
@@ -754,7 +754,7 @@ func (e *Engine) routeCompletedTaskCoreTx(s *txSession, task protocol.DispatchTa
 	if !ok {
 		return fmt.Errorf("%w：上游 Bot 不存在", ErrRouteUnavailable)
 	}
-	fromPtr := e.resolveUpstreamRequesterLocked(task, requester.ID, coordinatorID)
+	fromPtr := e.resolveUpstreamRequesterLocked(s, task, requester.ID, coordinatorID)
 	countWake := requester.ID != coordinatorID
 	_, err = e.enqueueBoardWakeTx(s, boardWakeSpec{
 		BoardKey: rootID, Target: requester, TargetThreadID: ptrValue(task.FromThreadID), StrictRoute: true,
@@ -905,7 +905,7 @@ func (e *Engine) routeFailedOrCancelledTaskTx(s *txSession, task protocol.Dispat
 	if routeErr != nil {
 		return nil
 	}
-	fromPtr := e.resolveUpstreamRequesterLocked(task, target.ID, coordinatorID)
+	fromPtr := e.resolveUpstreamRequesterLocked(s, task, target.ID, coordinatorID)
 	_, err = e.enqueueBoardWakeTx(s, boardWakeSpec{
 		BoardKey: rootID, Target: target, TargetThreadID: ptrValue(task.FromThreadID), StrictRoute: target.ID == requester.ID,
 		SenderID: task.BotID, FromBotID: fromPtr, ParentTaskID: task.ID, TurnID: task.TurnID,

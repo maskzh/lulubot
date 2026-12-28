@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -605,6 +606,7 @@ func (e *Engine) reopenThread(threadID string) (protocol.Thread, error) {
 		}
 		if changed {
 			thread = updated
+			e.restoreThreadTasksLocked(threadID)
 			return
 		}
 		current, _, _ := e.findThreadLocked(threadID)
@@ -613,6 +615,35 @@ func (e *Engine) reopenThread(threadID string) (protocol.Thread, error) {
 		return protocol.Thread{}, fmt.Errorf("引擎正在停止")
 	}
 	return thread, err
+}
+
+// restoreThreadTasksLocked 从 SQLite 按 (created_ms, seq) 重新载入重开会话的未归档任务到热内存，并广播最近窗口。
+func (e *Engine) restoreThreadTasksLocked(threadID string) {
+	records, err := e.store.LoadThreadTasksWithSeq(threadID)
+	if err != nil {
+		log.Printf("[engine] 重新打开会话 %s 恢复任务失败：%v", threadID, err)
+		return
+	}
+	existing := make(map[string]struct{}, len(e.tasks))
+	for _, tk := range e.tasks {
+		existing[tk.ID] = struct{}{}
+	}
+	if e.taskSeqs == nil {
+		e.taskSeqs = make(map[string]int64)
+	}
+	for _, rec := range records {
+		e.taskSeqs[rec.Task.ID] = rec.Seq
+		if _, ok := existing[rec.Task.ID]; ok {
+			continue
+		}
+		e.tasks = append(e.tasks, rec.Task)
+	}
+	e.sortTasksMemoryLocked()
+	window := e.taskWindowForConversationLocked(threadID, protocol.HistoryLimitPerConversation)
+	if len(window) == 0 {
+		return
+	}
+	e.broadcastLocked(protocol.EventTasksChanged, protocol.TaskDelta{Upserted: window, RemovedIDs: []string{}})
 }
 
 // listClosedThreads 按 (updatedAt desc, id asc) 分页列出项目已关闭会话，排除系统后台会话。

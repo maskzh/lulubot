@@ -383,7 +383,7 @@ func (e *Engine) submitSubagentReportWithWakeTx(rootID string, entry store.Board
 			parentTaskID = captured.ParentTaskID
 			turnID = captured.TurnID
 			if turnID == "" && parentTaskID != "" {
-				if parentTask, found := e.findTaskLockedByID(parentTaskID); found {
+				if parentTask, found := e.findTaskInTxLocked(s, parentTaskID); found {
 					turnID = parentTask.TurnID
 				}
 			}

@@ -158,6 +158,9 @@ func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
 		}
 	}
 	for _, rec := range res.Upserted {
+		if !e.taskInHotMemoryLocked(rec.Task) {
+			continue
+		}
 		if e.taskSeqs == nil {
 			e.taskSeqs = make(map[string]int64)
 		}
@@ -190,7 +193,7 @@ func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
 // 序号缺口恢复或任一会话顺序校验失败时退回整份窗口推送。
 func (e *Engine) broadcastCommittedTaskWindowsLocked(s *txSession, gapRecovered bool) {
 	if gapRecovered {
-		e.broadcastLocked(protocol.EventTasks, protocol.TasksEventData{Tasks: protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)})
+		e.broadcastLocked(protocol.EventTasks, protocol.TasksEventData{Tasks: e.openThreadTaskWindowLocked()})
 		return
 	}
 	if len(s.touchedWindows) == 0 {
@@ -206,7 +209,7 @@ func (e *Engine) broadcastCommittedTaskWindowsLocked(s *txSession, gapRecovered 
 		newWindow := e.taskWindowForConversationLocked(cid, protocol.HistoryLimitPerConversation)
 		delta, ok := computeTaskDelta(s.touchedWindows[cid], newWindow)
 		if !ok {
-			e.broadcastLocked(protocol.EventTasks, protocol.TasksEventData{Tasks: protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)})
+			e.broadcastLocked(protocol.EventTasks, protocol.TasksEventData{Tasks: e.openThreadTaskWindowLocked()})
 			return
 		}
 		merged.Upserted = append(merged.Upserted, delta.Upserted...)
@@ -269,21 +272,17 @@ func (e *Engine) recoverCommitSeqGapLocked(target uint64) bool {
 		log.Printf("[engine] 事务恢复后提交序号不一致：期望 %d 实际 %d", target, commitSeq)
 		return false
 	}
-	nextTasks := make([]protocol.DispatchTask, len(records))
+	nextTasks, seqs := e.hotMemoryTaskRecordsLocked(records)
 	memSteps := make(map[string][]protocol.TaskStep)
 	for _, cur := range e.tasks {
 		if protocol.IsPendingTaskStatus(cur.Status) && len(cur.Steps) > 0 {
 			memSteps[cur.ID] = append([]protocol.TaskStep(nil), cur.Steps...)
 		}
 	}
-	seqs := make(map[string]int64, len(records))
-	for i, rec := range records {
-		task := rec.Task
-		if steps, ok := memSteps[task.ID]; ok && protocol.IsPendingTaskStatus(task.Status) {
-			task.Steps = steps
+	for i := range nextTasks {
+		if steps, ok := memSteps[nextTasks[i].ID]; ok && protocol.IsPendingTaskStatus(nextTasks[i].Status) {
+			nextTasks[i].Steps = steps
 		}
-		nextTasks[i] = task
-		seqs[task.ID] = rec.Seq
 	}
 	e.tasks = nextTasks
 	e.taskSeqs = seqs
@@ -423,7 +422,52 @@ func (s *txSession) applyThreadMemory(thread protocol.Thread) {
 	} else {
 		s.e.threads = append(s.e.threads, next)
 	}
+	if !next.IsOpen() {
+		s.evictClosedThreadTerminalTasksTx(next.ID)
+	}
 	s.Broadcast(func() { s.e.broadcastThreadLocked(next) })
+}
+
+// evictClosedThreadTerminalTasksTx 会话关闭时逐出其终态任务并记入广播窗口；待处理任务留给取消/结算流程处理。
+func (s *txSession) evictClosedThreadTerminalTasksTx(threadID string) {
+	e := s.e
+	type evictedTask struct {
+		task   protocol.DispatchTask
+		seq    int64
+		hadSeq bool
+	}
+	var evicted []evictedTask
+	kept := make([]protocol.DispatchTask, 0, len(e.tasks))
+	for _, tk := range e.tasks {
+		if tk.ConversationID() == threadID && !protocol.IsPendingTaskStatus(tk.Status) {
+			seq, hadSeq := e.taskSeqs[tk.ID]
+			evicted = append(evicted, evictedTask{task: cloneTaskSnapshot(tk), seq: seq, hadSeq: hadSeq})
+			continue
+		}
+		kept = append(kept, tk)
+	}
+	if len(evicted) == 0 {
+		return
+	}
+	s.snapshotTaskWindowLocked(threadID)
+	s.recordUndo(func() {
+		for _, item := range evicted {
+			e.tasks = append(e.tasks, item.task)
+			if item.hadSeq {
+				if e.taskSeqs == nil {
+					e.taskSeqs = make(map[string]int64)
+				}
+				e.taskSeqs[item.task.ID] = item.seq
+			} else if e.taskSeqs != nil {
+				delete(e.taskSeqs, item.task.ID)
+			}
+		}
+		e.sortTasksMemoryLocked()
+	})
+	e.tasks = kept
+	for _, item := range evicted {
+		delete(e.taskSeqs, item.task.ID)
+	}
 }
 
 func (s *txSession) applySurfaceMemory(surface protocol.BotSurface) {
