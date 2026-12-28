@@ -54,6 +54,10 @@ public final class EngineSession {
     @ObservationIgnored private var desiredPresence: ClientPresencePayload?
     /// 当前连接已成功/已发出的存在感状态（用于去重，断连时清空）
     @ObservationIgnored private var lastReportedPresence: ClientPresencePayload?
+    /// 串行上报存在感的进行中任务（保证请求按序发出并收敛到最新状态）
+    @ObservationIgnored private var presenceTask: Task<Void, Never>?
+    /// 存在感上报代次，避免旧任务结束时清掉新任务引用
+    @ObservationIgnored private var presenceRunId = 0
 
     /// 事件写入镜像后回调（changed：镜像是否变化；通知、提示类事件恒为 false）；快照按事件拆开逐个回调
     @ObservationIgnored public var onEvent: ((EngineEvent, _ changed: Bool) -> Void)?
@@ -131,14 +135,39 @@ public final class EngineSession {
     private func sendPresenceIfNeeded(force: Bool) {
         guard let presence = desiredPresence else { return }
         guard client.isReady else { return }
-        guard force || lastReportedPresence != presence else { return }
-        lastReportedPresence = presence
-        Task { [weak self] in
-            _ = try? await self?.request(.updateClientPresence(
-                platform: presence.platform,
-                isActive: presence.isActive,
-                focusedConversationId: presence.focusedConversationId
-            ))
+        if force {
+            presenceTask?.cancel()
+            presenceTask = nil
+            presenceRunId += 1
+            lastReportedPresence = nil
+        }
+        guard lastReportedPresence != presence else { return }
+        guard presenceTask == nil else { return }
+        presenceRunId += 1
+        let runId = presenceRunId
+        presenceTask = Task { [weak self] in
+            await self?.runPresenceLoop(runId: runId)
+        }
+    }
+
+    /// 按序串行上报存在感：每轮取最新期望状态，失败回退去重记录以便后续触发重试
+    private func runPresenceLoop(runId: Int) async {
+        defer {
+            if presenceRunId == runId { presenceTask = nil }
+        }
+        while let presence = desiredPresence, presence != lastReportedPresence, client.isReady, !Task.isCancelled {
+            lastReportedPresence = presence
+            do {
+                _ = try await request(.updateClientPresence(
+                    platform: presence.platform,
+                    isActive: presence.isActive,
+                    focusedConversationId: presence.focusedConversationId
+                ))
+            } catch {
+                if lastReportedPresence == presence { lastReportedPresence = nil }
+                // 期间已有新状态则继续收敛，否则等待下次触发避免原地死循环
+                if desiredPresence == presence || Task.isCancelled { break }
+            }
         }
     }
 
@@ -401,6 +430,9 @@ public final class EngineSession {
                 self.sendPresenceIfNeeded(force: true)
                 self.onConnected?()
             } else {
+                self.presenceTask?.cancel()
+                self.presenceTask = nil
+                self.presenceRunId += 1
                 self.lastReportedPresence = nil
             }
         }

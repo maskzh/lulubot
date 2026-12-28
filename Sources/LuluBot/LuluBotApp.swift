@@ -42,6 +42,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 协调系统通知点击与 `applicationShouldHandleReopen` 竞态，防止跳转独立窗口时误弹主窗口
     private var reopenCoordinator = ReopenNotificationCoordinator()
     private var pendingReopenTask: Task<Void, Never>?
+    /// 息屏状态（screensDidSleep / screensDidWake）
+    private var isScreenAsleep = false
+    /// 锁屏状态（com.apple.screenIsLocked / com.apple.screenIsUnlocked）
+    private var isScreenLocked = false
+    /// 用户会话是否活跃（sessionDidResignActive / sessionDidBecomeActive）
+    private var isSessionActive = true
+    /// 系统锁屏分布式通知名
+    private static let screenLockedNotificationName = Notification.Name("com.apple.screenIsLocked")
+    /// 系统解锁分布式通知名
+    private static let screenUnlockedNotificationName = Notification.Name("com.apple.screenIsUnlocked")
 
     private static let mainPanelAutosaveName = "LuluBotMainPanelFrame"
     private static let settingsWindowAutosaveName = "LuluBotSettingsWindowFrame"
@@ -113,45 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeSelectedTargetForFocus()
         // 点击系统通知：按设置打开独立窗口（项目会话走项目独立两栏窗口）；设为主窗口时，该对话的独立窗口已打开则聚焦它，否则在主窗口直达该对话
         appState.notifications.onOpenBotFromNotification = { [weak self] ref in
-            guard let self else { return }
-            self.appState.notifications.clearNotifications(for: ref)
-            let prefersStandalone = self.appState.clientPreferences.notificationOpensIn == .standaloneWindow
-            let route = ConversationStandaloneRoute.resolve(
-                ref: ref,
-                projectId: self.appState.target(for: ref)?.thread.projectId
-            )
-            let hasTarget = self.appState.target(for: ref) != nil
-            let opensStandalone: Bool
-            switch route {
-            case .projectWindow(let projectRef, _):
-                opensStandalone = hasTarget
-                    && (prefersStandalone || self.projectPanels[projectRef.compositeKey]?.panel.isVisible == true)
-            case .conversationWindow:
-                opensStandalone = hasTarget
-                    && (prefersStandalone || self.botPanels[ref.compositeKey]?.isVisible == true)
-            }
-            let effect = self.reopenCoordinator.handleNotificationClick(
-                opensStandaloneWindow: opensStandalone,
-                now: Date()
-            )
-            if effect.cancelledPendingReopen {
-                self.pendingReopenTask?.cancel()
-                self.pendingReopenTask = nil
-            }
-            if effect.shouldDismissMainWindow {
-                self.chatPanel?.orderOut(nil)
-            }
-            if opensStandalone {
-                switch route {
-                case .projectWindow(let projectRef, let conversationRef):
-                    self.openProjectWindow(for: projectRef, conversationRef: conversationRef)
-                case .conversationWindow:
-                    self.openWindow(for: ref)
-                }
-            } else {
-                self.appState.focusConversation(for: ref)
-                self.presentChatPanel(captureContext: false, activateKeyboard: true)
-            }
+            self?.openConversationTarget(ref)
         }
 
         observeHotKeys()
@@ -454,19 +426,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    /// 计算当前真正位于前台聚焦窗口中的会话引用（主窗口选中会话或独立会话窗口；临时浮层与系统 QuickLook 面板不打断宿主会话焦点）
-    private func currentFocusedConversation() -> ConversationRef? {
-        guard NSApp.isActive, let keyWindow = NSApp.keyWindow else { return nil }
-        let resolvedWindow: NSWindow? = {
-            if let parent = keyWindow.parent {
-                return parent
-            }
-            if QLPreviewPanel.sharedPreviewPanelExists(), keyWindow === QLPreviewPanel.shared() {
-                return NSApp.mainWindow
-            }
-            return keyWindow
-        }()
-        guard let window = resolvedWindow else { return nil }
+    /// 是否处于锁屏、息屏或非活跃用户会话（任一成立即强制上报离线）
+    private var isScreenLockedOrAsleep: Bool {
+        isScreenAsleep || isScreenLocked || !isSessionActive
+    }
+
+    /// 按关键窗口解析宿主窗口（处理原生 Sheet 的 sheetParent 与子窗口的 parent 链路）
+    private func resolvedHostWindow(for keyWindow: NSWindow) -> NSWindow? {
+        if QLPreviewPanel.sharedPreviewPanelExists(), keyWindow === QLPreviewPanel.shared() {
+            return NSApp.mainWindow
+        }
+        return PresenceFocusPolicy.hostWindow(
+            keyWindow,
+            sheetParent: { $0.sheetParent },
+            parent: { $0.parent }
+        )
+    }
+
+    /// 按宿主窗口映射到对应的焦点会话引用（独立会话窗 / 项目独立窗 / 主窗）
+    private func focusedConversation(forWindow window: NSWindow) -> ConversationRef? {
         if let standaloneKey = botPanels.first(where: { $0.value === window })?.key {
             return ConversationRef(rawValue: standaloneKey)
         }
@@ -479,9 +457,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return nil
     }
 
+    /// 宿主窗口是否属于本应用的会话/设置窗口（用于识别非激活型独立面板成为关键窗口时的活跃态）
+    private func isOwnedWindow(_ window: NSWindow) -> Bool {
+        if window === chatPanel || window === settingsWindow.window { return true }
+        if botPanels.values.contains(where: { $0 === window }) { return true }
+        if projectPanels.values.contains(where: { $0.panel === window }) { return true }
+        return false
+    }
+
+    /// 当前唯一真相：综合应用激活、锁屏/息屏与关键窗口归属计算存在感状态
+    private func currentPresence() -> PresenceFocusPolicy.State {
+        let keyWindow = NSApp.keyWindow
+        let hostWindow = keyWindow.flatMap { resolvedHostWindow(for: $0) }
+        let candidate = hostWindow.flatMap { focusedConversation(forWindow: $0) }
+        return PresenceFocusPolicy.resolve(
+            appIsActive: NSApp.isActive,
+            screenLockedOrAsleep: isScreenLockedOrAsleep,
+            hasVisibleWindow: hasAnyVisibleWindow || (NSApp.isActive && keyWindow?.isVisible == true),
+            keyWindowIsOwned: hostWindow.map { isOwnedWindow($0) } ?? false,
+            focusedCandidate: candidate
+        )
+    }
+
+    /// 计算当前真正位于前台聚焦窗口中的会话引用（主窗口选中会话或独立会话窗口；临时浮层与系统 QuickLook 面板不打断宿主会话焦点）
+    private func currentFocusedConversation() -> ConversationRef? {
+        currentPresence().focusedConversation
+    }
+
     private func syncFocusedConversation() {
-        let next = currentFocusedConversation()
-        appState.updatePresence(isActive: NSApp.isActive, focusedConversation: next)
+        let presence = currentPresence()
+        appState.updatePresence(isActive: presence.isActive, focusedConversation: presence.focusedConversation)
     }
 
     private func setupFocusTracking() {
@@ -490,6 +495,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApplication.didResignActiveNotification,
             NSWindow.didBecomeKeyNotification,
             NSWindow.didResignKeyNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification,
             NSWindow.willCloseNotification
         ]
         for name in names {
@@ -497,6 +504,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     self?.syncFocusedConversation()
                 }
+            }
+        }
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        workspaceCenter.addObserver(
+            forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isScreenAsleep = true
+                self?.syncFocusedConversation()
+            }
+        }
+        workspaceCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isScreenAsleep = false
+                self?.syncFocusedConversation()
+            }
+        }
+        workspaceCenter.addObserver(
+            forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isSessionActive = false
+                self?.syncFocusedConversation()
+            }
+        }
+        workspaceCenter.addObserver(
+            forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isSessionActive = true
+                self?.syncFocusedConversation()
+            }
+        }
+        let distributed = DistributedNotificationCenter.default()
+        distributed.addObserver(
+            forName: Self.screenLockedNotificationName, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isScreenLocked = true
+                self?.syncFocusedConversation()
+            }
+        }
+        distributed.addObserver(
+            forName: Self.screenUnlockedNotificationName, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isScreenLocked = false
+                self?.syncFocusedConversation()
             }
         }
     }
@@ -575,6 +632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         projectPanels.values.forEach { $0.panel.orderOut(nil) }
         settingsWindow.close()
         NSApp.setActivationPolicy(.accessory)
+        syncFocusedConversation()
     }
 
     /// 集中处理应用内所有窗口级快捷键（由 `KeyboardShortcutMatcher` 统一解析）
@@ -610,10 +668,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .closeWindow:
             if window === chatPanel {
                 chatPanel?.orderOut(nil)
+                syncFocusedConversation()
                 return true
             }
             if let standaloneKey {
                 botPanels[standaloneKey]?.orderOut(nil)
+                syncFocusedConversation()
                 return true
             }
             if let projectKey {
@@ -837,6 +897,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleDeepLink(_ url: URL) {
+        if let target = ConversationDeepLink.parse(from: url) {
+            openDeepLinkTarget(target)
+            return
+        }
         let host = (url.host ?? "").lowercased()
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let query = Dictionary(
@@ -876,6 +940,111 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 窗口路由
 
+    /// 通知点击与深链共用的会话打开路由：按设置偏好开主窗口或独立 / 项目两栏窗口
+    private func openConversationTarget(_ ref: ConversationRef) {
+        appState.notifications.clearNotifications(for: ref)
+        let prefersStandalone = appState.clientPreferences.notificationOpensIn == .standaloneWindow
+        let route = ConversationStandaloneRoute.resolve(
+            ref: ref,
+            projectId: appState.target(for: ref)?.thread.projectId
+        )
+        let hasTarget = appState.target(for: ref) != nil
+        let opensStandalone: Bool
+        switch route {
+        case .projectWindow(let projectRef, _):
+            opensStandalone = hasTarget
+                && (prefersStandalone || projectPanels[projectRef.compositeKey]?.panel.isVisible == true)
+        case .conversationWindow:
+            opensStandalone = hasTarget
+                && (prefersStandalone || botPanels[ref.compositeKey]?.isVisible == true)
+        }
+        let effect = reopenCoordinator.handleNotificationClick(
+            opensStandaloneWindow: opensStandalone,
+            now: Date()
+        )
+        if effect.cancelledPendingReopen {
+            pendingReopenTask?.cancel()
+            pendingReopenTask = nil
+        }
+        if effect.shouldDismissMainWindow {
+            chatPanel?.orderOut(nil)
+            syncFocusedConversation()
+        }
+        if opensStandalone {
+            switch route {
+            case .projectWindow(let projectRef, let conversationRef):
+                openProjectWindow(for: projectRef, conversationRef: conversationRef)
+            case .conversationWindow:
+                openWindow(for: ref)
+            }
+        } else {
+            appState.focusConversation(for: ref)
+            presentChatPanel(captureContext: false, activateKeyboard: true)
+        }
+    }
+
+    /// 消费 `lulubot://open` 结构化深链：优先直达会话（复用通知打开路由），仅带项目或查不到已关闭会话时按偏好打开对应项目
+    private func openDeepLinkTarget(_ target: ConversationDeepLink.Target) {
+        if let conversationId = target.conversationId {
+            if let located = locateConversation(conversationId) {
+                openConversationTarget(ConversationRef(serverId: located.connection.id, conversationId: conversationId))
+                return
+            }
+            if let projectId = target.projectId, let project = locateProject(projectId) {
+                let home = ProjectHomeRef(serverId: project.connection.id, projectId: projectId)
+                guard project.connection.isConnectionReady else {
+                    openProjectTarget(home)
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await project.connection.session.loadClosedThreads(projectId: projectId, reset: true)
+                    if let located = self.locateConversation(conversationId) {
+                        self.openConversationTarget(ConversationRef(serverId: located.connection.id, conversationId: conversationId))
+                    } else {
+                        self.openProjectTarget(home)
+                    }
+                }
+                return
+            }
+        }
+        guard let projectId = target.projectId, let project = locateProject(projectId) else { return }
+        openProjectTarget(ProjectHomeRef(serverId: project.connection.id, projectId: projectId))
+    }
+
+    /// 按通知窗口偏好打开项目：偏好独立窗或项目独立窗已打开时走独立两栏窗，否则在主窗口展开项目
+    private func openProjectTarget(_ home: ProjectHomeRef) {
+        let prefersStandalone = appState.clientPreferences.notificationOpensIn == .standaloneWindow
+        if prefersStandalone || projectPanels[home.compositeKey]?.panel.isVisible == true {
+            openProjectWindow(for: home)
+        } else {
+            appState.openProjectInMain(home)
+            presentChatPanel(captureContext: false, activateKeyboard: true)
+        }
+    }
+
+    /// 在所有连接中按会话 ID 定位连接与对话对象（含已关闭会话缓存与 Bot 默认会话回退）
+    private func locateConversation(_ conversationId: String) -> (connection: MacConnection, target: ChatTarget)? {
+        for connection in appState.pool.connections {
+            if let target = connection.session.mirror.target(for: conversationId) {
+                return (connection, target)
+            }
+        }
+        return nil
+    }
+
+    /// 在所有连接中按项目 ID 定位连接与项目
+    private func locateProject(_ projectId: String) -> (connection: MacConnection, project: Project)? {
+        for connection in appState.pool.connections {
+            if let project = connection.session.mirror.project(id: projectId) {
+                return (connection, project)
+            }
+        }
+        return nil
+    }
+
+    // MARK: - 窗口路由
+
     func showSettings(section: SettingsSection? = nil) {
         enterDock()
         if let section { settingsNav.selection = section }
@@ -895,6 +1064,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let panel = botPanels.removeValue(forKey: key) {
             panel.orderOut(nil)
         }
+        syncFocusedConversation()
     }
 
     private func toggleStandalonePin(for ref: ConversationRef) {
@@ -916,6 +1086,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let entry = projectPanels[key] else { return }
         cleanupProjectWindow(key: key)
         entry.panel.orderOut(nil)
+        syncFocusedConversation()
     }
 
     /// 项目独立窗口置顶开关（按项目窗口键跨重启持久化）
@@ -1038,6 +1209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func toggleQuickEntry(forceShow: Bool) {
         if let panel = chatPanel, panel.isVisible, !forceShow, panel.isKeyWindow {
             panel.orderOut(nil)
+            syncFocusedConversation()
             return
         }
         appState.beginQuickEntry()
@@ -1125,6 +1297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let key = ref.compositeKey
         if let panel = botPanels[key], panel.isVisible, panel.isKeyWindow {
             panel.orderOut(nil)
+            syncFocusedConversation()
             return
         }
         guard appState.bot(for: ref) != nil else { return }
@@ -1171,7 +1344,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeStandaloneBotPanel(for ref: ConversationRef) -> FloatingPanel {
         let key = ref.compositeKey
         let actions = ChatWindowActions(
-            onDismiss: { [weak self] in self?.botPanels[key]?.orderOut(nil) },
+            onDismiss: { [weak self] in
+                self?.botPanels[key]?.orderOut(nil)
+                self?.syncFocusedConversation()
+            },
             onFocusInMainWindow: { [weak self] target in
                 self?.appState.focusConversation(for: target)
                 self?.presentChatPanel(captureContext: false, activateKeyboard: true)
@@ -1189,7 +1365,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             allowsFullScreenSpace: true
         )
         panel.isPinned = appState.pinnedConversationKeys.contains(key)
-        panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
+        panel.onEscape = { [weak self] in
+            self?.botPanels[key]?.orderOut(nil)
+            self?.syncFocusedConversation()
+        }
         return panel
     }
 
@@ -1230,7 +1409,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func makeChatPanel() -> FloatingPanel {
         let actions = ChatWindowActions(
-            onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
+            onDismiss: { [weak self] in
+                self?.chatPanel?.orderOut(nil)
+                self?.syncFocusedConversation()
+            },
             onOpenWindow: { [weak self] ref in self?.openWindow(for: ref) },
             onOpenProjectWindow: { [weak self] projectRef, conversationRef in
                 self?.openProjectWindow(for: projectRef, conversationRef: conversationRef)
@@ -1245,7 +1427,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             frameAutosaveName: Self.mainPanelAutosaveName,
             allowsFullScreenSpace: false
         )
-        panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
+        panel.onEscape = { [weak self] in
+            self?.chatPanel?.orderOut(nil)
+            self?.syncFocusedConversation()
+        }
         return panel
     }
 
