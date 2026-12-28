@@ -48,7 +48,7 @@ public struct MentionMenuView: View {
     /// 首帧估算的最小高度下限
     private nonisolated static let minEstimatedHeight: CGFloat = 60
     /// 无匹配结果空态行高度
-    private nonisolated static let emptyStateHeight: CGFloat = 52
+    nonisolated static let emptyStateHeight: CGFloat = 52
     /// 列表顶部滚动锚点标识（过滤结果变化时回到顶部）
     private static let topAnchorID = "mention-menu-top"
 

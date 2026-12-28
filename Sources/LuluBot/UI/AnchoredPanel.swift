@@ -12,6 +12,7 @@ extension View {
         spacing: CGFloat = WindowLayout.popoverSpacing,
         anchorRect: ((CGSize) -> CGRect)? = nil,
         castsMenuShadow: Bool = false,
+        onAvailableHeightChange: ((CGFloat) -> Void)? = nil,
         @ViewBuilder content: () -> some View
     ) -> some View {
         background(
@@ -21,6 +22,7 @@ extension View {
                 spacing: spacing,
                 anchorRect: anchorRect,
                 castsMenuShadow: castsMenuShadow,
+                onAvailableHeightChange: onAvailableHeightChange,
                 content: isPresented ? AnyView(content()) : nil
             )
         )
@@ -33,6 +35,7 @@ private struct AnchoredPanelAnchor: NSViewRepresentable {
     let spacing: CGFloat
     let anchorRect: ((CGSize) -> CGRect)?
     let castsMenuShadow: Bool
+    let onAvailableHeightChange: ((CGFloat) -> Void)?
     let content: AnyView?
 
     func makeCoordinator() -> AnchoredPanelPresenter { AnchoredPanelPresenter() }
@@ -50,6 +53,7 @@ private struct AnchoredPanelAnchor: NSViewRepresentable {
         presenter.spacing = spacing
         presenter.anchorRect = anchorRect
         presenter.castsMenuShadow = castsMenuShadow
+        presenter.onAvailableHeightChange = onAvailableHeightChange
         if isPresented, let content {
             // 首次展示时才创建 rootView；面板挂起后由常驻 @Observable 模型驱动内容刷新，不再每次更新重赋值
             presenter.show(content)
@@ -122,6 +126,10 @@ final class AnchoredPanelPresenter {
     var anchorRect: ((CGSize) -> CGRect)?
     /// 像系统菜单一样在内容外投柔和阴影（@ 面板）；窗口四周留出透明余量容纳阴影
     var castsMenuShadow = false
+    /// 锚点上方实际可用高度变化时回调（用于同步内容自身的 maxHeight 上限）
+    var onAvailableHeightChange: ((CGFloat) -> Void)?
+    /// 上一次已同步的可用高度，避免重复回调
+    private var lastAvailableHeight: CGFloat?
     private var margin: CGFloat { castsMenuShadow ? DS.Popover.shadowMargin : 0 }
     private var panel: MenuPanel?
     private var host: PanelHostingController?
@@ -183,6 +191,7 @@ final class AnchoredPanelPresenter {
         self.panel = nil
         host = nil
         contentSize = .zero
+        lastAvailableHeight = nil
         appearance.isShown = false
         // 下次显示用新的状态，收起中的窗口不受影响
         appearance = PanelAppearance()
@@ -225,6 +234,11 @@ final class AnchoredPanelPresenter {
         let local = anchorRect?(anchorView.bounds.size) ?? anchorView.bounds
         let anchor = window.convertToScreen(anchorView.convert(local, to: nil))
         let limits = window.frame.insetBy(dx: 0, dy: WindowLayout.edgeVerticalInset)
+        let availableHeight = AnchoredPanelLayout.availableHeight(above: anchor, spacing: spacing, limits: limits)
+        if lastAvailableHeight.map({ abs($0 - availableHeight) > Self.frameTolerance }) ?? true {
+            lastAvailableHeight = availableHeight
+            onAvailableHeightChange?(availableHeight)
+        }
         let target = AnchoredPanelLayout.panelFrame(
             visibleSize: visibleSize,
             anchor: anchor,

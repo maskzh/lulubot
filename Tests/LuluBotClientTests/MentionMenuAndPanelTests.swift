@@ -105,11 +105,10 @@ struct MentionMenuAndPanelTests {
         #expect(picked == ["b", "b"])
     }
 
-    @Test("MentionMenuView 高度贴合真实内容：过滤后立即收缩，超过上限才钳制")
+    @Test("MentionMenuView 高度贴合真实内容：0/1/3/50 项准确钳制，50→1→50 无残留高度")
     func menuViewHeightTracksFilteredContent() throws {
         #if os(macOS)
-        let model = MentionMenuModel()
-        let items = (0..<3).map { index in
+        let makeItem: (Int) -> MentionItem = { index in
             MentionItem(
                 id: "skill-\(index)",
                 category: .skill,
@@ -119,33 +118,66 @@ struct MentionMenuAndPanelTests {
                 referenceName: "skill-\(index)"
             )
         }
-        model.update(items: items, bots: [])
+        let model = MentionMenuModel()
         let host = NSHostingView(
-            rootView: MentionMenuView(model: model, maxHeight: 360)
+            rootView: MentionMenuView(model: model, maxHeight: DS.Layout.mentionMenuMaxHeight)
                 .frame(width: DS.Layout.mentionMenuWidth)
         )
-        let threeHeight = host.fittingSize.height
-        #expect(threeHeight > 0 && threeHeight < 360)
 
-        model.update(items: [items[0]], bots: [])
+        // 0 项空态
+        model.update(items: [], bots: [])
+        host.layoutSubtreeIfNeeded()
+        let zeroHeight = host.fittingSize.height
+        #expect(zeroHeight == MentionMenuView.emptyStateHeight)
+
+        // 1 项 / 2 项 / 3 项：每多一行高度等量增长，严格贴合真实内容
+        model.update(items: [makeItem(0)], bots: [])
         host.layoutSubtreeIfNeeded()
         let oneHeight = host.fittingSize.height
-        #expect(oneHeight > 0 && oneHeight < threeHeight)
+        #expect(oneHeight > zeroHeight && oneHeight < DS.Layout.mentionMenuMaxHeight)
 
-        let many = (0..<40).map { index in
-            MentionItem(
-                id: "tool-\(index)",
-                category: .tool,
-                title: "能力 \(index)",
-                subtitle: "说明",
-                symbol: "sparkles",
-                referenceName: "tool-\(index)"
-            )
-        }
+        model.update(items: (0..<2).map(makeItem), bots: [])
+        host.layoutSubtreeIfNeeded()
+        let twoHeight = host.fittingSize.height
+        #expect(twoHeight > oneHeight)
+
+        model.update(items: (0..<3).map(makeItem), bots: [])
+        host.layoutSubtreeIfNeeded()
+        let threeHeight = host.fittingSize.height
+        #expect(threeHeight > twoHeight)
+        #expect(twoHeight - oneHeight == threeHeight - twoHeight)
+        #expect(threeHeight < DS.Layout.mentionMenuMaxHeight)
+
+        // 50 项：内容超过上限，只收缩到最大高度
+        let many = (0..<50).map(makeItem)
         model.update(items: many, bots: [])
         host.layoutSubtreeIfNeeded()
-        #expect(host.fittingSize.height == 360)
+        #expect(host.fittingSize.height == DS.Layout.mentionMenuMaxHeight)
+
+        // 50 → 1：立即收缩到单行高度，无残留测量高度
+        model.update(items: [makeItem(0)], bots: [])
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.height == oneHeight)
+
+        // 1 → 50：再次钳制到上限
+        model.update(items: many, bots: [])
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.height == DS.Layout.mentionMenuMaxHeight)
+
+        // 50 → 0：回到空态高度
+        model.update(items: [], bots: [])
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.height == zeroHeight)
         #endif
+    }
+
+    @Test("锚点上方实际可用高度按窗口顶边钳制")
+    func availableHeightAboveAnchor() {
+        let limits = CGRect(x: 0, y: 14, width: 1000, height: 772)
+        let anchor = CGRect(x: 100, y: 200, width: 400, height: 36)
+        #expect(AnchoredPanelLayout.availableHeight(above: anchor, spacing: 12, limits: limits) == limits.maxY - (anchor.maxY + 12))
+        let nearTop = CGRect(x: 100, y: 760, width: 400, height: 36)
+        #expect(AnchoredPanelLayout.availableHeight(above: nearTop, spacing: 12, limits: limits) == 0)
     }
 
     @Test("Mac 面板底边锚定在输入框顶边上方，X / Y 超出窗口时钳制")

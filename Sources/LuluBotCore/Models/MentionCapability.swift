@@ -145,15 +145,17 @@ public enum MentionParser {
     /// 解析指定 UTF-16 光标位置前的 `@query`（缺省为文本末尾）；支持中文后紧跟 `@` 与 IME 组字态
     /// - Parameters:
     ///   - cursorUTF16Offset: 光标 UTF-16 偏移（缺省为文本末尾）
-    ///   - isComposing: 是否处于 IME 组字态（组字期的分词空格与撇号归一化清理，不因空格关闭面板）
+    ///   - markedUTF16Range: IME 组字区 UTF-16 范围（无组字传 nil）；仅组字区内的空白与撇号是拼音分词符，会归一化清理；
+    ///     组字区外的任何空白、以及任意位置的内联附件占位符 `\u{FFFC}` 都会立即终止向前扫描，避免跨空格/跨胶囊误触发
     public static func activeQuery(
         in text: String,
         cursorUTF16Offset: Int? = nil,
-        isComposing: Bool = false
+        markedUTF16Range: NSRange? = nil
     ) -> MentionQuery? {
         let totalUTF16 = text.utf16.count
         let cursor = min(max(cursorUTF16Offset ?? totalUTF16, 0), totalUTF16)
         let endIndex = String.Index(utf16Offset: cursor, in: text)
+        let marked = markedUTF16Range.flatMap { $0.length > 0 ? $0 : nil }
         // 从光标向前找最近的 `@`（逐字符回退，避免热路径构造中间字符串）
         var atIndex: String.Index?
         var scan = endIndex
@@ -164,26 +166,49 @@ public enum MentionParser {
                 atIndex = previous
                 break
             }
-            // 非组字态遇到空白或任意换行即不可能再构成同一 `@query`，提前终止扫描
-            if ch.isNewline || (!isComposing && ch.isWhitespace) { break }
+            // 内联胶囊占位符与换行一律终止，绝不跨胶囊/跨行匹配
+            if ch == "\u{FFFC}" || ch.isNewline { break }
+            if ch.isWhitespace {
+                // 仅 IME 组字区内的分词空格允许继续向前扫描
+                let offset = utf16Offset(of: previous, in: text)
+                guard let marked, NSLocationInRange(offset, marked) else { break }
+            }
             scan = previous
         }
         guard let atIndex else { return nil }
         if atIndex > text.startIndex, isEmailLocalCharacter(text[text.index(before: atIndex)]) {
             return nil
         }
-        let rawQuery = text[text.index(after: atIndex)..<endIndex]
-        let query: String
-        if isComposing {
-            guard !rawQuery.contains(where: \.isNewline) else { return nil }
-            query = String(rawQuery.filter { !$0.isWhitespace && $0 != "'" && $0 != "’" })
-        } else {
-            // 非组字态下一旦输入空格或换行即结束 @ 匹配
-            guard !rawQuery.contains(where: { $0.isWhitespace || $0.isNewline }) else { return nil }
-            query = String(rawQuery)
+        // 逐字符构造查询词：仅组字区内的空白与撇号被清理，组字区外空白视为结束
+        var query = ""
+        var offset = utf16Offset(of: atIndex, in: text) + 1
+        var idx = text.index(after: atIndex)
+        while idx < endIndex {
+            let next = text.index(after: idx)
+            let ch = text[idx]
+            let charUTF16Length = utf16Offset(of: next, in: text) - offset
+            if ch == "\u{FFFC}" || ch.isNewline {
+                return nil
+            }
+            let insideMarked = marked.map { NSLocationInRange(offset, $0) } ?? false
+            if ch.isWhitespace {
+                guard insideMarked else { return nil }
+            } else if (ch == "'" || ch == "’"), insideMarked {
+                // 组字区内的撇号是拼音分隔符，丢弃
+            } else {
+                query.append(ch)
+            }
+            offset += charUTF16Length
+            idx = next
         }
         let range = atIndex..<endIndex
         return MentionQuery(utf16Range: NSRange(range, in: text), range: range, query: query)
+    }
+
+    /// 字符索引对应的 UTF-16 偏移
+    private static func utf16Offset(of index: String.Index, in text: String) -> Int {
+        guard let utf16Index = index.samePosition(in: text.utf16) else { return 0 }
+        return text.utf16.distance(from: text.utf16.startIndex, to: utf16Index)
     }
 
     /// 常见中英文标点，可视为内联 `@名称` 的自然结束边界

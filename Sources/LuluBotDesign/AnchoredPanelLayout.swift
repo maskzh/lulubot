@@ -28,6 +28,11 @@ public enum AnchoredPanelLayout {
         return CGPoint(x: clampedX, y: clampedY)
     }
 
+    /// 锚点上方到窗口可用区域顶边之间的实际可用高度（至少为 0）
+    public static func availableHeight(above anchor: CGRect, spacing: CGFloat, limits: CGRect) -> CGFloat {
+        max(0, limits.maxY - (anchor.maxY + spacing))
+    }
+
     /// 计算浮层窗口 frame（四周含阴影透明余量 `margin`）
     public static func panelFrame(
         visibleSize: CGSize,

@@ -243,17 +243,12 @@ struct ChatComposerTextView: UIViewRepresentable {
             }
         }
 
-        /// 按光标位置（组字期取组字区末尾）与 IME 状态重算活跃 `@` 查询并上报
+        /// 按光标位置（组字期取组字区末尾）与 IME 组字区重算活跃 `@` 查询并上报
         func refreshMentionQuery() {
             guard let textView else { return }
-            let composing = textView.markedTextRange != nil
-            let cursor: Int
-            if let marked = textView.markedTextRange {
-                cursor = textView.offset(from: textView.beginningOfDocument, to: marked.end)
-            } else {
-                cursor = textView.selectedRange.location
-            }
-            let match = MentionParser.activeQuery(in: textView.text, cursorUTF16Offset: cursor, isComposing: composing)
+            let marked = markedUTF16Range(of: textView)
+            let cursor = marked.map { NSMaxRange($0) } ?? textView.selectedRange.location
+            let match = MentionParser.activeQuery(in: textView.text, cursorUTF16Offset: cursor, markedUTF16Range: marked)
             parent.onMentionQueryChanged(match)
         }
 
@@ -262,23 +257,30 @@ struct ChatComposerTextView: UIViewRepresentable {
             refreshMentionQuery()
         }
 
+        /// 取输入框当前 IME 组字区的 UTF-16 范围（无组字返回 nil）
+        private func markedUTF16Range(of textView: UITextView) -> NSRange? {
+            guard let marked = textView.markedTextRange else { return nil }
+            let start = textView.offset(from: textView.beginningOfDocument, to: marked.start)
+            let end = textView.offset(from: textView.beginningOfDocument, to: marked.end)
+            guard end > start else { return nil }
+            return NSRange(location: start, length: end - start)
+        }
+
         /// 在光标处把活跃 `@query`（含 IME 组字区）替换为胶囊，光标落在胶囊之后
         func insertMentionToken(_ token: InlineToken) -> Bool {
             guard let textView else { return false }
             // 先按组字态算出完整范围（含组字区与分词空格），再结束组字替换，避免 unmark 后空格被误判结束
-            let composing = textView.markedTextRange != nil
-            let cursor: Int
-            if let marked = textView.markedTextRange {
-                cursor = textView.offset(from: textView.beginningOfDocument, to: marked.end)
-            } else {
-                cursor = textView.selectedRange.location
-            }
-            guard let match = MentionParser.activeQuery(in: textView.text, cursorUTF16Offset: cursor, isComposing: composing) else {
+            let marked = markedUTF16Range(of: textView)
+            let cursor = marked.map { NSMaxRange($0) } ?? textView.selectedRange.location
+            guard let match = MentionParser.activeQuery(in: textView.text, cursorUTF16Offset: cursor, markedUTF16Range: marked) else {
                 return false
             }
-            if composing {
+            if marked != nil {
                 textView.unmarkText()
             }
+            // 极端输入法可能在 unmarkText 后改变文本长度，替换前校验区间仍在合法范围内
+            guard match.utf16Range.location >= 0,
+                  NSMaxRange(match.utf16Range) <= textView.textStorage.length else { return false }
             let bodyFont = ChatComposerTextView.preferredBodyFont(for: textView.traitCollection)
             let attachment = InlineTokenTextAttachment(
                 token: token,

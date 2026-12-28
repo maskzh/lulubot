@@ -1,3 +1,5 @@
+import CoreGraphics
+import LuluBotClient
 import LuluBotCore
 import Observation
 
@@ -40,6 +42,12 @@ public final class MentionMenuModel {
     public private(set) var scrollRevision = 0
     /// 候选集合变化时递增，驱动列表重置回顶部
     public private(set) var contentRevision = 0
+    /// 面板可用最大高度（Mac 锚定浮层按输入框上方实际可用空间同步，默认设计令牌上限）
+    public private(set) var availableMaxHeight: CGFloat = DS.Layout.mentionMenuMaxHeight
+    /// 当前连接的远程文件管理器（渲染 Bot 自定义头像用，随连接切换同步）
+    public private(set) var remoteFiles: RemoteFiles?
+    /// 可用高度同步容差（pt），避免浮点抖动触发重复布局
+    private static let availableHeightTolerance: CGFloat = 0.5
     /// 选中候选项的回调（由宿主注入）
     @ObservationIgnored public var onSelect: ((MentionItem) -> Void)?
     /// 上一次传入的 Bot 列表（用于判断头像映射是否需要重建）
@@ -87,6 +95,19 @@ public final class MentionMenuModel {
         sections = []
         selectedIndex = nil
         contentRevision &+= 1
+    }
+
+    /// 同步面板可用最大高度（不超过设计令牌上限）
+    public func updateAvailableMaxHeight(_ height: CGFloat) {
+        let next = max(0, min(DS.Layout.mentionMenuMaxHeight, height))
+        guard abs(next - availableMaxHeight) > Self.availableHeightTolerance else { return }
+        availableMaxHeight = next
+    }
+
+    /// 同步当前连接的远程文件管理器
+    public func updateRemoteFiles(_ files: RemoteFiles) {
+        guard remoteFiles !== files else { return }
+        remoteFiles = files
     }
 
     /// 鼠标悬停高亮（禁用项不参与）

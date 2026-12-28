@@ -33,16 +33,66 @@ struct MentionParserTests {
         #expect(MentionParser.activeQuery(in: "@")?.query == "")
     }
 
-    @Test("IME 组字态清理拼音分词空格与撇号，不因空格关闭面板")
+    @Test("IME 组字区内的分词空格与撇号归一化清理，不因空格关闭面板")
     func activeQueryComposingNormalizesPinyin() throws {
-        let text = "请 @kai ' fa"
-        let composing = try #require(MentionParser.activeQuery(in: text, cursorUTF16Offset: text.utf16.count, isComposing: true))
+        let text = "请 @kai ' fa" as NSString
+        let marked = text.range(of: "kai ' fa")
+        let composing = try #require(
+            MentionParser.activeQuery(
+                in: text as String,
+                cursorUTF16Offset: NSMaxRange(marked),
+                markedUTF16Range: marked
+            )
+        )
         #expect(composing.query == "kaifa")
-        #expect(composing.utf16Range.length == text.utf16.count - 2)
-        // 非组字态下同一文本含空格即结束匹配
-        #expect(MentionParser.activeQuery(in: text, cursorUTF16Offset: text.utf16.count, isComposing: false) == nil)
-        // 组字态下换行仍结束匹配
-        #expect(MentionParser.activeQuery(in: "@ka\nifa", cursorUTF16Offset: 6, isComposing: true) == nil)
+        #expect(composing.utf16Range.length == text.length - 2)
+        // 无组字区时同一文本含空格即结束匹配
+        #expect(MentionParser.activeQuery(in: text as String, cursorUTF16Offset: text.length) == nil)
+        // 组字区内换行仍结束匹配
+        let multiline = "@ka\nifa" as NSString
+        let multilineMarked = NSRange(location: 1, length: multiline.length - 1)
+        #expect(
+            MentionParser.activeQuery(
+                in: multiline as String,
+                cursorUTF16Offset: multiline.length,
+                markedUTF16Range: multilineMarked
+            ) == nil
+        )
+    }
+
+    @Test("组字区外空白与内联胶囊占位符都会终止向前扫描，避免跨空格/跨胶囊误触发")
+    func activeQueryStopsAtOutsideWhitespaceAndAttachment() throws {
+        // 同一行前缀已有无关 @ 与空格，仅 "ni hao" 是组字区：不得撞回前面的 @
+        let spaced = "@ 3pm ni hao" as NSString
+        let spacedMarked = spaced.range(of: "ni hao")
+        #expect(
+            MentionParser.activeQuery(
+                in: spaced as String,
+                cursorUTF16Offset: NSMaxRange(spacedMarked),
+                markedUTF16Range: spacedMarked
+            ) == nil
+        )
+        // 组字区里只有尾部 "hao" 也不行（前面空格在组字区外）
+        let tailOnly = "@foo hao" as NSString
+        let tailMarked = tailOnly.range(of: "hao")
+        #expect(
+            MentionParser.activeQuery(
+                in: tailOnly as String,
+                cursorUTF16Offset: NSMaxRange(tailMarked),
+                markedUTF16Range: tailMarked
+            ) == nil
+        )
+        // 内联胶囊占位符无论是否组字都终止扫描
+        let withAttachment = "@foo\u{FFFC}bar" as NSString
+        #expect(MentionParser.activeQuery(in: withAttachment as String) == nil)
+        let attachmentMarked = withAttachment.range(of: "bar")
+        #expect(
+            MentionParser.activeQuery(
+                in: withAttachment as String,
+                cursorUTF16Offset: NSMaxRange(attachmentMarked),
+                markedUTF16Range: attachmentMarked
+            ) == nil
+        )
     }
 
     @Test("内联提及识别同样放宽中文前缀边界且忽略邮箱")

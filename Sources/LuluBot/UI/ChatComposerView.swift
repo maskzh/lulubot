@@ -31,7 +31,8 @@ struct ChatComposerView: View {
     @State private var textHeight: CGFloat = textMinHeight
     @State private var isAddMenuPresented = false
     @State private var addMenuAnchor = NativeMenuAnchorBox()
-    @State private var suppressedMentionKey: String?
+    /// 被 Esc / `+` 菜单临时抑制的活跃查询：查询变化（继续输入、移动光标）自动解除
+    @State private var suppressedMention: MentionQuery?
     /// 输入框是否持有焦点：失焦时 `@` 菜单收起
     @State private var isTextFocused = false
     /// `@` 面板状态模型：悬停 / 方向键只更新模型，不触发本视图整树重绘或重新过滤
@@ -53,13 +54,15 @@ struct ChatComposerView: View {
         state.draft(for: ref)
     }
 
-    private var draftPlainKey: String {
-        currentDraft.segments.plainText
+    /// 编辑器上报的实时 `@` 查询（窗口活跃且输入框聚焦时）
+    private var rawMentionQuery: MentionQuery? {
+        guard controlActiveState == .key, isTextFocused else { return nil }
+        return state.activeMentionQuery(for: ref)
     }
 
     private var activeMentionMatch: MentionQuery? {
-        guard controlActiveState == .key, isTextFocused, suppressedMentionKey != draftPlainKey else { return nil }
-        return state.activeMentionQuery(for: ref)
+        guard let match = rawMentionQuery, match != suppressedMention else { return nil }
+        return match
     }
 
     /// `@` 面板需要重新过滤的输入签名：只有查询词或影响目录的版本变化时才重跑过滤
@@ -121,12 +124,11 @@ struct ChatComposerView: View {
                 isPresented: activeMentionMatch != nil,
                 placement: .aboveLeading,
                 anchorRect: { Self.anchorAboveField(in: $0, leading: Self.fieldHeight + DS.Control.composerAddButtonSpacing) },
-                castsMenuShadow: true
+                castsMenuShadow: true,
+                onAvailableHeightChange: { height in mentionPanel.updateAvailableMaxHeight(height) }
             ) {
-                // 常驻模型驱动内容刷新，面板挂起后不再重赋值 rootView
+                // 常驻模型驱动内容刷新、最大高度与 remoteFiles 同步，面板挂起后不再重赋值 rootView
                 MentionPanelHostView(model: mentionPanel)
-                    // 透传当前连接的远程文件管理器，确保远程 Bot 自定义头像正常加载
-                    .environment(\.remoteFiles, context.remoteFiles)
             }
             .animation(DS.Motion.resolve(DS.Motion.popover, reduceMotion: reduceMotion), value: isAddMenuPresented)
             .animation(DS.Motion.resolve(DS.Motion.popover, reduceMotion: reduceMotion), value: activeMentionMatch != nil)
@@ -136,11 +138,11 @@ struct ChatComposerView: View {
         .padding(.bottom, WindowLayout.edgeVerticalInset)
         .frame(maxWidth: .infinity)
         .onAppear {
-            mentionPanel.onSelect = { item in applyMention(item) }
             refreshMentionPanel(resetSelection: true)
         }
-        .onChange(of: draftPlainKey) { _, newValue in
-            if suppressedMentionKey != newValue { suppressedMentionKey = nil }
+        .onChange(of: rawMentionQuery) { _, _ in
+            // 继续输入、IME 组字或移动光标导致查询变化时自动解除抑制
+            if suppressedMention != nil { suppressedMention = nil }
         }
         .onChange(of: mentionRequestKey) { oldValue, newValue in
             refreshMentionPanel(resetSelection: oldValue?.query != newValue?.query)
@@ -179,9 +181,7 @@ struct ChatComposerView: View {
         guard !isAddMenuPresented else { return }
         isAddMenuPresented = true
         // 菜单打开时输入焦点留在原窗口，@ 菜单让位
-        if activeMentionMatch != nil {
-            suppressedMentionKey = draftPlainKey
-        }
+        suppressedMention = rawMentionQuery
         DispatchQueue.main.asyncAfter(deadline: .now() + NativeMenuPresenter.animationLeadTime) {
             NativeMenuPresenter.present(addMenuModel(), from: addMenuAnchor, placement: .aboveLeading)
             isAddMenuPresented = false
@@ -229,7 +229,7 @@ struct ChatComposerView: View {
                 onMentionMoveUp: { mentionPanel.moveSelection(by: -1) },
                 onMentionMoveDown: { mentionPanel.moveSelection(by: 1) },
                 onMentionConfirm: { mentionPanel.confirmSelection() },
-                onMentionDismiss: { suppressedMentionKey = draftPlainKey },
+                onMentionDismiss: { suppressedMention = state.activeMentionQuery(for: context.ref) },
                 onPasteMediaFromClipboard: { state.attachFromClipboard(for: ref, includePlainText: false) },
                 onDropFileURLs: { urls in
                     state.addDroppedURLs(urls, for: ref)
@@ -287,8 +287,10 @@ struct ChatComposerView: View {
 
     // MARK: - `@` 菜单
 
-    /// 仅在查询词或目录版本变化时重跑过滤并更新面板模型
+    /// 仅在查询词、目录版本或上下文变化时重跑过滤，并同步刷新常驻模型的回调与远程文件管理器
     private func refreshMentionPanel(resetSelection: Bool = false) {
+        mentionPanel.onSelect = { item in applyMention(item) }
+        mentionPanel.updateRemoteFiles(context.remoteFiles)
         guard let match = activeMentionMatch, let target, let connection, let mirror else {
             mentionPanel.clear()
             return
@@ -319,9 +321,17 @@ private struct MentionPanelHostView: View {
     let model: MentionMenuModel
 
     var body: some View {
-        MentionMenuView(model: model)
-            // 浮层窗口按内容测量尺寸，可伸缩的列表会被量成最窄宽度，这里固定为设计宽度
-            .frame(width: DS.Layout.mentionMenuWidth)
+        Group {
+            if let remoteFiles = model.remoteFiles {
+                // 透传当前连接远程文件管理器，确保远程 Bot 自定义头像正常加载
+                MentionMenuView(model: model, maxHeight: model.availableMaxHeight)
+                    .environment(\.remoteFiles, remoteFiles)
+            } else {
+                MentionMenuView(model: model, maxHeight: model.availableMaxHeight)
+            }
+        }
+        // 浮层窗口按内容测量尺寸，可伸缩的列表会被量成最窄宽度，这里固定为设计宽度
+        .frame(width: DS.Layout.mentionMenuWidth)
     }
 }
 

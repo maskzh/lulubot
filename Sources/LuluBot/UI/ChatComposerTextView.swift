@@ -200,17 +200,12 @@ struct ChatComposerTextView: NSViewRepresentable {
             }
         }
 
-        /// 按光标位置（组字期取组字区末尾）与 IME 状态重算活跃 `@` 查询并上报
+        /// 按光标位置（组字期取组字区末尾）与 IME 组字区重算活跃 `@` 查询并上报
         func refreshMentionQuery() {
             guard let textView else { return }
-            let composing = textView.hasMarkedText()
-            let cursor: Int
-            if composing {
-                cursor = textView.markedRange().upperBound
-            } else {
-                cursor = textView.selectedRange().location
-            }
-            let match = MentionParser.activeQuery(in: textView.string, cursorUTF16Offset: cursor, isComposing: composing)
+            let marked = textView.hasMarkedText() ? textView.markedRange() : nil
+            let cursor = marked?.upperBound ?? textView.selectedRange().location
+            let match = MentionParser.activeQuery(in: textView.string, cursorUTF16Offset: cursor, markedUTF16Range: marked)
             parent.onMentionQueryChanged(match)
         }
 
@@ -223,25 +218,30 @@ struct ChatComposerTextView: NSViewRepresentable {
         func insertMentionToken(_ token: InlineToken) -> Bool {
             guard let textView else { return false }
             // 先按组字态算出完整范围（含组字区与分词空格），再结束组字替换，避免 unmark 后空格被误判结束
-            let composing = textView.hasMarkedText()
-            let cursor = composing ? textView.markedRange().upperBound : textView.selectedRange().location
-            guard let match = MentionParser.activeQuery(in: textView.string, cursorUTF16Offset: cursor, isComposing: composing) else {
+            let marked = textView.hasMarkedText() ? textView.markedRange() : nil
+            let cursor = marked?.upperBound ?? textView.selectedRange().location
+            guard let match = MentionParser.activeQuery(in: textView.string, cursorUTF16Offset: cursor, markedUTF16Range: marked) else {
                 return false
             }
-            if composing {
+            if marked != nil {
                 textView.unmarkText()
             }
+            // 极端输入法可能在 unmarkText 后改变文本长度，替换前校验区间仍在合法范围内
+            guard let storage = textView.textStorage,
+                  match.utf16Range.location >= 0,
+                  NSMaxRange(match.utf16Range) <= storage.length else { return false }
             let replacement = ChatComposerTextView.tokenAttributedString(
                 for: token,
                 attributes: ChatComposerTextView.defaultTypingAttributes
             )
             textView.typingAttributes = ChatComposerTextView.defaultTypingAttributes
             textView.insertText(replacement, replacementRange: match.utf16Range)
-            textView.setSelectedRange(NSRange(location: match.utf16Range.location + replacement.length, length: 0))
-            let segments = ChatComposerTextView.extractSegments(from: textView.attributedString())
-            parent.onSegmentsChanged(segments)
-            recalculateHeight()
-            refreshMentionQuery()
+            let insertionEnd = NSRange(location: match.utf16Range.location + replacement.length, length: 0)
+            // insertText 已触发 textDidChange 完成片段同步与查询刷新，仅在光标未落到位时补一次
+            if textView.selectedRange() != insertionEnd {
+                textView.setSelectedRange(insertionEnd)
+                refreshMentionQuery()
+            }
             return true
         }
 
