@@ -69,10 +69,10 @@ func (e *Engine) handleMCPCall(ctx context.Context, botID, sessionKey, toolName,
 		}
 		thread, _, ok := e.resolveMCPCallerThreadLocked(botID, sessionKey)
 		if !ok {
-			rejectErr = mcp.ToolError{Message: "当前话题会话已失效或已被新代次替换，已丢弃本次调用"}
+			rejectErr = mcp.ToolError{Message: "当前会话已失效或已被新代次替换，已丢弃本次调用"}
 			return
 		}
-		// 主话题在 reply 静默窗口内触发任意非 reply 的 MCP 工具调用时，提前恢复显示 loading
+		// 主会话在 reply 静默窗口内触发任意非 reply 的 MCP 工具调用时，提前恢复显示 loading
 		if toolName != "reply" {
 			e.breakPostReplyGraceLocked(thread.ID)
 		}
@@ -220,7 +220,7 @@ func (b *engineMCPBackend) snapshotTaskSteps(taskID string) []protocol.TaskStep 
 	return steps
 }
 
-// callerThreadCurrentLocked 校验 MCP 调用方仍是当前开放话题的当前代次终端（Bot、终端名与代次精确匹配）。
+// callerThreadCurrentLocked 校验 MCP 调用方仍是当前开放会话的当前代次终端（Bot、终端名与代次精确匹配）。
 func (e *Engine) callerThreadCurrentLocked(caller mcp.Caller) bool {
 	if caller.ThreadID == "" || caller.TerminalName == "" {
 		return false
@@ -235,8 +235,8 @@ func (e *Engine) callerThreadCurrentLocked(caller mcp.Caller) bool {
 	return th.Run.State == protocol.ThreadRunStarting || th.Run.State == protocol.ThreadRunRunning
 }
 
-// resolveMCPCallerThreadLocked 解析 MCP 调用话题：显式 sessionKey 必须精确匹配当前 Run；
-// 空 sessionKey 仅用于本机 CLI 用户命令，回退到 Bot 默认话题。
+// resolveMCPCallerThreadLocked 解析 MCP 调用会话：显式 sessionKey 必须精确匹配当前 Run；
+// 空 sessionKey 仅用于本机 CLI 用户命令，回退到 Bot 主会话。
 func (e *Engine) resolveMCPCallerThreadLocked(botID, sessionKey string) (protocol.Thread, int, bool) {
 	bot, ok := e.findBotLocked(botID)
 	if !ok {
@@ -256,7 +256,7 @@ func (e *Engine) resolveMCPCallerThreadLocked(botID, sessionKey string) (protoco
 	return th, th.Generation, true
 }
 
-// validateCaller 在 MCP 工具写盘前复核调用方话题代次，旧代次或跨 Bot 一律拒绝。
+// validateCaller 在 MCP 工具写盘前复核调用方会话代次，旧代次或跨 Bot 一律拒绝。
 func (b *engineMCPBackend) validateCaller(caller mcp.Caller) error {
 	var err error
 	if !b.eng.doSync(func() {
@@ -311,13 +311,13 @@ func (e *Engine) validateTaskAttemptTx(s *txSession, task protocol.DispatchTask,
 	return nil
 }
 
-// taskBelongsToCaller 校验任务归属调用方 Bot 及当前话题，旧话题/跨话题回调全部拒绝。
+// taskBelongsToCaller 校验任务归属调用方 Bot 及当前会话，旧会话/跨会话回调全部拒绝。
 func taskBelongsToCaller(task protocol.DispatchTask, caller mcp.Caller) error {
 	if task.BotID != caller.Bot.ID {
 		return mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于你", task.ID)}
 	}
 	if caller.ThreadID != "" && task.ThreadID != "" && task.ThreadID != caller.ThreadID {
-		return mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于当前话题，已丢弃", task.ID)}
+		return mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于当前会话，已丢弃", task.ID)}
 	}
 	return nil
 }
@@ -526,7 +526,7 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 	return replyResult, nil
 }
 
-// closeDispatchThreadAfterReply 在 reply 已落盘后按 ADR §5.2 四条件校验并关闭派单话题：
+// closeDispatchThreadAfterReply 在 reply 已落盘后按 ADR §5.2 四条件校验并关闭派单会话：
 // 不取消任务、不停止终端，仅置 Status=closed 并广播 threads.removedIds；条件不满足时返回忽略提示。
 func (e *Engine) closeDispatchThreadAfterReply(caller mcp.Caller, task protocol.DispatchTask) (string, error) {
 	var result string
@@ -534,7 +534,7 @@ func (e *Engine) closeDispatchThreadAfterReply(caller mcp.Caller, task protocol.
 	if !e.doSync(func() {
 		result, closeErr = e.closeDispatchThreadAfterReplyWithErrLocked(caller, task)
 	}) {
-		return "本话题不满足关闭条件，已忽略 close：引擎正在停止", nil
+		return "本会话不满足关闭条件，已忽略 close：引擎正在停止", nil
 	}
 	return result, closeErr
 }
@@ -546,7 +546,7 @@ func (e *Engine) closeDispatchThreadAfterReplyLocked(caller mcp.Caller, task pro
 
 func (e *Engine) closeDispatchThreadAfterReplyWithErrLocked(caller mcp.Caller, task protocol.DispatchTask) (string, error) {
 	ignore := func(reason string) string {
-		return "本话题不满足关闭条件，已忽略 close：" + reason
+		return "本会话不满足关闭条件，已忽略 close：" + reason
 	}
 	if task.FromBotID == nil || strings.TrimSpace(*task.FromBotID) == "" {
 		return ignore("用户发起的任务不能被 Bot 关闭"), nil
@@ -557,23 +557,23 @@ func (e *Engine) closeDispatchThreadAfterReplyWithErrLocked(caller mcp.Caller, t
 	}
 	th, _, ok := e.findThreadLocked(threadID)
 	if !ok {
-		return ignore("话题不存在"), nil
+		return ignore("会话不存在"), nil
 	}
 	if th.Kind != protocol.ThreadKindDispatch {
-		return ignore("只有派单话题可以由 Bot 关闭"), nil
+		return ignore("只有派单会话可以由 Bot 关闭"), nil
 	}
 	if th.BotID != caller.Bot.ID {
-		return ignore("只能关闭自己的派单话题"), nil
+		return ignore("只能关闭自己的派单会话"), nil
 	}
 	if !th.IsOpen() {
-		return ignore("话题不是开放状态"), nil
+		return ignore("会话不是开放状态"), nil
 	}
 	if !e.projectThreadActiveLocked(th) {
-		return ignore("话题所属项目已归档或正在归档"), nil
+		return ignore("会话所属项目已归档或正在归档"), nil
 	}
 	for _, tk := range e.tasks {
 		if tk.ThreadID == threadID && tk.ID != task.ID && protocol.IsPendingTaskStatus(tk.Status) {
-			return ignore("话题上还有其他未完成任务"), nil
+			return ignore("会话上还有其他未完成任务"), nil
 		}
 	}
 	if _, _, err := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
@@ -583,9 +583,9 @@ func (e *Engine) closeDispatchThreadAfterReplyWithErrLocked(caller mcp.Caller, t
 		cur.Status = protocol.ThreadStatusClosed
 		return true
 	}); err != nil {
-		return "", fmt.Errorf("关闭话题失败：%w", err)
+		return "", fmt.Errorf("关闭会话失败：%w", err)
 	}
-	return "已关闭本话题。", nil
+	return "已关闭本会话。", nil
 }
 
 // Post 发送不结束任务的过程消息（带 task_id）或主动推送（不带 task_id）。
@@ -693,7 +693,7 @@ func (b *engineMCPBackend) Post(_ context.Context, caller mcp.Caller, taskID, te
 	return result, nil
 }
 
-// deliveryTargetErrLocked 校验投递目标话题（空表示默认话题），返回 nil 表示可投递。
+// deliveryTargetErrLocked 校验投递目标会话（空表示主会话），返回 nil 表示可投递。
 func (e *Engine) deliveryTargetErrLocked(botID, target string) error {
 	target = strings.TrimSpace(target)
 	if target == "" {
@@ -702,20 +702,20 @@ func (e *Engine) deliveryTargetErrLocked(botID, target string) error {
 	th, _, ok := e.findThreadLocked(target)
 	switch {
 	case !ok:
-		return mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」不存在", target)}
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标会话「%s」不存在", target)}
 	case th.BotID != botID:
-		return mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」不属于当前 Bot", target)}
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标会话「%s」不属于当前 Bot", target)}
 	case !th.IsOpen():
-		return mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」已关闭", target)}
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标会话「%s」已关闭", target)}
 	case th.IsSystemBackground():
-		return mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」是系统后台话题，不能作为投递目标", target)}
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标会话「%s」是系统后台会话，不能作为投递目标", target)}
 	case !e.projectThreadActiveLocked(th):
-		return mcp.ToolError{Message: fmt.Sprintf("投递目标话题「%s」所属项目已归档", target)}
+		return mcp.ToolError{Message: fmt.Sprintf("投递目标会话「%s」所属项目已归档", target)}
 	}
 	return nil
 }
 
-// proactiveDeliveryThreadIDLocked 解析主动 post 的唯一投递目标：定时任务优先用有效的 deliveryThreadId，系统后台话题回退默认话题。
+// proactiveDeliveryThreadIDLocked 解析主动 post 的唯一投递目标：定时任务优先用有效的 deliveryThreadId，系统后台会话回退主会话。
 func (e *Engine) proactiveDeliveryThreadIDLocked(caller mcp.Caller) string {
 	if caller.ThreadID == "" {
 		return caller.Bot.ID

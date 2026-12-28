@@ -349,7 +349,7 @@ func (s *SQLStore) GetDelivery(id string) (Delivery, bool, error) {
 	return getDeliveryQ(s.readDB, id)
 }
 
-// ListOpenDeliveries 读取全部或指定话题的未决发件箱记录（按优先级与序号排序）。
+// ListOpenDeliveries 读取全部或指定会话的未决发件箱记录（按优先级与序号排序）。
 func (s *SQLStore) ListOpenDeliveries(threadID string) ([]Delivery, error) {
 	s.checkReadGuard()
 	return listOpenDeliveriesQ(s.readDB, threadID)
@@ -547,7 +547,7 @@ func (t *taskTxImpl) SetBoardDeliveryState(boardKey string, eventSeq int, target
 	return ok, nil
 }
 
-// ListPendingBoardDeliveries 按 (话题, 看板, seq) 读取未完成消费的看板事件台账。
+// ListPendingBoardDeliveries 按 (会话, 看板, seq) 读取未完成消费的看板事件台账。
 func (s *SQLStore) ListPendingBoardDeliveries(threadID string) ([]BoardDelivery, error) {
 	s.checkReadGuard()
 	return listBoardDeliveriesQ(s.readDB, "", threadID, []string{"pending", "enqueued"})

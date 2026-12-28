@@ -71,7 +71,7 @@ func (e *Engine) resumePendingBoardDeliveriesTx(s *txSession) error {
 	for _, row := range all {
 		th, _, ok := e.findThreadLocked(row.TargetThreadID)
 		if !ok || !th.IsOpen() || e.threadServiceErrLocked(th) != nil {
-			log.Printf("[board] 启动恢复：看板 %s 事件 #%d 目标话题 %s 不可达，标记 dropped", row.BoardKey, row.EventSeq, row.TargetThreadID)
+			log.Printf("[board] 启动恢复：看板 %s 事件 #%d 目标会话 %s 不可达，标记 dropped", row.BoardKey, row.EventSeq, row.TargetThreadID)
 			if _, err := s.SetBoardDeliveryState(row.BoardKey, row.EventSeq, row.TargetThreadID, []string{"pending"}, "dropped", nil, nowMs); err != nil {
 				return err
 			}

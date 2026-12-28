@@ -80,16 +80,16 @@ func (e *Engine) projectOfThreadLocked(th protocol.Thread) (protocol.Project, bo
 
 func (e *Engine) threadServiceErrLocked(th protocol.Thread) error {
 	if th.Run != nil && th.Run.State == protocol.ThreadRunStopping {
-		return fmt.Errorf("话题正在停止或重置，请稍后重试")
+		return fmt.Errorf("会话正在停止或重置，请稍后重试")
 	}
 	if projectID := ptrValue(th.ProjectID); projectID != "" {
 		project, ok := e.findProjectLocked(projectID)
 		if !ok || project.Status != protocol.ProjectStatusActive {
-			return fmt.Errorf("话题所属项目已归档或正在归档，已停服")
+			return fmt.Errorf("会话所属项目已归档或正在归档，已停服")
 		}
 		bot, ok := e.findBotLocked(th.BotID)
 		if !ok || !isBotProjectMember(project, bot) {
-			return fmt.Errorf("话题成员已不在项目中，已停服")
+			return fmt.Errorf("会话成员已不在项目中，已停服")
 		}
 	}
 	return nil
@@ -570,9 +570,9 @@ func (e *Engine) projectArchiveBlockersLocked(project protocol.Project) (blocker
 		}
 		st := e.threadStatuses[th.ID]
 		if st.State == protocol.BotStateBlocked {
-			blockers = append(blockers, fmt.Sprintf("话题「%s」(%s) 阻塞中", th.Title, th.ID))
+			blockers = append(blockers, fmt.Sprintf("会话「%s」(%s) 阻塞中", th.Title, th.ID))
 		} else if e.hasPendingThreadTaskLocked(th.ID) || st.State == protocol.BotStateWorking || st.State == protocol.BotStateRunning || th.Run != nil {
-			blockers = append(blockers, fmt.Sprintf("话题「%s」(%s) 运行中", th.Title, th.ID))
+			blockers = append(blockers, fmt.Sprintf("会话「%s」(%s) 运行中", th.Title, th.ID))
 		}
 	}
 	return blockers
@@ -663,7 +663,7 @@ func (e *Engine) stopProjectThreadsLocked(projectID, botID string) (stops []proj
 		if ptrValue(th.ProjectID) != projectID || (botID != "" && th.BotID != botID) {
 			continue
 		}
-		// 归档只停运行不关闭话题：历史只读可查，写入与新建由项目状态经 threadServiceErrLocked 统一冻结
+		// 归档只停运行不关闭会话：历史只读可查，写入与新建由项目状态经 threadServiceErrLocked 统一冻结
 		if botID == "" || th.Kind == protocol.ThreadKindDefault || !th.IsOpen() {
 			e.cancelThreadTasksLocked(th.ID)
 			if th.Run != nil && th.Run.Generation > 0 {
@@ -685,7 +685,7 @@ func (e *Engine) stopProjectThreadsLocked(projectID, botID string) (stops []proj
 	return stops, nil
 }
 
-// projectThreadActiveLocked 判断话题所属项目是否仍为 active（私聊话题始终视为活跃）
+// projectThreadActiveLocked 判断会话所属项目是否仍为 active（私聊会话始终视为活跃）
 func (e *Engine) projectThreadActiveLocked(th protocol.Thread) bool {
 	projectID := ptrValue(th.ProjectID)
 	if projectID == "" {
@@ -698,7 +698,7 @@ func (e *Engine) projectThreadActiveLocked(th protocol.Thread) bool {
 func (e *Engine) stopThreadRunsAndVerify(stops []projectThreadStop) error {
 	for _, st := range stops {
 		if stopErr := e.stopThreadRun(context.Background(), st.threadID, st.generation); stopErr != nil {
-			return fmt.Errorf("停止项目话题 %s 失败：%w", st.threadID, stopErr)
+			return fmt.Errorf("停止项目会话 %s 失败：%w", st.threadID, stopErr)
 		}
 		var cleared bool
 		if !e.doSync(func() {
@@ -708,7 +708,7 @@ func (e *Engine) stopThreadRunsAndVerify(stops []projectThreadStop) error {
 			return errEngineStopped
 		}
 		if !cleared {
-			return fmt.Errorf("话题 %s 终端停止后 Run 尚未清空", st.threadID)
+			return fmt.Errorf("会话 %s 终端停止后 Run 尚未清空", st.threadID)
 		}
 	}
 	return nil

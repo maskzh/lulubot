@@ -34,9 +34,9 @@ type claudeAiTitleRecord struct {
 	AiTitle string `json:"aiTitle"`
 }
 
-// canAutoTitleThread 判断话题是否允许自动生成或升级标题：非默认话题，且处于自动标题状态或仍为默认占位标题。
+// canAutoTitleThread 判断会话是否允许自动生成或升级标题：非主会话，且处于自动标题状态或仍为默认占位标题。
 func canAutoTitleThread(th protocol.Thread) bool {
-	return !th.IsDefault() && (th.TitleAuto || strings.TrimSpace(th.Title) == defaultUserThreadTitle)
+	return !th.IsDefault() && (th.TitleAuto || isDefaultUserThreadTitle(th.Title))
 }
 
 // flattenTitleText 折叠换行与多余空白为单个空格并去除首尾空白。
@@ -66,7 +66,7 @@ func autoTitleFromPrompt(text string) string {
 	return normalizeAutoThreadTitle(s, autoTitlePromptMaxRunes)
 }
 
-// applyFirstPromptAutoTitle 首条用户消息即时占位：仅在话题仍为默认占位标题时写入，保留 TitleAuto 允许后续升级。
+// applyFirstPromptAutoTitle 首条用户消息即时占位：仅在会话仍为默认占位标题时写入，保留 TitleAuto 允许后续升级。
 func (e *Engine) applyFirstPromptAutoTitle(threadID, text string) {
 	title := autoTitleFromPrompt(text)
 	if title == "" || strings.TrimSpace(threadID) == "" {
@@ -74,7 +74,7 @@ func (e *Engine) applyFirstPromptAutoTitle(threadID, text string) {
 	}
 	e.doSync(func() {
 		_, _, _ = e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
-			if !canAutoTitleThread(*cur) || strings.TrimSpace(cur.Title) != defaultUserThreadTitle {
+			if !canAutoTitleThread(*cur) || !isDefaultUserThreadTitle(cur.Title) {
 				return false
 			}
 			if cur.Title == title {
@@ -87,7 +87,7 @@ func (e *Engine) applyFirstPromptAutoTitle(threadID, text string) {
 	})
 }
 
-// upgradeAutoThreadTitle 升级并锁定话题标题，调用方无需持有主循环上下文。
+// upgradeAutoThreadTitle 升级并锁定会话标题，调用方无需持有主循环上下文。
 func (e *Engine) upgradeAutoThreadTitle(threadID, title string, maxRunes int) {
 	if strings.TrimSpace(threadID) == "" || normalizeAutoThreadTitle(title, maxRunes) == "" {
 		return
@@ -97,7 +97,7 @@ func (e *Engine) upgradeAutoThreadTitle(threadID, title string, maxRunes int) {
 	})
 }
 
-// upgradeAutoThreadTitleLocked 将仍满足自动标题条件的话题标题升级为给定标题并置 TitleAuto=false 锁定；须已持有主循环上下文。
+// upgradeAutoThreadTitleLocked 将仍满足自动标题条件的会话标题升级为给定标题并置 TitleAuto=false 锁定；须已持有主循环上下文。
 func (e *Engine) upgradeAutoThreadTitleLocked(threadID, title string, maxRunes int) {
 	cleaned := normalizeAutoThreadTitle(title, maxRunes)
 	if cleaned == "" || strings.TrimSpace(threadID) == "" {

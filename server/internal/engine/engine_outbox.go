@@ -529,7 +529,7 @@ func (e *Engine) supersedeControlAffectedRowTx(s *txSession, d store.Delivery, r
 // requestStopThread 异步入队强停（不阻塞调用方）。
 func (e *Engine) requestStopThread(threadID string, generation int, reason string) {
 	if err := e.enqueueStopThread(threadID, generation, true, reason); err != nil {
-		log.Printf("[outbox] 入队停止话题 %s 失败：%v", threadID, err)
+		log.Printf("[outbox] 入队停止会话 %s 失败：%v", threadID, err)
 	}
 }
 
@@ -600,7 +600,7 @@ func (e *Engine) enqueueKeysDelivery(threadID, mode string, keys []string, answe
 	}
 }
 
-// enqueueScheduleDelivery 在同一事务完成轮换/独立话题创建与定时触发行入队。
+// enqueueScheduleDelivery 在同一事务完成轮换/独立会话创建与定时触发行入队。
 func (e *Engine) enqueueScheduleDelivery(req schedule.DeliveryRequest) error {
 	now := e.clock().UTC()
 	nowMs := now.UnixMilli()
@@ -703,7 +703,7 @@ func (e *Engine) updateScheduleMirrorThreadIDLocked(scheduleID, threadID string)
 	}
 }
 
-// closeScheduleThreadForRotationTx 轮换时关闭旧定时话题并入队强停。
+// closeScheduleThreadForRotationTx 轮换时关闭旧定时会话并入队强停。
 func (e *Engine) closeScheduleThreadForRotationTx(s *txSession, threadID string, nowMs int64) error {
 	th, _, ok := e.findThreadLocked(threadID)
 	if !ok || !th.IsOpen() {

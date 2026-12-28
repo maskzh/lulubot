@@ -182,7 +182,7 @@ func (e *Engine) runtimeAvailable() bool {
 	return e.runtime != nil && e.runtime.IsAvailable()
 }
 
-// reconcileThreadRuns 启动/重连对账：对每个话题走同一串行入口，区分 live / finished / 查询失败，续停 stopping、回收旧代次 th- 终端。
+// reconcileThreadRuns 启动/重连对账：对每个会话走同一串行入口，区分 live / finished / 查询失败，续停 stopping、回收旧代次 th- 终端。
 func (e *Engine) reconcileThreadRuns(ctx context.Context) error {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
 		return nil
@@ -205,7 +205,7 @@ func (e *Engine) reconcileThreadRuns(ctx context.Context) error {
 	return nil
 }
 
-// reconcileThreadRun 在话题串行锁内对账单个话题的执行意图。
+// reconcileThreadRun 在会话串行锁内对账单个会话的执行意图。
 func (e *Engine) reconcileThreadRun(ctx context.Context, threadID string) {
 	var (
 		run    *protocol.ThreadRun
@@ -233,23 +233,23 @@ func (e *Engine) reconcileThreadRun(ctx context.Context, threadID string) {
 				_, clearErr = e.clearThreadRunLocked(threadID, run.Generation)
 			})
 			if clearErr != nil {
-				log.Printf("[engine] 对账清理 stopping 话题 %s Run 失败：%v", threadID, clearErr)
+				log.Printf("[engine] 对账清理 stopping 会话 %s Run 失败：%v", threadID, clearErr)
 			}
 			return
 		}
 		if err := e.enqueueStopThread(threadID, run.Generation, true, "reconcile"); err != nil {
-			log.Printf("[engine] 对账续停话题 %s 终端 %s 失败：%v", threadID, run.TerminalName, err)
+			log.Printf("[engine] 对账续停会话 %s 终端 %s 失败：%v", threadID, run.TerminalName, err)
 		}
 	case protocol.ThreadRunStarting, protocol.ThreadRunRunning:
 		if closed {
 			if err := e.enqueueStopThread(threadID, run.Generation, true, "reconcile-closed"); err != nil {
-				log.Printf("[engine] 对账停止已关闭话题 %s 失败：%v", threadID, err)
+				log.Printf("[engine] 对账停止已关闭会话 %s 失败：%v", threadID, err)
 			}
 			return
 		}
 		st, queryErr := e.runtime.QueryTerminalStatusChecked(ctx, run.TerminalName)
 		if queryErr != nil {
-			log.Printf("[engine] 对账查询话题 %s 终端状态失败，保留原状：%v", threadID, queryErr)
+			log.Printf("[engine] 对账查询会话 %s 终端状态失败，保留原状：%v", threadID, queryErr)
 			return
 		}
 		if st.State != protocol.BotStateOffline {
@@ -260,9 +260,9 @@ func (e *Engine) reconcileThreadRun(ctx context.Context, threadID string) {
 					_, marked, markErr = e.markThreadRunRunningLocked(threadID, run.Generation)
 				})
 				if markErr != nil {
-					log.Printf("[engine] 对账推进话题 %s running 失败：%v", threadID, markErr)
+					log.Printf("[engine] 对账推进会话 %s running 失败：%v", threadID, markErr)
 				} else if !marked {
-					log.Printf("[engine] 对账发现话题 %s 第 %d 代状态已变化，跳过推进", threadID, run.Generation)
+					log.Printf("[engine] 对账发现会话 %s 第 %d 代状态已变化，跳过推进", threadID, run.Generation)
 				}
 			}
 			return
@@ -272,7 +272,7 @@ func (e *Engine) reconcileThreadRun(ctx context.Context, threadID string) {
 			_, clearErr = e.clearThreadRunLocked(threadID, run.Generation)
 		})
 		if clearErr != nil {
-			log.Printf("[engine] 对账清理失联话题 %s Run 失败：%v", threadID, clearErr)
+			log.Printf("[engine] 对账清理失联会话 %s Run 失败：%v", threadID, clearErr)
 		}
 	}
 }
@@ -313,12 +313,12 @@ func (e *Engine) applySessionTitleEvent(terminal, title string) {
 	})
 }
 
-// refreshThreadStateByTerminal 按终端名刷新对应话题状态。
+// refreshThreadStateByTerminal 按终端名刷新对应会话状态。
 func (e *Engine) refreshThreadStateByTerminal(ctx context.Context, terminalName string) {
 	e.refreshBotStates(ctx, terminalName)
 }
 
-// refreshThreadStateByID 按话题 ID 刷新对应话题状态。
+// refreshThreadStateByID 按会话 ID 刷新对应会话状态。
 func (e *Engine) refreshThreadStateByID(ctx context.Context, threadID string) {
 	var terminal string
 	e.doSync(func() {
@@ -333,7 +333,7 @@ func (e *Engine) refreshThreadStateByID(ctx context.Context, threadID string) {
 	e.refreshBotStates(ctx, terminal)
 }
 
-// threadNeedsRuntimeTrackingLocked 判断话题是否需要跟随终端运行态：开放话题，以及已关闭但非 stopping 的残留 Run 话题。
+// threadNeedsRuntimeTrackingLocked 判断会话是否需要跟随终端运行态：开放会话，以及已关闭但非 stopping 的残留 Run 会话。
 func (e *Engine) threadNeedsRuntimeTrackingLocked(th protocol.Thread) bool {
 	if th.IsOpen() {
 		return true
@@ -341,7 +341,7 @@ func (e *Engine) threadNeedsRuntimeTrackingLocked(th protocol.Thread) bool {
 	return th.Run != nil && th.Run.TerminalName != "" && th.Run.State != protocol.ThreadRunStopping
 }
 
-// refreshBotStates 并发查询话题终端与子代理状态，推进任务结束判定与阻塞通知（terminalName 为空时刷新全部）。
+// refreshBotStates 并发查询会话终端与子代理状态，推进任务结束判定与阻塞通知（terminalName 为空时刷新全部）。
 func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
 		return
@@ -401,7 +401,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 				}
 			}
 			if len(targets) == 0 {
-				// 未知终端：刷新子代理与全量话题状态
+				// 未知终端：刷新子代理与全量会话状态
 				for _, th := range e.threads {
 					if e.threadNeedsRuntimeTrackingLocked(th) {
 						targets = append(targets, cloneThread(th))
@@ -410,7 +410,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 				shouldRefreshSubagents = true
 			}
 		}
-		// 发起查询时立即记录各目标话题最新请求序号，确保新请求尚在途时旧响应也不能抢先触发不可逆结算。
+		// 发起查询时立即记录各目标会话最新请求序号，确保新请求尚在途时旧响应也不能抢先触发不可逆结算。
 		if e.threadLatestRequestedSeq == nil {
 			e.threadLatestRequestedSeq = make(map[string]uint64)
 		}
@@ -467,7 +467,7 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 			threadID := curTh.ID
 			st := r.status
 			if !curTh.IsOpen() {
-				// 已关闭但仍运行的话题：只跟踪本轮是否结束，结束后交由回收流程停止终端
+				// 已关闭但仍运行的会话：只跟踪本轮是否结束，结束后交由回收流程停止终端
 				if _, ok := e.threadActivities[threadID]; ok {
 					delete(e.threadActivities, threadID)
 					activitiesChanged = true

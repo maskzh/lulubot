@@ -341,7 +341,7 @@ const (
 	TaskStatusFailed = "failed"
 	// TaskStatusCancelled 任务已被用户取消。
 	TaskStatusCancelled = "cancelled"
-	// TaskStatusContextReset 会话开启新话题分割线标记。
+	// TaskStatusContextReset 清空上下文分割线标记。
 	TaskStatusContextReset = "contextReset"
 	// SurfaceCallbackPromptPrefix 兼容历史记录的 A2UI 回调前缀。
 	SurfaceCallbackPromptPrefix = "[A2UI 卡片回调 "
@@ -694,7 +694,7 @@ type BotSchedule struct {
 	ID       string `json:"id"`
 	BotID    string `json:"botId"`
 	ThreadID string `json:"threadId,omitempty"`
-	// DeliveryThreadID 定时任务主动 post 的投递目标话题 ID；空表示默认投递到所属 Bot 默认话题。
+	// DeliveryThreadID 定时任务主动 post 的投递目标会话 ID；空表示默认投递到所属 Bot 主会话。
 	DeliveryThreadID  string             `json:"deliveryThreadId,omitempty"`
 	Name              string             `json:"name"`
 	Kind              ScheduleKind       `json:"kind"`

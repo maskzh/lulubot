@@ -56,7 +56,7 @@ const cliUsage = `用法：
   lulubot server [--listen host:port] [--token <token>] [--mcp-port <port>] [--tailnet] [--tailnet-hostname <name>]  启动后台服务
   lulubot status                                                                                                       查看各 Bot 运行状态
   lulubot tasks [Bot 名] [-n 条数]                                                                                      查看最近任务与回复
-  lulubot send <Bot 名> [--] <消息> | send --thread <话题> [--] <消息>                                                   给 Bot 或指定开放话题发消息
+  lulubot send <Bot 名> [--] <消息> | send --thread <会话> [--] <消息>                                                   给 Bot 或指定开放会话发消息
   lulubot settings [show|set|secret|test-bark] ...                                                                     查看或修改服务端设置与密钥
   lulubot bot <list|show|create|update|delete|im|refresh-usage|...>                                                    Bot 管理（含 IM 渠道与 export/import 归档）
   lulubot agent <list|update|remove>                                                                                   外部 Agent 管理
@@ -68,7 +68,7 @@ const cliUsage = `用法：
   lulubot tailnet <status|peers|logout>                                                                                内嵌 Tailscale 节点管理
   lulubot artifact <list|delete> ...                                                                                    制品管理
   lulubot project <list|show|create|update|invite|remove-member|archive> ...                                            项目与共享看板管理
-  lulubot thread <list|create|rename|close> ...                                                                        话题管理
+  lulubot thread <list|create|rename|close> ...                                                                        会话管理
   lulubot reload | refresh | stop [--shutdown]                                                                         重载状态、刷新运行状态或停止服务
   lulubot transcribe <音频文件>                                                                                        语音转文字
   lulubot mcp [serve] [--home <dir>] | mcp call <Bot> <工具名> [--args <JSON>]                                          stdio MCP 代理入口或调用内置 MCP 工具
@@ -499,7 +499,7 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 			return failCLI(stderr, "%v", err)
 		}
 		if !th.IsOpen() {
-			return failCLI(stderr, "话题「%s」已关闭", th.Title)
+			return failCLI(stderr, "会话「%s」已关闭", th.Title)
 		}
 		if bot, err = resolveBotArg(th.BotID, snap.Bots); err != nil {
 			return failCLI(stderr, "%v", err)
@@ -524,7 +524,7 @@ func runSend(args []string, stdout, stderr io.Writer) int {
 		return failCLI(stderr, "发送失败：%s", reply.Error.Message)
 	}
 	if threadRef != "" {
-		_, _ = fmt.Fprintf(stdout, "已发送到话题「%s」（%s，Bot=%s）\n", threadTitle, targetThreadID, bot.Name)
+		_, _ = fmt.Fprintf(stdout, "已发送到会话「%s」（%s，Bot=%s）\n", threadTitle, targetThreadID, bot.Name)
 		return exitCodeOK
 	}
 	_, _ = fmt.Fprintf(stdout, "已发送给 %s\n", bot.Name)

@@ -328,7 +328,7 @@ func TestScheduleDeliveryThreadValidationAndClear(t *testing.T) {
 		target string
 		want   string
 	}{
-		{"系统后台话题", sched.ThreadID, "系统后台话题"},
+		{"系统后台会话", sched.ThreadID, "系统后台会话"},
 		{"他 Bot 话题", otherThread.ID, "不属于当前 Bot"},
 		{"已关闭话题", closedID, "已关闭"},
 		{"已归档项目话题", projectThread.ID, "已归档"},

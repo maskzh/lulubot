@@ -19,7 +19,7 @@ func TestProjectBoardPostCardRejectedAndNoteWritten(t *testing.T) {
 		"text": "  初始说明  ",
 		"card": map[string]any{"id": "c-1", "rev": 1, "title": "事项", "status": "todo", "ownerBotId": lead.ID},
 	})
-	if r.Error == nil || r.Error.Message != "卡片已停用，事项请用话题承载" {
+	if r.Error == nil || r.Error.Message != "卡片已停用，事项请用会话承载" {
 		t.Fatalf("带 card 的 board_post 应直接拒绝: %+v", r)
 	}
 	entries, err := h.store.LoadBoardEntries(project.ID)

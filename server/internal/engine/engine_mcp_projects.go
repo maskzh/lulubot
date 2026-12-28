@@ -133,7 +133,7 @@ func (b *engineMCPBackend) ListProjects(_ context.Context, caller mcp.Caller) (s
 			if v := ptrValue(p.Dir); v != "" {
 				dir = v
 			}
-			lines = append(lines, fmt.Sprintf("- %s｜%s｜状态=%s｜Lead=%s｜成员=%s｜目录=%s｜开放话题=%d｜工作中=%d｜等确认=%d",
+			lines = append(lines, fmt.Sprintf("- %s｜%s｜状态=%s｜Lead=%s｜成员=%s｜目录=%s｜开放会话=%d｜工作中=%d｜等确认=%d",
 				p.ID, p.Name, p.Status, leadName, members, dir, openCount, workingCount, blockedCount))
 		}
 		if !global && len(lines) == 0 {

@@ -87,14 +87,14 @@ type ResumeParams struct {
 	Seq   int    `json:"seq"`
 }
 
-// TaskHistoryParams taskHistory 分页查询请求参数（按话题寻址）。
+// TaskHistoryParams taskHistory 分页查询请求参数（按会话寻址）。
 type TaskHistoryParams struct {
 	ThreadID     string  `json:"threadId"`
 	BeforeTaskID *string `json:"beforeTaskId,omitempty"`
 	Limit        int     `json:"limit"`
 }
 
-// SearchMessagesParams searchMessages 消息搜索请求参数（可按话题过滤）。
+// SearchMessagesParams searchMessages 消息搜索请求参数（可按会话过滤）。
 type SearchMessagesParams struct {
 	Query    string `json:"query"`
 	ThreadID string `json:"threadId,omitempty"`
@@ -127,18 +127,18 @@ func (p UploadFileParams) MarshalJSON() ([]byte, error) {
 	return json.Marshal(a)
 }
 
-// MarkReadParams markRead 推进话题已读游标请求参数。
+// MarkReadParams markRead 推进会话已读游标请求参数。
 type MarkReadParams struct {
 	ThreadID string    `json:"threadId"`
 	At       Timestamp `json:"at"`
 }
 
-// MarkUnreadParams markUnread 标话题为未读请求参数。
+// MarkUnreadParams markUnread 标会话为未读请求参数。
 type MarkUnreadParams struct {
 	ThreadID string `json:"threadId"`
 }
 
-// SetConversationPinnedParams setConversationPinned 设置话题置顶状态请求参数。
+// SetConversationPinnedParams setConversationPinned 设置会话置顶状态请求参数。
 type SetConversationPinnedParams struct {
 	ThreadID string `json:"threadId"`
 	Pinned   bool   `json:"pinned"`
@@ -182,12 +182,12 @@ type BotResult struct {
 	Bot Bot `json:"bot"`
 }
 
-// ThreadResult 返回单个话题的成功应答。
+// ThreadResult 返回单个会话的成功应答。
 type ThreadResult struct {
 	Thread Thread `json:"thread"`
 }
 
-// ClosedThreadsResult listClosedThreads 分页应答：按 (updatedAt desc, id asc) 返回一页已关闭话题。
+// ClosedThreadsResult listClosedThreads 分页应答：按 (updatedAt desc, id asc) 返回一页已关闭会话。
 type ClosedThreadsResult struct {
 	ClosedThreads []Thread `json:"closedThreads"`
 	NextCursor    *string  `json:"nextCursor,omitempty"`
@@ -278,9 +278,9 @@ const (
 	ReplyKindFileChunk ReplyKind = "fileChunk"
 	// ReplyKindBot Bot 应答。
 	ReplyKindBot ReplyKind = "bot"
-	// ReplyKindThread 话题应答。
+	// ReplyKindThread 会话应答。
 	ReplyKindThread ReplyKind = "thread"
-	// ReplyKindClosedThreads 已关闭话题分页应答。
+	// ReplyKindClosedThreads 已关闭会话分页应答。
 	ReplyKindClosedThreads ReplyKind = "closedThreads"
 	// ReplyKindProject 项目操作应答。
 	ReplyKindProject ReplyKind = "project"
@@ -599,7 +599,7 @@ func (d InstalledAgentsEventData) MarshalJSON() ([]byte, error) {
 	return json.Marshal(alias(d))
 }
 
-// ThreadsEventData threads 增量事件载荷：upserted 为新增或更新的话题，removedIds 为关闭后移除的话题 ID。
+// ThreadsEventData threads 增量事件载荷：upserted 为新增或更新的会话，removedIds 为关闭后移除的会话 ID。
 type ThreadsEventData struct {
 	Upserted   []Thread `json:"upserted"`
 	RemovedIDs []string `json:"removedIds"`
@@ -664,7 +664,7 @@ func (d SchedulesEventData) MarshalJSON() ([]byte, error) {
 	return json.Marshal(alias(d))
 }
 
-// ThreadStatusesEventData threadStatuses 事件载荷（按话题 ID 索引）。
+// ThreadStatusesEventData threadStatuses 事件载荷（按会话 ID 索引）。
 type ThreadStatusesEventData struct {
 	ThreadStatuses map[string]BotRuntimeStatus `json:"threadStatuses"`
 }
@@ -692,7 +692,7 @@ func (d SessionTitlesEventData) MarshalJSON() ([]byte, error) {
 	return json.Marshal(alias(d))
 }
 
-// ThreadActivitiesEventData threadActivities 事件载荷（按话题 ID 索引）。
+// ThreadActivitiesEventData threadActivities 事件载荷（按会话 ID 索引）。
 type ThreadActivitiesEventData struct {
 	ThreadActivities map[string]BotActivity `json:"threadActivities"`
 }
@@ -706,7 +706,7 @@ func (d ThreadActivitiesEventData) MarshalJSON() ([]byte, error) {
 	return json.Marshal(alias(d))
 }
 
-// SubagentsEventData subagents 事件载荷（按父话题 ID 索引）。
+// SubagentsEventData subagents 事件载荷（按父会话 ID 索引）。
 type SubagentsEventData struct {
 	SubagentsByThread map[string][]SubagentTerminalInfo `json:"subagentsByThread"`
 }

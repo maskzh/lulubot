@@ -79,7 +79,7 @@ func TestADRStep1ReplyCloseLockedRejectsArchivedProjectAndNonDispatch(t *testing
 	}
 	var nonDispatchMsg string
 	e.doSync(func() { nonDispatchMsg = e.closeDispatchThreadAfterReplyLocked(caller, userTask) })
-	if !strings.Contains(nonDispatchMsg, "已忽略 close") || !strings.Contains(nonDispatchMsg, "派单话题") {
+	if !strings.Contains(nonDispatchMsg, "已忽略 close") || !strings.Contains(nonDispatchMsg, "派单会话") {
 		t.Fatalf("非派单话题应忽略 close: %q", nonDispatchMsg)
 	}
 	if got := loadThreadByID(t, st, userThread.ID); !got.IsOpen() {

@@ -198,14 +198,14 @@ func printProjectOpenThreads(w io.Writer, snap protocol.EngineSnapshot, p protoc
 			continue
 		}
 		if count == 0 {
-			_, _ = fmt.Fprintln(w, "开放话题：")
+			_, _ = fmt.Fprintln(w, "开放会话：")
 		}
 		count++
 		_, _ = fmt.Fprintf(w, "  - %s [%s] %s（Bot=%s，运行态=%s）\n",
 			th.ID, th.Kind, th.Title, scheduleBotName(snap, th.BotID), threadRuntimeState(snap, th.ID))
 	}
 	if count == 0 {
-		_, _ = fmt.Fprintln(w, "开放话题：无")
+		_, _ = fmt.Fprintln(w, "开放会话：无")
 	}
 }
 

@@ -14,9 +14,9 @@ import (
 type DeliveryRequest struct {
 	Schedule protocol.BotSchedule
 	Bot      protocol.Bot
-	// ThreadID 目标话题 ID（轮换或首次创建独立话题时为空，由 engine 创建并回写 Schedule.ThreadID）。
+	// ThreadID 目标会话 ID（轮换或首次创建独立会话时为空，由 engine 创建并回写 Schedule.ThreadID）。
 	ThreadID string
-	// PreviousThreadID 轮换时待关闭的旧话题 ID。
+	// PreviousThreadID 轮换时待关闭的旧会话 ID。
 	PreviousThreadID string
 	Message          string
 	Rotated          bool
@@ -49,7 +49,7 @@ type Hooks struct {
 	OnToast func(message, conversationID string)
 	// OnNotify 触发客户端通知（如自动触发失败去重告警）。
 	OnNotify func(bot protocol.Bot, kind protocol.BotNotificationKind)
-	// OnRefreshState 投递完成后刷新目标话题运行态。
+	// OnRefreshState 投递完成后刷新目标会话运行态。
 	OnRefreshState func(threadID string)
 }
 
@@ -472,7 +472,7 @@ func (s *Scheduler) deliverTrigger(ctx context.Context, sched protocol.BotSchedu
 		}
 		s.mu.Unlock()
 
-		// 投递期间任务被暂停或删除：丢弃本次结果；仅在任务仍不存在或仍处于暂停态时才停掉独立话题
+		// 投递期间任务被暂停或删除：丢弃本次结果；仅在任务仍不存在或仍处于暂停态时才停掉独立会话
 		if stale {
 			if deliverErr == nil && sched.SessionMode == protocol.ScheduleSessionIsolated && s.hooks.StopSession != nil {
 				cur, stillExists := s.findSchedule(sched.ID)

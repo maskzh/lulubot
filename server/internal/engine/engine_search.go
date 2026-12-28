@@ -1,3 +1,5 @@
+// 说明：`topics/` 为历史目录名，内容按会话归档。
+
 package engine
 
 import (
@@ -20,13 +22,13 @@ func (e *Engine) handleSearchMessages(params protocol.SearchMessagesParams) prot
 		bots := make(map[string]protocol.Bot, len(e.bots))
 		for _, bot := range e.bots {
 			bots[bot.ID] = bot
-			// 项目角色默认话题不进入对话页搜索
+			// 项目角色主会话不进入对话页搜索
 			if ptrValue(bot.ProjectID) != "" {
 				excluded[bot.ID] = struct{}{}
 			}
 		}
 		for _, th := range e.threads {
-			// 项目话题与系统后台话题（定时任务、非项目 dispatch）不进入单聊搜索
+			// 项目会话与系统后台会话（定时任务、非项目 dispatch）不进入单聊搜索
 			if ptrValue(th.ProjectID) != "" || th.IsSystemBackground() {
 				excluded[th.ID] = struct{}{}
 			}
@@ -53,7 +55,7 @@ func searchMessages(
 	return searchMessagesInScope(messages, names, params, nil)
 }
 
-// searchMessagesInScope 在分页前按服务端已知归属剔除项目角色与项目话题（excluded 为会话 ID 集合；按话题检索时不剔除）
+// searchMessagesInScope 在分页前按服务端已知归属剔除项目角色与项目会话（excluded 为会话 ID 集合；按会话检索时不剔除）
 func searchMessagesInScope(
 	messages []store.SearchableMessage,
 	names map[string]string,

@@ -15,7 +15,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-// MCP 头像与派单话题标题常量。
+// MCP 头像与派单会话标题常量。
 const (
 	// maxAvatarBytes Bot 自定义图片头像允许的最大字节数（2 MiB）。
 	maxAvatarBytes int64 = 2 * 1024 * 1024
@@ -25,7 +25,7 @@ const (
 	avatarDirPerm os.FileMode = 0o755
 	// avatarFilePerm 复制头像文件使用的默认权限。
 	avatarFilePerm os.FileMode = 0o644
-	// dispatchThreadTitleMaxRunes 派单新话题自动标题的最大字符数。
+	// dispatchThreadTitleMaxRunes 派单新会话自动标题的最大字符数。
 	dispatchThreadTitleMaxRunes = 24
 )
 
@@ -33,9 +33,9 @@ var allowedAvatarExts = map[string]struct{}{
 	".png": {}, ".jpg": {}, ".jpeg": {}, ".heic": {}, ".webp": {}, ".gif": {},
 }
 
-// validateCallerLocked 在主循环内复核调用方会话：无终端名的调用方仅来自本机 CLI 用户命令，要求默认话题仍开放且归属该 Bot。
+// validateCallerLocked 在主循环内复核调用方会话：无终端名的调用方仅来自本机 CLI 用户命令，要求主会话仍开放且归属该 Bot。
 func (b *engineMCPBackend) validateCallerLocked(caller mcp.Caller) error {
-	invalid := mcp.ToolError{Message: "当前话题会话已失效或已被新代次替换，已丢弃本次调用"}
+	invalid := mcp.ToolError{Message: "当前会话已失效或已被新代次替换，已丢弃本次调用"}
 	bot, ok := b.eng.findBotLocked(caller.Bot.ID)
 	if !ok {
 		return invalid
@@ -166,7 +166,7 @@ func (b *engineMCPBackend) ListBots(ctx context.Context, caller mcp.Caller) (str
 	return strings.Join(lines, "\n"), nil
 }
 
-// dispatchThreadTitle 从首条派单正文提取新话题标题。
+// dispatchThreadTitle 从首条派单正文提取新会话标题。
 func dispatchThreadTitle(body string) string {
 	line := strings.TrimSpace(body)
 	if idx := strings.IndexAny(line, "\r\n"); idx >= 0 {
@@ -182,8 +182,8 @@ func dispatchThreadTitle(body string) string {
 	return line
 }
 
-// SendBotMessage 异步向另一个 Bot（也可以是自己）派发协作任务；支持新建或指定已有话题，
-// 同一发起方同话题的纠偏并入排队任务或作为追问投递。返回 JSON {taskId, threadId}。
+// SendBotMessage 异步向另一个 Bot（也可以是自己）派发协作任务；支持新建或指定已有会话，
+// 同一发起方同会话的纠偏并入排队任务或作为追问投递。返回 JSON {taskId, threadId}。
 func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, targetBot, message, parentTaskID, thread string) (string, error) {
 	if err := b.validateCaller(caller); err != nil {
 		return "", err
@@ -236,7 +236,7 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 		} else {
 			th, _, exists := b.eng.findThreadLocked(threadSpec)
 			if !exists || !th.IsOpen() || th.BotID != target.ID {
-				actionErr = mcp.ToolError{Message: fmt.Sprintf("话题 %s 不存在或不属于「%s」", threadSpec, target.Name)}
+				actionErr = mcp.ToolError{Message: fmt.Sprintf("会话 %s 不存在或不属于「%s」", threadSpec, target.Name)}
 				return
 			}
 			targetThread = th
@@ -260,7 +260,7 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 				return
 			}
 		} else if callerInProject {
-			actionErr = mcp.ToolError{Message: fmt.Sprintf("话题 %s 不属于项目「%s」", threadSpec, callerProject.Name)}
+			actionErr = mcp.ToolError{Message: fmt.Sprintf("会话 %s 不属于项目「%s」", threadSpec, callerProject.Name)}
 			return
 		}
 		parent := b.eng.resolveParentTaskForBotSend(callerBot.ID, callerThreadID, parentTaskID)
@@ -477,7 +477,7 @@ func (e *Engine) appendDispatchEntryLocked(
 	return e.appendBoardEntryRawLocked(boardKey, entry)
 }
 
-// CancelBotMessage 取消自己发起的一条派单：整段在主循环内基于 e.tasks 校验发起话题，排队/运行取消共用结束与回流入口。
+// CancelBotMessage 取消自己发起的一条派单：整段在主循环内基于 e.tasks 校验发起会话，排队/运行取消共用结束与回流入口。
 func (b *engineMCPBackend) CancelBotMessage(_ context.Context, caller mcp.Caller, taskID, reason string) (string, error) {
 	if err := b.validateCaller(caller); err != nil {
 		return "", err
@@ -509,7 +509,7 @@ func (b *engineMCPBackend) CancelBotMessage(_ context.Context, caller mcp.Caller
 			fromThread = *task.FromBotID
 		}
 		if caller.ThreadID != "" && fromThread != caller.ThreadID {
-			actionErr = mcp.ToolError{Message: "只有派单发起话题可以取消该任务"}
+			actionErr = mcp.ToolError{Message: "只有派单发起会话可以取消该任务"}
 			return
 		}
 		if !protocol.IsPendingTaskStatus(task.Status) {
@@ -528,9 +528,9 @@ func (b *engineMCPBackend) CancelBotMessage(_ context.Context, caller mcp.Caller
 		}
 		if wasRunning && hasRun {
 			if reasonTrim != "" {
-				result = fmt.Sprintf("已中断目标话题并取消派单（原因：%s）。", reasonTrim)
+				result = fmt.Sprintf("已中断目标会话并取消派单（原因：%s）。", reasonTrim)
 			} else {
-				result = "已中断目标话题并取消派单。"
+				result = "已中断目标会话并取消派单。"
 			}
 			return
 		}

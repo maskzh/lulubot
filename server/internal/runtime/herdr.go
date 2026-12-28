@@ -364,7 +364,7 @@ func (h *HerdrRuntime) StartTerminal(ctx context.Context, terminalName, cwd stri
 	return nil
 }
 
-// EnsureSession 确保指定话题终端运行；版本过期且空闲时自动重启，返回本次是否新启或重启了会话。
+// EnsureSession 确保指定会话终端运行；版本过期且空闲时自动重启，返回本次是否新启或重启了会话。
 func (h *HerdrRuntime) EnsureSession(ctx context.Context, terminalName, cwd string, command []string, trustPrompt *adapter.StartupTrustPrompt, buildID string) (bool, error) {
 	status := h.QueryTerminalStatus(ctx, terminalName)
 	if status.State != protocol.BotStateOffline {
@@ -499,7 +499,7 @@ func (h *HerdrRuntime) StartSubagent(ctx context.Context, name, cwd, parentSessi
 	return nil
 }
 
-// Dispatch 向指定话题终端投递消息，返回消息送入时的 turn 与状态回执。
+// Dispatch 向指定会话终端投递消息，返回消息送入时的 turn 与状态回执。
 func (h *HerdrRuntime) Dispatch(ctx context.Context, terminalName, cwd, displayName, message string) (SendReceipt, error) {
 	out, err := h.runHCWhenSettled(ctx, []string{"send", terminalName, message}, cwd)
 	if err != nil {

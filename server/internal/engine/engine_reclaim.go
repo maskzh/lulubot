@@ -321,7 +321,7 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 	if !e.hasLoadedInitialRuntimeStates || e.runtime == nil || !e.runtime.IsAvailable() {
 		return
 	}
-	// 0. 重试此前停止失败的 stopping 话题；已关闭但仍运行的话题等本轮结束（idle / 离线）后再回收，避免打断当前轮
+	// 0. 重试此前停止失败的 stopping 会话；已关闭但仍运行的会话等本轮结束（idle / 离线）后再回收，避免打断当前轮
 	for _, th := range e.threads {
 		if th.Run == nil || th.Run.TerminalName == "" {
 			continue
@@ -336,7 +336,7 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 		}
 	}
 
-	// 1. 逐话题回收：空闲满时限且无进行中任务、无待触发定时任务时结束终端并保留 Session
+	// 1. 逐会话回收：空闲满时限且无进行中任务、无待触发定时任务时结束终端并保留 Session
 	for _, th := range e.threads {
 		if !th.IsOpen() || th.Run == nil || th.Run.TerminalName == "" || th.Run.State == protocol.ThreadRunStopping {
 			continue
@@ -370,14 +370,14 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 					if err := e.enqueueStopThread(threadID, gen, false, "reclaim-idle"); err != nil {
 						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", termName, err)
 					} else {
-						// 仅非项目派单话题在空闲回收后顺带关闭；项目派单话题只停终端、保持 open 等 reply(close=true) 或用户关闭
+						// 仅非项目派单会话在空闲回收后顺带关闭；项目派单会话只停终端、保持 open 等 reply(close=true) 或用户关闭
 						e.doSync(func() {
 							cur, _, ok := e.findThreadLocked(threadID)
 							if !ok || !cur.IsOpen() || cur.Kind != protocol.ThreadKindDispatch || ptrValue(cur.ProjectID) != "" || e.isThreadBusyLocked(threadID) || len(e.subagentsByThread[threadID]) > 0 || !e.projectThreadActiveLocked(cur) {
 								return
 							}
 							if _, stopGen, err := e.closeThreadLocked(threadID); err != nil {
-								log.Printf("[reclaim] 关闭空闲派单话题 %s 失败：%v", threadID, err)
+								log.Printf("[reclaim] 关闭空闲派单会话 %s 失败：%v", threadID, err)
 							} else if stopGen > 0 {
 								e.requestStopThread(threadID, stopGen, "reclaim-close")
 							}
@@ -414,14 +414,14 @@ func (e *Engine) reclaimOrphanDispatchThreadsLocked(now time.Time) {
 	}
 	for _, thID := range stale {
 		if _, stopGen, err := e.closeThreadLocked(thID); err != nil {
-			log.Printf("[reclaim] 关闭空闲残留派单话题 %s 失败：%v", thID, err)
+			log.Printf("[reclaim] 关闭空闲残留派单会话 %s 失败：%v", thID, err)
 		} else if stopGen > 0 {
 			e.requestStopThread(thID, stopGen, "reclaim-orphan")
 		}
 	}
 }
 
-// stopClosedThreadWhenIdle 兜底回收已关闭但仍有 Run 的话题：仅当终端实际处于 idle / 离线（本轮结束）时强停，不打断进行中的回合。
+// stopClosedThreadWhenIdle 兜底回收已关闭但仍有 Run 的会话：仅当终端实际处于 idle / 离线（本轮结束）时强停，不打断进行中的回合。
 func (e *Engine) stopClosedThreadWhenIdle(ctx context.Context, threadID string, generation int, terminalName string) {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
 		return
@@ -439,7 +439,7 @@ func (e *Engine) stopClosedThreadWhenIdle(ctx context.Context, threadID string, 
 		shouldStop = ok && !cur.IsOpen() && cur.Run != nil && cur.Run.Generation == generation && cur.Run.State != protocol.ThreadRunStopping
 	}) && shouldStop {
 		if stopErr := e.enqueueStopThread(threadID, generation, false, "closed-idle"); stopErr != nil {
-			log.Printf("[reclaim] 回收已关闭话题 %s 终端 %s 失败，将在下次检查重试：%v", threadID, terminalName, stopErr)
+			log.Printf("[reclaim] 回收已关闭会话 %s 终端 %s 失败，将在下次检查重试：%v", threadID, terminalName, stopErr)
 		}
 	}
 }
@@ -454,7 +454,7 @@ func (e *Engine) canReclaimThreadLocked(thread protocol.Thread, status protocol.
 	return e.shouldReclaimSession(status, now, e.hasPendingThreadTaskLocked(thread.ID), hasSubagents, terminal != "" && e.runtime.IsAutoConfirming(terminal), nextFire)
 }
 
-// nextScheduleFireForThreadLocked 返回话题待触发定时任务中最近的下次触发时间。
+// nextScheduleFireForThreadLocked 返回会话待触发定时任务中最近的下次触发时间。
 func (e *Engine) nextScheduleFireForThreadLocked(thread protocol.Thread) *protocol.Timestamp {
 	var next *protocol.Timestamp
 	for _, sc := range e.schedules {

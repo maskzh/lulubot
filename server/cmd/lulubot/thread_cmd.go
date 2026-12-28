@@ -11,11 +11,11 @@ import (
 
 // thread 子命令帮助说明。
 const threadCmdUsage = `用法：
-  lulubot thread list [Bot] [--project <项目>] [--all] [--closed]                   列出开放话题（默认隐藏系统后台话题，--all 展示全部；--closed 需指定 --project 列出已关闭话题）
-  lulubot thread create <Bot> [--title <标题>] [--project <项目>] [--target-dir <目录>]  新建话题
-  lulubot thread rename <话题> <新标题>                                             重命名话题
-  lulubot thread close <话题>                                                       关闭话题
-  lulubot thread reopen <话题>                                                      重新打开已关闭话题
+  lulubot thread list [Bot] [--project <项目>] [--all] [--closed]                   列出开放会话（默认隐藏系统后台会话，--all 展示全部；--closed 需指定 --project 列出已关闭会话）
+  lulubot thread create <Bot> [--title <标题>] [--project <项目>] [--target-dir <目录>]  新建会话
+  lulubot thread rename <会话> <新标题>                                             重命名会话
+  lulubot thread close <会话>                                                       关闭会话
+  lulubot thread reopen <会话>                                                      重新打开已关闭会话
 `
 
 func runThread(args []string, stdout, stderr io.Writer) int {
@@ -40,11 +40,11 @@ func runThread(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// resolveThreadArg 按完整话题 ID 优先解析，其次 ID 前缀与标题并集去重，非唯一时报歧义。
+// resolveThreadArg 按完整会话 ID 优先解析，其次 ID 前缀与标题并集去重，非唯一时报歧义。
 func resolveThreadArg(snap protocol.EngineSnapshot, target string) (protocol.Thread, error) {
 	t := strings.TrimSpace(target)
 	if t == "" {
-		return protocol.Thread{}, fmt.Errorf("请指定话题 ID 或标题")
+		return protocol.Thread{}, fmt.Errorf("请指定会话 ID 或标题")
 	}
 	for _, th := range snap.Threads {
 		if th.ID == t {
@@ -71,9 +71,9 @@ func resolveThreadArg(snap protocol.EngineSnapshot, target string) (protocol.Thr
 		for _, th := range matched {
 			ids = append(ids, th.ID+"("+th.Title+")")
 		}
-		return protocol.Thread{}, fmt.Errorf("话题「%s」匹配到多个话题，请改用完整 ID：%s", t, strings.Join(ids, "、"))
+		return protocol.Thread{}, fmt.Errorf("会话「%s」匹配到多个会话，请改用完整 ID：%s", t, strings.Join(ids, "、"))
 	}
-	return protocol.Thread{}, fmt.Errorf("找不到话题「%s」", target)
+	return protocol.Thread{}, fmt.Errorf("找不到会话「%s」", target)
 }
 
 func threadProjectName(snap protocol.EngineSnapshot, th protocol.Thread) string {
@@ -104,9 +104,9 @@ func resolveThreadForCLI(snap protocol.EngineSnapshot, target string, stderr io.
 func runThreadList(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("thread list", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	projectFilter := fs.String("project", "", "只列出指定项目的话题")
-	showAll := fs.Bool("all", false, "包含定时任务与派单等系统后台话题")
-	showClosed := fs.Bool("closed", false, "列出指定项目的已关闭话题（需同时指定 --project）")
+	projectFilter := fs.String("project", "", "只列出指定项目的会话")
+	showAll := fs.Bool("all", false, "包含定时任务与派单等系统后台会话")
+	showClosed := fs.Bool("closed", false, "列出指定项目的已关闭会话（需同时指定 --project）")
 	if err := parseInterspersedFlags(fs, args); err != nil {
 		return exitCodeErr
 	}
@@ -138,7 +138,7 @@ func runThreadList(args []string, stdout, stderr io.Writer) int {
 		}
 		closedThreads, err := fetchAllClosedThreads(projectID)
 		if err != nil {
-			return failCLI(stderr, "列出已关闭话题失败：%v", err)
+			return failCLI(stderr, "列出已关闭会话失败：%v", err)
 		}
 		count := 0
 		for _, th := range closedThreads {
@@ -150,7 +150,7 @@ func runThreadList(args []string, stdout, stderr io.Writer) int {
 				th.ID, th.Kind, scheduleBotName(snap, th.BotID), defaultDash(threadProjectName(snap, th)), th.Title)
 		}
 		if count == 0 {
-			_, _ = fmt.Fprintln(stdout, "没有已关闭话题")
+			_, _ = fmt.Fprintln(stdout, "没有已关闭会话")
 		}
 		return exitCodeOK
 	}
@@ -164,7 +164,7 @@ func runThreadList(args []string, stdout, stderr io.Writer) int {
 			th.ID, th.Kind, scheduleBotName(snap, th.BotID), defaultDash(threadProjectName(snap, th)), threadRuntimeState(snap, th.ID), th.Title)
 	}
 	if count == 0 {
-		_, _ = fmt.Fprintln(stdout, "没有开放话题")
+		_, _ = fmt.Fprintln(stdout, "没有开放会话")
 	}
 	return exitCodeOK
 }
@@ -172,9 +172,9 @@ func runThreadList(args []string, stdout, stderr io.Writer) int {
 func runThreadCreate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("thread create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	title := fs.String("title", "", "话题标题")
+	title := fs.String("title", "", "会话标题")
 	project := fs.String("project", "", "所属项目 ID 或名称")
-	targetDir := fs.String("target-dir", "", "话题运行目标目录")
+	targetDir := fs.String("target-dir", "", "会话运行目标目录")
 	if err := parseInterspersedFlags(fs, args); err != nil {
 		return exitCodeErr
 	}
@@ -201,9 +201,9 @@ func runThreadCreate(args []string, stdout, stderr io.Writer) int {
 	}
 	th, err := callThreadRPC(protocol.MethodCreateThread, params)
 	if err != nil {
-		return failCLI(stderr, "创建话题失败：%v", err)
+		return failCLI(stderr, "创建会话失败：%v", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "已创建话题「%s」（%s，Bot=%s）\n", th.Title, th.ID, bot.Name)
+	_, _ = fmt.Fprintf(stdout, "已创建会话「%s」（%s，Bot=%s）\n", th.Title, th.ID, bot.Name)
 	return exitCodeOK
 }
 
@@ -236,9 +236,9 @@ func runThreadRename(args []string, stdout, stderr io.Writer) int {
 	}
 	updated, err := callThreadRPC(protocol.MethodRenameThread, map[string]any{"threadId": th.ID, "title": newTitle})
 	if err != nil {
-		return failCLI(stderr, "重命名话题失败：%v", err)
+		return failCLI(stderr, "重命名会话失败：%v", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "已重命名话题 %s：「%s」\n", updated.ID, updated.Title)
+	_, _ = fmt.Fprintf(stdout, "已重命名会话 %s：「%s」\n", updated.ID, updated.Title)
 	return exitCodeOK
 }
 
@@ -256,13 +256,13 @@ func runThreadClose(args []string, stdout, stderr io.Writer) int {
 	}
 	updated, err := callThreadRPC(protocol.MethodCloseThread, map[string]any{"threadId": th.ID})
 	if err != nil {
-		return failCLI(stderr, "关闭话题失败：%v", err)
+		return failCLI(stderr, "关闭会话失败：%v", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "已关闭话题「%s」（%s）\n", updated.Title, updated.ID)
+	_, _ = fmt.Fprintf(stdout, "已关闭会话「%s」（%s）\n", updated.Title, updated.ID)
 	return exitCodeOK
 }
 
-// callListClosedThreads 调用 listClosedThreads RPC 获取一页已关闭话题。
+// callListClosedThreads 调用 listClosedThreads RPC 获取一页已关闭会话。
 func callListClosedThreads(projectID, cursor string, limit int) (protocol.ClosedThreadsResult, error) {
 	params := map[string]any{"projectId": projectID}
 	if cursor != "" {
@@ -281,7 +281,7 @@ func callListClosedThreads(projectID, cursor string, limit int) (protocol.Closed
 	return *reply.ClosedThreads, nil
 }
 
-// fetchAllClosedThreads 按 cursor 翻页拉取指定项目全部已关闭话题。
+// fetchAllClosedThreads 按 cursor 翻页拉取指定项目全部已关闭会话。
 func fetchAllClosedThreads(projectID string) ([]protocol.Thread, error) {
 	var all []protocol.Thread
 	cursor := ""
@@ -303,11 +303,11 @@ func fetchAllClosedThreads(projectID string) ([]protocol.Thread, error) {
 	}
 }
 
-// resolveClosedThreadForCLI 在全部项目的已关闭话题中按 ID / 前缀 / 标题解析目标话题；找不到时原样返回输入。
+// resolveClosedThreadForCLI 在全部项目的已关闭会话中按 ID / 前缀 / 标题解析目标会话；找不到时原样返回输入。
 func resolveClosedThreadForCLI(snap protocol.EngineSnapshot, target string) (string, error) {
 	t := strings.TrimSpace(target)
 	if t == "" {
-		return "", fmt.Errorf("请指定话题 ID 或标题")
+		return "", fmt.Errorf("请指定会话 ID 或标题")
 	}
 	var matched []protocol.Thread
 	seen := map[string]struct{}{}
@@ -329,7 +329,7 @@ func resolveClosedThreadForCLI(snap protocol.EngineSnapshot, target string) (str
 	}
 	switch len(matched) {
 	case 0:
-		// 未命中已关闭话题时尝试按开放话题（含默认话题）解析，交由服务端给出明确拒绝原因
+		// 未命中已关闭会话时尝试按开放会话（含主会话）解析，交由服务端给出明确拒绝原因
 		if th, err := resolveThreadArg(snap, t); err == nil {
 			return th.ID, nil
 		}
@@ -341,7 +341,7 @@ func resolveClosedThreadForCLI(snap protocol.EngineSnapshot, target string) (str
 		for _, th := range matched {
 			ids = append(ids, th.ID+"("+th.Title+")")
 		}
-		return "", fmt.Errorf("已关闭话题「%s」匹配到多个话题，请改用完整 ID：%s", t, strings.Join(ids, "、"))
+		return "", fmt.Errorf("已关闭会话「%s」匹配到多个会话，请改用完整 ID：%s", t, strings.Join(ids, "、"))
 	}
 }
 
@@ -359,8 +359,8 @@ func runThreadReopen(args []string, stdout, stderr io.Writer) int {
 	}
 	updated, err := callThreadRPC(protocol.MethodReopenThread, map[string]any{"threadId": threadID})
 	if err != nil {
-		return failCLI(stderr, "重新打开话题失败：%v", err)
+		return failCLI(stderr, "重新打开会话失败：%v", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "已重新打开话题「%s」（%s）\n", updated.Title, updated.ID)
+	_, _ = fmt.Fprintf(stdout, "已重新打开会话「%s」（%s）\n", updated.Title, updated.ID)
 	return exitCodeOK
 }

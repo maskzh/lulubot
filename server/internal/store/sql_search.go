@@ -1,3 +1,5 @@
+// 说明：`topics/` 为历史目录名，内容按会话归档。
+
 package store
 
 import (

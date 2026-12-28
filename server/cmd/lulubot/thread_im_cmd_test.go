@@ -174,14 +174,14 @@ func TestCLIThreadSendProjectAndMisc(t *testing.T) {
 	if out := mustThreadCLI(t, "thread", "list"); !strings.Contains(out, "Lulu") || !strings.Contains(out, "小助手") {
 		t.Fatalf("thread list 输出不符: %q", out)
 	}
-	if out := mustThreadCLI(t, "thread", "create", "小助手", "--title", "发布讨论"); !strings.Contains(out, "已创建话题「发布讨论」") {
+	if out := mustThreadCLI(t, "thread", "create", "小助手", "--title", "发布讨论"); !strings.Contains(out, "已创建会话「发布讨论」") {
 		t.Fatalf("thread create 输出不符: %q", out)
 	}
-	if out := mustThreadCLI(t, "thread", "create", "小助手", "--title", "项目话题", "--project", "演示项目"); !strings.Contains(out, "已创建话题「项目话题」") {
+	if out := mustThreadCLI(t, "thread", "create", "小助手", "--title", "项目话题", "--project", "演示项目"); !strings.Contains(out, "已创建会话「项目话题」") {
 		t.Fatalf("thread create 项目话题输出不符: %q", out)
 	}
 	dir := t.TempDir()
-	if out := mustThreadCLI(t, "thread", "create", "Lulu", "--title", "目录话题", "--target-dir", dir); !strings.Contains(out, "已创建话题「目录话题」") {
+	if out := mustThreadCLI(t, "thread", "create", "Lulu", "--title", "目录话题", "--target-dir", dir); !strings.Contains(out, "已创建会话「目录话题」") {
 		t.Fatalf("thread create target-dir 输出不符: %q", out)
 	}
 
@@ -282,7 +282,7 @@ func TestCLIThreadSendProjectAndMisc(t *testing.T) {
 
 	// 3. project show 输出成员角色与开放话题
 	out := mustThreadCLI(t, "project", "show", "演示项目")
-	for _, want := range []string{"prj-demo", "[Lead] Lulu（bot-1）", "[项目角色] 项目角色A（bot-3）", "[受邀成员] 小助手（bot-2）", "开放话题：", projectThread.ID, "项目话题"} {
+	for _, want := range []string{"prj-demo", "[Lead] Lulu（bot-1）", "[项目角色] 项目角色A（bot-3）", "[受邀成员] 小助手（bot-2）", "开放会话：", projectThread.ID, "项目话题"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("project show 缺少 %q:\n%s", want, out)
 		}
@@ -292,7 +292,7 @@ func TestCLIThreadSendProjectAndMisc(t *testing.T) {
 	}
 
 	// 4. thread close 支持标题匹配
-	if out := mustThreadCLI(t, "thread", "close", "发布复盘2"); !strings.Contains(out, "已关闭话题「发布复盘2」") {
+	if out := mustThreadCLI(t, "thread", "close", "发布复盘2"); !strings.Contains(out, "已关闭会话「发布复盘2」") {
 		t.Fatalf("thread close 输出不符: %q", out)
 	}
 	if out := mustThreadCLI(t, "thread", "list", "小助手"); strings.Contains(out, releaseThread.ID) {
@@ -427,7 +427,7 @@ func TestCLIBotIM(t *testing.T) {
 func TestCLIThreadReopenAndClosedList(t *testing.T) {
 	startThreadCLITestServer(t)
 
-	if out := mustThreadCLI(t, "thread", "create", "小助手", "--title", "待关闭项目话题", "--project", "演示项目"); !strings.Contains(out, "已创建话题「待关闭项目话题」") {
+	if out := mustThreadCLI(t, "thread", "create", "小助手", "--title", "待关闭项目话题", "--project", "演示项目"); !strings.Contains(out, "已创建会话「待关闭项目话题」") {
 		t.Fatalf("thread create 项目话题输出不符: %q", out)
 	}
 	th := findThreadByTitle(t, "待关闭项目话题")
@@ -441,7 +441,7 @@ func TestCLIThreadReopenAndClosedList(t *testing.T) {
 	if code, _, errOut := runThreadCLI(t, "thread", "list", "--closed"); code == exitCodeOK || !strings.Contains(errOut, "--project") {
 		t.Fatalf("list --closed 缺少 --project 应报错: code=%d err=%s", code, errOut)
 	}
-	if out := mustThreadCLI(t, "thread", "reopen", "待关闭项目话题"); !strings.Contains(out, "已重新打开话题「待关闭项目话题」") {
+	if out := mustThreadCLI(t, "thread", "reopen", "待关闭项目话题"); !strings.Contains(out, "已重新打开会话「待关闭项目话题」") {
 		t.Fatalf("thread reopen 输出不符: %q", out)
 	}
 	if got := findThreadByTitle(t, "待关闭项目话题"); got.ID != th.ID {
@@ -450,7 +450,7 @@ func TestCLIThreadReopenAndClosedList(t *testing.T) {
 	if out := mustThreadCLI(t, "thread", "list", "--project", "演示项目", "--closed"); strings.Contains(out, th.ID) {
 		t.Fatalf("重新打开后不应再出现在已关闭列表: %q", out)
 	}
-	if code, _, errOut := runThreadCLI(t, "thread", "reopen", "Lulu"); code == exitCodeOK || !strings.Contains(errOut, "默认话题") {
+	if code, _, errOut := runThreadCLI(t, "thread", "reopen", "Lulu"); code == exitCodeOK || !strings.Contains(errOut, "主会话") {
 		t.Fatalf("reopen 默认话题应报错: code=%d err=%s", code, errOut)
 	}
 }

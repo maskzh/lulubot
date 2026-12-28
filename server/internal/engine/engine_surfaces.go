@@ -39,7 +39,7 @@ func (e *Engine) mutateSurface(surfaceID string, mutate func(sf *protocol.BotSur
 	return updated, ok
 }
 
-// mutateSurfaceValidated 在主循环事务内同时核对请求参数、当前卡片及所属话题代次，通过后才写盘。
+// mutateSurfaceValidated 在主循环事务内同时核对请求参数、当前卡片及所属会话代次，通过后才写盘。
 func (e *Engine) mutateSurfaceValidated(request protocol.BotSurface, mutate func(sf *protocol.BotSurface)) (updated protocol.BotSurface, thread protocol.Thread, bot protocol.Bot, ok bool, found bool) {
 	if !e.doSync(func() {
 		if txErr := e.commitLocked(func(s *txSession) error {
@@ -233,7 +233,7 @@ func (e *Engine) dismissSurface(surface protocol.BotSurface) {
 	})
 }
 
-// surfaceThreadID 返回卡片所属话题 ID（兼容旧卡片缺省为 Bot 默认话题）。
+// surfaceThreadID 返回卡片所属会话 ID（兼容旧卡片缺省为 Bot 主会话）。
 func (e *Engine) surfaceThreadID(surface protocol.BotSurface) string {
 	if surface.ThreadID != "" {
 		return surface.ThreadID
@@ -241,7 +241,7 @@ func (e *Engine) surfaceThreadID(surface protocol.BotSurface) string {
 	return surface.BotID
 }
 
-// surfaceCallbackThreadLocked 校验卡片回调所属话题与代次，仅当前开放且代次一致的卡片允许回调。
+// surfaceCallbackThreadLocked 校验卡片回调所属会话与代次，仅当前开放且代次一致的卡片允许回调。
 func (e *Engine) surfaceCallbackThreadLocked(surface protocol.BotSurface) (protocol.Thread, bool) {
 	th, _, ok := e.findThreadLocked(e.surfaceThreadID(surface))
 	if !ok || !th.IsOpen() || th.BotID != surface.BotID {

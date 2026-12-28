@@ -162,7 +162,7 @@ func ensureRowOwnerTx(tx *sql.Tx, table, id, botID string) error {
 	return nil
 }
 func validateBotThreadRefs(tx *sql.Tx, botID, threadID string) error {
-	checks := []struct{ table, id, label string }{{"bots", botID, "Bot"}, {"threads", threadID, "话题"}}
+	checks := []struct{ table, id, label string }{{"bots", botID, "Bot"}, {"threads", threadID, "会话"}}
 	for _, c := range checks {
 		if c.table == "threads" && c.id == "" {
 			continue

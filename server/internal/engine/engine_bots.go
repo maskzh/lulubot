@@ -63,7 +63,7 @@ func (e *Engine) findAgent(agentID string) (protocol.ExternalAgent, bool) {
 	return protocol.ExternalAgent{}, false
 }
 
-// prepareWorkspace 幂等准备指定 Bot 默认话题的工作区配置（MCP、钩子、共享技能与 AGENTS.md）。
+// prepareWorkspace 幂等准备指定 Bot 主会话的工作区配置（MCP、钩子、共享技能与 AGENTS.md）。
 func (e *Engine) prepareWorkspace(bot protocol.Bot) error {
 	agent, ok := e.findAgent(bot.AgentID)
 	if !ok {
@@ -111,7 +111,7 @@ type botCreateSpec struct {
 	Template      *protocol.Bot
 }
 
-// createBotRecord 创建新 Bot、持久化并准备工作区、默认话题与自定义角色设定。
+// createBotRecord 创建新 Bot、持久化并准备工作区、主会话与自定义角色设定。
 func (e *Engine) createBotRecord(name string, summary *string, agentID string, instructions *string, directoryName string) (protocol.Bot, error) {
 	return e.createBotRecordSpec(botCreateSpec{
 		Name:          name,

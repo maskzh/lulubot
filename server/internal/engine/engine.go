@@ -90,9 +90,9 @@ type Options struct {
 	MaxBoardWakes int
 	// SubagentAutoWakeLimit 子代理同一 launch_id 连续自动唤醒独立上限（<=0 时采用默认值）。
 	SubagentAutoWakeLimit int
-	// MaxActiveThreadsPerBot 每 Bot 允许同时活跃的话题数上限（<=0 表示不限制）。
+	// MaxActiveThreadsPerBot 每 Bot 允许同时活跃的会话数上限（<=0 表示不限制）。
 	MaxActiveThreadsPerBot int
-	// MaxActiveThreadsPerServer 每服务器允许同时活跃的话题终端数上限（<=0 表示不限制）。
+	// MaxActiveThreadsPerServer 每服务器允许同时活跃的会话终端数上限（<=0 表示不限制）。
 	MaxActiveThreadsPerServer int
 }
 
@@ -163,7 +163,7 @@ type Engine struct {
 	// 进行中的事务会话（仅 runLoop 单协程读写）
 	activeTx *txSession
 
-	// 每话题串行 Worker 与当前 attempt 状态（仅 runLoop 单协程读写）
+	// 每会话串行 Worker 与当前 attempt 状态（仅 runLoop 单协程读写）
 	workers        map[string]*threadWorkerState
 	activeAttempts map[string]*deliveryAttemptState
 	workerSeq      int64
@@ -176,7 +176,7 @@ type Engine struct {
 	stopRetryBaseDelay time.Duration
 	// preemptTimeout 控制抢占取消 attempt 后的退让上限（测试可调小，默认 controlPreemptTimeout）
 	preemptTimeout time.Duration
-	// 启动对账收集的后台确认、中断复验与待 kick 话题
+	// 启动对账收集的后台确认、中断复验与待 kick 会话
 	startupConfirms    []startupConfirm
 	startupInterrupts  []startupInterrupt
 	startupKickThreads map[string]bool
@@ -190,7 +190,7 @@ type Engine struct {
 	refreshInFlight map[string]bool
 	refreshPending  map[string]bool
 
-	// 话题状态与标题回写的单调序号（仅由 runLoop 单协程读写，按已发起序号拦截乱序旧响应）
+	// 会话状态与标题回写的单调序号（仅由 runLoop 单协程读写，按已发起序号拦截乱序旧响应）
 	threadRefreshSeq         uint64
 	threadLatestRequestedSeq map[string]uint64
 	threadTitleSeq           map[string]uint64

@@ -31,9 +31,9 @@ const (
 	HookTimeoutSeconds = 5
 	// MemoryRecallLimit 会话启动召回本 Bot 与共享记忆各自的最大条数。
 	MemoryRecallLimit = 10
-	// SessionKeyEnvName 启动 Agent 时注入当前话题终端名的环境变量名。
+	// SessionKeyEnvName 启动 Agent 时注入当前会话终端名的环境变量名。
 	SessionKeyEnvName = "LULUBOT_SESSION_KEY"
-	// ThreadKindEnvName 启动 Agent 时注入当前话题种类的环境变量名（供记忆召回脚本识别定时任务话题）。
+	// ThreadKindEnvName 启动 Agent 时注入当前会话种类的环境变量名（供记忆召回脚本识别定时任务会话）。
 	ThreadKindEnvName = "LULUBOT_THREAD_KIND"
 	// scriptFilePerm 生成可执行钩子脚本的默认权限。
 	scriptFilePerm os.FileMode = 0o755
@@ -173,7 +173,7 @@ emit() {
   fi
   exit 0
 }
-# 定时任务话题只做定时任务，不召回记忆
+# 定时任务会话只做定时任务，不召回记忆
 case "$%s" in schedule) emit "" ;; esac
 memory=%s
 db=%s

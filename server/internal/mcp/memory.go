@@ -8,7 +8,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// 记忆命名空间语义别名（项目话题下供 Agent 直接传 bot / project / shared）。
+// 记忆命名空间语义别名（项目会话下供 Agent 直接传 bot / project / shared）。
 const (
 	// MemoryScopeBot 当前 Bot 私有记忆的语义别名。
 	MemoryScopeBot = "bot"
@@ -18,7 +18,7 @@ const (
 	MemoryScopeShared = "shared"
 )
 
-// buildMemoryTools 构造记忆工具集，并在项目话题下支持 bot / project / shared 三级别名。
+// buildMemoryTools 构造记忆工具集，并在项目会话下支持 bot / project / shared 三级别名。
 func buildMemoryTools(caller protocol.Bot, memory MemoryBackend, projectNS string, projectWritable bool) []Tool {
 	isLead := caller.IsLead
 	hasProject := projectNS != ""
@@ -248,7 +248,7 @@ func resolveMemoryNamespace(raw *string, caller protocol.Bot, projectNS string) 
 		return &ns, nil
 	case MemoryScopeProject:
 		if projectNS == "" {
-			return nil, ToolError{Message: "当前话题不属于项目，无法使用 project 记忆"}
+			return nil, ToolError{Message: "当前会话不属于项目，无法使用 project 记忆"}
 		}
 		ns := projectNS
 		return &ns, nil

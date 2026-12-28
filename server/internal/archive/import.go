@@ -1,3 +1,5 @@
+// 说明：`topics/` 为历史目录名，内容按会话归档。
+
 package archive
 
 import (
@@ -405,7 +407,7 @@ func preferredDirName(bot protocol.Bot) string {
 	return "bot-" + shortID(bot.ID)
 }
 
-// upsertImportedDefaultThread 为导入的 Bot 生成默认话题（ID 沿用 botId）。
+// upsertImportedDefaultThread 为导入的 Bot 生成主会话（ID 沿用 botId）。
 func upsertImportedDefaultThread(st store.Store, bot protocol.Bot, now time.Time) error {
 	integration := bot.AgentID
 	for _, builtin := range protocol.BuiltinAgents() {
@@ -1143,7 +1145,7 @@ func restoreBotStateTx(st store.Store, bot protocol.Bot, overwrite bool, data im
 			return fmt.Errorf("保存导入的 Bot 失败：%w", err)
 		}
 		if err := tx.UpsertThread(thread); err != nil {
-			return fmt.Errorf("保存导入 Bot 的默认话题失败：%w", err)
+			return fmt.Errorf("保存导入 Bot 的主会话失败：%w", err)
 		}
 		for i := len(tasks) - 1; i >= 0; i-- {
 			if _, err := tx.PutTask(tasks[i]); err != nil {

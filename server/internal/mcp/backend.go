@@ -13,7 +13,7 @@ import (
 const (
 	// BotIDEnvName 标识当前调用方 Bot ID 的环境变量名。
 	BotIDEnvName = "LULUBOT_BOT_ID"
-	// SessionKeyEnvName 标识当前话题终端名的环境变量名。
+	// SessionKeyEnvName 标识当前会话终端名的环境变量名。
 	SessionKeyEnvName = "LULUBOT_SESSION_KEY"
 	// SharedMemoryNamespace 所有 Bot 共享的记忆命名空间名。
 	SharedMemoryNamespace = "shared"
@@ -307,8 +307,8 @@ func IsToolGroupEnabled(bot protocol.Bot, group string) bool {
 	return !slices.Contains(bot.DisabledToolGroups, group)
 }
 
-// EffectiveCaller 按话题种类计算 MCP 调用方工具权限：
-// 定时任务话题按白名单与 Bot 自身开关取交集，其余话题保持 Bot 自身配置。
+// EffectiveCaller 按会话种类计算 MCP 调用方工具权限：
+// 定时任务会话按白名单与 Bot 自身开关取交集，其余会话保持 Bot 自身配置。
 func EffectiveCaller(bot protocol.Bot, threadKind string) protocol.Bot {
 	if threadKind != protocol.ThreadKindSchedule {
 		return bot

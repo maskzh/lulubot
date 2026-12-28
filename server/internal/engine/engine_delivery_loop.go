@@ -116,7 +116,7 @@ func (e *Engine) claimAndMarkSendingLocked(w *threadWorkerState) claimResult {
 				if isMessageDeliveryKind(c.d.Kind) {
 					th, _, ok := e.findThreadLocked(w.threadID)
 					if !ok {
-						if _, err := s.SetDeliveryState(c.d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, "话题不存在", nowMs); err != nil {
+						if _, err := s.SetDeliveryState(c.d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, "会话不存在", nowMs); err != nil {
 							return err
 						}
 						continue
@@ -167,7 +167,7 @@ func (e *Engine) claimAndMarkSendingLocked(w *threadWorkerState) claimResult {
 		return nil
 	})
 	if err != nil {
-		log.Printf("[delivery] claim 话题 %s 失败：%v", w.threadID, err)
+		log.Printf("[delivery] claim 会话 %s 失败：%v", w.threadID, err)
 		if e.workers[w.threadID] == w {
 			delete(e.workers, w.threadID)
 		}
@@ -214,7 +214,7 @@ func deliveryKindRank(kind string, p deliveryPayload) int {
 	}
 }
 
-// kickThreadWorkerLocked 确保指定话题存在唯一 Worker（仅 runLoop 调用）。
+// kickThreadWorkerLocked 确保指定会话存在唯一 Worker（仅 runLoop 调用）。
 func (e *Engine) kickThreadWorkerLocked(threadID string) {
 	if strings.TrimSpace(threadID) == "" {
 		return
@@ -267,7 +267,7 @@ func (e *Engine) enforcePreemptTimeoutLocked(threadID string, workerID int64, de
 	e.kickThreadWorkerLocked(threadID)
 }
 
-// cancelActiveAttempt 取消话题当前在途 attempt（由控制类 afterCommit 调用）。
+// cancelActiveAttempt 取消会话当前在途 attempt（由控制类 afterCommit 调用）。
 func (e *Engine) cancelActiveAttempt(threadID string) {
 	at := e.activeAttempts[threadID]
 	if at == nil {
@@ -935,7 +935,7 @@ func (e *Engine) validateDeliveryLocked(r deliveryValidateReader, s *txSession, 
 			return supersede("定时任务已暂停")
 		}
 		if !thOK || !th.IsOpen() {
-			return supersede("目标话题已关闭")
+			return supersede("目标会话已关闭")
 		}
 		return claimRun, nil
 	case deliveryKindInterrupt:
@@ -1034,7 +1034,7 @@ func (e *Engine) deliveryTaskPartiesErrLocked(th protocol.Thread, task protocol.
 	}
 	project, found := e.findProjectLocked(projectID)
 	if !found || project.Status != protocol.ProjectStatusActive {
-		return fmt.Errorf("话题所属项目已归档或正在归档")
+		return fmt.Errorf("会话所属项目已归档或正在归档")
 	}
 	target, ok := e.findBotLocked(task.BotID)
 	if !ok || !isBotProjectMember(project, target) {
@@ -1054,18 +1054,18 @@ func (e *Engine) deliveryTaskPartiesErrLocked(th protocol.Thread, task protocol.
 
 func (e *Engine) deliveryThreadTargetErrLocked(th protocol.Thread, ok bool) error {
 	if !ok {
-		return fmt.Errorf("话题不存在")
+		return fmt.Errorf("会话不存在")
 	}
 	if !th.IsOpen() {
-		return fmt.Errorf("话题已关闭")
+		return fmt.Errorf("会话已关闭")
 	}
 	if projectID := ptrValue(th.ProjectID); projectID != "" {
 		project, found := e.findProjectLocked(projectID)
 		if !found || project.Status != protocol.ProjectStatusActive {
-			return fmt.Errorf("话题所属项目已归档或正在归档")
+			return fmt.Errorf("会话所属项目已归档或正在归档")
 		}
 		if bot, found := e.findBotLocked(th.BotID); !found || !isBotProjectMember(project, bot) {
-			return fmt.Errorf("话题成员已不在项目中")
+			return fmt.Errorf("会话成员已不在项目中")
 		}
 	}
 	return nil
@@ -1364,15 +1364,15 @@ func (e *Engine) failPendingDelivery(job *deliveryJob, cause error) {
 	})
 }
 
-// ensureThreadSessionForWorker 确保话题终端运行（仅由该话题唯一 Worker 调用）：
-// 仅开放且 Run 为空的话题启动新一代；启动后按代次 CAS 推进 running，失败立即回收新终端；仅确认外部会话恢复失败才清空绑定冷启动。
+// ensureThreadSessionForWorker 确保会话终端运行（仅由该会话唯一 Worker 调用）：
+// 仅开放且 Run 为空的会话启动新一代；启动后按代次 CAS 推进 running，失败立即回收新终端；仅确认外部会话恢复失败才清空绑定冷启动。
 func (e *Engine) ensureThreadSessionForWorker(ctx context.Context, threadID string, validate func() error) (protocol.Thread, protocol.Bot, protocol.ExternalAgent, ensureSessionResult, error) {
 	if e.runtime == nil {
 		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("未配置 herdr 运行时")
 	}
 	thread, bot, agent, found := e.threadRuntimeTarget(threadID)
 	if !found {
-		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("话题不存在：%s", threadID)
+		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("会话不存在：%s", threadID)
 	}
 	if exe := agent.ExecutableName(); exe != "" && !e.isAgentInstalledRechecked(ctx, exe) {
 		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("本机未安装 %s", agent.Name)
@@ -1383,9 +1383,9 @@ func (e *Engine) ensureThreadSessionForWorker(ctx context.Context, threadID stri
 	if thread.Run != nil {
 		switch thread.Run.State {
 		case protocol.ThreadRunStopping:
-			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("话题正在停止或重置，请稍后重试")
+			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("会话正在停止或重置，请稍后重试")
 		case protocol.ThreadRunStarting:
-			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("话题 %s 正在启动，请稍后重试", threadID)
+			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("会话 %s 正在启动，请稍后重试", threadID)
 		case protocol.ThreadRunRunning:
 			st, err := e.runtime.QueryTerminalStatusChecked(ctx, thread.Run.TerminalName)
 			if err != nil {
@@ -1405,11 +1405,11 @@ func (e *Engine) ensureThreadSessionForWorker(ctx context.Context, threadID stri
 			}
 			latest, _, _, ok := e.threadRuntimeTarget(threadID)
 			if !ok {
-				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("话题不存在：%s", threadID)
+				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("会话不存在：%s", threadID)
 			}
 			thread = latest
 		default:
-			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("话题 %s 执行意图状态无效", threadID)
+			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("会话 %s 执行意图状态无效", threadID)
 		}
 	}
 	integration := agent.Integration
@@ -1463,7 +1463,7 @@ func (e *Engine) ensureThreadSessionForWorker(ctx context.Context, threadID stri
 			return protocol.Thread{}, beginErr
 		}
 		if started.Run == nil {
-			return protocol.Thread{}, fmt.Errorf("话题 %s 启动意图未写入", threadID)
+			return protocol.Thread{}, fmt.Errorf("会话 %s 启动意图未写入", threadID)
 		}
 		cmdThread := started
 		cmdThread.Session = session
@@ -1498,7 +1498,7 @@ func (e *Engine) ensureThreadSessionForWorker(ctx context.Context, threadID stri
 			if markErr != nil {
 				return protocol.Thread{}, markErr
 			}
-			return protocol.Thread{}, fmt.Errorf("话题 %s 终端启动后状态已变化", threadID)
+			return protocol.Thread{}, fmt.Errorf("会话 %s 终端启动后状态已变化", threadID)
 		}
 		return confirmed, nil
 	}

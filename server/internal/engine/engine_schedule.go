@@ -13,7 +13,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// scheduleTargetThreadIDLocked 解析定时任务当前目标话题 ID：独立任务取当前 schedule.ThreadID，主任务取默认话题。
+// scheduleTargetThreadIDLocked 解析定时任务当前目标会话 ID：独立任务取当前 schedule.ThreadID，主任务取主会话。
 func (e *Engine) scheduleTargetThreadIDLocked(sched protocol.BotSchedule, botID string) string {
 	threadID := sched.ThreadID
 	for _, sc := range e.schedules {
@@ -36,7 +36,7 @@ func (e *Engine) scheduleTargetThreadIDLocked(sched protocol.BotSchedule, botID 
 	return threadID
 }
 
-// createScheduleThreadRecordLocked 为独立定时任务创建新的 Kind=schedule 话题。
+// createScheduleThreadRecordLocked 为独立定时任务创建新的 Kind=schedule 会话。
 func (e *Engine) createScheduleThreadRecordLocked(sched protocol.BotSchedule, bot protocol.Bot, threadID string) (protocol.Thread, error) {
 	now := protocol.NowTimestamp()
 	agentID := effectiveScheduleAgentID(bot)
@@ -311,7 +311,7 @@ func (e *Engine) clearScheduleActiveLocked(sched protocol.BotSchedule, bot proto
 	}
 }
 
-// stopScheduleThreadLocked 停止定时任务话题终端；forgetConversation 时先写盘关闭话题并作废会话绑定，再统一停止终端。
+// stopScheduleThreadLocked 停止定时任务会话终端；forgetConversation 时先写盘关闭会话并作废会话绑定，再统一停止终端。
 func (e *Engine) stopScheduleThreadLocked(sched protocol.BotSchedule, bot protocol.Bot, forgetConversation bool) {
 	threadID := e.scheduleTargetThreadIDLocked(sched, bot.ID)
 	th, _, ok := e.findThreadLocked(threadID)
@@ -331,7 +331,7 @@ func (e *Engine) stopScheduleThreadLocked(sched protocol.BotSchedule, bot protoc
 			return true
 		})
 		if writeErr != nil {
-			log.Printf("[schedule] 关闭定时任务话题 %s 失败：%v", threadID, writeErr)
+			log.Printf("[schedule] 关闭定时任务会话 %s 失败：%v", threadID, writeErr)
 			return
 		}
 		th = updated
@@ -365,7 +365,7 @@ func (e *Engine) stopScheduleSessionsLocked(bot protocol.Bot) {
 			continue
 		}
 		if err := e.updateScheduleThreadID(sc.ID, ""); err != nil {
-			log.Printf("[schedule] 清空定时任务 %s 话题 ID 失败：%v", sc.ID, err)
+			log.Printf("[schedule] 清空定时任务 %s 会话 ID 失败：%v", sc.ID, err)
 		}
 	}
 }
@@ -406,7 +406,7 @@ func agentIntegrationForID(e *Engine, agentID, fallbackID string) protocol.Agent
 	return protocol.IntegrationCodex
 }
 
-// deliverScheduleRequest 执行调度器投递：轮换/独立话题维护与入箱在同一事务完成。
+// deliverScheduleRequest 执行调度器投递：轮换/独立会话维护与入箱在同一事务完成。
 func (e *Engine) deliverScheduleRequest(_ context.Context, req schedule.DeliveryRequest) error {
 	return e.enqueueScheduleDelivery(req)
 }

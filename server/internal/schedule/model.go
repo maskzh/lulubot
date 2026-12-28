@@ -367,7 +367,7 @@ func BuildNewSchedule(params CreateParams, now time.Time, loc *time.Location) (p
 		mode = defaultSessionMode(kind)
 	}
 	if strings.TrimSpace(params.DeliveryThreadID) != "" && mode != protocol.ScheduleSessionIsolated {
-		return protocol.BotSchedule{}, fmt.Errorf("%w: 仅独立后台会话（session_mode: isolated / --session-mode isolated）支持指定投递话题", ErrInvalidSchedule)
+		return protocol.BotSchedule{}, fmt.Errorf("%w: 仅独立后台会话（session_mode: isolated / --session-mode isolated）支持指定投递会话", ErrInvalidSchedule)
 	}
 	nextTS := protocol.NewTimestamp(nextFire)
 	return protocol.BotSchedule{
@@ -442,7 +442,7 @@ func ApplyUpdate(existing protocol.BotSchedule, params UpdateParams, now time.Ti
 		updated.DeliveryThreadID = strings.TrimSpace(*params.DeliveryThreadID)
 	}
 	if updated.DeliveryThreadID != "" && updated.SessionMode != protocol.ScheduleSessionIsolated {
-		return protocol.BotSchedule{}, fmt.Errorf("%w: 仅独立后台会话（session_mode: isolated / --session-mode isolated）支持指定投递话题", ErrInvalidSchedule)
+		return protocol.BotSchedule{}, fmt.Errorf("%w: 仅独立后台会话（session_mode: isolated / --session-mode isolated）支持指定投递会话", ErrInvalidSchedule)
 	}
 
 	targetEnabled := existing.Enabled

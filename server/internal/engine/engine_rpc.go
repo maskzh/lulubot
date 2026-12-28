@@ -325,7 +325,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 			}
 		})
 		if !found {
-			return replyPtr(protocol.ErrorReply(protocol.ErrCodeNotFound, "话题不存在")), transport.StopReasonNone
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeNotFound, "会话不存在")), transport.StopReasonNone
 		}
 		if err := e.dispatchUserMessage(params.ThreadID, targetBot, params.Prompt, params.DisplayPrompt, params.Segments, params.Attachments, sendNow); err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
@@ -458,7 +458,7 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		}
 		return replyPtr(protocol.TextReply(text)), transport.StopReasonNone
 
-	// --- M2：话题管理 ---
+	// --- M2：会话管理 ---
 
 	case protocol.MethodCreateThread:
 		var params createThreadParams

@@ -67,7 +67,7 @@ type Toolbox struct {
 	byName       map[string]Tool
 }
 
-// NewToolbox 根据调用方 Bot、话题绑定与后端配置构造工具箱（自动应用工具组开关与定时话题白名单）。
+// NewToolbox 根据调用方 Bot、会话绑定与后端配置构造工具箱（自动应用工具组开关与定时会话白名单）。
 func NewToolbox(cfg ToolboxConfig) *Toolbox {
 	caller := EffectiveCaller(cfg.Caller, cfg.ThreadKind)
 	backend := cfg.Backend
@@ -122,12 +122,12 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "reply",
 			Group:       protocol.ToolGroupCore,
-			Description: "完成任务（<lulubot task=\"…\"> 消息）后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。派单话题完成并回传后可传 close=true 关闭本话题。",
+			Description: "完成任务（<lulubot task=\"…\"> 消息）后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。派单会话完成并回传后可传 close=true 关闭本会话。",
 			Properties: map[string]map[string]any{
 				"task_id": {"type": "string"},
 				"text":    {"type": "string"},
-				"title":   strProp("可选，非默认新话题首次回复时可提供一个 6–12 字简短标题自动命名该话题"),
-				"close":   {"type": "boolean", "description": "可选，派单话题完成并回传结果后传 true，关闭本话题（事项完成）；用户发起的任务不会被关闭"},
+				"title":   strProp("可选，主会话以外的新会话首次回复时可提供一个 6–12 字简短标题自动命名该会话"),
+				"close":   {"type": "boolean", "description": "可选，派单会话完成并回传结果后传 true，关闭本会话（事项完成）；用户发起的任务不会被关闭"},
 			},
 			Required: []string{"task_id", "text"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -283,12 +283,12 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "bot_message_send",
 			Group:       protocol.ToolGroupCollaboration,
-			Description: "请另一个 Bot（也可以是自己）处理一件事（异步）。对方完成后，结论会作为新消息自动转交给你，无需等待或轮询。可传 thread 指定已有话题（同一话题内纠偏会并入排队任务或作为追问），默认新建话题。返回 {taskId, threadId}。长内容写共享目录传路径。",
+			Description: "请另一个 Bot（也可以是自己）处理一件事（异步）。对方完成后，结论会作为新消息自动转交给你，无需等待或轮询。可传 thread 指定已有会话（同一会话内纠偏会并入排队任务或作为追问），默认新建会话。返回 {taskId, threadId}。长内容写共享目录传路径。",
 			Properties: map[string]map[string]any{
 				"bot":     strProp("对方 Bot 的名字"),
 				"message": {"type": "string"},
 				"task_id": strProp("可选，当前正在处理的任务 ID，用于关联协作任务链与共享板"),
-				"thread":  strProp("可选，目标话题：\"new\" 或不传表示新建话题；传已有 threadId 表示投递到该话题"),
+				"thread":  strProp("可选，目标会话：\"new\" 或不传表示新建会话；传已有 threadId 表示投递到该会话"),
 			},
 			Required: []string{"bot", "message"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -317,7 +317,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "bot_message_cancel",
 			Group:       protocol.ToolGroupCollaboration,
-			Description: "取消自己发起的一条 Bot 派单（排队中直接移除；运行中中断目标话题当前执行并标记取消）。只有发起方或用户可以取消。",
+			Description: "取消自己发起的一条 Bot 派单（排队中直接移除；运行中中断目标会话当前执行并标记取消）。只有发起方或用户可以取消。",
 			Properties: map[string]map[string]any{
 				"task_id": {"type": "string"},
 				"reason":  strProp("可选，取消原因"),
@@ -356,7 +356,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				},
 				"max_runs":            intProp("可选，最大触发次数，达到后自动暂停"),
 				"session_rotate_runs": intProp(fmt.Sprintf("可选，独立会话跑满多少轮后换新会话（默认 %d），控制上下文膨胀；跨轮需要保留的状态请写文件", DefaultScheduleRotateRuns)),
-				"delivery_thread":     strProp("可选，主动 post 的投递目标话题 ID（仅 session_mode=isolated 支持；须为当前 Bot 下的开放用户话题或活跃项目话题，不传默认投递到 Bot 默认话题）"),
+				"delivery_thread":     strProp("可选，主动 post 的投递目标会话 ID（仅 session_mode=isolated 支持；须为当前 Bot 下的开放用户会话或活跃项目会话，不传默认投递到 Bot 主会话）"),
 			},
 			Required: []string{"name", "prompt"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -430,7 +430,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				"enabled":             boolProp("可选，启用（true）或暂停（false）"),
 				"max_runs":            intProp("可选，新的最大触发次数"),
 				"session_rotate_runs": intProp("可选，新的换会话轮数"),
-				"delivery_thread":     strProp("可选，主动 post 的投递目标话题 ID（仅 isolated 任务支持，传空字符串清除并恢复默认投递到 Bot 默认话题）"),
+				"delivery_thread":     strProp("可选，主动 post 的投递目标会话 ID（仅 isolated 任务支持，传空字符串清除并恢复默认投递到 Bot 主会话）"),
 			},
 			Required: []string{"id"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -692,7 +692,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			Tool{
 				Name:        "board_post",
 				Group:       protocol.ToolGroupCollaboration,
-				Description: "项目共享看板唯一写工具：写协作说明（只写 note；事项请用话题承载，卡片已停用）。",
+				Description: "项目共享看板唯一写工具：写协作说明（只写 note；事项请用会话承载，卡片已停用）。",
 				Properties: map[string]map[string]any{
 					"text": {"type": "string"},
 				},
@@ -702,7 +702,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 						return "", err
 					}
 					if _, hasCard := args["card"]; hasCard {
-						return "", ToolError{Message: "卡片已停用，事项请用话题承载"}
+						return "", ToolError{Message: "卡片已停用，事项请用会话承载"}
 					}
 					body, err := requiredTextArg(args, "text")
 					if err != nil {
@@ -714,7 +714,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			Tool{
 				Name:        "board_snapshot",
 				Group:       protocol.ToolGroupCollaboration,
-				Description: "读取项目共享看板快照（从项目开放话题派生，按调用者裁剪）：lead 看到本项目全部开放话题，成员只看到自己的开放话题，附相关未读。",
+				Description: "读取项目共享看板快照（从项目开放会话派生，按调用者裁剪）：lead 看到本项目全部开放会话，成员只看到自己的开放会话，附相关未读。",
 				Properties:  map[string]map[string]any{},
 				Required:    []string{},
 				Handler: func(ctx context.Context, _ map[string]any) (string, error) {
@@ -870,7 +870,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			{
 				Name:        "project_list",
 				Group:       protocol.ToolGroupCore,
-				Description: "列出可见项目：全局 Lead 可看全部项目，项目 Lead 只看自己担任 Lead 的项目。返回项目 ID、名称、状态、Lead、成员、绑定目录，以及开放话题 / 工作中 / 等确认计数。",
+				Description: "列出可见项目：全局 Lead 可看全部项目，项目 Lead 只看自己担任 Lead 的项目。返回项目 ID、名称、状态、Lead、成员、绑定目录，以及开放会话 / 工作中 / 等确认计数。",
 				Properties:  map[string]map[string]any{},
 				Required:    []string{},
 				Handler: func(ctx context.Context, _ map[string]any) (string, error) {

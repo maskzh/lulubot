@@ -208,7 +208,7 @@ func resolveSurfaceArg(snap protocol.EngineSnapshot, target string) (protocol.Bo
 	return protocol.BotSurface{}, fmt.Errorf("找不到卡片「%s」", target)
 }
 
-// resolveConversationID 把话题 ID/标题或 Bot 名称解析为话题 ID（Bot 默认话题 ID 即 botId），无法匹配时原样返回。
+// resolveConversationID 把会话 ID/标题或 Bot 名称解析为会话 ID（Bot 主会话 ID 即 botId），无法匹配时原样返回。
 func resolveConversationID(snap protocol.EngineSnapshot, target string) string {
 	t := strings.TrimSpace(target)
 	for _, th := range snap.Threads {
@@ -224,7 +224,7 @@ func resolveConversationID(snap protocol.EngineSnapshot, target string) string {
 	return t
 }
 
-// botThreadState 返回 Bot 默认话题的运行状态（优先取默认话题，缺失时聚合任一新开话题）。
+// botThreadState 返回 Bot 主会话的运行状态（优先取主会话，缺失时聚合任一新开会话）。
 func botThreadState(snap protocol.EngineSnapshot, botID string) protocol.BotRuntimeStatus {
 	if st, ok := snap.ThreadStatuses[botID]; ok && st.State != "" {
 		return st
@@ -240,7 +240,7 @@ func botThreadState(snap protocol.EngineSnapshot, botID string) protocol.BotRunt
 	return protocol.BotRuntimeStatus{}
 }
 
-// botAggregateState 聚合 Bot 全部开放话题状态：任一提问/阻塞优先显示。
+// botAggregateState 聚合 Bot 全部开放会话状态：任一提问/阻塞优先显示。
 func botAggregateState(snap protocol.EngineSnapshot, botID string) string {
 	state := ""
 	for _, th := range snap.Threads {
@@ -258,7 +258,7 @@ func botAggregateState(snap protocol.EngineSnapshot, botID string) string {
 	return state
 }
 
-// botThreadActivity 返回 Bot 任一话题最近的活跃活动。
+// botThreadActivity 返回 Bot 任一会话最近的活跃活动。
 func botThreadActivity(snap protocol.EngineSnapshot, botID string) (protocol.BotActivity, bool) {
 	for _, th := range snap.Threads {
 		if th.BotID != botID {

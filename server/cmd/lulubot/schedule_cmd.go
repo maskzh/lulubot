@@ -16,10 +16,10 @@ const (
   lulubot schedule list [Bot]                                       列出定时任务（指定 Bot 时只列该 Bot）
   lulubot schedule create <Bot> --name <名> --prompt <内容> (--cron <expr> | --in <秒> | --at <时间>)
                                 [--session-mode isolated|main] [--max-runs N] [--rotate-runs N]
-                                [--delivery-thread <话题>]（仅 --session-mode isolated 支持）  创建定时任务
+                                [--delivery-thread <会话>]（仅 --session-mode isolated 支持）  创建定时任务
   lulubot schedule update <任务ID或名称> [--name <名>] [--prompt <内容>] [--cron <expr>] [--at <时间>]
                                 [--enable | --disable] [--max-runs N] [--rotate-runs N]
-                                [--delivery-thread <话题> | --clear-delivery-thread]          修改定时任务
+                                [--delivery-thread <会话> | --clear-delivery-thread]          修改定时任务
   lulubot schedule run <任务ID或名称>                              立即触发一次
   lulubot schedule enable <任务ID或名称>                           启用
   lulubot schedule disable <任务ID或名称>                          暂停
@@ -141,7 +141,7 @@ func runScheduleCreate(args []string, stdout, stderr io.Writer) int {
 	sessionMode := fs.String("session-mode", "", "执行会话模式：isolated 或 main")
 	maxRuns := fs.Int("max-runs", 0, "最大触发次数")
 	rotateRuns := fs.Int("rotate-runs", 0, "独立会话跑满多少轮后换新会话")
-	deliveryThread := fs.String("delivery-thread", "", "主动 post 的投递目标话题（仅 --session-mode isolated 支持）")
+	deliveryThread := fs.String("delivery-thread", "", "主动 post 的投递目标会话（仅 --session-mode isolated 支持）")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitCodeErr
 	}
@@ -227,8 +227,8 @@ func runScheduleUpdate(args []string, stdout, stderr io.Writer) int {
 	disable := fs.Bool("disable", false, "暂停任务")
 	maxRuns := fs.Int("max-runs", 0, "新的最大触发次数")
 	rotateRuns := fs.Int("rotate-runs", 0, "新的换会话轮数")
-	deliveryThread := fs.String("delivery-thread", "", "新的投递目标话题（仅 isolated 任务支持）")
-	clearDeliveryThread := fs.Bool("clear-delivery-thread", false, "清除投递目标话题并恢复默认")
+	deliveryThread := fs.String("delivery-thread", "", "新的投递目标会话（仅 isolated 任务支持）")
+	clearDeliveryThread := fs.Bool("clear-delivery-thread", false, "清除投递目标会话并恢复默认")
 	if err := fs.Parse(args[1:]); err != nil {
 		return exitCodeErr
 	}

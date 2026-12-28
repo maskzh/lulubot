@@ -61,7 +61,7 @@ const (
 )
 
 // resolveParentTaskForBotSend 解析 bot_message_send 对应的父任务：
-// 优先采用显式传入的 parentTaskID（须归属 caller 当前话题）；缺省时仅当该话题恰好存在 1 条运行中任务时采纳，避免并发歧义串树。
+// 优先采用显式传入的 parentTaskID（须归属 caller 当前会话）；缺省时仅当该会话恰好存在 1 条运行中任务时采纳，避免并发歧义串树。
 func (e *Engine) resolveParentTaskForBotSend(callerID, callerThreadID, explicitParentTaskID string) *protocol.DispatchTask {
 	tasks := e.store.LoadTasks()
 	trimmed := strings.TrimSpace(explicitParentTaskID)
@@ -195,7 +195,7 @@ func (e *Engine) boardKeyForTaskLocked(task protocol.DispatchTask) string {
 func (e *Engine) appendBoardEntryLocked(boardKey string, entry store.BoardEntry) (store.BoardEntry, bool, error) {
 	// 卡片已停用：历史 kind=card 日志只读兼容，新写入只接受总线类条目。
 	if entry.Kind == store.BoardEntryKindCard {
-		return store.BoardEntry{}, false, fmt.Errorf("卡片已停用，事项请用话题承载")
+		return store.BoardEntry{}, false, fmt.Errorf("卡片已停用，事项请用会话承载")
 	}
 	project, isProject := e.findProjectLocked(boardKey)
 	if isProject && project.Status != protocol.ProjectStatusActive {
@@ -327,7 +327,7 @@ func (e *Engine) isThreadBusyLocked(threadID string) bool {
 	return false
 }
 
-// threadOwnerBotIDLocked 返回话题所属 Bot ID；话题已不存在时按默认话题 ID 兜底视为 Bot ID。
+// threadOwnerBotIDLocked 返回会话所属 Bot ID；会话已不存在时按主会话 ID 兜底视为 Bot ID。
 func (e *Engine) threadOwnerBotIDLocked(threadID string) string {
 	if th, _, ok := e.findThreadLocked(threadID); ok {
 		return th.BotID
@@ -335,7 +335,7 @@ func (e *Engine) threadOwnerBotIDLocked(threadID string) string {
 	return threadID
 }
 
-// threadOwnerMapLocked 返回当前全部话题 ID 到所属 Bot ID 的映射（调用方必须位于主循环内）。
+// threadOwnerMapLocked 返回当前全部会话 ID 到所属 Bot ID 的映射（调用方必须位于主循环内）。
 func (e *Engine) threadOwnerMapLocked() map[string]string {
 	owners := make(map[string]string, len(e.threads))
 	for _, th := range e.threads {
@@ -354,7 +354,7 @@ func (e *Engine) threadProjectMapLocked() map[string]string {
 	return projects
 }
 
-// threadOwnerSnapshot 在主循环内取一次不可变的话题归属快照，供后台协程安全读取。
+// threadOwnerSnapshot 在主循环内取一次不可变的会话归属快照，供后台协程安全读取。
 func (e *Engine) threadOwnerSnapshot() map[string]string {
 	var owners map[string]string
 	if !e.doSync(func() {
@@ -365,7 +365,7 @@ func (e *Engine) threadOwnerSnapshot() map[string]string {
 	return owners
 }
 
-// threadOwnerFromMap 从话题归属快照解析所属 Bot ID，缺失时按默认话题 ID 兜底。
+// threadOwnerFromMap 从会话归属快照解析所属 Bot ID，缺失时按主会话 ID 兜底。
 func threadOwnerFromMap(threadID string, owners map[string]string) string {
 	if owner, ok := owners[threadID]; ok && owner != "" {
 		return owner
@@ -561,7 +561,7 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 	if isProject {
 		if project, ok := e.loadStoredProject(rootID); ok {
 			projectLeadID = project.LeadBotID
-			// 项目话题冷启动投递时注入态势快照，热会话续聊只走增量 <board>
+			// 项目会话冷启动投递时注入态势快照，热会话续聊只走增量 <board>
 			if coldStart {
 				if section := e.projectBoardSnapshotSection(project, recipient, task, entries, threadOwners, threadProjects); section != "" {
 					return section, maxSeq
@@ -837,7 +837,7 @@ func boardTaskTreeRelated(taskID string, currentChain map[string]struct{}, byID 
 	return false
 }
 
-// projectSubagentBelongsToTask 判断未完成子代理是否归属当前任务/当前话题/同派单树。
+// projectSubagentBelongsToTask 判断未完成子代理是否归属当前任务/当前会话/同派单树。
 func projectSubagentBelongsToTask(watch store.SubagentWatch, taskID, currentThreadID string, currentChain map[string]struct{}, byID map[string]protocol.DispatchTask) bool {
 	if taskID != "" && strings.TrimSpace(watch.ParentTaskID) == taskID {
 		return true

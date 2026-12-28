@@ -132,7 +132,7 @@ func TestADRStep1ReplyCloseSuccessAndConditions(t *testing.T) {
 		r := mcpCallInThread(t, setup.h, setup.c, setup.member.ID, setup.dispatchThreadID, "reply", map[string]any{
 			"task_id": setup.dispatchTaskID, "text": "已处理完成", "close": true,
 		})
-		if r.Error != nil || r.Text == nil || !strings.Contains(*r.Text, "已关闭本话题") {
+		if r.Error != nil || r.Text == nil || !strings.Contains(*r.Text, "已关闭本会话") {
 			t.Fatalf("满足条件的 reply(close=true) 应关闭话题: %+v", r)
 		}
 		after := loadThread(t, setup.h, setup.dispatchThreadID)
@@ -194,7 +194,7 @@ func TestADRStep1ReplyCloseDoesNotInterruptTurnAndReclaimsAfterIdle(t *testing.T
 	r := mcpCallInThread(t, setup.h, setup.c, setup.member.ID, setup.dispatchThreadID, "reply", map[string]any{
 		"task_id": setup.dispatchTaskID, "text": "已处理完成", "close": true,
 	})
-	if r.Error != nil || r.Text == nil || !strings.Contains(*r.Text, "已关闭本话题") {
+	if r.Error != nil || r.Text == nil || !strings.Contains(*r.Text, "已关闭本会话") {
 		t.Fatalf("reply(close=true) 失败: %+v", r)
 	}
 	// 关闭后当前轮仍在运行，不得被杀
@@ -570,7 +570,7 @@ func TestADRStep1BoardSnapshotDerivedFromThreads(t *testing.T) {
 		t.Fatalf("lead board_snapshot 失败: %+v", leadSnapReply)
 	}
 	leadSnap := *leadSnapReply.Text
-	if !strings.Contains(leadSnap, "项目：快照项目（"+projectID+"）") || !strings.Contains(leadSnap, "开放话题（39）：") {
+	if !strings.Contains(leadSnap, "项目：快照项目（"+projectID+"）") || !strings.Contains(leadSnap, "开放会话（39）：") {
 		t.Fatalf("快照头部不符:\n%s", leadSnap)
 	}
 	lines := strings.Split(leadSnap, "\n")
@@ -637,7 +637,7 @@ func TestADRStep1BoardSnapshotDerivedFromThreads(t *testing.T) {
 		t.Fatalf("成员 board_snapshot 失败: %+v", memberSnapReply)
 	}
 	memberSnap := *memberSnapReply.Text
-	if !strings.Contains(memberSnap, "开放话题（1）：") || !strings.Contains(memberSnap, "成员A的事项") {
+	if !strings.Contains(memberSnap, "开放会话（1）：") || !strings.Contains(memberSnap, "成员A的事项") {
 		t.Fatalf("成员只应看到自己的开放话题:\n%s", memberSnap)
 	}
 	for _, hidden := range []string{"用户话题", "派单事项", "等确认事项"} {

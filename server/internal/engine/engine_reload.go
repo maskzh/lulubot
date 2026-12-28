@@ -198,7 +198,7 @@ func (e *Engine) reloadLocked(broadcast bool) {
 	e.reloadStateLocked(broadcast, true)
 }
 
-// reloadStateLocked 从磁盘重载引擎状态；reloadThreads=false 用于 MCP 任务/卡片/配置变更，避免整表重载话题覆盖引擎内已写状态。
+// reloadStateLocked 从磁盘重载引擎状态；reloadThreads=false 用于 MCP 任务/卡片/配置变更，避免整表重载会话覆盖引擎内已写状态。
 func (e *Engine) reloadStateLocked(broadcast bool, reloadThreads bool) {
 	nextBots := e.store.LoadBots()
 	if !reflect.DeepEqual(e.bots, nextBots) {
@@ -355,11 +355,11 @@ func (e *Engine) reloadTasksLocked(broadcast bool) {
 	e.broadcastTaskWindowLocked(oldWindow, newWindow)
 }
 
-// reloadThreadsLocked 从磁盘重读话题元数据，并以 threads 增量事件广播新增、变更或关闭移除的话题。
+// reloadThreadsLocked 从磁盘重读会话元数据，并以 threads 增量事件广播新增、变更或关闭移除的会话。
 func (e *Engine) reloadThreadsLocked(broadcast bool) {
 	nextThreads, err := e.store.LoadThreadsChecked()
 	if err != nil {
-		log.Printf("[engine] 读取话题索引失败，保留内存现状：%v", err)
+		log.Printf("[engine] 读取会话索引失败，保留内存现状：%v", err)
 		return
 	}
 	if reflect.DeepEqual(e.threads, nextThreads) {
@@ -519,7 +519,7 @@ func (e *Engine) refreshAgentModelsAsync() {
 	e.refreshAgentModelsForSnapshotAsync(agentsSnapshot, cachedModels, false)
 }
 
-// refreshAgentModelsForAgentAsync 在开启新会话时后台刷新指定 Agent（及共享同一 CLI 的 Agent）的模型列表并更新缓存。
+// refreshAgentModelsForAgentAsync 在清空上下文时后台刷新指定 Agent（及共享同一 CLI 的 Agent）的模型列表并更新缓存。
 func (e *Engine) refreshAgentModelsForAgentAsync(agentID string) {
 	if e.hasCustomAgentLookup && e.modelCommandRunner == nil && e.modelStdioRunner == nil {
 		return

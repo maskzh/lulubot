@@ -1,3 +1,5 @@
+// 说明：`topics/` 为历史目录名，内容按会话归档。
+
 package archive
 
 import (
@@ -79,7 +81,7 @@ func Export(ctx context.Context, deps Dependencies, botID string, w io.Writer, o
 		memories = []memory.Record{}
 	}
 
-	// 3. 过滤该 Bot 关联的单聊任务、卡片与定时任务（含默认话题归档历史，兼容旧版 Bot 包结构）
+	// 3. 过滤该 Bot 关联的单聊任务、卡片与定时任务（含主会话归档历史，兼容旧版 Bot 包结构）
 	tasks, surfaces, err := collectBotArchiveTasksAndSurfaces(deps.Store, bot.ID)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("收集 Bot 任务与卡片失败：%w", err)
@@ -261,7 +263,7 @@ func sanitizeBotForExport(bot protocol.Bot, includeSecrets bool) protocol.Bot {
 	return out
 }
 
-// collectBotArchiveTasksAndSurfaces 汇总单聊活跃任务/卡片及默认话题归档历史，按 (created_ms DESC, seq DESC) 输出。
+// collectBotArchiveTasksAndSurfaces 汇总单聊活跃任务/卡片及主会话归档历史，按 (created_ms DESC, seq DESC) 输出。
 func collectBotArchiveTasksAndSurfaces(st store.Store, botID string) ([]protocol.DispatchTask, []protocol.BotSurface, error) {
 	type orderedTask struct {
 		rec       store.TaskRecord

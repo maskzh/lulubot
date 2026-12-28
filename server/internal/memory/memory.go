@@ -506,7 +506,7 @@ func (c *Client) Search(ctx context.Context, caller protocol.Bot, query, namespa
 	return c.search(ctx, caller, query, namespace, "", limit)
 }
 
-// SearchWithDefaultScopes 在默认搜索范围（自己的与共享的）外额外附带项目命名空间，供项目话题默认搜索使用。
+// SearchWithDefaultScopes 在默认搜索范围（自己的与共享的）外额外附带项目命名空间，供项目会话默认搜索使用。
 func (c *Client) SearchWithDefaultScopes(ctx context.Context, caller protocol.Bot, query, projectNamespace string, limit int) ([]Record, error) {
 	return c.search(ctx, caller, query, "", projectNamespace, limit)
 }

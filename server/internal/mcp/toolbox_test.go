@@ -654,7 +654,7 @@ func TestToolbox_BoardPostRejectsCardAndSchemaHasNoCard(t *testing.T) {
 	if _, hasCard := boardTool.Properties["card"]; hasCard {
 		t.Fatalf("board_post schema 不应再包含 card 参数")
 	}
-	if _, err := tb.Call(context.Background(), "board_post", `{"text":"说明","card":{"id":"c-1"}}`); err == nil || err.Error() != "卡片已停用，事项请用话题承载" {
+	if _, err := tb.Call(context.Background(), "board_post", `{"text":"说明","card":{"id":"c-1"}}`); err == nil || err.Error() != "卡片已停用，事项请用会话承载" {
 		t.Fatalf("带 card 调用应直接拒绝并给出固定提示: %v", err)
 	}
 	out, err := tb.Call(context.Background(), "board_post", `{"text":"  普通说明  "}`)
@@ -803,7 +803,7 @@ func TestToolbox_ProjectMemoryAliases(t *testing.T) {
 	if _, ok := toolProps(plainTB, "bot_memory_search")["namespace"]; ok {
 		t.Fatal("非项目话题下普通 Bot 的 bot_memory_search 不应暴露 namespace 参数")
 	}
-	if _, err := plainTB.Call(ctx, "bot_memory_search", `{"query":"架构","namespace":"project"}`); err == nil || !strings.Contains(err.Error(), "当前话题不属于项目") {
+	if _, err := plainTB.Call(ctx, "bot_memory_search", `{"query":"架构","namespace":"project"}`); err == nil || !strings.Contains(err.Error(), "当前会话不属于项目") {
 		t.Fatalf("非项目话题使用 project 别名应报错: %v", err)
 	}
 }

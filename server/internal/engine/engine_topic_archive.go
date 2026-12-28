@@ -1,3 +1,5 @@
+// 说明：`topics/` 为历史目录名，内容按会话归档。
+
 package engine
 
 import (
@@ -12,19 +14,19 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// 话题 JSONL 归档与会话轮换常量。
+// 会话 JSONL 归档与会话轮换常量。
 const (
-	// topicArchiveDirName Bot 工作区内的话题归档子目录名。
+	// topicArchiveDirName Bot 工作区内的会话归档子目录名。
 	topicArchiveDirName = "topics"
-	// topicArchiveExt 话题归档文件扩展名。
+	// topicArchiveExt 会话归档文件扩展名。
 	topicArchiveExt = ".jsonl"
-	// topicSessionPrefixLength 话题文件名中用于区分不同话题的会话 ID 前缀长度。
+	// topicSessionPrefixLength 会话文件名中用于区分不同会话的会话 ID 前缀长度。
 	topicSessionPrefixLength = 8
-	// topicFileNameDateLayout 话题归档文件名的时间前缀格式。
+	// topicFileNameDateLayout 会话归档文件名的时间前缀格式。
 	topicFileNameDateLayout = "2006-01-02-1504"
-	// topicDirPerm 创建话题归档目录的默认权限。
+	// topicDirPerm 创建会话归档目录的默认权限。
 	topicDirPerm os.FileMode = 0o755
-	// topicFilePerm 创建话题归档文件的默认权限。
+	// topicFilePerm 创建会话归档文件的默认权限。
 	topicFilePerm os.FileMode = 0o644
 )
 
@@ -186,7 +188,7 @@ func renderTopicJSONL(task protocol.DispatchTask, botName string) string {
 	}
 
 	if task.Label == nil {
-		// 异步子代理内部唤醒提示不写入话题归档，避免污染搜索与后续上下文
+		// 异步子代理内部唤醒提示不写入会话归档，避免污染搜索与后续上下文
 		prompt := task.UserFacingPrompt()
 		if !task.IsSubagentWake() && strings.TrimSpace(prompt) != "" {
 			items = append(items, indexedEntry{nextIdx, makeEntry("user", "prompt", prompt, task.CreatedAt, task.Attachments)})
@@ -244,7 +246,7 @@ func renderTopicJSONL(task protocol.DispatchTask, botName string) string {
 	return buf.String()
 }
 
-// --- 新话题轮换与 Agent 切换 ---
+// --- 新会话轮换与 Agent 切换 ---
 
 func (e *Engine) resetBotContext(bot protocol.Bot) error {
 	return e.resetDefaultThread(bot, nil)
@@ -257,7 +259,7 @@ func (e *Engine) switchBotAgent(bot protocol.Bot, agent protocol.ExternalAgent) 
 	return e.resetDefaultThread(bot, &agent)
 }
 
-// resetDefaultThread 重置 Bot 默认话题：在话题锁内确认旧终端停止后，写盘清理会话与映射，按需切换 Agent。
+// resetDefaultThread 重置 Bot 主会话：在会话锁内确认旧终端停止后，写盘清理会话与映射，按需切换 Agent。
 func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.ExternalAgent) error {
 	var (
 		existing protocol.Bot
@@ -394,12 +396,12 @@ func (e *Engine) resetDefaultThread(bot protocol.Bot, newAgent *protocol.Externa
 		e.broadcastLocked(protocol.EventClearNotifications, protocol.ClearNotificationsEventData{BotID: updated.ID})
 		e.reloadLocked(true)
 		if _, _, ok := e.findThreadLocked(thread.ID); !ok {
-			finalErr = fmt.Errorf("话题 %s 重置后丢失", thread.ID)
+			finalErr = fmt.Errorf("会话 %s 重置后丢失", thread.ID)
 			return
 		}
 		_ = updatedThread
 		if newAgent != nil {
-			e.toastLocked(fmt.Sprintf("已将「%s」切换为 %s 并开启新话题", updated.Name, newAgent.Name), updated.ID)
+			e.toastLocked(fmt.Sprintf("已将「%s」切换为 %s 并清空上下文", updated.Name, newAgent.Name), updated.ID)
 		} else {
 			e.toastLocked(fmt.Sprintf("已清空「%s」的上下文", updated.Name), updated.ID)
 		}

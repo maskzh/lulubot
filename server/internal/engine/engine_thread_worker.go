@@ -15,7 +15,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// 发件箱与每话题 Worker 运行常量。
+// 发件箱与每会话 Worker 运行常量。
 const (
 	// deliveryIOTimeout 消息类单次 IO 硬截止时间。
 	deliveryIOTimeout = 120 * time.Second
@@ -71,7 +71,7 @@ const (
 	deliveryPriorityForce   = 2 // stop(force)。
 )
 
-// threadWorkerState 每话题唯一串行 Worker 句柄。
+// threadWorkerState 每会话唯一串行 Worker 句柄。
 type threadWorkerState struct {
 	id       int64
 	threadID string
@@ -200,7 +200,7 @@ func deliveryKindTimeout(kind string, p deliveryPayload) time.Duration {
 	}
 }
 
-// runThreadWorker 每话题唯一串行 Worker 主循环：只消费不可变载荷并按 (id, attempt) 回报。
+// runThreadWorker 每会话唯一串行 Worker 主循环：只消费不可变载荷并按 (id, attempt) 回报。
 func (e *Engine) runThreadWorker(w *threadWorkerState) {
 	var ensured *workerEnsureCache
 	for {
@@ -307,7 +307,7 @@ func (e *Engine) executeDeliveryJob(job *deliveryJob, cached *workerEnsureCache)
 			}
 		}
 		if thread.Run == nil || thread.Run.TerminalName == "" {
-			return deliveryOutcome{State: deliveryStateFailed, Result: fmt.Sprintf("话题 %s 未启动终端", job.Delivery.ThreadID)}
+			return deliveryOutcome{State: deliveryStateFailed, Result: fmt.Sprintf("会话 %s 未启动终端", job.Delivery.ThreadID)}
 		}
 		termName := thread.Run.TerminalName
 		cwd := adapter.ThreadCWD(thread, agent.Integration)

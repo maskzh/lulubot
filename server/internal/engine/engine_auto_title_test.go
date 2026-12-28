@@ -343,3 +343,48 @@ func TestAutoThreadTitle_ClaudeAiTitleFallback(t *testing.T) {
 		t.Fatalf("缺少 ai-title 文件时应保持原标题: %+v", got2)
 	}
 }
+
+func TestAutoThreadTitle_DefaultTitleCompat(t *testing.T) {
+	if defaultUserThreadTitle != "新会话" {
+		t.Fatalf("新建会话默认标题应为「新会话」，实际 %q", defaultUserThreadTitle)
+	}
+	if !isDefaultUserThreadTitle("新会话") || !isDefaultUserThreadTitle("新话题") {
+		t.Fatalf("isDefaultUserThreadTitle 应同时兼容「新会话」与旧值「新话题」")
+	}
+	if isDefaultUserThreadTitle("自定义标题") {
+		t.Fatalf("非默认标题不应被判定为默认占位标题")
+	}
+
+	e, st := newAuditEngine(t)
+	bot, err := e.createLead(protocol.ExternalAgent{ID: "claude-code", Name: "Claude Code"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := e.createThread(bot.ID, "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.Title != "新会话" || !fresh.TitleAuto {
+		t.Fatalf("新建会话默认标题应为「新会话」且启用自动标题: %+v", fresh)
+	}
+
+	// 模拟存量会话：标题仍是旧默认值「新话题」且 TitleAuto=false，发首条消息后仍应自动命名。
+	legacy, err := e.createThread(bot.ID, "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.doSync(func() {
+		_, _, _ = e.mutateThreadLocked(legacy.ID, func(cur *protocol.Thread) bool {
+			cur.Title = "新话题"
+			cur.TitleAuto = false
+			return true
+		})
+	})
+	if err := e.dispatchUserMessage(legacy.ID, bot, "存量会话自动命名验证", "存量会话自动命名验证", nil, nil, false); err != nil {
+		t.Fatalf("dispatchUserMessage 失败: %v", err)
+	}
+	got := loadThreadByID(t, st, legacy.ID)
+	if got.Title != "存量会话自动命名验证" || !got.TitleAuto {
+		t.Fatalf("旧默认标题会话发首条消息后应自动命名: %+v", got)
+	}
+}

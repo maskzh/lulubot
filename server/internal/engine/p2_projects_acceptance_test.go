@@ -215,9 +215,9 @@ func TestP2ProjectArchiveStopsOnlyProjectThreads(t *testing.T) {
 		t.Fatalf("项目层指令绝不能复制外部目录文件内容:\n%s", string(instr))
 	}
 	for _, want := range []string{
-		"board_post 的 note 只记协作要点，长期结论写进项目记忆（namespace=\"project\"），事项进度一律从话题派生；冷启动注入 <board_snapshot> 态势快照、后续增量走 <board> 事件流，board_snapshot 可查看项目开放话题与未读；不要手改",
-		"派单话题完成并回传后，用 reply(close=true) 关闭；用户话题由用户自己关闭。",
-		"建议用户在项目主页新建话题；不要擅自转到别的话题回复。",
+		"board_post 的 note 只记协作要点，长期结论写进项目记忆（namespace=\"project\"），事项进度一律从会话派生；冷启动注入 <board_snapshot> 态势快照、后续增量走 <board> 事件流，board_snapshot 可查看项目开放会话与未读；不要手改",
+		"派单会话完成并回传后，用 reply(close=true) 关闭；用户会话由用户自己关闭。",
+		"建议用户在项目主页新建会话；不要擅自转到别的会话回复。",
 	} {
 		if !strings.Contains(string(instr), want) {
 			t.Fatalf("项目层托管指令缺少 %q:\n%s", want, string(instr))
@@ -686,7 +686,7 @@ func TestP2BoardPostCardRejectedAndSnapshotReplay(t *testing.T) {
 		r := mcpCallInThread(t, h, c, tc.bot, tc.thread, "board_post", map[string]any{
 			"text": "建卡", "card": map[string]any{"id": "c-deny", "title": "不应创建", "status": "todo"},
 		})
-		if r.Error == nil || !strings.Contains(r.Error.Message, "卡片已停用，事项请用话题承载") {
+		if r.Error == nil || !strings.Contains(r.Error.Message, "卡片已停用，事项请用会话承载") {
 			t.Fatalf("带 card 调用应被拒绝: %+v", r)
 		}
 	}

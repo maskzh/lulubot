@@ -12,8 +12,8 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// ErrRouteUnavailable 回传目标话题不可达（关闭、归档、不存在或成员/身份不匹配）。
-var ErrRouteUnavailable = errors.New("回传目标话题不可达")
+// ErrRouteUnavailable 回传目标会话不可达（关闭、归档、不存在或成员/身份不匹配）。
+var ErrRouteUnavailable = errors.New("回传目标会话不可达")
 
 // boardWakeSpec 事务内创建看板唤醒任务与 board_deliveries 台账的参数。
 type boardWakeSpec struct {
@@ -52,7 +52,7 @@ func (e *Engine) botNameMirrorLocked(botID string) string {
 // appendBoardEntryTx 事务内写入看板事件（含项目冻结校验与去重）。
 func (e *Engine) appendBoardEntryTx(s *txSession, boardKey string, entry store.BoardEntry) (store.BoardEntry, bool, error) {
 	if entry.Kind == store.BoardEntryKindCard {
-		return store.BoardEntry{}, false, fmt.Errorf("卡片已停用，事项请用话题承载")
+		return store.BoardEntry{}, false, fmt.Errorf("卡片已停用，事项请用会话承载")
 	}
 	if isProjectBoardKey(boardKey) {
 		project, ok := e.findProjectLocked(boardKey)
@@ -112,7 +112,7 @@ func (e *Engine) appendBoardReplyEntryCoreTx(s *txSession, task protocol.Dispatc
 	return e.appendBoardEntryTx(s, rootID, entry)
 }
 
-// resolveBoardWakeTargetTx 严格校验唤醒目标话题（身份、开放、项目成员与活跃状态）。
+// resolveBoardWakeTargetTx 严格校验唤醒目标会话（身份、开放、项目成员与活跃状态）。
 func (e *Engine) resolveBoardWakeTargetTx(boardKey string, target protocol.Bot, preferredThreadID string, strict bool) (string, error) {
 	isProject := isProjectBoardKey(boardKey)
 	if isProject {
@@ -126,20 +126,20 @@ func (e *Engine) resolveBoardWakeTargetTx(boardKey string, target protocol.Bot, 
 		if strict {
 			threadID := strings.TrimSpace(preferredThreadID)
 			if threadID == "" {
-				return "", fmt.Errorf("%w：缺少来源话题 FromThreadID", ErrRouteUnavailable)
+				return "", fmt.Errorf("%w：缺少来源会话 FromThreadID", ErrRouteUnavailable)
 			}
 			th, _, ok := e.findThreadLocked(threadID)
 			if !ok {
-				return "", fmt.Errorf("%w：话题 %s 不存在", ErrRouteUnavailable, threadID)
+				return "", fmt.Errorf("%w：会话 %s 不存在", ErrRouteUnavailable, threadID)
 			}
 			if th.BotID != target.ID {
-				return "", fmt.Errorf("%w：话题 %s 不属于目标 Bot", ErrRouteUnavailable, threadID)
+				return "", fmt.Errorf("%w：会话 %s 不属于目标 Bot", ErrRouteUnavailable, threadID)
 			}
 			if ptrValue(th.ProjectID) != project.ID {
-				return "", fmt.Errorf("%w：话题 %s 不属于当前项目", ErrRouteUnavailable, threadID)
+				return "", fmt.Errorf("%w：会话 %s 不属于当前项目", ErrRouteUnavailable, threadID)
 			}
 			if !th.IsOpen() {
-				return "", fmt.Errorf("%w：话题 %s 已关闭", ErrRouteUnavailable, threadID)
+				return "", fmt.Errorf("%w：会话 %s 已关闭", ErrRouteUnavailable, threadID)
 			}
 			if err := e.threadServiceErrLocked(th); err != nil {
 				return "", fmt.Errorf("%w：%v", ErrRouteUnavailable, err)
@@ -148,11 +148,11 @@ func (e *Engine) resolveBoardWakeTargetTx(boardKey string, target protocol.Bot, 
 		}
 		threadID := e.boardWakeThreadForBotLocked(project.ID, target.ID, preferredThreadID)
 		if threadID == "" {
-			return "", fmt.Errorf("%w：项目内没有可用话题", ErrRouteUnavailable)
+			return "", fmt.Errorf("%w：项目内没有可用会话", ErrRouteUnavailable)
 		}
 		th, _, ok := e.findThreadLocked(threadID)
 		if !ok || !th.IsOpen() || th.BotID != target.ID || ptrValue(th.ProjectID) != project.ID {
-			return "", fmt.Errorf("%w：目标话题不可用", ErrRouteUnavailable)
+			return "", fmt.Errorf("%w：目标会话不可用", ErrRouteUnavailable)
 		}
 		if err := e.threadServiceErrLocked(th); err != nil {
 			return "", fmt.Errorf("%w：%v", ErrRouteUnavailable, err)
@@ -162,17 +162,17 @@ func (e *Engine) resolveBoardWakeTargetTx(boardKey string, target protocol.Bot, 
 	if strict {
 		threadID := strings.TrimSpace(preferredThreadID)
 		if threadID == "" {
-			return "", fmt.Errorf("%w：缺少来源话题 FromThreadID", ErrRouteUnavailable)
+			return "", fmt.Errorf("%w：缺少来源会话 FromThreadID", ErrRouteUnavailable)
 		}
 		th, _, ok := e.findThreadLocked(threadID)
 		if !ok {
-			return "", fmt.Errorf("%w：话题 %s 不存在", ErrRouteUnavailable, threadID)
+			return "", fmt.Errorf("%w：会话 %s 不存在", ErrRouteUnavailable, threadID)
 		}
 		if th.BotID != target.ID {
-			return "", fmt.Errorf("%w：话题 %s 不属于目标 Bot", ErrRouteUnavailable, threadID)
+			return "", fmt.Errorf("%w：会话 %s 不属于目标 Bot", ErrRouteUnavailable, threadID)
 		}
 		if !th.IsOpen() {
-			return "", fmt.Errorf("%w：话题 %s 已关闭，保持关闭不自动重开", ErrRouteUnavailable, threadID)
+			return "", fmt.Errorf("%w：会话 %s 已关闭，保持关闭不自动重开", ErrRouteUnavailable, threadID)
 		}
 		if err := e.threadServiceErrLocked(th); err != nil {
 			return "", fmt.Errorf("%w：%v", ErrRouteUnavailable, err)
@@ -181,11 +181,11 @@ func (e *Engine) resolveBoardWakeTargetTx(boardKey string, target protocol.Bot, 
 	}
 	threadID := e.boardWakeThreadForBotLocked(boardKey, target.ID, preferredThreadID)
 	if threadID == "" {
-		return "", fmt.Errorf("%w：目标话题不存在", ErrRouteUnavailable)
+		return "", fmt.Errorf("%w：目标会话不存在", ErrRouteUnavailable)
 	}
 	th, _, ok := e.findThreadLocked(threadID)
 	if !ok || !th.IsOpen() || th.BotID != target.ID {
-		return "", fmt.Errorf("%w：目标话题不可用", ErrRouteUnavailable)
+		return "", fmt.Errorf("%w：目标会话不可用", ErrRouteUnavailable)
 	}
 	if err := e.threadServiceErrLocked(th); err != nil {
 		return "", fmt.Errorf("%w：%v", ErrRouteUnavailable, err)
@@ -308,7 +308,7 @@ func (e *Engine) enqueueBoardWakeTx(s *txSession, spec boardWakeSpec) (bool, err
 				}
 			}
 			if !reusable {
-				// 同一事件对同一目标话题已登记/已消费，幂等返回
+				// 同一事件对同一目标会话已登记/已消费，幂等返回
 				return false, nil
 			}
 		}
@@ -541,17 +541,17 @@ func (e *Engine) forwardReplyTx(s *txSession, task protocol.DispatchTask, strict
 	now := e.clock().UTC()
 	targetThreadID := ptrValue(task.FromThreadID)
 	if strings.TrimSpace(targetThreadID) == "" {
-		return routeUnavailable(strict, "缺少来源话题 FromThreadID")
+		return routeUnavailable(strict, "缺少来源会话 FromThreadID")
 	}
 	th, _, exists := e.findThreadLocked(targetThreadID)
 	if !exists {
-		return routeUnavailable(strict, fmt.Sprintf("话题 %s 不存在", targetThreadID))
+		return routeUnavailable(strict, fmt.Sprintf("会话 %s 不存在", targetThreadID))
 	}
 	if th.BotID != requester.ID {
-		return routeUnavailable(strict, fmt.Sprintf("话题 %s 不属于「%s」", targetThreadID, requester.Name))
+		return routeUnavailable(strict, fmt.Sprintf("会话 %s 不属于「%s」", targetThreadID, requester.Name))
 	}
 	if !th.IsOpen() {
-		return routeUnavailable(strict, fmt.Sprintf("话题 %s 已关闭，保持关闭不自动重开", targetThreadID))
+		return routeUnavailable(strict, fmt.Sprintf("会话 %s 已关闭，保持关闭不自动重开", targetThreadID))
 	}
 	if err := e.threadServiceErrLocked(th); err != nil {
 		return routeUnavailable(strict, err.Error())
@@ -559,7 +559,7 @@ func (e *Engine) forwardReplyTx(s *txSession, task protocol.DispatchTask, strict
 	if projectID := ptrValue(th.ProjectID); projectID != "" {
 		project, found := e.findProjectLocked(projectID)
 		if !found || project.Status != protocol.ProjectStatusActive {
-			return routeUnavailable(strict, "话题所属项目已归档")
+			return routeUnavailable(strict, "会话所属项目已归档")
 		}
 		sender, ok := e.findBotLocked(task.BotID)
 		if !ok || !isBotProjectMember(project, sender) || !isBotProjectMember(project, requester) {
@@ -949,23 +949,23 @@ func (e *Engine) forwardBotSupplementTx(s *txSession, caller, requester protocol
 		}
 	}
 	if targetThreadID == "" {
-		return fmt.Errorf("%w：缺少来源话题 FromThreadID", ErrRouteUnavailable)
+		return fmt.Errorf("%w：缺少来源会话 FromThreadID", ErrRouteUnavailable)
 	}
 	th, _, ok := e.findThreadLocked(targetThreadID)
 	if !ok {
-		return fmt.Errorf("%w：话题 %s 不存在", ErrRouteUnavailable, targetThreadID)
+		return fmt.Errorf("%w：会话 %s 不存在", ErrRouteUnavailable, targetThreadID)
 	}
 	if th.BotID != requester.ID {
-		return fmt.Errorf("%w：话题 %s 不属于「%s」", ErrRouteUnavailable, targetThreadID, requester.Name)
+		return fmt.Errorf("%w：会话 %s 不属于「%s」", ErrRouteUnavailable, targetThreadID, requester.Name)
 	}
 	if !th.IsOpen() {
-		return fmt.Errorf("%w：话题 %s 已关闭", ErrRouteUnavailable, targetThreadID)
+		return fmt.Errorf("%w：会话 %s 已关闭", ErrRouteUnavailable, targetThreadID)
 	}
 	if err := e.threadServiceErrLocked(th); err != nil {
 		return fmt.Errorf("%w：%v", ErrRouteUnavailable, err)
 	}
 	if isProject && ptrValue(th.ProjectID) != project.ID {
-		return fmt.Errorf("%w：话题 %s 不属于当前项目", ErrRouteUnavailable, targetThreadID)
+		return fmt.Errorf("%w：会话 %s 不属于当前项目", ErrRouteUnavailable, targetThreadID)
 	}
 	senderID := caller.ID
 	dp := body

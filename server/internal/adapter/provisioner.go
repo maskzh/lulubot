@@ -187,7 +187,7 @@ func PrepareWorkspace(opts PrepareOptions) error {
 	return prepareWorkspaceCore(opts.Bot.WorkspacePath, opts.Bot, opts.Agent, opts, nil)
 }
 
-// ThreadPrepareOptions 准备单个话题托管运行目录所需的上下文参数。
+// ThreadPrepareOptions 准备单个会话托管运行目录所需的上下文参数。
 type ThreadPrepareOptions struct {
 	Thread               protocol.Thread
 	Bot                  protocol.Bot
@@ -203,7 +203,7 @@ type ThreadPrepareOptions struct {
 	MemoryNamespaces     []string
 }
 
-// ResolveLaunchMode 按引擎能力与是否有目标目录决定新话题的启动模式。
+// ResolveLaunchMode 按引擎能力与是否有目标目录决定新会话的启动模式。
 func ResolveLaunchMode(integration protocol.AgentIntegration, targetDir *string) string {
 	if targetDir != nil && strings.TrimSpace(*targetDir) != "" && integration == protocol.IntegrationClaudeCode {
 		return protocol.ThreadLaunchModeDirect
@@ -211,7 +211,7 @@ func ResolveLaunchMode(integration protocol.AgentIntegration, targetDir *string)
 	return protocol.ThreadLaunchModeHosted
 }
 
-// ThreadCWD 返回话题启动时的实际工作目录（direct 模式为授权目标目录，其余为托管运行目录）。
+// ThreadCWD 返回会话启动时的实际工作目录（direct 模式为授权目标目录，其余为托管运行目录）。
 func ThreadCWD(thread protocol.Thread, integration protocol.AgentIntegration) string {
 	if thread.LaunchMode == protocol.ThreadLaunchModeDirect && integration == protocol.IntegrationClaudeCode &&
 		thread.TargetDir != nil && strings.TrimSpace(*thread.TargetDir) != "" {
@@ -220,11 +220,11 @@ func ThreadCWD(thread protocol.Thread, integration protocol.AgentIntegration) st
 	return thread.RunDir
 }
 
-// PrepareThreadWorkspace 幂等准备话题托管运行目录：生成指令、引擎配置与目标目录软链，绝不写入外部目标目录。
+// PrepareThreadWorkspace 幂等准备会话托管运行目录：生成指令、引擎配置与目标目录软链，绝不写入外部目标目录。
 func PrepareThreadWorkspace(opts ThreadPrepareOptions) error {
 	runDir := strings.TrimSpace(opts.Thread.RunDir)
 	if runDir == "" {
-		return fmt.Errorf("话题 %s 缺少运行目录", opts.Thread.ID)
+		return fmt.Errorf("会话 %s 缺少运行目录", opts.Thread.ID)
 	}
 	targetDir := ""
 	if opts.Thread.TargetDir != nil {
@@ -422,7 +422,7 @@ func ensureClaudeInstructionsLink(workspace string) error {
 	return os.Symlink(DefaultInstructionsFileName, linkPath)
 }
 
-// LaunchOptions 生成话题启动命令的可选参数。
+// LaunchOptions 生成会话启动命令的可选参数。
 type LaunchOptions struct {
 	SharedWorkspacePath string
 	HomeDir             string
@@ -433,7 +433,7 @@ type LaunchOptions struct {
 // SessionIDPlaceholder 外部 Agent 启动 / 恢复命令模板中的会话 ID 占位符。
 const SessionIDPlaceholder = "{session_id}"
 
-// LaunchCommand 为指定话题生成启动命令（按 LaunchMode 与引擎能力矩阵拼装参数）。
+// LaunchCommand 为指定会话生成启动命令（按 LaunchMode 与引擎能力矩阵拼装参数）。
 func LaunchCommand(thread protocol.Thread, bot protocol.Bot, agent protocol.ExternalAgent, helpers Helpers, opts LaunchOptions) []string {
 	integration := agent.Integration
 	terminalName := ""
@@ -589,7 +589,7 @@ func subagentTrustArguments(integration protocol.AgentIntegration, workspace str
 	}
 }
 
-// threadExtraTrustPaths 返回话题需要额外授权（非 cwd）的目录：sharedPaths 为跨 Bot 共享目录，
+// threadExtraTrustPaths 返回会话需要额外授权（非 cwd）的目录：sharedPaths 为跨 Bot 共享目录，
 // targetPaths 为目标目录（hosted 模式额外包含 RunDir/target 软链）。
 func threadExtraTrustPaths(thread protocol.Thread, sharedWorkspacePath string) (sharedPaths, targetPaths []string) {
 	runDir := thread.RunDir
@@ -609,7 +609,7 @@ func threadExtraTrustPaths(thread protocol.Thread, sharedWorkspacePath string) (
 	return sharedPaths, targetPaths
 }
 
-// threadTrustArguments 生成话题启动时的目录信任与授权参数（兼容 hosted 与 direct 模式）。
+// threadTrustArguments 生成会话启动时的目录信任与授权参数（兼容 hosted 与 direct 模式）。
 func threadTrustArguments(integration protocol.AgentIntegration, thread protocol.Thread, cwd, sharedWorkspacePath string) []string {
 	basePaths := trustPaths(cwd)
 	sharedPaths, targetPaths := threadExtraTrustPaths(thread, sharedWorkspacePath)
@@ -651,7 +651,7 @@ func threadTrustArguments(integration protocol.AgentIntegration, thread protocol
 	}
 }
 
-// claudeThreadSettingsPath 返回话题 RunDir 内的 Claude Code 本地设置路径。
+// claudeThreadSettingsPath 返回会话 RunDir 内的 Claude Code 本地设置路径。
 func claudeThreadSettingsPath(runDir string) string {
 	return filepath.Join(runDir, ".claude", "settings.local.json")
 }
@@ -666,7 +666,7 @@ func claudePermissionPattern(dir string) string {
 	return "//" + strings.TrimPrefix(filepath.ToSlash(filepath.Clean(dir)), "/") + "/**"
 }
 
-// mergeClaudeThreadPermissions 将共享目录与目标目录的 additionalDirectories 与 allow 权限合并写入话题本地设置，
+// mergeClaudeThreadPermissions 将共享目录与目标目录的 additionalDirectories 与 allow 权限合并写入会话本地设置，
 // 供 hosted（cwd 为 RunDir，自动加载 .claude/settings.local.json）与 direct（经 --settings 显式加载）两种模式使用。
 func mergeClaudeThreadPermissions(runDir string, thread protocol.Thread, sharedWorkspacePath string) error {
 	if strings.TrimSpace(runDir) == "" {

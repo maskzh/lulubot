@@ -187,7 +187,7 @@ func (b *engineMCPBackend) ScheduleUpdate(_ context.Context, caller mcp.Caller, 
 	return "已更新定时任务：\n" + formatScheduleDetail(updated, false), nil
 }
 
-// syncScheduleThreadTitle 同步定时任务话题标题与任务名称一致。
+// syncScheduleThreadTitle 同步定时任务会话标题与任务名称一致。
 func (b *engineMCPBackend) syncScheduleThreadTitle(sc protocol.BotSchedule) {
 	if sc.ThreadID == "" || strings.TrimSpace(sc.Name) == "" {
 		return

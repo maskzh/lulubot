@@ -137,7 +137,7 @@ func (e *Engine) markConversationReadToLatestLocked(conversationID string) {
 	}
 }
 
-// setConversationPinnedLocked 设置指定 Bot（默认话题）的置顶状态并广播变更；找不到时返回 false。
+// setConversationPinnedLocked 设置指定 Bot（主会话）的置顶状态并广播变更；找不到时返回 false。
 func (e *Engine) setConversationPinnedLocked(threadID string, pinned bool) bool {
 	for i := range e.bots {
 		if e.bots[i].ID != threadID {

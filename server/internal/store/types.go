@@ -17,7 +17,7 @@ const (
 	RetiredInboxSkillName            = "lulubot-inbox"    // RetiredInboxSkillName 已停用的旧内置收件箱技能目录名（启动时自动清理）。
 	BotsSharedDirName                = "shared"           // BotsSharedDirName Bot 间共享协作子目录名。
 	ConfigDirName                    = "config"           // ConfigDirName 低频配置子目录名（server.json / agents.json / mcps.json / secrets.json）。
-	ThreadsDirName                   = "threads"          // ThreadsDirName 非默认话题托管运行目录在数据根目录下的子目录名。
+	ThreadsDirName                   = "threads"          // ThreadsDirName 非主会话托管运行目录在数据根目录下的子目录名。
 	MaxPersistedTasksPerConversation = 200                // MaxPersistedTasksPerConversation 每个会话保留的最近终态任务条数上限。
 	MaxPersistedSurfaces             = 200                // MaxPersistedSurfaces 已结束卡片保留上限（活跃卡片始终保留）。
 	HistoryFileName                  = "history.jsonl"    // HistoryFileName 被淘汰任务归档文件名。
@@ -30,7 +30,7 @@ const (
 	BoardEntryKindCard               = "card"             // BoardEntryKindCard 历史卡片条目类型（只读兼容：重放时忽略投影，新写入拒绝）。
 	BoardEntryKindFeedback           = "feedback"         // BoardEntryKindFeedback 用户通过引用历史消息追加的反馈条目类型。
 	BoardEntryKindSubagent           = "subagent"         // BoardEntryKindSubagent 异步编码子代理汇报（完成/阻塞/退出）条目类型。
-	BoardEntryKindRead               = "read"             // BoardEntryKindRead 话题已读水位推进条目类型。
+	BoardEntryKindRead               = "read"             // BoardEntryKindRead 会话已读水位推进条目类型。
 	BoardEntryKindWake               = "wake"             // BoardEntryKindWake 自动唤醒扣次条目类型。
 	BoardEntryKindSystem             = "system"           // BoardEntryKindSystem 引擎写入的系统状态/熔断条目类型。
 	subagentDeliverableFilePrefix    = "subagent-"        // subagentDeliverableFilePrefix 异步子代理可选交付文件名前缀。

@@ -116,7 +116,7 @@ func (e *Engine) launchStartupReconcile() {
 	e.startupKickThreads = nil
 }
 
-// reconcileDeliveryTerminalName 解析投递所属终端名：优先载荷记录，其次按话题代次推导。
+// reconcileDeliveryTerminalName 解析投递所属终端名：优先载荷记录，其次按会话代次推导。
 func (e *Engine) reconcileDeliveryTerminalName(d store.Delivery, p deliveryPayload) string {
 	if strings.TrimSpace(p.TerminalName) != "" {
 		return p.TerminalName
@@ -368,7 +368,7 @@ func (e *Engine) reconcileRunningTasksInvariantTx(s *txSession, nowMs int64) err
 	return nil
 }
 
-// reconcileOrphanTerminals 停止运行时中已无话题归属的线程终端（含删除 Bot 后遗留终端）。
+// reconcileOrphanTerminals 停止运行时中已无会话归属的线程终端（含删除 Bot 后遗留终端）。
 func (e *Engine) reconcileOrphanTerminals(ctx context.Context) {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
 		return
@@ -401,7 +401,7 @@ func (e *Engine) reconcileOrphanTerminals(ctx context.Context) {
 		}
 		if strings.HasPrefix(name, prefix) {
 			if err := e.runtime.StopTerminal(ctx, name); err != nil {
-				log.Printf("[engine] 回收旧代次或已关闭话题终端 %s 失败：%v", name, err)
+				log.Printf("[engine] 回收旧代次或已关闭会话终端 %s 失败：%v", name, err)
 			}
 			continue
 		}

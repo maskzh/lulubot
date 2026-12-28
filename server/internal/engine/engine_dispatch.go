@@ -23,15 +23,15 @@ const (
 	// coldStartHistoryMaxRunes 补注最近问答原文的总字数预算（rune，含轮次分隔符）。
 	coldStartHistoryMaxRunes = 4000
 	// coldStartHistoryHeaderFormat 冷启动首条消息前补注最近问答上下文的格式模板。
-	coldStartHistoryHeaderFormat = "【本话题最近的问答记录（原文节选）】\n%s\n\n【当前消息】\n%s"
+	coldStartHistoryHeaderFormat = "【本会话最近的问答记录（原文节选）】\n%s\n\n【当前消息】\n%s"
 	// coldStartHistoryTurnFormat 单轮历史问答的格式模板。
 	coldStartHistoryTurnFormat = "%s：%s\n助手：%s"
 	// coldStartHistoryPendingFormat 当前未答任务原文的格式模板。
 	coldStartHistoryPendingFormat = "%s（当前未答任务，供参考）：%s"
 	// coldStartHistoryTurnSeparator 多轮历史问答之间的分隔符。
 	coldStartHistoryTurnSeparator = "\n\n"
-	// sameTargetDirHintFormat 多话题共享同一目标目录时插入给后到话题的 worktree 建议提示。
-	sameTargetDirHintFormat = "提示：话题「%s」正与当前话题共用同一目标目录 %s，同时写入可能互相干扰，建议改用独立 worktree（把 worktree 路径作为新话题的目标目录）。"
+	// sameTargetDirHintFormat 多会话共享同一目标目录时插入给后到会话的 worktree 建议提示。
+	sameTargetDirHintFormat = "提示：会话「%s」正与当前会话共用同一目标目录 %s，同时写入可能互相干扰，建议改用独立 worktree（把 worktree 路径作为新会话的目标目录）。"
 )
 
 // coldStartEnvelopeKind 当前投递信封已包含的提问内容种类，用于决定冷启动补注哪些未答原文。
@@ -115,7 +115,7 @@ func (e *Engine) mutateTaskCondTx(s *txSession, taskID string, mutate func(tk *p
 	return cand, true, nil
 }
 
-// --- 话题任务投递 ---
+// --- 会话任务投递 ---
 
 func (e *Engine) dispatchUserMessage(
 	threadID string,
@@ -154,11 +154,11 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 		}
 		th, _, ok := e.findThreadLocked(threadID)
 		if !ok || th.BotID != targetBot.ID {
-			resolveErr = fmt.Errorf("话题不存在：%s", threadID)
+			resolveErr = fmt.Errorf("会话不存在：%s", threadID)
 			return
 		}
 		if !th.IsOpen() {
-			resolveErr = fmt.Errorf("话题已关闭：%s", threadID)
+			resolveErr = fmt.Errorf("会话已关闭：%s", threadID)
 			return
 		}
 		targetThread = th
@@ -197,8 +197,8 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	if displayPrompt == "" && !hasAttachments && len(segments) == 0 {
 		displayPrompt = prompt
 	}
-	// 新话题首条用户消息到达时，立即用内容首句作为占位标题。
-	if canAutoTitleThread(targetThread) && strings.TrimSpace(targetThread.Title) == defaultUserThreadTitle {
+	// 新会话首条用户消息到达时，立即用内容首句作为占位标题。
+	if canAutoTitleThread(targetThread) && isDefaultUserThreadTitle(targetThread.Title) {
 		titleSource := displayPrompt
 		if strings.TrimSpace(titleSource) == "" {
 			titleSource = prompt
@@ -296,17 +296,17 @@ func (e *Engine) dispatchUserMessageWithIMSource(
 	return nil
 }
 
-// submitNewTask 在主循环内原子重验话题开放且非 stopping，再写盘任务、刷新并入队，避免归档附件期间话题关闭仍收下任务。
+// submitNewTask 在主循环内原子重验会话开放且非 stopping，再写盘任务、刷新并入队，避免归档附件期间会话关闭仍收下任务。
 func (e *Engine) submitNewTask(task protocol.DispatchTask, bot protocol.Bot, afterStore func()) error {
 	var submitErr error
 	if !e.doSync(func() {
 		th, _, ok := e.findThreadLocked(task.ThreadID)
 		if !ok || th.BotID != bot.ID {
-			submitErr = fmt.Errorf("话题不存在：%s", task.ThreadID)
+			submitErr = fmt.Errorf("会话不存在：%s", task.ThreadID)
 			return
 		}
 		if !th.IsOpen() {
-			submitErr = fmt.Errorf("话题已关闭：%s", task.ThreadID)
+			submitErr = fmt.Errorf("会话已关闭：%s", task.ThreadID)
 			return
 		}
 		if svcErr := e.threadServiceErrLocked(th); svcErr != nil {
@@ -327,7 +327,7 @@ func (e *Engine) submitNewTask(task protocol.DispatchTask, bot protocol.Bot, aft
 	return submitErr
 }
 
-// enqueueOrDeliverTaskLocked 同话题串行：已有运行中或排队任务时保持排队，否则立即投递。
+// enqueueOrDeliverTaskLocked 同会话串行：已有运行中或排队任务时保持排队，否则立即投递。
 func (e *Engine) enqueueOrDeliverTaskLocked(task protocol.DispatchTask, bot protocol.Bot) {
 	if task.ThreadID == "" {
 		task.ThreadID = bot.ID
@@ -357,7 +357,7 @@ func (e *Engine) hasQueuedTaskOnThreadLocked(threadID, excludeTaskID string) boo
 	return false
 }
 
-// flushThreadQueueLocked 当前话题空闲时拉起最早排队的任务。
+// flushThreadQueueLocked 当前会话空闲时拉起最早排队的任务。
 func (e *Engine) flushThreadQueueLocked(threadID string) {
 	if s := e.activeTxOnLoop(); s != nil {
 		s.AfterCommit(func() { e.flushThreadQueueLocked(threadID) })
@@ -515,7 +515,7 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 		}
 		latest := rec.Task
 		if !protocol.IsPendingTaskStatus(latest.Status) {
-			// 已完成/已取消/已失败：幂等返回，绝不打断同话题下一单。
+			// 已完成/已取消/已失败：幂等返回，绝不打断同会话下一单。
 			return nil
 		}
 		threadID := latest.ConversationID()
@@ -643,7 +643,7 @@ func (e *Engine) markWorkingLocked(threadID string, bot protocol.Bot) {
 
 // --- 底层运行时投递（Worker 专用快照查询） ---
 
-// threadRuntimeTarget 返回话题当前有效的终端名、工作目录与 Bot 配置。
+// threadRuntimeTarget 返回会话当前有效的终端名、工作目录与 Bot 配置。
 func (e *Engine) threadRuntimeTarget(threadID string) (protocol.Thread, protocol.Bot, protocol.ExternalAgent, bool) {
 	var (
 		thread protocol.Thread
@@ -739,7 +739,7 @@ func (e *Engine) speakerLabelForTask(task protocol.DispatchTask) string {
 	return "用户"
 }
 
-// augmentColdStartMessage 为未绑定会话的冷启动首条消息注入本话题最近问答原文。
+// augmentColdStartMessage 为未绑定会话的冷启动首条消息注入本会话最近问答原文。
 func (e *Engine) augmentColdStartMessage(threadID string, message string, history coldStartHistoryInput) string {
 	if history.DedupePendingInMessage && len(history.PendingPrompts) > 0 {
 		filtered := make([]string, 0, len(history.PendingPrompts))
@@ -873,7 +873,7 @@ func truncateRunesToBudget(text string, limit int) string {
 	return string(runes[:limit-len(suffix)]) + boardTruncateSuffix
 }
 
-// syncThreadSession 同步话题会话绑定到引擎状态与磁盘。
+// syncThreadSession 同步会话绑定到引擎状态与磁盘。
 func (e *Engine) syncThreadSession(threadID string, session protocol.ThreadSession) error {
 	var writeErr error
 	if !e.doSync(func() {
@@ -884,7 +884,7 @@ func (e *Engine) syncThreadSession(threadID string, session protocol.ThreadSessi
 	return writeErr
 }
 
-// sameTargetDirHintForThread 若其他活跃话题与当前话题解析到同一目标目录，返回 worktree 建议提示。
+// sameTargetDirHintForThread 若其他活跃会话与当前会话解析到同一目标目录，返回 worktree 建议提示。
 func (e *Engine) sameTargetDirHintForThread(threadID string) string {
 	var hint string
 	e.doSync(func() {

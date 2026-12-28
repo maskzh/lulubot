@@ -105,7 +105,7 @@ const (
 	MethodResume = "resume"
 	// MethodTaskHistory 分页读取会话更早历史任务方法。
 	MethodTaskHistory = "taskHistory"
-	// MethodSearchMessages 按关键词搜索会话消息（含历史话题归档）方法。
+	// MethodSearchMessages 按关键词搜索会话消息（含历史会话归档）方法。
 	MethodSearchMessages = "searchMessages"
 	// MethodReadFile 分块读取服务端文件方法。
 	MethodReadFile = "readFile"
@@ -175,15 +175,15 @@ const (
 	MethodCancelTask = "cancelTask"
 	// MethodStopConversation 停止会话当前运行方法。
 	MethodStopConversation = "stopConversation"
-	// MethodCreateThread 在指定 Bot 下新建话题方法。
+	// MethodCreateThread 在指定 Bot 下新建会话方法。
 	MethodCreateThread = "createThread"
-	// MethodCloseThread 关闭指定话题方法。
+	// MethodCloseThread 关闭指定会话方法。
 	MethodCloseThread = "closeThread"
-	// MethodRenameThread 重命名指定话题方法。
+	// MethodRenameThread 重命名指定会话方法。
 	MethodRenameThread = "renameThread"
-	// MethodReopenThread 重新打开已关闭话题方法。
+	// MethodReopenThread 重新打开已关闭会话方法。
 	MethodReopenThread = "reopenThread"
-	// MethodListClosedThreads 分页列出项目已关闭话题方法。
+	// MethodListClosedThreads 分页列出项目已关闭会话方法。
 	MethodListClosedThreads = "listClosedThreads"
 	// MethodRunScheduleNow 立即触发一次定时任务方法。
 	MethodRunScheduleNow = "runScheduleNow"
@@ -249,7 +249,7 @@ const (
 	EventAgents = "agents"
 	// EventInstalledAgents 已安装 Agent ID 列表替换事件。
 	EventInstalledAgents = "installedAgents"
-	// EventThreads 话题列表增量变更事件（upserted / removedIds）。
+	// EventThreads 会话列表增量变更事件（upserted / removedIds）。
 	EventThreads = "threads"
 	// EventTasks 最近任务窗口整份替换事件。
 	EventTasks = "tasks"
@@ -261,13 +261,13 @@ const (
 	EventSurfaces = "surfaces"
 	// EventSchedules 定时任务列表替换事件。
 	EventSchedules = "schedules"
-	// EventThreadStatuses 各话题运行态字典替换事件。
+	// EventThreadStatuses 各会话运行态字典替换事件。
 	EventThreadStatuses = "threadStatuses"
-	// EventSessionTitles 各话题会话标题字典替换事件。
+	// EventSessionTitles 各会话标题字典替换事件。
 	EventSessionTitles = "sessionTitles"
-	// EventThreadActivities 各话题实时过程活动字典替换事件。
+	// EventThreadActivities 各会话实时过程活动字典替换事件。
 	EventThreadActivities = "threadActivities"
-	// EventSubagents 各话题子代理列表替换事件。
+	// EventSubagents 各会话子代理列表替换事件。
 	EventSubagents = "subagents"
 	// EventIMStatuses 各 Bot IM 渠道连接状态列表替换事件。
 	EventIMStatuses = "imStatuses"

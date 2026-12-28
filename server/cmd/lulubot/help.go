@@ -14,8 +14,8 @@ const (
   lulubot tasks [Bot 名] [-n 条数]    查看最近任务与回复
 `
 	sendCmdUsage = `用法：
-  lulubot send <Bot 名> [--] <消息>        给指定 Bot 的默认话题发送用户消息
-  lulubot send --thread <话题> [--] <消息>  发送到指定开放话题
+  lulubot send <Bot 名> [--] <消息>        给指定 Bot 的主会话发送用户消息
+  lulubot send --thread <会话> [--] <消息>  发送到指定开放会话
 `
 	mcpCmdUsage = `用法：
   lulubot mcp [serve] [--home <dir>]                               stdio MCP 代理入口
@@ -33,7 +33,7 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 ## 连接与输出
 - 默认连接本机运行中的 lulubot server：~/.lulubot/run/server.sock（数据目录可用环境变量 LULUBOT_HOME 覆盖）。
 - 成功退出码 0，失败退出码 1；正常结果写 stdout，错误写 stderr。
-- 名称解析：Bot、话题、Agent、任务、定时任务、交互卡片均可用 ID、名称或唯一 ID 前缀；有歧义时改用完整 ID。
+- 名称解析：Bot、会话、Agent、任务、定时任务、交互卡片均可用 ID、名称或唯一 ID 前缀；有歧义时改用完整 ID。
 
 ## 重要：写操作全部是「整份对象提交」，不支持增量更新
 - 服务端协议层的写接口都是整份替换：updateServerSettings、updateBot、updateAgent、updateIMChannel、updateBot 等
@@ -106,7 +106,7 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 
 ### 会话 / 任务 / 卡片 / 子代理
 - lulubot send <Bot 名> <消息>
-- lulubot send --thread <话题> [--] <消息>
+- lulubot send --thread <会话> [--] <消息>
 - lulubot task retry <任务ID> | task cancel <任务ID>
 - lulubot chat stop <会话ID>
 - lulubot chat read <Bot|会话ID> [--at <RFC3339时间>]
@@ -117,24 +117,24 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 - lulubot surface dismiss <卡片ID>
 - lulubot subagent stop <子代理名称>
 
-### 项目与话题
+### 项目与会话
 - lulubot project create --name <名> [--dir <目录>] [--lead <Bot>]
 - lulubot project update <项目> [--name <名>] [--dir <目录>] [--clear-dir] [--lead <Bot>]
 - lulubot project invite <项目> <Bot> | remove-member <项目> <Bot>
 - lulubot project archive <项目> [--yes]          不带 --yes 只做预检并返回阻塞项
 - lulubot thread create <Bot> [--title <标题>] [--project <项目>] [--target-dir <目录>]
-- lulubot thread list 默认只列用户可见话题，--all 包含定时任务 / 派单等系统后台话题
-- lulubot thread rename <话题> <新标题>
-- lulubot thread close <话题>
+- lulubot thread list 默认只列用户可见会话，--all 包含定时任务 / 派单等系统后台会话
+- lulubot thread rename <会话> <新标题>
+- lulubot thread close <会话>
 
 ### 定时任务
 - lulubot schedule create <Bot> --name <名> --prompt <内容> (--cron <expr> | --in <秒> | --at <时间>)
-                                [--session-mode isolated|main] [--max-runs N] [--rotate-runs N] [--delivery-thread <话题>]
-  经 MCP schedule_create 创建，属于字段级增量语义（只传本次字段）；--delivery-thread 指定主动 post 的投递目标话题，仅 --session-mode isolated 支持。
+                                [--session-mode isolated|main] [--max-runs N] [--rotate-runs N] [--delivery-thread <会话>]
+  经 MCP schedule_create 创建，属于字段级增量语义（只传本次字段）；--delivery-thread 指定主动 post 的投递目标会话，仅 --session-mode isolated 支持。
 - lulubot schedule update <任务ID或名称> [--name <名>] [--prompt <内容>] [--cron <expr>] [--at <时间>]
                                 [--enable | --disable] [--max-runs N] [--rotate-runs N]
-                                [--delivery-thread <话题> | --clear-delivery-thread]
-  经 MCP schedule_update 修改，只更新传入字段；--delivery-thread 仅 isolated 任务支持，--clear-delivery-thread 恢复默认投递到 Bot 默认话题。
+                                [--delivery-thread <会话> | --clear-delivery-thread]
+  经 MCP schedule_update 修改，只更新传入字段；--delivery-thread 仅 isolated 任务支持，--clear-delivery-thread 恢复默认投递到 Bot 主会话。
 - lulubot schedule run <任务ID或名称>
 - lulubot schedule enable <任务ID或名称> | schedule disable <任务ID或名称>
 - lulubot schedule delete <任务ID或名称>

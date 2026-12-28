@@ -9,23 +9,23 @@ import (
 
 // Thread 种类常量。
 const (
-	// ThreadKindDefault 每个 Bot 唯一的默认话题（沿用 botId 作为话题 ID）。
+	// ThreadKindDefault 每个 Bot 唯一的主会话（沿用 botId 作为会话 ID）。
 	ThreadKindDefault = "default"
-	// ThreadKindUser 用户新建的话题。
+	// ThreadKindUser 用户新建的会话。
 	ThreadKindUser = "user"
-	// ThreadKindDispatch Bot 协作派单新建的话题。
+	// ThreadKindDispatch Bot 协作派单新建的会话。
 	ThreadKindDispatch = "dispatch"
-	// ThreadKindSchedule 独立定时任务话题。
+	// ThreadKindSchedule 独立定时任务会话。
 	ThreadKindSchedule = "schedule"
-	// ScheduleThreadIDPrefix 独立定时任务话题的稳定 ID 前缀。
+	// ScheduleThreadIDPrefix 独立定时任务会话的稳定 ID 前缀。
 	ScheduleThreadIDPrefix = "thread-"
 )
 
 // Thread 状态常量。
 const (
-	// ThreadStatusOpen 话题开放可投递。
+	// ThreadStatusOpen 会话开放可投递。
 	ThreadStatusOpen = "open"
-	// ThreadStatusClosed 话题已关闭（立即回收终端）。
+	// ThreadStatusClosed 会话已关闭（立即回收终端）。
 	ThreadStatusClosed = "closed"
 )
 
@@ -59,13 +59,13 @@ const (
 
 // Thread 终端名相关常量。
 const (
-	// threadTerminalPrefix 话题终端名前缀，用于与子代理及旧命名区分。
+	// threadTerminalPrefix 会话终端名前缀，用于与子代理及旧命名区分。
 	threadTerminalPrefix = "th-"
-	// threadTerminalGenSep 话题终端名中代次段分隔符。
+	// threadTerminalGenSep 会话终端名中代次段分隔符。
 	threadTerminalGenSep = "-g"
 )
 
-// Thread 单个话题元数据（state/threads.json）。
+// Thread 单个会话元数据（state/threads.json）。
 type Thread struct {
 	ID        string  `json:"id"`
 	BotID     string  `json:"botId"`
@@ -83,14 +83,14 @@ type Thread struct {
 	Generation int           `json:"generation"`
 	Run        *ThreadRun    `json:"run,omitempty"`
 	ScheduleID *string       `json:"scheduleId,omitempty"`
-	// DispatchedByBotID 派单话题的发起 Bot（Kind=dispatch 创建时写入，用于界面显示「派单方 → 成员」；其余种类为空）。
+	// DispatchedByBotID 派单会话的发起 Bot（Kind=dispatch 创建时写入，用于界面显示「派单方 → 成员」；其余种类为空）。
 	DispatchedByBotID *string   `json:"dispatchedByBotId,omitempty"`
 	CreatedAt         Timestamp `json:"createdAt"`
 	UpdatedAt         Timestamp `json:"updatedAt"`
 	LastActiveAt      Timestamp `json:"lastActiveAt"`
 }
 
-// ThreadSession 话题外部引擎会话绑定。
+// ThreadSession 会话的外部引擎会话绑定。
 type ThreadSession struct {
 	Integration string `json:"integration"`
 	ExternalID  string `json:"externalId"`
@@ -105,7 +105,7 @@ type ThreadRun struct {
 	StartedAt    Timestamp `json:"startedAt"`
 }
 
-// Normalize 在加载时补齐话题与话题会话绑定的默认字段。
+// Normalize 在加载时补齐会话与会话绑定的默认字段。
 func (t *Thread) Normalize() {
 	if t.Status == "" {
 		t.Status = ThreadStatusOpen
@@ -122,36 +122,36 @@ func (t *Thread) Normalize() {
 	}
 }
 
-// IsOpen 判断话题是否处于开放状态。
+// IsOpen 判断会话是否处于开放状态。
 func (t Thread) IsOpen() bool {
 	return t.Status != ThreadStatusClosed
 }
 
-// IsDefault 判断是否为 Bot 唯一的默认话题（沿用 botId 作为话题 ID）。
+// IsDefault 判断是否为 Bot 唯一的主会话（沿用 botId 作为会话 ID）。
 func (t Thread) IsDefault() bool {
 	return t.Kind == ThreadKindDefault || t.ID == t.BotID
 }
 
-// IsSystemBackground 判断是否为系统后台话题（定时任务或非项目单聊的 Bot 间派单）。
+// IsSystemBackground 判断是否为系统后台会话（定时任务或非项目单聊的 Bot 间派单）。
 func (t Thread) IsSystemBackground() bool {
 	return t.Kind == ThreadKindSchedule || (t.Kind == ThreadKindDispatch && (t.ProjectID == nil || *t.ProjectID == ""))
 }
 
-// ThreadTerminalPrefix 返回话题终端名命名空间前缀。
+// ThreadTerminalPrefix 返回会话终端名命名空间前缀。
 func ThreadTerminalPrefix() string { return threadTerminalPrefix }
 
-// ThreadTerminalKey 由话题 ID 派生 16 位十六进制短键（取 SHA-256 前 8 字节），保证终端名唯一且总长不超过 32 字符。
+// ThreadTerminalKey 由会话 ID 派生 16 位十六进制短键（取 SHA-256 前 8 字节），保证终端名唯一且总长不超过 32 字符。
 func ThreadTerminalKey(threadID string) string {
 	sum := sha256.Sum256([]byte(threadID))
 	return hex.EncodeToString(sum[:8])
 }
 
-// ThreadTerminalName 生成满足 herdr 32 字符上限的话题终端名：th-<短键>-g<代次>。
+// ThreadTerminalName 生成满足 herdr 32 字符上限的会话终端名：th-<短键>-g<代次>。
 func ThreadTerminalName(threadID string, generation int) string {
 	return fmt.Sprintf("%s%s%s%d", threadTerminalPrefix, ThreadTerminalKey(threadID), threadTerminalGenSep, generation)
 }
 
-// FindThreadByTerminalName 根据持久化绑定表精确匹配当前 Run.TerminalName，返回话题与代次。
+// FindThreadByTerminalName 根据持久化绑定表精确匹配当前 Run.TerminalName，返回会话与代次。
 func FindThreadByTerminalName(threads []Thread, name string) (thread Thread, generation int, ok bool) {
 	target := strings.TrimSpace(name)
 	if target == "" {

@@ -18,33 +18,33 @@ import (
 const (
 	// projectBoardSnapUnreadLimit board_snapshot 单次展示未读条目上限。
 	projectBoardSnapUnreadLimit = 20
-	// projectBoardTopicLimit board_snapshot 单次展示开放话题行数上限。
-	projectBoardTopicLimit = 30
-	// projectBoardReplySummaryWidth 派单话题最近回复摘要最大字符数。
+	// projectBoardThreadLimit board_snapshot 单次展示开放会话行数上限。
+	projectBoardThreadLimit = 30
+	// projectBoardReplySummaryWidth 派单会话最近回复摘要最大字符数。
 	projectBoardReplySummaryWidth = 60
 	// projectBoardSystemSenderName 项目看板系统事件发送者名称。
 	projectBoardSystemSenderName = "系统"
-	// projectBoardStateBlockedLabel 等用户确认话题状态标签。
+	// projectBoardStateBlockedLabel 等用户确认会话状态标签。
 	projectBoardStateBlockedLabel = "等用户确认"
-	// projectBoardStateWorkingLabel 工作中话题状态标签。
+	// projectBoardStateWorkingLabel 工作中会话状态标签。
 	projectBoardStateWorkingLabel = "工作中"
-	// projectBoardStateIdleLabel 空闲话题状态标签。
+	// projectBoardStateIdleLabel 空闲会话状态标签。
 	projectBoardStateIdleLabel = "空闲"
-	// projectBoardSnapshotTopicLimit 冷启动态势快照最多展示的开放话题条数。
-	projectBoardSnapshotTopicLimit = 15
+	// projectBoardSnapshotThreadLimit 冷启动态势快照最多展示的开放会话条数。
+	projectBoardSnapshotThreadLimit = 15
 	// projectBoardSnapshotNoteLimit 冷启动态势快照最多展示的最近协作要点条数。
 	projectBoardSnapshotNoteLimit = 5
 	// projectBoardSnapshotNoteRunes 冷启动态势快照单条协作要点截断的字符上限。
 	projectBoardSnapshotNoteRunes = 200
-	// projectBoardSnapshotLineRunes 冷启动态势快照单条开放话题行截断的字符上限。
+	// projectBoardSnapshotLineRunes 冷启动态势快照单条开放会话行截断的字符上限。
 	projectBoardSnapshotLineRunes = 240
-	// projectBoardSnapshotHeaderFmt 冷启动态势快照开放话题标题格式。
-	projectBoardSnapshotHeaderFmt = "项目态势快照（开放话题 %d）："
+	// projectBoardSnapshotHeaderFmt 冷启动态势快照开放会话标题格式。
+	projectBoardSnapshotHeaderFmt = "项目态势快照（开放会话 %d）："
 	// projectBoardSnapshotNotesHeader 冷启动态势快照协作要点分节标题。
 	projectBoardSnapshotNotesHeader = "最近协作要点："
-	// projectBoardSnapshotOverflowFmt 冷启动态势快照开放话题超出上限时的省略提示格式。
-	projectBoardSnapshotOverflowFmt = "另有 %d 条开放话题（可用 board_snapshot 查看全部）"
-	// projectBoardToolOverflowFmt board_snapshot 工具开放话题超出上限时的省略提示格式。
+	// projectBoardSnapshotOverflowFmt 冷启动态势快照开放会话超出上限时的省略提示格式。
+	projectBoardSnapshotOverflowFmt = "另有 %d 条开放会话（可用 board_snapshot 查看全部）"
+	// projectBoardToolOverflowFmt board_snapshot 工具开放会话超出上限时的省略提示格式。
 	projectBoardToolOverflowFmt = "另有 %d 条"
 	// projectBoardSnapshotPendingRunes 态势快照 pending 属性展示的最大字符数。
 	projectBoardSnapshotPendingRunes = 120
@@ -52,7 +52,7 @@ const (
 	boardSnapshotTag = "board_snapshot"
 )
 
-// threadBoardState 看板派生的话题状态档位（数值越小排序越靠前）。
+// threadBoardState 看板派生的会话状态档位（数值越小排序越靠前）。
 type threadBoardState int
 
 const (
@@ -67,11 +67,11 @@ const (
 func (e *Engine) projectBoardCallerLocked(caller mcp.Caller) (protocol.Thread, protocol.Project, error) {
 	th, _, ok := e.findThreadLocked(caller.ThreadID)
 	if !ok {
-		return protocol.Thread{}, protocol.Project{}, mcp.ToolError{Message: "话题不存在"}
+		return protocol.Thread{}, protocol.Project{}, mcp.ToolError{Message: "会话不存在"}
 	}
 	project, ok := e.projectOfThreadLocked(th)
 	if !ok {
-		return th, protocol.Project{}, mcp.ToolError{Message: "当前话题不属于任何项目，无法读写项目看板"}
+		return th, protocol.Project{}, mcp.ToolError{Message: "当前会话不属于任何项目，无法读写项目看板"}
 	}
 	callerBot, ok := e.findBotLocked(caller.Bot.ID)
 	if !ok || !isBotProjectMember(project, callerBot) {
@@ -80,30 +80,30 @@ func (e *Engine) projectBoardCallerLocked(caller mcp.Caller) (protocol.Thread, p
 	return th, project, nil
 }
 
-// projectBoardTopicItem 项目看板派生的轻量排序项（排序截取后才补齐名称与回复摘要）。
-type projectBoardTopicItem struct {
-	// thread 话题快照（排序与展示用）。
+// projectBoardThreadItem 项目看板派生的轻量排序项（排序截取后才补齐名称与回复摘要）。
+type projectBoardThreadItem struct {
+	// thread 会话快照（排序与展示用）。
 	thread protocol.Thread
-	// state 话题在看板中的三档状态。
+	// state 会话在看板中的三档状态。
 	state threadBoardState
 }
 
-// projectBoardTopicLine 项目看板派生出的单条开放话题摘要。
-type projectBoardTopicLine struct {
-	// thread 话题快照（排序与展示用）。
+// projectBoardThreadLine 项目看板派生出的单条开放会话摘要。
+type projectBoardThreadLine struct {
+	// thread 会话快照（排序与展示用）。
 	thread protocol.Thread
-	// state 话题在看板中的三档状态。
+	// state 会话在看板中的三档状态。
 	state threadBoardState
-	// line 展示给 Agent 的完整话题行。
+	// line 展示给 Agent 的完整会话行。
 	line string
 }
 
-// projectOpenTopicLinesLocked 从运行时话题派生指定观察者可见的项目开放话题行（已排序、按上限截取）。
-// 先收集轻量项排序截取，再查 Bot 名称与最新回复，避免在全量话题上逐个回查任务。
-// 遵循 ADR 不变量 5：Lead 看本项目全部非系统开放话题，成员只看自己的话题；用户话题只露标题与状态。
-func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBotID string, now time.Time, limit int) ([]projectBoardTopicLine, int) {
+// projectOpenThreadLinesLocked 从运行时会话派生指定观察者可见的项目开放会话行（已排序、按上限截取）。
+// 先收集轻量项排序截取，再查 Bot 名称与最新回复，避免在全量会话上逐个回查任务。
+// 遵循 ADR 不变量 5：Lead 看本项目全部非系统开放会话，成员只看自己的会话；用户会话只露标题与状态。
+func (e *Engine) projectOpenThreadLinesLocked(project protocol.Project, viewerBotID string, now time.Time, limit int) ([]projectBoardThreadLine, int) {
 	isLead := viewerBotID == project.LeadBotID
-	// 单次扫描任务构建有待处理任务的话题集合，避免逐话题全扫任务
+	// 单次扫描任务构建有待处理任务的会话集合，避免逐会话全扫任务
 	pendingThreads := make(map[string]struct{})
 	for i := range e.tasks {
 		tk := e.tasks[i]
@@ -111,7 +111,7 @@ func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBot
 			pendingThreads[tk.ThreadID] = struct{}{}
 		}
 	}
-	items := make([]projectBoardTopicItem, 0)
+	items := make([]projectBoardThreadItem, 0)
 	for i := range e.threads {
 		cur := e.threads[i]
 		if ptrValue(cur.ProjectID) != project.ID || !cur.IsOpen() || cur.IsSystemBackground() {
@@ -121,7 +121,7 @@ func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBot
 			continue
 		}
 		_, hasPending := pendingThreads[cur.ID]
-		items = append(items, projectBoardTopicItem{thread: cloneThread(cur), state: e.threadBoardStateWithPendingLocked(cur, hasPending)})
+		items = append(items, projectBoardThreadItem{thread: cloneThread(cur), state: e.threadBoardStateWithPendingLocked(cur, hasPending)})
 	}
 	total := len(items)
 	sort.SliceStable(items, func(i, j int) bool {
@@ -136,7 +136,7 @@ func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBot
 	if limit > 0 && len(items) > limit {
 		items = items[:limit]
 	}
-	// 仅对截取后的派单话题一次性扫描任务，构建最近回复摘要映射
+	// 仅对截取后的派单会话一次性扫描任务，构建最近回复摘要映射
 	dispatchThreads := make(map[string]struct{})
 	for _, item := range items {
 		if item.thread.Kind == protocol.ThreadKindDispatch {
@@ -149,7 +149,7 @@ func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBot
 		bestReply := make(map[string]time.Time, len(dispatchThreads))
 		for i := range e.tasks {
 			tk := e.tasks[i]
-			// 派单摘要只取有实际跨 Bot 回传目标的任务回复，过滤用户在派单话题内直接发问产生的回复
+			// 派单摘要只取有实际跨 Bot 回传目标的任务回复，过滤用户在派单会话内直接发问产生的回复
 			if tk.FromBotID == nil || strings.TrimSpace(*tk.FromBotID) == "" {
 				continue
 			}
@@ -185,7 +185,7 @@ func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBot
 		}
 		return e.botNameByID(id)
 	}
-	lines := make([]projectBoardTopicLine, 0, len(items))
+	lines := make([]projectBoardThreadLine, 0, len(items))
 	for _, item := range items {
 		cur := item.thread
 		memberName := nameByID(cur.BotID)
@@ -203,17 +203,17 @@ func (e *Engine) projectOpenTopicLinesLocked(project protocol.Project, viewerBot
 				line += "｜最近回复：" + truncateRunesToBudget(reply, projectBoardReplySummaryWidth)
 			}
 		}
-		lines = append(lines, projectBoardTopicLine{thread: cur, state: item.state, line: line})
+		lines = append(lines, projectBoardThreadLine{thread: cur, state: item.state, line: line})
 	}
 	return lines, total
 }
 
-// threadBoardStateLocked 从运行时状态与排队任务派生话题在看板中的三档状态。
+// threadBoardStateLocked 从运行时状态与排队任务派生会话在看板中的三档状态。
 func (e *Engine) threadBoardStateLocked(th protocol.Thread) threadBoardState {
 	return e.threadBoardStateWithPendingLocked(th, e.hasPendingThreadTaskLocked(th.ID))
 }
 
-// threadBoardStateWithPendingLocked 按已预计算的待处理任务标记派生话题看板状态。
+// threadBoardStateWithPendingLocked 按已预计算的待处理任务标记派生会话看板状态。
 func (e *Engine) threadBoardStateWithPendingLocked(th protocol.Thread, hasPending bool) threadBoardState {
 	st, hasStatus := e.threadStatuses[th.ID]
 	if hasStatus && st.State == protocol.BotStateBlocked {
@@ -306,10 +306,10 @@ func (b *engineMCPBackend) BoardSnapshot(_ context.Context, caller mcp.Caller) (
 		isLead := caller.Bot.ID == project.LeadBotID
 		now := b.eng.clock().UTC()
 
-		items, totalTopics := b.eng.projectOpenTopicLinesLocked(project, caller.Bot.ID, now, projectBoardTopicLimit)
-		header := fmt.Sprintf("项目：%s（%s）\n开放话题（%d）：", project.Name, project.ID, totalTopics)
-		topicSection := renderProjectSnapshotBody(header, items, nil, totalTopics, projectSnapshotRenderConfig{
-			TopicLimit:  projectBoardTopicLimit,
+		items, totalThreads := b.eng.projectOpenThreadLinesLocked(project, caller.Bot.ID, now, projectBoardThreadLimit)
+		header := fmt.Sprintf("项目：%s（%s）\n开放会话（%d）：", project.Name, project.ID, totalThreads)
+		threadSection := renderProjectSnapshotBody(header, items, nil, totalThreads, projectSnapshotRenderConfig{
+			ThreadLimit: projectBoardThreadLimit,
 			MaxRunes:    maxBoardEnvelopeRunes,
 			OverflowFmt: projectBoardToolOverflowFmt,
 		})
@@ -346,7 +346,7 @@ func (b *engineMCPBackend) BoardSnapshot(_ context.Context, caller mcp.Caller) (
 			}
 			unread = append(unread, fmt.Sprintf("#%d [%s] %s：%s", entry.Seq, kindLabel, fromName, truncateRunes(bodyText, maxBoardEntryRunes)))
 		}
-		sections := []string{topicSection}
+		sections := []string{threadSection}
 		if len(unread) > 0 {
 			sections = append(sections, "未读：\n"+strings.Join(unread, "\n"))
 		}
@@ -358,26 +358,26 @@ func (b *engineMCPBackend) BoardSnapshot(_ context.Context, caller mcp.Caller) (
 	return result, actionErr
 }
 
-// projectSnapshotRenderConfig 公共项目态势快照渲染配置（话题条数、要点条数与字符预算）。
+// projectSnapshotRenderConfig 公共项目态势快照渲染配置（会话条数、要点条数与字符预算）。
 type projectSnapshotRenderConfig struct {
-	// TopicLimit 最多展示的开放话题行数（<=0 不限制）。
-	TopicLimit int
+	// ThreadLimit 最多展示的开放会话行数（<=0 不限制）。
+	ThreadLimit int
 	// NoteLimit 最多展示的最近协作要点条数（<=0 不展示）。
 	NoteLimit int
 	// NoteRunes 单条协作要点最大字符数（<=0 不单独截断）。
 	NoteRunes int
-	// LineRunes 单条话题行最大字符数（<=0 不单独截断）。
+	// LineRunes 单条会话行最大字符数（<=0 不单独截断）。
 	LineRunes int
 	// MaxRunes 正文总字符预算（<=0 不限制）。
 	MaxRunes int
 	// EscapeClosing 是否转义闭合标签并按转义后的真实长度裁剪（XML 注入场景）。
 	EscapeClosing bool
-	// OverflowFmt 话题超出展示上限时的省略提示格式（%d 为数量）。
+	// OverflowFmt 会话超出展示上限时的省略提示格式（%d 为数量）。
 	OverflowFmt string
 }
 
-// renderProjectSnapshotBody 公共态势渲染：按配置拼装标题、开放话题与最近协作要点，严格控制字符预算。
-func renderProjectSnapshotBody(header string, topics []projectBoardTopicLine, notes []string, totalTopics int, cfg projectSnapshotRenderConfig) string {
+// renderProjectSnapshotBody 公共态势渲染：按配置拼装标题、开放会话与最近协作要点，严格控制字符预算。
+func renderProjectSnapshotBody(header string, threads []projectBoardThreadLine, notes []string, totalThreads int, cfg projectSnapshotRenderConfig) string {
 	formatLine := func(text string, limit int) string {
 		trimmed := strings.TrimSpace(text)
 		if limit > 0 {
@@ -392,13 +392,13 @@ func renderProjectSnapshotBody(header string, topics []projectBoardTopicLine, no
 		return trimmed
 	}
 	header = formatLine(header, 0)
-	shownLimit := len(topics)
-	if cfg.TopicLimit > 0 && shownLimit > cfg.TopicLimit {
-		shownLimit = cfg.TopicLimit
+	shownLimit := len(threads)
+	if cfg.ThreadLimit > 0 && shownLimit > cfg.ThreadLimit {
+		shownLimit = cfg.ThreadLimit
 	}
-	preparedTopics := make([]string, 0, shownLimit)
+	preparedThreads := make([]string, 0, shownLimit)
 	for i := 0; i < shownLimit; i++ {
-		preparedTopics = append(preparedTopics, formatLine(topics[i].line, cfg.LineRunes))
+		preparedThreads = append(preparedThreads, formatLine(threads[i].line, cfg.LineRunes))
 	}
 	preparedNotes := make([]string, 0)
 	if cfg.NoteLimit > 0 && len(notes) > 0 {
@@ -411,7 +411,7 @@ func renderProjectSnapshotBody(header string, topics []projectBoardTopicLine, no
 		}
 	}
 
-	lines := make([]string, 0, 1+len(preparedTopics)+1+len(preparedNotes))
+	lines := make([]string, 0, 1+len(preparedThreads)+1+len(preparedNotes))
 	used := 0
 	if header != "" {
 		lines = append(lines, header)
@@ -424,17 +424,17 @@ func renderProjectSnapshotBody(header string, topics []projectBoardTopicLine, no
 		}
 		return cost
 	}
-	omittedTopics := 0
-	for i, line := range preparedTopics {
+	omittedThreads := 0
+	for i, line := range preparedThreads {
 		cost := lineCost(line)
 		if cfg.MaxRunes > 0 && used+cost > cfg.MaxRunes {
-			omittedTopics = len(preparedTopics) - i
+			omittedThreads = len(preparedThreads) - i
 			break
 		}
 		lines = append(lines, line)
 		used += cost
 	}
-	overflow := totalTopics - shownLimit + omittedTopics
+	overflow := totalThreads - shownLimit + omittedThreads
 	if overflow < 0 {
 		overflow = 0
 	}
@@ -506,7 +506,7 @@ func truncateEscapedBoardRunes(text string, limit int) string {
 	return escapeBoardClosingTags(string(raw[:lo])) + boardTruncateSuffix
 }
 
-// projectBoardSnapshotSection 在项目话题冷启动投递时生成精简项目态势快照的 <board_snapshot> 片段。
+// projectBoardSnapshotSection 在项目会话冷启动投递时生成精简项目态势快照的 <board_snapshot> 片段。
 func (e *Engine) projectBoardSnapshotSection(project protocol.Project, recipient protocol.Bot, task protocol.DispatchTask, entries []store.BoardEntry, threadOwners, threadProjects map[string]string) string {
 	var section string
 	if !e.doSync(func() {
@@ -519,7 +519,7 @@ func (e *Engine) projectBoardSnapshotSection(project protocol.Project, recipient
 
 // projectBoardSnapshotSectionLocked 在引擎主循环内派生冷启动项目态势快照并严格控制总字符预算（调用方持锁）。
 func (e *Engine) projectBoardSnapshotSectionLocked(project protocol.Project, recipient protocol.Bot, task protocol.DispatchTask, entries []store.BoardEntry, threadOwners, threadProjects map[string]string, now time.Time) string {
-	topicLines, totalTopics := e.projectOpenTopicLinesLocked(project, recipient.ID, now, projectBoardSnapshotTopicLimit)
+	threadLines, totalThreads := e.projectOpenThreadLinesLocked(project, recipient.ID, now, projectBoardSnapshotThreadLimit)
 	// 最近显式 board_post 写入的 note 要点，从最新向前取至上限
 	noteDisplay := make([]string, 0, projectBoardSnapshotNoteLimit)
 	for i := len(entries) - 1; i >= 0 && len(noteDisplay) < projectBoardSnapshotNoteLimit; i-- {
@@ -559,9 +559,9 @@ func (e *Engine) projectBoardSnapshotSectionLocked(project protocol.Project, rec
 	if bodyBudget < 0 {
 		bodyBudget = 0
 	}
-	header := fmt.Sprintf(projectBoardSnapshotHeaderFmt, totalTopics)
-	body := renderProjectSnapshotBody(header, topicLines, noteDisplay, totalTopics, projectSnapshotRenderConfig{
-		TopicLimit:    projectBoardSnapshotTopicLimit,
+	header := fmt.Sprintf(projectBoardSnapshotHeaderFmt, totalThreads)
+	body := renderProjectSnapshotBody(header, threadLines, noteDisplay, totalThreads, projectSnapshotRenderConfig{
+		ThreadLimit:   projectBoardSnapshotThreadLimit,
 		NoteLimit:     projectBoardSnapshotNoteLimit,
 		NoteRunes:     projectBoardSnapshotNoteRunes,
 		LineRunes:     projectBoardSnapshotLineRunes,

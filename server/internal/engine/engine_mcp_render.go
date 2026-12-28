@@ -17,7 +17,7 @@ import (
 // memoryBackendAdapter 将 memory.Client 适配为 mcp.MemoryBackend（项目权限由 memory.Client 命名空间级回调兜底）。
 type memoryBackendAdapter struct {
 	client *memory.Client
-	// defaultProjectNamespace 当前话题所属项目的记忆命名空间，用于默认搜索附带本项目范围。
+	// defaultProjectNamespace 当前会话所属项目的记忆命名空间，用于默认搜索附带本项目范围。
 	defaultProjectNamespace string
 }
 
@@ -133,7 +133,7 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller mcp.Caller, pa
 				return
 			}
 			if linkedTask.BotID != caller.Bot.ID || (caller.ThreadID != "" && linkedTask.ThreadID != caller.ThreadID) {
-				existingErr = mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于当前话题", tid)}
+				existingErr = mcp.ToolError{Message: fmt.Sprintf("任务 %s 不属于当前会话", tid)}
 				return
 			}
 			resolvedTaskID = &tid
@@ -172,7 +172,7 @@ func (b *engineMCPBackend) RenderCard(ctx context.Context, caller mcp.Caller, pa
 		if existing != nil {
 			existingThreadID := b.eng.surfaceThreadID(*existing)
 			if existing.BotID != caller.Bot.ID || existingThreadID != caller.ThreadID {
-				existingErr = mcp.ToolError{Message: fmt.Sprintf("卡片 %s 不属于当前话题", surfaceID)}
+				existingErr = mcp.ToolError{Message: fmt.Sprintf("卡片 %s 不属于当前会话", surfaceID)}
 				return
 			}
 			if existing.Generation != 0 && existing.Generation != caller.Generation {

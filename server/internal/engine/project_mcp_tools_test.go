@@ -105,7 +105,7 @@ func TestProjectMCPToolsLeadChainAndArchive(t *testing.T) {
 	listText := mcpCallText(t, c, lead.ID, "project_list", map[string]any{})
 	for _, want := range []string{
 		project.ID, "MCP项目", "状态=active", "Lead=Lulu", "成员=WorkerLong", "目录=",
-		"开放话题=0", "工作中=0", "等确认=0",
+		"开放会话=0", "工作中=0", "等确认=0",
 	} {
 		if !strings.Contains(listText, want) {
 			t.Fatalf("project_list 缺少 %q:\n%s", want, listText)
@@ -128,7 +128,7 @@ func TestProjectMCPToolsLeadChainAndArchive(t *testing.T) {
 	// 创建项目话题后列表统计开放话题数
 	thread := createProjectThread(t, c, worker.ID, "项目执行", &project.ID, nil)
 	listText = mcpCallText(t, c, lead.ID, "project_list", map[string]any{})
-	if !strings.Contains(listText, "开放话题=1") {
+	if !strings.Contains(listText, "开放会话=1") {
 		t.Fatalf("project_list 开放话题数不符:\n%s", listText)
 	}
 

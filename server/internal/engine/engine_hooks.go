@@ -20,7 +20,7 @@ const (
 	activityDetailMaxRunes = 500
 )
 
-// handleHook 按终端绑定表解析 Hook 所属话题，记录会话 ID、更新模型名、推进活动并追加任务过程步骤。
+// handleHook 按终端绑定表解析 Hook 所属会话，记录会话 ID、更新模型名、推进活动并追加任务过程步骤。
 func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 	var raw map[string]any
 	if err := json.Unmarshal(payload, &raw); err != nil || raw == nil {
@@ -38,7 +38,7 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 		}
 		thread, _, ok := e.resolveCallerThreadLocked(botID, sessionKey)
 		if !ok {
-			// 已关闭但仍有残留 Run 的话题不再开放 Hook，但本轮结束的 Stop Hook 需触发终端回收
+			// 已关闭但仍有残留 Run 的会话不再开放 Hook，但本轮结束的 Stop Hook 需触发终端回收
 			evName, _ := normalizeHookEvent(raw)
 			if evName == "Stop" {
 				for _, th := range e.threads {
@@ -65,7 +65,7 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 				session.ExternalID = cid
 				session.State = protocol.ThreadSessionBound
 				if _, err := e.updateThreadSessionLocked(threadID, session); err != nil {
-					log.Printf("[engine] 保存话题会话失败 thread=%s: %v", threadID, err)
+					log.Printf("[engine] 保存会话失败 thread=%s: %v", threadID, err)
 				}
 			}
 		}

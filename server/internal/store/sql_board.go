@@ -257,7 +257,7 @@ func (s *SQLStore) AppendBoardEntry(rootTaskID string, entry BoardEntry) (BoardE
 		return BoardEntry{}, false, err
 	}
 	if entry.Kind == BoardEntryKindCard {
-		return BoardEntry{}, false, fmt.Errorf("卡片已停用，事项请用话题承载")
+		return BoardEntry{}, false, fmt.Errorf("卡片已停用，事项请用会话承载")
 	}
 	res, inserted, _, err := s.appendBoard(rootTaskID, entry, nil)
 	if err != nil {
@@ -488,7 +488,7 @@ func (t *taskTxImpl) appendBoardTx(boardKey string, entry BoardEntry, mutate fun
 		}
 	}
 	if entry.Kind == BoardEntryKindCard {
-		return BoardEntry{}, false, false, fmt.Errorf("卡片已停用，事项请用话题承载")
+		return BoardEntry{}, false, false, fmt.Errorf("卡片已停用，事项请用会话承载")
 	}
 	state, exists, err := loadBoardState(t.tx, boardKey)
 	if err != nil {
