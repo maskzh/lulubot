@@ -48,7 +48,7 @@ struct SidebarConversationRow: View, Equatable {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .top, spacing: DS.Spacing.md) {
+        HStack(alignment: .center, spacing: DS.Spacing.md) {
             BotAvatar(bot: data.bot, size: SidebarMetrics.avatarSize, status: data.badgeState)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
@@ -89,12 +89,12 @@ struct SidebarConversationRow: View, Equatable {
                         .fixedSize()
                     }
                 }
-                HStack(alignment: .top, spacing: DS.Spacing.xs) {
+                HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     Text(data.subtitle)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineSpacing(DS.Spacing.xxs)
-                        .lineLimit(2)
+                        .lineLimit(SidebarMetrics.previewLineLimit, reservesSpace: true)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if data.unreadCount > 0 {
@@ -162,7 +162,7 @@ struct SidebarProjectRow: View, Equatable {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .top, spacing: DS.Spacing.md) {
+        HStack(alignment: .center, spacing: DS.Spacing.md) {
             ProjectIcon(
                 size: SidebarMetrics.avatarSize,
                 isBusy: data.isBusy,

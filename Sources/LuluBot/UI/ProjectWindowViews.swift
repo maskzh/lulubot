@@ -111,7 +111,7 @@ struct ProjectWindowSidebar: View {
         }
         .buttonStyle(.plain)
         .hoverSidebarRow(in: shape, isSelected: false)
-        .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+        .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
             ProjectInfoView(session: connection.session, projectId: project.id)
                 .frame(width: DS.Layout.popoverWidth)
                 .frame(maxHeight: DS.Layout.popoverMaxHeight)
@@ -231,7 +231,7 @@ struct ProjectWindowThreadRow: View, Equatable {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .top, spacing: DS.Spacing.md) {
+        HStack(alignment: .center, spacing: DS.Spacing.md) {
             avatar
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
@@ -247,11 +247,11 @@ struct ProjectWindowThreadRow: View, Equatable {
                         .lineLimit(1)
                         .fixedSize()
                 }
-                HStack(alignment: .top, spacing: DS.Spacing.xs) {
+                HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     detailLine
                         .font(.subheadline)
                         .lineSpacing(DS.Spacing.xxs)
-                        .lineLimit(2)
+                        .lineLimit(SidebarMetrics.previewLineLimit, reservesSpace: true)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if row.unreadCount > 0 {

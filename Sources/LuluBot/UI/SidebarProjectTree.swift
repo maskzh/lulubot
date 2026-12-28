@@ -185,7 +185,7 @@ private struct SidebarProjectNode: View {
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
         .hoverSidebarRow(in: shape, isSelected: isSelected)
         .nativeContextActions { contextMenu }
-        .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+        .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
             ProjectInfoView(session: item.connection.session, projectId: item.project.id)
                 .frame(width: DS.Layout.popoverWidth)
                 .frame(maxHeight: DS.Layout.popoverMaxHeight)

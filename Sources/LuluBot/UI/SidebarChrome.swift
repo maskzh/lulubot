@@ -18,8 +18,8 @@ enum SidebarMetrics {
     static let rowCornerRadius: CGFloat = DS.Radius.lg
     /// 侧栏列表相邻行间距：让选中块与悬停块之间留出呼吸间隙，不紧贴
     static let rowSpacing: CGFloat = DS.Spacing.xs
-    /// 列表行头像 / 项目图标边长
-    static let avatarSize: CGFloat = DS.Avatar.lg
+    /// 列表行头像 / 项目图标边长（与 iOS 列表大头像比例对齐）
+    static let avatarSize: CGFloat = DS.Avatar.xl
     /// 行内 Agent 品牌小图标边长
     static let agentIconSize: CGFloat = DS.FontSize.md
     /// 侧栏底部工具按钮热区边长
@@ -34,6 +34,8 @@ enum SidebarMetrics {
     static let createButtonSize: CGFloat = DS.FontSize.xl + DS.Spacing.xl
     /// 项目会话树中会话子行相对项目父行的左侧缩进
     static let projectTreeIndent: CGFloat = DS.Spacing.xl
+    /// 列表行描述固定占位行数（避免实时动态长短变化引起行高抖动，与 iOS 保持一致）
+    static let previewLineLimit = 2
 }
 
 /// 主窗口一级入口在侧栏里的展示文案与图标
