@@ -20,8 +20,8 @@ struct LuluBotiOSApp: App {
                 .onOpenURL { url in
                     if PendingShareConfig.isShare(url) {
                         state.applyPendingShares()
-                    } else if let target = ConversationDeepLink.parse(from: url) {
-                        state.openDeepLink(target)
+                    } else if let conversationId = ConversationDeepLink.parseConversationId(from: url) {
+                        state.openDeepLinkConversation(conversationId)
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in

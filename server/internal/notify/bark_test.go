@@ -63,7 +63,7 @@ func TestBuildBarkPayloadAllKinds(t *testing.T) {
 	p := BuildBarkPayload("Lulu", "研发群", "grp-1", protocol.BotNotificationKind{
 		Kind:    protocol.NotifyKindReply,
 		Summary: strPtr("**已完成** 部署"),
-	}, nil)
+	})
 	if p.Title != "Lulu · 研发群" || p.Subtitle != "" || p.Body != "已完成 部署" || p.Group != "grp-1" || p.Level != "active" || p.URL != "lulubot://open?conversation=grp-1" {
 		t.Fatalf("reply payload 不符: %+v", p)
 	}
@@ -73,14 +73,14 @@ func TestBuildBarkPayloadAllKinds(t *testing.T) {
 		Kind:    protocol.NotifyKindProactivePost,
 		Label:   strPtr("定时任务 · 早报"),
 		Summary: strPtr("今日摘要"),
-	}, nil)
+	})
 	if p.Title != "Lulu" || p.Subtitle != "定时任务 · 早报" || p.Body != "今日摘要" || p.Level != "active" {
 		t.Fatalf("proactivePost (带 label) payload 不符: %+v", p)
 	}
 	p = BuildBarkPayload("Lulu", "", "bot-1", protocol.BotNotificationKind{
 		Kind:    protocol.NotifyKindProactivePost,
 		Summary: strPtr("提醒内容"),
-	}, nil)
+	})
 	if p.Subtitle != "主动推送" || p.Level != "active" {
 		t.Fatalf("proactivePost (无 label) payload 不符: %+v", p)
 	}
@@ -134,7 +134,7 @@ func TestBuildBarkPayloadAllKinds(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		got := BuildBarkPayload("Lulu", "", "bot/a b", tc.kind, nil)
+		got := BuildBarkPayload("Lulu", "", "bot/a b", tc.kind)
 		if got.Level != "timeSensitive" {
 			t.Fatalf("%s level 应为 timeSensitive，实际 %q", tc.name, got.Level)
 		}
@@ -144,41 +144,6 @@ func TestBuildBarkPayloadAllKinds(t *testing.T) {
 		if got.URL != "lulubot://open?conversation=bot%2Fa+b" {
 			t.Fatalf("%s url 未正确编码: %q", tc.name, got.URL)
 		}
-	}
-}
-
-func TestBuildBarkPayloadProjectContext(t *testing.T) {
-	strPtr := func(s string) *string { return &s }
-	project := &BarkProjectContext{ProjectID: "prj/1", ProjectName: "龙虾项目", ConversationTitle: "修复通知"}
-
-	// 普通回复：标题为项目名 · Bot 名，无状态副标题时展示会话标题
-	p := BuildBarkPayload("Lulu", "修复通知", "thread/1", protocol.BotNotificationKind{
-		Kind:    protocol.NotifyKindReply,
-		Summary: strPtr("已完成"),
-	}, project)
-	if p.Title != "龙虾项目 · Lulu" || p.Subtitle != "修复通知" || p.Group != "prj/1" {
-		t.Fatalf("项目回复标题/副标题/分组不符: %+v", p)
-	}
-	if p.URL != "lulubot://open?conversation=thread%2F1&project=prj%2F1" {
-		t.Fatalf("项目深链不符: %q", p.URL)
-	}
-
-	// 状态类通知：保留状态副标题，不被会话标题覆盖
-	q := BuildBarkPayload("Lulu", "修复通知", "thread-1", protocol.BotNotificationKind{
-		Kind:  protocol.NotifyKindQuestion,
-		Title: strPtr("选哪个方案"),
-	}, project)
-	if q.Title != "龙虾项目 · Lulu" || q.Subtitle != "需要你回答" || q.Group != "prj/1" {
-		t.Fatalf("项目阻塞提问载荷不符: %+v", q)
-	}
-
-	// 仅项目上下文（无会话键）：生成仅项目深链
-	only := BuildBarkPayload("Lulu", "", "", protocol.BotNotificationKind{
-		Kind:    protocol.NotifyKindReply,
-		Summary: strPtr("已完成"),
-	}, project)
-	if only.URL != "lulubot://open?project=prj%2F1" {
-		t.Fatalf("仅项目深链不符: %q", only.URL)
 	}
 }
 

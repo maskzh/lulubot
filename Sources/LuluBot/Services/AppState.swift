@@ -445,21 +445,13 @@ final class AppState {
             self.focusedConversation = focusedConversation
         }
         for connection in pool.connections {
-            connection.session.updatePresence(presencePayload(for: connection))
+            let focusedId = focusedConversation?.serverId == connection.id ? focusedConversation?.conversationId : nil
+            connection.session.updatePresence(ClientPresencePayload(
+                platform: ClientPresencePayload.macOSPlatform,
+                isActive: isActive,
+                focusedConversationId: focusedId
+            ))
         }
-    }
-
-    /// 构造某连接的存在感载荷：非活跃态焦点恒为 nil（与 `syncPresence(for:)` 共用唯一规则）
-    func presencePayload(for connection: MacConnection) -> ClientPresencePayload {
-        let focusedId: String? = {
-            guard isAppActive, let focusedConversation, focusedConversation.serverId == connection.id else { return nil }
-            return focusedConversation.conversationId
-        }()
-        return ClientPresencePayload(
-            platform: ClientPresencePayload.macOSPlatform,
-            isActive: isAppActive,
-            focusedConversationId: focusedId
-        )
     }
 
     /// 引擎事件写入镜像之后：Mac 端的派生缓存、选中项修正、通知与提示

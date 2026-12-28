@@ -256,7 +256,12 @@ extension AppState {
 
     /// 同步单台服务器的客户端存在感状态
     func syncPresence(for connection: MacConnection) {
-        connection.session.updatePresence(presencePayload(for: connection))
+        let focusedId = focusedConversation?.serverId == connection.id ? focusedConversation?.conversationId : nil
+        connection.session.updatePresence(ClientPresencePayload(
+            platform: ClientPresencePayload.macOSPlatform,
+            isActive: isAppActive,
+            focusedConversationId: focusedId
+        ))
     }
 
     /// 指定跨服会话的未读数
