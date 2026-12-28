@@ -269,8 +269,18 @@ func TestPrepareWorkspaceFourAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	agyLulu := agyMCP["mcpServers"].(map[string]any)["lulubot"].(map[string]any)
-	if agyLulu["command"] != helpers.LulubotPath {
-		t.Fatalf("AGY 插件应使用 stdio command，实际 %+v", agyLulu)
+	if agyLulu["url"] != "http://127.0.0.1:7789/mcp/b-agy" || agyLulu["command"] != nil {
+		t.Fatalf("AGY 插件应使用 HTTP url，实际 %+v", agyLulu)
+	}
+	if _, ok := agyLulu["serverUrl"]; ok {
+		t.Fatalf("AGY 插件不应写旧键 serverUrl，实际 %+v", agyLulu)
+	}
+	agyHeaders, _ := agyLulu["headers"].(map[string]any)
+	if agyHeaders["Authorization"] != "Bearer tok-123" {
+		t.Fatalf("AGY 插件缺少 Authorization 请求头，实际 %+v", agyLulu)
+	}
+	if _, ok := agyHeaders[mcp.SessionHeaderName]; ok {
+		t.Fatalf("PrepareWorkspace 未传 SessionKey 时不应写会话头，实际 %+v", agyHeaders)
 	}
 	agyHooks, err := readJSONObject(filepath.Join(agyWS, ".agents", "plugins", AgyPluginName, "hooks.json"))
 	if err != nil {
@@ -726,5 +736,118 @@ func TestRenderProjectInstructionsConventionPointers(t *testing.T) {
 	out = RenderProjectInstructions(ProjectContext{ID: base.ID, Name: base.Name, LeadName: base.LeadName, Dir: bothDir})
 	if !strings.Contains(out, bothAgents) || !strings.Contains(out, bothContext) {
 		t.Fatalf("AGENTS.md 与 CONTEXT.md 都存在时应都输出:\n%s", out)
+	}
+}
+
+func TestAgyThreadWorkspaceHTTPAndStdioFallback(t *testing.T) {
+	tmp := t.TempDir()
+	builtins := protocol.BuiltinAgents()
+	agy := builtins[2]
+	bot := protocol.Bot{
+		ID:              "b-agy-thread",
+		Name:            "AgyThreadBot",
+		AgentID:         agy.ID,
+		WorkspacePath:   filepath.Join(tmp, "ws-bot"),
+		MemoryNamespace: "bot-agy-thread",
+		EnabledMCPs:     []string{"custom-mcp"},
+	}
+	sharedMCPs := []protocol.SharedMCPServer{
+		{Name: "custom-mcp", Command: "/usr/bin/mcp", Args: []string{"--x"}, Env: map[string]string{"K": "V"}},
+	}
+	thread := protocol.Thread{
+		ID:         "th-agy-1",
+		BotID:      bot.ID,
+		Title:      "会话",
+		Kind:       protocol.ThreadKindUser,
+		Status:     protocol.ThreadStatusOpen,
+		RunDir:     filepath.Join(tmp, "threads", "th-agy-1"),
+		LaunchMode: protocol.ThreadLaunchModeHosted,
+		Generation: 2,
+		Run: &protocol.ThreadRun{
+			Generation:   2,
+			TerminalName: protocol.ThreadTerminalName("th-agy-1", 2),
+			State:        protocol.ThreadRunStarting,
+		},
+	}
+
+	// HTTP 模式：写入 url + Authorization + X-LuluBot-Session，并保留共享 stdio MCP
+	helpers := Helpers{
+		LulubotPath: filepath.Join(tmp, "lulubot"),
+		MCPHTTP:     &mcp.MCPHTTPAccess{Port: mcp.DefaultHTTPPort, Token: "tok-456"},
+	}
+	if err := PrepareThreadWorkspace(ThreadPrepareOptions{
+		Thread:     thread,
+		Bot:        bot,
+		Agent:      agy,
+		Helpers:    helpers,
+		SharedMCPs: sharedMCPs,
+		HomeDir:    tmp,
+	}); err != nil {
+		t.Fatalf("PrepareThreadWorkspace(agy) 失败: %v", err)
+	}
+	cfg, err := readJSONObject(filepath.Join(thread.RunDir, ".agents", "plugins", AgyPluginName, "mcp_config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers := cfg["mcpServers"].(map[string]any)
+	lulu := servers[ManagedMCPServerName].(map[string]any)
+	if lulu["url"] != "http://127.0.0.1:7789/mcp/"+bot.ID || lulu["command"] != nil {
+		t.Fatalf("AGY 会话 lulubot 应使用 HTTP url，实际 %+v", lulu)
+	}
+	headers, _ := lulu["headers"].(map[string]any)
+	if headers["Authorization"] != "Bearer tok-456" || headers[mcp.SessionHeaderName] != thread.Run.TerminalName {
+		t.Fatalf("AGY 会话请求头不符，实际 %+v", lulu)
+	}
+	custom, ok := servers["custom-mcp"].(map[string]any)
+	if !ok || custom["command"] != "/usr/bin/mcp" {
+		t.Fatalf("AGY 会话应保留共享 stdio MCP，实际 %+v", servers["custom-mcp"])
+	}
+
+	// MCPHTTP 缺失时自动回退 stdio
+	fallbackThread := thread
+	fallbackThread.ID = "th-agy-2"
+	fallbackThread.RunDir = filepath.Join(tmp, "threads", "th-agy-2")
+	fallbackThread.Run = nil
+	fallbackThread.Generation = 0
+	fallbackHelpers := Helpers{LulubotPath: filepath.Join(tmp, "lulubot")}
+	if err := PrepareThreadWorkspace(ThreadPrepareOptions{
+		Thread:  fallbackThread,
+		Bot:     bot,
+		Agent:   agy,
+		Helpers: fallbackHelpers,
+		HomeDir: tmp,
+	}); err != nil {
+		t.Fatalf("PrepareThreadWorkspace(agy fallback) 失败: %v", err)
+	}
+	fallbackCfg, err := readJSONObject(filepath.Join(fallbackThread.RunDir, ".agents", "plugins", AgyPluginName, "mcp_config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackLulu := fallbackCfg["mcpServers"].(map[string]any)[ManagedMCPServerName].(map[string]any)
+	if fallbackLulu["command"] != fallbackHelpers.LulubotPath || fallbackLulu["url"] != nil {
+		t.Fatalf("MCPHTTP 缺失时 AGY 应回退 stdio，实际 %+v", fallbackLulu)
+	}
+	fallbackArgs, _ := fallbackLulu["args"].([]any)
+	if len(fallbackArgs) != 2 || fallbackArgs[0] != "mcp" || fallbackArgs[1] != "serve" {
+		t.Fatalf("AGY stdio 参数不符，实际 %+v", fallbackLulu)
+	}
+}
+
+func TestThreadSessionKey(t *testing.T) {
+	withRun := protocol.Thread{
+		ID:         "th-key",
+		Generation: 3,
+		Run:        &protocol.ThreadRun{Generation: 3, TerminalName: "explicit-term"},
+	}
+	if got := threadSessionKey(withRun); got != "explicit-term" {
+		t.Fatalf("应优先使用 Run.TerminalName，实际 %q", got)
+	}
+	withoutRun := protocol.Thread{ID: "th-key", Generation: 3}
+	if got := threadSessionKey(withoutRun); got != protocol.ThreadTerminalName("th-key", 3) {
+		t.Fatalf("缺少 Run 时应按 Generation 推导，实际 %q", got)
+	}
+	zeroGen := protocol.Thread{ID: "th-key", Generation: 0}
+	if got := threadSessionKey(zeroGen); got != protocol.ThreadTerminalName("th-key", 1) {
+		t.Fatalf("Generation 为 0 时应按第 1 代推导，实际 %q", got)
 	}
 }

@@ -94,12 +94,12 @@ func (s MCPServerSpec) JSONObject() map[string]any {
 	return entry
 }
 
-// AgyJSONObject 编码为 agy mcp_config.json 条目（HTTP 字段名为 serverUrl）。
+// AgyJSONObject 编码为 agy mcp_config.json 条目（HTTP 字段名为 url）。
 func (s MCPServerSpec) AgyJSONObject() map[string]any {
 	if s.URL == "" {
 		return s.JSONObject()
 	}
-	entry := map[string]any{"serverUrl": s.URL}
+	entry := map[string]any{"url": s.URL}
 	if len(s.Headers) > 0 {
 		entry["headers"] = s.Headers
 	}
@@ -180,6 +180,16 @@ type PrepareOptions struct {
 	InstructionsTemplate string
 	Project              *ProjectContext
 	MemoryNamespaces     []string
+	// SessionKey 会话当前代次终端名（写入 agy 等不支持环境变量展开的 MCP 请求头）。
+	SessionKey string
+}
+
+// threadSessionKey 返回会话当前代次终端名：优先运行意图中的终端名，缺失时按代次推导。
+func threadSessionKey(thread protocol.Thread) string {
+	if thread.Run != nil && thread.Run.TerminalName != "" {
+		return thread.Run.TerminalName
+	}
+	return protocol.ThreadTerminalName(thread.ID, max(thread.Generation, 1))
 }
 
 // PrepareWorkspace 幂等准备 Bot 工作区：MCP 注入、过程与记忆钩子、共享 Skills 软链、指令托管块。
@@ -250,6 +260,7 @@ func PrepareThreadWorkspace(opts ThreadPrepareOptions) error {
 		InstructionsTemplate: opts.InstructionsTemplate,
 		Project:              opts.Project,
 		MemoryNamespaces:     opts.MemoryNamespaces,
+		SessionKey:           threadSessionKey(opts.Thread),
 	}
 	var content *string
 	if filepath.Clean(runDir) != filepath.Clean(opts.Bot.WorkspacePath) {
@@ -347,7 +358,7 @@ func prepareWorkspaceCore(workspace string, bot protocol.Bot, agent protocol.Ext
 
 	case protocol.IntegrationAgy:
 		agyServers := cloneSpecs(servers)
-		for k, v := range opts.Helpers.StdioMCPServers(bot.ID, homeDir) {
+		for k, v := range opts.Helpers.MCPServers(bot.ID, opts.SessionKey, homeDir) {
 			agyServers[k] = v
 		}
 		if err := installAgyPlugin(agyServers, workspace, recallsMemory, filepath.Join(workspace, ".agents", "plugins")); err != nil {
@@ -436,17 +447,7 @@ const SessionIDPlaceholder = "{session_id}"
 // LaunchCommand 为指定会话生成启动命令（按 LaunchMode 与引擎能力矩阵拼装参数）。
 func LaunchCommand(thread protocol.Thread, bot protocol.Bot, agent protocol.ExternalAgent, helpers Helpers, opts LaunchOptions) []string {
 	integration := agent.Integration
-	terminalName := ""
-	if thread.Run != nil {
-		terminalName = thread.Run.TerminalName
-	}
-	if terminalName == "" {
-		gen := thread.Generation
-		if gen < 1 {
-			gen = 1
-		}
-		terminalName = protocol.ThreadTerminalName(thread.ID, gen)
-	}
+	terminalName := threadSessionKey(thread)
 	sessionID := thread.Session.ExternalID
 	template := agent.Command
 	switch integration {

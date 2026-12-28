@@ -1391,8 +1391,15 @@ func (e *Engine) ensureThreadSessionForWorker(ctx context.Context, threadID stri
 	if exe := agent.ExecutableName(); exe != "" && !e.isAgentInstalledRechecked(ctx, exe) {
 		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("本机未安装 %s", agent.Name)
 	}
-	if err := e.prepareThreadWorkspace(thread, bot, agent); err != nil {
-		return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, err
+	// Run 为空时按下一代预准备运行目录，使新代次终端启动前配置已带上新 TerminalName
+	preparedKey := ""
+	if thread.Run == nil {
+		next := thread
+		next.Generation = thread.Generation + 1
+		if err := e.prepareThreadWorkspace(next, bot, agent); err != nil {
+			return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, err
+		}
+		preparedKey = protocol.ThreadTerminalName(next.ID, max(next.Generation, 1))
 	}
 	if thread.Run != nil {
 		switch thread.Run.State {
@@ -1406,6 +1413,9 @@ func (e *Engine) ensureThreadSessionForWorker(ctx context.Context, threadID stri
 				return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, fmt.Errorf("查询终端状态失败：%w", err)
 			}
 			if st.State != protocol.BotStateOffline {
+				if err := e.prepareThreadWorkspace(thread, bot, agent); err != nil {
+					return protocol.Thread{}, protocol.Bot{}, protocol.ExternalAgent{}, ensureSessionResult{}, err
+				}
 				return thread, bot, agent, ensureSessionResult{DidStart: false}, nil
 			}
 			var clearErr error
@@ -1478,6 +1488,15 @@ func (e *Engine) ensureThreadSessionForWorker(ctx context.Context, threadID stri
 		}
 		if started.Run == nil {
 			return protocol.Thread{}, fmt.Errorf("会话 %s 启动意图未写入", threadID)
+		}
+		// 恢复失败降级冷启动等代次变化的二次启动需按新代次补写配置
+		if started.Run.TerminalName != preparedKey {
+			if err := e.prepareThreadWorkspace(started, bot, agent); err != nil {
+				e.doSync(func() {
+					_, _ = e.clearThreadRunLocked(threadID, started.Run.Generation)
+				})
+				return protocol.Thread{}, err
+			}
 		}
 		cmdThread := started
 		cmdThread.Session = session

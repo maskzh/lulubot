@@ -86,6 +86,10 @@ func (e *Engine) prepareWorkspace(bot protocol.Bot) error {
 		}
 	}
 	projectCtx, memoryNamespaces := e.projectContextForThread(defaultThread, bot)
+	sessionKey := ""
+	if defaultThread.Run != nil {
+		sessionKey = strings.TrimSpace(defaultThread.Run.TerminalName)
+	}
 	return adapter.PrepareWorkspace(adapter.PrepareOptions{
 		Bot:                  bot,
 		Agent:                agent,
@@ -98,6 +102,7 @@ func (e *Engine) prepareWorkspace(bot protocol.Bot) error {
 		InstructionsTemplate: adapter.LoadInstructionsTemplate(sharedDir),
 		Project:              projectCtx,
 		MemoryNamespaces:     memoryNamespaces,
+		SessionKey:           sessionKey,
 	})
 }
 
