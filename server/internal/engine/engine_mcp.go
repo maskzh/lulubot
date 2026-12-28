@@ -323,7 +323,7 @@ func taskBelongsToCaller(task protocol.DispatchTask, caller mcp.Caller) error {
 }
 
 // Reply 完成任务并回传结论；任务完成、看板事件、board_deliveries 与 queued 回传任务在同一事务落地。
-func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, text, title string, closeThread bool) (string, error) {
+func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, text, title string, closeThread *bool) (string, error) {
 	if err := b.validateCaller(caller); err != nil {
 		return "", err
 	}
@@ -513,12 +513,15 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 		} else {
 			b.eng.tryUpgradeTitleFromClaudeSession(titleThreadID)
 		}
-		if closeThread {
-			notice, closeErr := b.eng.closeDispatchThreadAfterReply(caller, completedTask)
+		if closeThread == nil || *closeThread {
+			// 未传 close 时默认只自动关闭项目派单会话；显式 close=true 才返回忽略提示
+			notice, closeErr := b.eng.closeDispatchThreadAfterReply(caller, completedTask, closeThread != nil)
 			if closeErr != nil {
 				return "", closeErr
 			}
-			replyResult += "\n" + notice
+			if notice != "" {
+				replyResult += "\n" + notice
+			}
 		}
 	} else if supplementUser {
 		b.notifyTasksChanged()
@@ -527,25 +530,31 @@ func (b *engineMCPBackend) Reply(_ context.Context, caller mcp.Caller, taskID, t
 }
 
 // closeDispatchThreadAfterReply 在 reply 已落盘后按 ADR §5.2 四条件校验并关闭派单会话：
-// 不取消任务、不停止终端，仅置 Status=closed 并广播 threads.removedIds；条件不满足时返回忽略提示。
-func (e *Engine) closeDispatchThreadAfterReply(caller mcp.Caller, task protocol.DispatchTask) (string, error) {
+// 不取消任务、不停止终端，仅置 Status=closed 并广播 threads.removedIds；显式 close 条件不满足时返回忽略提示，默认模式静默保持开放。
+func (e *Engine) closeDispatchThreadAfterReply(caller mcp.Caller, task protocol.DispatchTask, explicit bool) (string, error) {
 	var result string
 	var closeErr error
 	if !e.doSync(func() {
-		result, closeErr = e.closeDispatchThreadAfterReplyWithErrLocked(caller, task)
+		result, closeErr = e.closeDispatchThreadAfterReplyWithErrLocked(caller, task, explicit)
 	}) {
-		return "本会话不满足关闭条件，已忽略 close：引擎正在停止", nil
+		if explicit {
+			return "本会话不满足关闭条件，已忽略 close：引擎正在停止", nil
+		}
+		return "", nil
 	}
 	return result, closeErr
 }
 
-func (e *Engine) closeDispatchThreadAfterReplyLocked(caller mcp.Caller, task protocol.DispatchTask) string {
-	msg, _ := e.closeDispatchThreadAfterReplyWithErrLocked(caller, task)
+func (e *Engine) closeDispatchThreadAfterReplyLocked(caller mcp.Caller, task protocol.DispatchTask, explicit bool) string {
+	msg, _ := e.closeDispatchThreadAfterReplyWithErrLocked(caller, task, explicit)
 	return msg
 }
 
-func (e *Engine) closeDispatchThreadAfterReplyWithErrLocked(caller mcp.Caller, task protocol.DispatchTask) (string, error) {
+func (e *Engine) closeDispatchThreadAfterReplyWithErrLocked(caller mcp.Caller, task protocol.DispatchTask, explicit bool) (string, error) {
 	ignore := func(reason string) string {
+		if !explicit {
+			return ""
+		}
 		return "本会话不满足关闭条件，已忽略 close：" + reason
 	}
 	if task.FromBotID == nil || strings.TrimSpace(*task.FromBotID) == "" {
@@ -564,6 +573,10 @@ func (e *Engine) closeDispatchThreadAfterReplyWithErrLocked(caller mcp.Caller, t
 	}
 	if th.BotID != caller.Bot.ID {
 		return ignore("只能关闭自己的派单会话"), nil
+	}
+	// 默认（未传 close）只自动关闭项目派单会话，非项目后台派单会话维持空闲回收自动关闭
+	if !explicit && ptrValue(th.ProjectID) == "" {
+		return "", nil
 	}
 	if !th.IsOpen() {
 		return ignore("会话不是开放状态"), nil

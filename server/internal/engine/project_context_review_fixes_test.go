@@ -174,7 +174,9 @@ func TestProjectBoardDispatchSummaryExcludesUserFollowupReply(t *testing.T) {
 		return out
 	}
 	taskA := dispatchTo(memberA)
-	replyTaskByMCP(t, h, c, memberA.ID, taskA.ThreadID, taskA.ID, "派单任务答复")
+	if r := mcpCallInThread(t, h, c, memberA.ID, taskA.ThreadID, "reply", map[string]any{"task_id": taskA.ID, "text": "派单任务答复", "close": false}); r.Error != nil {
+		t.Fatalf("派单话题任务 reply 失败: %+v", r)
+	}
 	taskB := dispatchTo(memberB)
 
 	// 在派单话题内插入用户独立任务及其回复（时间晚于跨 Bot 派单任务）

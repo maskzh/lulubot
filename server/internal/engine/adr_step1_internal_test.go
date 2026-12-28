@@ -58,7 +58,7 @@ func TestADRStep1ReplyCloseLockedRejectsArchivedProjectAndNonDispatch(t *testing
 		t.Fatal(err)
 	}
 	var archivedMsg string
-	e.doSync(func() { archivedMsg = e.closeDispatchThreadAfterReplyLocked(caller, dispatchTask) })
+	e.doSync(func() { archivedMsg = e.closeDispatchThreadAfterReplyLocked(caller, dispatchTask, true) })
 	if !strings.Contains(archivedMsg, "已忽略 close") || !strings.Contains(archivedMsg, "归档") {
 		t.Fatalf("归档项目应忽略 close: %q", archivedMsg)
 	}
@@ -78,7 +78,7 @@ func TestADRStep1ReplyCloseLockedRejectsArchivedProjectAndNonDispatch(t *testing
 		t.Fatal(err)
 	}
 	var nonDispatchMsg string
-	e.doSync(func() { nonDispatchMsg = e.closeDispatchThreadAfterReplyLocked(caller, userTask) })
+	e.doSync(func() { nonDispatchMsg = e.closeDispatchThreadAfterReplyLocked(caller, userTask, true) })
 	if !strings.Contains(nonDispatchMsg, "已忽略 close") || !strings.Contains(nonDispatchMsg, "派单会话") {
 		t.Fatalf("非派单话题应忽略 close: %q", nonDispatchMsg)
 	}

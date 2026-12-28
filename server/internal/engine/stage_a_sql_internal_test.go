@@ -346,7 +346,7 @@ func TestStageAEngineStoreErrorsPropagateAtomically(t *testing.T) {
 		stageAUpsertTask(t, e, task)
 		fault.setFail("commit_tasks", 1)
 		backend := &engineMCPBackend{eng: e}
-		if _, err := backend.Reply(context.Background(), caller, task.ID, "结论", "", false); err == nil {
+		if _, err := backend.Reply(context.Background(), caller, task.ID, "结论", "", boolPtr(false)); err == nil {
 			t.Fatal("reply 写盘失败必须返回错误")
 		}
 		if got, ok := stageATaskByID(t, fault.SQLStore, task.ID); !ok || got.Reply != nil {
@@ -355,7 +355,7 @@ func TestStageAEngineStoreErrorsPropagateAtomically(t *testing.T) {
 		if mem, ok := stageAMemoryTask(e, task.ID); !ok || mem.Reply != nil {
 			t.Fatalf("reply 写盘失败不得更新内存镜像: %+v", mem)
 		}
-		if _, err := backend.Reply(context.Background(), caller, task.ID, "结论", "", false); err != nil {
+		if _, err := backend.Reply(context.Background(), caller, task.ID, "结论", "", boolPtr(false)); err != nil {
 			t.Fatalf("恢复后 reply 应成功: %v", err)
 		}
 		if got, _ := stageATaskByID(t, fault.SQLStore, task.ID); got.Reply == nil || got.Reply.Text != "结论" {

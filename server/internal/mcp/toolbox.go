@@ -113,12 +113,12 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "reply",
 			Group:       protocol.ToolGroupCore,
-			Description: "完成任务（<lulubot task=\"…\"> 消息）后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。派单会话完成并回传后可传 close=true 关闭本会话。",
+			Description: "完成任务（<lulubot task=\"…\"> 消息）后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。项目派单会话完成并回传后默认自动关闭。",
 			Properties: map[string]map[string]any{
 				"task_id": {"type": "string"},
 				"text":    {"type": "string"},
 				"title":   strProp("可选，主会话以外的新会话首次回复时可提供一个 6–12 字简短标题自动命名该会话"),
-				"close":   {"type": "boolean", "description": "可选，派单会话完成并回传结果后传 true，关闭本会话（事项完成）；用户发起的任务不会被关闭"},
+				"close":   {"type": "boolean", "description": "可选，项目派单会话完成并回传后默认自动关闭；如需继续多轮协作可传 false 保持开放。用户发起的任务不会被关闭"},
 			},
 			Required: []string{"task_id", "text"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -137,11 +137,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if p := optionalTextArg(args, "title"); p != nil {
 					title = *p
 				}
-				closeThread := false
-				if p := optionalBoolArg(args, "close"); p != nil {
-					closeThread = *p
-				}
-				return backend.Reply(ctx, scope, taskID, text, title, closeThread)
+				return backend.Reply(ctx, scope, taskID, text, title, optionalBoolArg(args, "close"))
 			},
 		},
 		{

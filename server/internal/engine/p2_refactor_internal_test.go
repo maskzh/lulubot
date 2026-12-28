@@ -369,7 +369,7 @@ func TestP2ReclaimSkipsArchivedProjectReadOnlyThreads(t *testing.T) {
 	})
 	for _, th := range st.LoadThreads() {
 		if (th.ID == activeThreadID || th.ID == archivedThreadID) && !th.IsOpen() {
-			t.Fatalf("项目派单话题不应被空闲/孤儿回收自动关闭（应由 reply(close=true) 或用户关闭）: %+v", th)
+			t.Fatalf("项目派单话题不应被空闲/孤儿回收自动关闭（应由 reply 或用户关闭）: %+v", th)
 		}
 		if th.ID == privateThreadID && th.IsOpen() {
 			t.Fatalf("非项目派单话题应保持空闲回收自动关闭: %+v", th)

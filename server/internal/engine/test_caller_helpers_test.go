@@ -170,3 +170,6 @@ func TestP1HookEmptySessionKeyDiscarded(t *testing.T) {
 		}
 	})
 }
+
+// boolPtr 返回 bool 指针，供 *bool 参数测试使用。
+func boolPtr(v bool) *bool { return &v }

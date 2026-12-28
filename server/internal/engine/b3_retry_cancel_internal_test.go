@@ -275,7 +275,7 @@ func TestB3RetryIsolatesOldRunResetsFieldsAndRejectsOldCaller(t *testing.T) {
 		t.Fatalf("重试后任务应 running 且换新 TurnID: %+v", got)
 	}
 	backend := &engineMCPBackend{eng: eng}
-	if _, err := backend.Reply(context.Background(), oldCaller, task.ID, "旧代迟到", "", false); err == nil {
+	if _, err := backend.Reply(context.Background(), oldCaller, task.ID, "旧代迟到", "", boolPtr(false)); err == nil {
 		t.Fatal("旧代迟到 reply 必须被拒收")
 	}
 	if got, _ := stageATaskByID(t, eng.store, task.ID); got.Status != protocol.TaskStatusRunning || got.Reply != nil {
@@ -356,7 +356,7 @@ func TestB3AttemptGenerationRejectsOldReplyAndPost(t *testing.T) {
 	stageAUpsertTask(t, eng, task)
 	// 当前任务有效执行代次为 2，旧代调用方代次仍为 1：必须拒绝 reply/post。
 	b3SetTaskMeta(t, eng, task.ID, 1, 2)
-	if _, err := backend.Reply(context.Background(), caller, task.ID, "旧代回执", "", false); err == nil ||
+	if _, err := backend.Reply(context.Background(), caller, task.ID, "旧代回执", "", boolPtr(false)); err == nil ||
 		!strings.Contains(err.Error(), "旧的执行轮次") {
 		t.Fatalf("旧代 reply 应返回旧的执行轮次错误，实际: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestB3AttemptGenerationRejectsOldReplyAndPost(t *testing.T) {
 
 	queued := b3Task("queued-reply", bot, bot.ID, protocol.TaskStatusQueued, now)
 	stageAUpsertTask(t, eng, queued)
-	if _, err := backend.Reply(context.Background(), caller, queued.ID, "排队回执", "", false); err == nil ||
+	if _, err := backend.Reply(context.Background(), caller, queued.ID, "排队回执", "", boolPtr(false)); err == nil ||
 		!strings.Contains(err.Error(), "尚未开始") {
 		t.Fatalf("排队任务 reply 应被拒绝，实际: %v", err)
 	}
@@ -394,7 +394,7 @@ func TestB3CancelledReplyRejectedWithoutWrite(t *testing.T) {
 	task := b3Task("cancelled-reply", bot, bot.ID, protocol.TaskStatusCancelled, time.Now().UTC())
 	stageAUpsertTask(t, eng, task)
 	backend := &engineMCPBackend{eng: eng}
-	if _, err := backend.Reply(context.Background(), caller, task.ID, "迟到回复", "", false); err == nil ||
+	if _, err := backend.Reply(context.Background(), caller, task.ID, "迟到回复", "", boolPtr(false)); err == nil ||
 		!strings.Contains(err.Error(), "任务已停止") {
 		t.Fatalf("已取消任务 reply 应报任务已停止，实际: %v", err)
 	}
@@ -428,7 +428,7 @@ func TestB3CancelAfterReplyIsIdempotentAndDoesNotInterruptNext(t *testing.T) {
 	stageAUpsertTask(t, eng, first)
 	stageAUpsertTask(t, eng, second)
 	backend := &engineMCPBackend{eng: eng}
-	if _, err := backend.Reply(context.Background(), b3Caller(bot, th), first.ID, "完成", "", false); err != nil {
+	if _, err := backend.Reply(context.Background(), b3Caller(bot, th), first.ID, "完成", "", boolPtr(false)); err != nil {
 		t.Fatalf("reply 失败: %v", err)
 	}
 	select {
@@ -622,7 +622,7 @@ func TestB3ClaimWritesAttemptGenerationBeforeAck(t *testing.T) {
 	}
 	oldCaller := mcp.Caller{Bot: bot, ThreadID: bot.ID, Generation: 1}
 	backend := &engineMCPBackend{eng: eng}
-	if _, err := backend.Reply(context.Background(), oldCaller, task.ID, "旧代回执", "", false); err == nil ||
+	if _, err := backend.Reply(context.Background(), oldCaller, task.ID, "旧代回执", "", boolPtr(false)); err == nil ||
 		!strings.Contains(err.Error(), "旧的执行轮次") {
 		t.Fatalf("claim 后 ack 前旧代 reply 应被拦截，实际: %v", err)
 	}
