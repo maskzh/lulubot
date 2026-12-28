@@ -9,6 +9,8 @@ public struct ProjectInfoView: View {
     let onOpenThread: ((String) -> Void)?
     @State private var pendingArchive: ProjectResult?
     @State private var isPrechecking = false
+    /// 添加成员分组是否展开（默认折叠）
+    @State private var isAddMembersExpanded = false
 
     public init(
         session: EngineSession,
@@ -78,6 +80,7 @@ public struct ProjectInfoView: View {
         #if os(macOS)
         .formStyle(.grouped)
         #endif
+        .onChange(of: projectId) { _, _ in isAddMembersExpanded = false }
     }
 
     @ViewBuilder
@@ -114,27 +117,31 @@ public struct ProjectInfoView: View {
 
     private func inviteSection() -> some View {
         let candidates = mirror.inviteCandidates(for: projectId)
-        return Section(L("添加成员", "Add Members")) {
-            if candidates.isEmpty {
-                Text(L("没有可添加的成员", "No members to add"))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(candidates) { bot in
-                    HStack(spacing: DS.Spacing.sm) {
-                        BotAvatar(bot: bot, size: DS.Avatar.sm)
-                        Text(bot.name)
-                            .lineLimit(1)
-                        Spacer(minLength: DS.Spacing.sm)
-                        Button {
-                            Task { _ = await session.inviteProjectMember(projectId: projectId, botId: bot.id) }
-                        } label: {
-                            Image(systemName: "plus.circle")
+        return Section {
+            DisclosureGroup(isExpanded: $isAddMembersExpanded) {
+                if candidates.isEmpty {
+                    Text(L("没有可添加的成员", "No members to add"))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(candidates) { bot in
+                        HStack(spacing: DS.Spacing.sm) {
+                            BotAvatar(bot: bot, size: DS.Avatar.sm)
+                            Text(bot.name)
+                                .lineLimit(1)
+                            Spacer(minLength: DS.Spacing.sm)
+                            Button {
+                                Task { _ = await session.inviteProjectMember(projectId: projectId, botId: bot.id) }
+                            } label: {
+                                Image(systemName: "plus.circle")
+                            }
+                            .buttonStyle(.borderless)
+                            .tint(BrandTheme.accent)
+                            .accessibilityLabel(L("添加「\(bot.name)」", "Add \(bot.name)"))
                         }
-                        .buttonStyle(.borderless)
-                        .tint(BrandTheme.accent)
-                        .accessibilityLabel(L("添加「\(bot.name)」", "Add \(bot.name)"))
                     }
                 }
+            } label: {
+                LabeledContent(L("添加成员", "Add Members"), value: "\(candidates.count)")
             }
         }
     }
