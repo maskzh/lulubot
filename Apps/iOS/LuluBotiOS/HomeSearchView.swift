@@ -3,65 +3,27 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 搜索 Tab 共享查询状态：原生 UISearchController 与 SwiftUI 结果列表双向绑定
-@MainActor
-@Observable
-final class HomeSearchState {
-    var query: String
-
-    init() {
-        self.query = Self.debugInitialQuery
-    }
-
-    /// 调试构建：环境变量 LULUBOT_DEBUG_SEARCH_QUERY 指定初始搜索词（截图验收用）
-    private static var debugInitialQuery: String {
-        #if DEBUG
-        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_SEARCH_QUERY"] ?? ""
-        #else
-        ""
-        #endif
-    }
-}
-
-/// 首页搜索 Tab：对活跃项目与会话消息统一搜索，点击结果直接进入项目或定位消息
+/// 首页搜索 Tab：对活跃项目、制品与会话消息统一搜索，点击结果直接进入项目、制品或定位消息
 struct HomeSearchView: View {
     @Bindable var state: MobileState
-    let searchState: HomeSearchState
-    @Bindable var filter: HomeFilterState
+    @Bindable var search: HomeSearchModel<ConversationModels>
     let onSelectConversation: (ConversationRef) -> Void
     let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
     let onOpenProject: (ServerConnection<ConversationModels>, String) -> Void
-    let onOpenArtifact: (ArtifactEntry) -> Void
-
-    @State private var messageSearch = ConversationSearchModel<ConversationModels>()
+    let onOpenArtifact: (ArtifactEntry<ConversationModels>) -> Void
 
     /// 搜索框占位文案
     static let placeholder = L("搜索对话、项目与制品", "Search Chats, Projects & Artifacts")
 
     private var connections: [ServerConnection<ConversationModels>] { state.connections }
 
-    /// 实际生效的服务器筛选：所选服务器已不在连接中时回退到全部
-    private var activeServerFilterId: String? {
-        guard let selectedServerId = filter.selectedServerId,
-              connections.contains(where: { $0.id == selectedServerId }) else { return nil }
-        return selectedServerId
-    }
-
-    /// 参与搜索的连接：沿用首页共享的服务器筛选
-    private var filteredConnections: [ServerConnection<ConversationModels>] {
-        guard let serverId = activeServerFilterId else { return connections }
-        return connections.filter { $0.id == serverId }
-    }
-
     var body: some View {
-        let query = searchState.query
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isSearchActive = !trimmedQuery.isEmpty
-        let projects = isSearchActive ? matchedProjects(trimmedQuery) : []
-        let artifacts = isSearchActive ? matchedArtifacts(trimmedQuery) : []
-        let resultGroups = messageSearch.resultsQuery == trimmedQuery ? messageSearch.groups : []
-        let isAwaitingResults = isSearchActive
-            && (messageSearch.isSearching || messageSearch.resultsQuery != trimmedQuery)
+        let trimmedQuery = search.trimmedQuery
+        let isSearchActive = search.isSearchActive
+        let projects = search.matchedProjects
+        let artifacts = search.matchedArtifacts
+        let resultGroups = search.messageGroups
+        let isAwaitingResults = search.isAwaitingMessageResults
 
         List {
             if isSearchActive {
@@ -116,43 +78,23 @@ struct HomeSearchView: View {
                 }
             }
         }
-        .task(id: searchTaskKey(query: trimmedQuery)) {
-            await messageSearch.update(query: query, connections: filteredConnections)
-        }
-    }
-
-    /// 搜索任务标识：查询词、服务器筛选或连接变化时重新发起搜索
-    private func searchTaskKey(query: String) -> String {
-        "\(query)|\(filter.selectedServerId ?? "all")|\(filteredConnections.map(\.id).joined(separator: ","))"
-    }
-
-    /// 按标题、ID、描述、Bot 与服务器名匹配所选服务器范围内的制品（按 serverId + artifactId 唯一标识）
-    private func matchedArtifacts(_ trimmedQuery: String) -> [ArtifactEntry] {
-        let model = ArtifactModel(pool: state.pool, selectedServerId: activeServerFilterId)
-        model.searchText = trimmedQuery
-        return model.searchMatchedEntries
-    }
-
-    /// 按名称匹配所选服务器范围内的活跃项目
-    private func matchedProjects(_ trimmedQuery: String) -> [ServerProjectItem<ConversationModels>] {
-        let visibleIds = Set(filteredConnections.map(\.id))
-        return state.pool.activeProjectItems().filter { item in
-            visibleIds.contains(item.connection.id)
-                && item.project.name.localizedCaseInsensitiveContains(trimmedQuery)
+        .task(id: search.searchKey) {
+            await search.update()
         }
     }
 
     private func projectRow(_ item: ServerProjectItem<ConversationModels>) -> some View {
-        Button {
+        let row = item.listItem
+        return Button {
             onOpenProject(item.connection, item.project.id)
         } label: {
             ProjectListRow(
-                project: item.project,
-                subtitle: ProjectSubtitle.forOverview(item.overview),
-                secondarySubtitle: ProjectSubtitle.secondaryForOverview(item.overview),
-                unreadCount: item.overview.unreadCount,
-                isBusy: item.overview.isBusy,
-                hasWaitingConfirmation: item.overview.hasWaitingConfirmation
+                project: row.project,
+                subtitle: row.subtitle,
+                secondarySubtitle: row.secondarySubtitle,
+                unreadCount: row.unreadCount,
+                isBusy: row.isBusy,
+                hasWaitingConfirmation: row.hasWaitingConfirmation
             )
         }
         .buttonStyle(.plain)
@@ -161,7 +103,7 @@ struct HomeSearchView: View {
     }
 
     /// 制品搜索结果行：类型图标 + 标题 + 类型 / Bot / 服务器摘要，点击按 kind 预览
-    private func artifactRow(_ entry: ArtifactEntry) -> some View {
+    private func artifactRow(_ entry: ArtifactEntry<ConversationModels>) -> some View {
         let presentation = ArtifactPresentation(kind: entry.meta.kind)
         let subtitleParts: [String] = [
             presentation.kindLabel,

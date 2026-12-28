@@ -10,7 +10,7 @@ import UIKit
 final class ArtifactsViewController: UIHostingController<AnyView> {
     private let state: MobileState
     private let filter: HomeFilterState
-    private let model: ArtifactModel
+    private let model: ArtifactModel<ConversationModels>
     private let onOpenSettings: () -> Void
     private var dynamicTypeSize: DynamicTypeSize
 
@@ -22,7 +22,7 @@ final class ArtifactsViewController: UIHostingController<AnyView> {
     ) {
         self.state = state
         self.filter = filter
-        self.model = ArtifactModel(pool: state.pool, selectedServerId: filter.selectedServerId)
+        self.model = ArtifactModel(pool: state.pool, selectedServerId: filter.activeServerId(in: state.connections))
         self.onOpenSettings = onOpenSettings
         self.dynamicTypeSize = dynamicTypeSize
         super.init(rootView: AnyView(EmptyView()))

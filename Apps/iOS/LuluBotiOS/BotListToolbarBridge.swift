@@ -1,17 +1,8 @@
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
-import Observation
 import SwiftUI
 import UIKit
-
-/// 首页共享筛选状态：对话 / 项目 / 制品 / 搜索四个 Tab 共用同一服务器筛选
-@MainActor
-@Observable
-final class HomeFilterState {
-    /// 所选服务器连接 id，nil 表示全部
-    var selectedServerId: String?
-}
 
 /// iOS 首页导航栏桥接：右侧为「+」独立按钮与「服务器 + 筛选」按钮组（服务器在左、筛选在右）；菜单用 deferred 构建避免被 SwiftUI 刷新打断
 struct BotListToolbarBridge: UIViewControllerRepresentable {

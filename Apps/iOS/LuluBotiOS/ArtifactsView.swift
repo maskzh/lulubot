@@ -17,12 +17,12 @@ struct ArtifactsView: View {
 
     @Bindable var state: MobileState
     @Bindable var filter: HomeFilterState
-    let model: ArtifactModel
+    let model: ArtifactModel<ConversationModels>
     let onOpenSettings: () -> Void
 
     @State private var webPreviewTarget: WebPreviewTarget?
     @State private var videoTarget: VideoPreviewTarget?
-    @State private var pendingDelete: ArtifactEntry?
+    @State private var pendingDelete: ArtifactEntry<ConversationModels>?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// 网页预览弹窗目标（支持指定历史版本）
@@ -46,9 +46,7 @@ struct ArtifactsView: View {
 
     /// 实际生效的服务器筛选：所选服务器已不在连接中时回退到全部
     private var activeServerFilterId: String? {
-        guard let selectedServerId = filter.selectedServerId,
-              connections.contains(where: { $0.id == selectedServerId }) else { return nil }
-        return selectedServerId
+        filter.activeServerId(in: connections)
     }
 
     var body: some View {
@@ -90,9 +88,7 @@ struct ArtifactsView: View {
             .allowsHitTesting(false)
         )
         .onChange(of: connections.map(\.id), initial: true) { _, ids in
-            if let selected = filter.selectedServerId, !ids.contains(selected) {
-                filter.selectedServerId = nil
-            }
+            filter.reconcile(with: connections)
             model.selectedServerId = activeServerFilterId
             // 当前预览制品所属服务器已移除时自动关闭弹窗，避免保留失效连接
             if let target = webPreviewTarget, !ids.contains(target.serverId) {
@@ -188,7 +184,7 @@ struct ArtifactsView: View {
 
     // MARK: - 网格与骨架
 
-    private func contentGrid(_ entries: [ArtifactEntry]) -> some View {
+    private func contentGrid(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
         LazyVGrid(columns: Self.columns, spacing: DS.Spacing.lg) {
             ForEach(entries) { entry in
                 Button {
@@ -256,7 +252,7 @@ struct ArtifactsView: View {
 
     // MARK: - 按 kind 分派点击行为
 
-    private func open(_ entry: ArtifactEntry) {
+    private func open(_ entry: ArtifactEntry<ConversationModels>) {
         switch ArtifactPresentation(kind: entry.meta.kind) {
         case .web:
             openWeb(entry, version: nil)
@@ -269,7 +265,7 @@ struct ArtifactsView: View {
         }
     }
 
-    private func openWeb(_ entry: ArtifactEntry, version: Int?) {
+    private func openWeb(_ entry: ArtifactEntry<ConversationModels>, version: Int?) {
         let ref = entry.meta.webReference(version: version)
         guard let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
             entry.connection.session.toast = L("无法打开预览：服务端地址未就绪", "Can't open preview: server address unavailable")
@@ -279,7 +275,7 @@ struct ArtifactsView: View {
     }
 
     /// 图片卡：复用原生多图预览，传当前列表中同一批图片支持左右翻页
-    private func openImage(_ entry: ArtifactEntry) {
+    private func openImage(_ entry: ArtifactEntry<ConversationModels>) {
         let imageEntries = model.visibleEntries.filter {
             ArtifactPresentation(kind: $0.meta.kind) == .image
         }
@@ -305,7 +301,7 @@ struct ArtifactsView: View {
     }
 
     /// 视频卡：应用内 AVPlayer 直接播放内容 HTTP 地址（服务端支持 Range 拖动）
-    private func openVideo(_ entry: ArtifactEntry) {
+    private func openVideo(_ entry: ArtifactEntry<ConversationModels>) {
         guard let ref = entry.meta.fileReference(),
               let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
             entry.connection.session.toast = L("无法播放视频：服务端地址未就绪", "Can't play video: server address unavailable")
@@ -315,7 +311,7 @@ struct ArtifactsView: View {
     }
 
     /// 未知类型兜底：下载到本地缓存后用现有系统预览 / 分享打开
-    private func openFileFallback(_ entry: ArtifactEntry) {
+    private func openFileFallback(_ entry: ArtifactEntry<ConversationModels>) {
         guard let ref = entry.meta.fileReference(),
               let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
             entry.connection.session.toast = L("无法打开内容：服务端地址未就绪", "Can't open content: server address unavailable")
@@ -335,7 +331,7 @@ struct ArtifactsView: View {
 
     // MARK: - 长按菜单
 
-    private func contextMenu(for entry: ArtifactEntry) -> MenuModel {
+    private func contextMenu(for entry: ArtifactEntry<ConversationModels>) -> MenuModel {
         let presentation = ArtifactPresentation(kind: entry.meta.kind)
         var elements: [MenuElement] = [
             .action(

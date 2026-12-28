@@ -312,7 +312,7 @@ struct ArtifactRenderingTests {
             )
         ]))
 
-        let model = ArtifactModel(pool: pool)
+        let model = ArtifactModel<ConversationModels>(pool: pool)
         let entries = model.allEntries
         #expect(entries.count == 3)
         #expect(Set(entries.map(\.id)).count == 3)

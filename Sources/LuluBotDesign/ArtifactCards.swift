@@ -4,11 +4,11 @@ import SwiftUI
 
 /// 制品卡片（Mac 与 iOS 共用）：正方形圆角封面 + 标题（最多 2 行）+ 时间副标题
 public struct ArtifactCard: View {
-    public let entry: ArtifactEntry
+    public let entry: ArtifactEntry<ConversationModels>
     public let showsServerName: Bool
     public let showsBotName: Bool
 
-    public init(entry: ArtifactEntry, showsServerName: Bool, showsBotName: Bool) {
+    public init(entry: ArtifactEntry<ConversationModels>, showsServerName: Bool, showsBotName: Bool) {
         self.entry = entry
         self.showsServerName = showsServerName
         self.showsBotName = showsBotName

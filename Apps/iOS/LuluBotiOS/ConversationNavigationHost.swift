@@ -85,12 +85,20 @@ final class ConversationStackContainerController: UIViewController {
     private let homeTabs = UITabBarController()
     /// 首页 Tab 注册表（顺序即底部 Tab Bar 顺序；导航栈遍历、选中识别与字号刷新都只读这里）
     private var tabEntries: [HomeTabEntry] = []
-    /// 搜索 Tab 的查询状态（UISearchController 与 SwiftUI 结果列表双向绑定）
-    private let searchState = HomeSearchState()
     /// 搜索 Tab 的原生搜索控制器（在 setupTabs 阶段就挂到搜索根页，首次点搜索即可激活）
     private var searchController: UISearchController?
     /// 所有 Tab 共用的服务器筛选状态
-    private let filterState = HomeFilterState()
+    private let filterState: HomeFilterState
+    /// 搜索 Tab 共享搜索聚合模型（项目 / 制品 / 对话消息）
+    private let searchModel: HomeSearchModel<ConversationModels>
+    /// 调试构建：环境变量 LULUBOT_DEBUG_SEARCH_QUERY 指定初始搜索词（截图验收用）
+    private static var debugInitialQuery: String {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_SEARCH_QUERY"] ?? ""
+        #else
+        ""
+        #endif
+    }
 
     init(
         state: MobileState,
@@ -100,6 +108,9 @@ final class ConversationStackContainerController: UIViewController {
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenSettings = onOpenSettings
+        let filter = HomeFilterState()
+        self.filterState = filter
+        self.searchModel = HomeSearchModel(pool: state.pool, filter: filter, initialQuery: Self.debugInitialQuery)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -265,7 +276,7 @@ final class ConversationStackContainerController: UIViewController {
         controller.searchBar.autocapitalizationType = .none
         controller.searchBar.autocorrectionType = .no
         controller.searchBar.placeholder = HomeSearchView.placeholder
-        controller.searchBar.text = searchState.query
+        controller.searchBar.text = searchModel.query
         host.navigationItem.searchController = controller
         host.navigationItem.hidesSearchBarWhenScrolling = false
         searchController = controller
@@ -353,8 +364,8 @@ final class ConversationStackContainerController: UIViewController {
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenSettings = onOpenSettings
         installDraftThreadCallbacks()
-        if let searchController, searchController.searchBar.text != searchState.query {
-            searchController.searchBar.text = searchState.query
+        if let searchController, searchController.searchBar.text != searchModel.query {
+            searchController.searchBar.text = searchModel.query
         }
 
         if typeSizeChanged {
@@ -565,7 +576,7 @@ final class ConversationStackContainerController: UIViewController {
     }
 
     /// 搜索结果里的制品按 kind 统一分派预览
-    private func presentArtifact(_ entry: ArtifactEntry) {
+    private func presentArtifact(_ entry: ArtifactEntry<ConversationModels>) {
         ArtifactPreviewPresenter.present(
             reference: ArtifactReference(id: entry.meta.id),
             meta: entry.meta,
@@ -606,8 +617,7 @@ final class ConversationStackContainerController: UIViewController {
         AnyView(
             HomeSearchView(
                 state: state,
-                searchState: searchState,
-                filter: filterState,
+                search: searchModel,
                 onSelectConversation: { [weak self] ref in
                     self?.pushConversation(ref)
                 },
@@ -846,13 +856,13 @@ extension ConversationStackContainerController: UISearchResultsUpdating, UISearc
     /// 搜索框文字变化同步到共享查询状态
     func updateSearchResults(for searchController: UISearchController) {
         let text = searchController.searchBar.text ?? ""
-        guard searchState.query != text else { return }
-        searchState.query = text
+        guard searchModel.query != text else { return }
+        searchModel.query = text
     }
 
     /// 取消搜索时清空查询词，回到未搜索的空态
     func didDismissSearchController(_ searchController: UISearchController) {
-        guard !searchState.query.isEmpty else { return }
-        searchState.query = ""
+        guard !searchModel.query.isEmpty else { return }
+        searchModel.query = ""
     }
 }

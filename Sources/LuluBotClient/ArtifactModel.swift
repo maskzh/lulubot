@@ -1,5 +1,4 @@
 import Foundation
-import LuluBotClient
 import LuluBotCore
 import Observation
 
@@ -44,18 +43,18 @@ public enum ArtifactKindFilter: String, CaseIterable, Identifiable, Sendable {
 
 /// 制品卡片条目（跨服务器汇总后的单条制品，按 `(serverId, artifactId)` 唯一标识）
 @MainActor
-public struct ArtifactEntry: Identifiable {
+public struct ArtifactEntry<Models: ServerConversationModels>: Identifiable {
     public let id: String
     public let serverId: String
     public let serverName: String
-    public let connection: ServerConnection<ConversationModels>
+    public let connection: ServerConnection<Models>
     public let meta: ArtifactMeta
 
     public init(
         id: String,
         serverId: String,
         serverName: String,
-        connection: ServerConnection<ConversationModels>,
+        connection: ServerConnection<Models>,
         meta: ArtifactMeta
     ) {
         self.id = id
@@ -105,9 +104,9 @@ public enum ArtifactPresentation: Equatable, Sendable {
 /// 由各端页面持有，顶栏筛选菜单、搜索框与内容网格共用
 @MainActor
 @Observable
-public final class ArtifactModel {
+public final class ArtifactModel<Models: ServerConversationModels> {
     /// 所属连接池（提供多服务器连接与快照）
-    public let pool: ServerConnectionPool<ConversationModels>
+    public let pool: ServerConnectionPool<Models>
     /// 仅展示指定服务器的制品；nil 表示汇总全部服务器（与全局服务器筛选共享）
     public var selectedServerId: String?
     /// 搜索框实时输入
@@ -115,13 +114,13 @@ public final class ArtifactModel {
     /// 当前选中的类型筛选
     public var selectedKind: ArtifactKindFilter = .all
 
-    public init(pool: ServerConnectionPool<ConversationModels>, selectedServerId: String? = nil) {
+    public init(pool: ServerConnectionPool<Models>, selectedServerId: String? = nil) {
         self.pool = pool
         self.selectedServerId = selectedServerId
     }
 
     /// 当前全部服务器连接
-    public var connections: [ServerConnection<ConversationModels>] { pool.connections }
+    public var connections: [ServerConnection<Models>] { pool.connections }
 
     /// 是否展示服务器名（多服务器汇总时展示）
     public var showsServerName: Bool { connections.count >= 2 }
@@ -140,9 +139,9 @@ public final class ArtifactModel {
     }
 
     /// 跨服务器汇总后的全量制品（按最近更新时间倒序，条目 id 以 `serverId::artifactId` 区分）
-    public var allEntries: [ArtifactEntry] {
+    public var allEntries: [ArtifactEntry<Models>] {
         connections.flatMap { connection in
-            if let selectedServerId, connection.id != selectedServerId { return [ArtifactEntry]() }
+            if let selectedServerId, connection.id != selectedServerId { return [ArtifactEntry<Models>]() }
             let serverName = connection.displayName
             return connection.session.mirror.artifacts.map { meta in
                 ArtifactEntry(
@@ -163,7 +162,7 @@ public final class ArtifactModel {
     }
 
     /// 搜索过滤后的制品（未按类型 chip 筛选）
-    public var searchMatchedEntries: [ArtifactEntry] {
+    public var searchMatchedEntries: [ArtifactEntry<Models>] {
         let query = trimmedSearchText.lowercased()
         guard !query.isEmpty else { return allEntries }
         return allEntries.filter { entry in
@@ -176,7 +175,7 @@ public final class ArtifactModel {
     }
 
     /// 再按类型 chip 过滤后的待展示制品
-    public var visibleEntries: [ArtifactEntry] {
+    public var visibleEntries: [ArtifactEntry<Models>] {
         guard let kind = selectedKind.kind else { return searchMatchedEntries }
         return searchMatchedEntries.filter { $0.meta.kind == kind }
     }

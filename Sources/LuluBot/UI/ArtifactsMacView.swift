@@ -16,8 +16,8 @@ struct ArtifactsMacView: View {
 
     @Bindable var state: AppState
 
-    @State private var model: ArtifactModel
-    @State private var pendingDelete: ArtifactEntry?
+    @State private var model: ArtifactModel<ConversationModels>
+    @State private var pendingDelete: ArtifactEntry<ConversationModels>?
     @State private var errorMessage: String?
 
     init(state: AppState) {
@@ -124,7 +124,7 @@ struct ArtifactsMacView: View {
 
     // MARK: - 网格与骨架
 
-    private func contentGrid(_ entries: [ArtifactEntry]) -> some View {
+    private func contentGrid(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
         LazyVGrid(columns: columns, spacing: DS.Spacing.lg) {
             ForEach(entries) { entry in
                 Button {
@@ -183,7 +183,7 @@ struct ArtifactsMacView: View {
 
     // MARK: - 按 kind 分派点击行为
 
-    private func open(_ entry: ArtifactEntry) {
+    private func open(_ entry: ArtifactEntry<ConversationModels>) {
         switch ArtifactPresentation(kind: entry.meta.kind) {
         case .web:
             openWeb(entry, version: nil)
@@ -193,7 +193,7 @@ struct ArtifactsMacView: View {
     }
 
     /// 网页：打开应用内网页预览窗口（与聊天里点开网页卡片一致）
-    private func openWeb(_ entry: ArtifactEntry, version: Int?) {
+    private func openWeb(_ entry: ArtifactEntry<ConversationModels>, version: Int?) {
         let ref = entry.meta.webReference(version: version)
         guard let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
             errorMessage = L("无法打开预览：服务端地址未就绪", "Can't open preview: server address unavailable")
@@ -203,7 +203,7 @@ struct ArtifactsMacView: View {
     }
 
     /// 图片 / 视频 / 未知类型：下载到本地缓存后走系统快速查看（图片查看、视频播放与文件预览）
-    private func openFile(_ entry: ArtifactEntry) {
+    private func openFile(_ entry: ArtifactEntry<ConversationModels>) {
         guard let ref = entry.meta.fileReference(),
               let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
             errorMessage = L("无法打开内容：服务端地址未就绪", "Can't open content: server address unavailable")
@@ -222,7 +222,7 @@ struct ArtifactsMacView: View {
 
     // MARK: - 右键菜单
 
-    private func contextMenu(for entry: ArtifactEntry) -> MenuModel {
+    private func contextMenu(for entry: ArtifactEntry<ConversationModels>) -> MenuModel {
         let presentation = ArtifactPresentation(kind: entry.meta.kind)
         var elements: [MenuElement] = [
             .action(

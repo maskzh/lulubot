@@ -39,15 +39,12 @@ struct BotListView: View {
 
     /// 实际生效的服务器筛选：所选服务器已不在连接中时回退到全部
     private var activeServerFilterId: String? {
-        guard let selectedServerId = filter.selectedServerId,
-              connections.contains(where: { $0.id == selectedServerId }) else { return nil }
-        return selectedServerId
+        filter.activeServerId(in: connections)
     }
 
     /// 筛选后的连接：未筛选时为全部服务器
     private var filteredConnections: [ServerConnection<ConversationModels>] {
-        guard let serverId = activeServerFilterId else { return connections }
-        return connections.filter { $0.id == serverId }
+        filter.filteredConnections(from: connections)
     }
 
     /// 扁平会话行（绑定所属服务器连接与会话目标）
@@ -122,10 +119,8 @@ struct BotListView: View {
                 projectEmptyOverlay()
             }
         }
-        .onChange(of: connections.map(\.id), initial: true) { _, ids in
-            if let selected = filter.selectedServerId, !ids.contains(selected) {
-                filter.selectedServerId = nil
-            }
+        .onChange(of: connections.map(\.id), initial: true) { _, _ in
+            filter.reconcile(with: connections)
         }
         .background(
             BotListToolbarBridge(
@@ -199,21 +194,22 @@ struct BotListView: View {
 
     /// 项目行与 Bot 会话行完全同构：48pt 项目图标、同样的行距、两行副标题、右侧最近时间与未读角标
     private func projectRow(_ item: ServerProjectItem<ConversationModels>, isFirst: Bool) -> some View {
-        Button {
+        let row = item.listItem
+        return Button {
             onOpenProject(item.connection, item.project.id)
         } label: {
             ConversationRow(
-                title: item.project.name,
-                subtitle: ProjectSubtitle.forOverview(item.overview),
-                secondarySubtitle: ProjectSubtitle.secondaryForOverview(item.overview),
-                date: latestActivity(for: item),
+                title: row.project.name,
+                subtitle: row.subtitle,
+                secondarySubtitle: row.secondarySubtitle,
+                date: row.latestActivity,
                 isPinned: false,
-                unreadCount: item.overview.unreadCount
+                unreadCount: row.unreadCount
             ) {
                 ProjectIcon(
                     size: Self.avatarSize,
-                    isBusy: item.overview.isBusy,
-                    hasWaitingConfirmation: item.overview.hasWaitingConfirmation
+                    isBusy: row.isBusy,
+                    hasWaitingConfirmation: row.hasWaitingConfirmation
                 )
             } titleAccessory: {
                 EmptyView()
@@ -223,11 +219,6 @@ struct BotListView: View {
         .listRowInsets(Self.rowInsets)
         .listRowSeparator(.hidden, edges: isFirst ? .top : [])
         .listRowBackground(DS.Surface.pageBackground)
-    }
-
-    /// 项目最近活跃时间：取项目内开放话题的最新活跃时间
-    private func latestActivity(for item: ServerProjectItem<ConversationModels>) -> Date? {
-        item.connection.session.mirror.projectThreads(projectId: item.project.id).map(\.lastActiveAt).max()
     }
 
     @ViewBuilder
@@ -251,7 +242,7 @@ struct BotListView: View {
         return Button {
             onSelectConversation(entry.ref)
         } label: {
-            row(entry.target.bot, mirror: mirror)
+            row(ServerConversationItem(ref: entry.ref, connection: entry.connection, target: entry.target))
         }
         .tint(.primary)
         .environment(\.remoteFiles, session.remoteFiles)
@@ -467,28 +458,27 @@ struct BotListView: View {
         newProjectConnection = connection
     }
 
-    private func row(_ bot: Bot, mirror: EngineMirror) -> some View {
-        let agent = mirror.agent(for: bot)
-        let modelSummary = mirror.modelSummary(for: bot)
+    private func row(_ item: ServerConversationItem<ConversationModels>) -> some View {
+        let data = item.listItem
         return ConversationRow(
-            title: bot.name,
-            subtitle: ConversationPreview.subtitle(for: bot, mirror: mirror),
-            date: mirror.lastActivity(forBot: bot),
-            isPinned: bot.isPinned,
-            unreadCount: mirror.unreadCount(forBot: bot)
+            title: data.bot.name,
+            subtitle: data.subtitle,
+            date: data.lastActivity,
+            isPinned: data.isPinned,
+            unreadCount: data.unreadCount
         ) {
-            BotAvatar(bot: bot, size: Self.avatarSize, status: mirror.listBadgeState(for: bot))
+            BotAvatar(bot: data.bot, size: Self.avatarSize, status: data.badgeState)
         } titleAccessory: {
-            if let agent {
+            if let agent = data.agent {
                 AgentBrandIcon(agent: agent, size: BotListRowMetrics.agentIconSize)
                     .accessibilityLabel(agent.name)
             }
-            if let modelSummary {
+            if let modelSummary = data.modelSummary {
                 BotModelTag(summary: modelSummary)
             }
             BotScheduleBadge(
-                enabledCount: mirror.enabledScheduleCount(for: bot),
-                alertLevel: mirror.scheduleAlertLevel(for: bot)
+                enabledCount: data.enabledScheduleCount,
+                alertLevel: data.scheduleAlertLevel
             )
         }
     }

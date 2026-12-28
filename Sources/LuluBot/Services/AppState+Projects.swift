@@ -30,9 +30,9 @@ extension AppState {
         }
     }
 
-    /// 主窗口当前项目上下文（目的地为项目主页或对话保留的返回上下文，已不存在时为 nil）
+    /// 主窗口当前项目上下文（项目主页或项目内会话所属主页，已不存在时为 nil）
     var mainProjectHome: ProjectHomeRef? {
-        guard let home = mainNavigation.projectHomeOrContext,
+        guard let home = mainNavigation.activeProjectHome,
               let connection = pool.connection(for: home.serverId),
               connection.session.mirror.project(id: home.projectId) != nil else { return nil }
         return home
@@ -48,19 +48,17 @@ extension AppState {
         return connection.session.mirror.project(for: target.thread)
     }
 
-    /// 点击侧栏项目图标：主区切到该项目主页（不再直接续聊）
+    /// 点击侧栏项目图标：主区切到该项目主页（对话入口与其他入口记忆位点保持不变）
     func openProjectHome(_ projectId: String, on connection: MacConnection) {
         guard connection.session.mirror.project(id: projectId) != nil else { return }
         mainNavigation.openProjectHome(ProjectHomeRef(serverId: connection.id, projectId: projectId))
-        selectedConversation = nil
         pool.connection(for: connection.id)?.session.toast = nil
         panelFocusRevision += 1
     }
 
-    /// 左侧栏底部「制品」入口：主区切到跨服务器制品网格
+    /// 左侧栏底部「制品」入口：主区切到跨服务器制品网格（对话与项目记忆位点保持不变）
     func openArtifacts() {
         mainNavigation.openArtifacts()
-        selectedConversation = nil
         panelFocusRevision += 1
     }
 
@@ -74,19 +72,15 @@ extension AppState {
         guard let ref = selectedConversation,
               let connection = connection(for: ref),
               let thread = connection.session.mirror.thread(id: ref.conversationId),
-              let projectId = mainNavigation.projectHomeOrContext?.projectId ?? thread.projectId else { return }
+              let projectId = mainNavigation.activeProjectHome?.projectId ?? thread.projectId else { return }
         openProjectHome(projectId, on: connection)
     }
 
     /// 为项目成员开启懒创建草稿话题并在主区打开其聊天页（发出首条消息才真正创建话题）
     func startProjectDraft(projectId: String, botId: String? = nil, on connection: MacConnection? = nil) {
-        let context = mainNavigation.projectHomeOrContext
+        let context = mainNavigation.activeProjectHome
         let target = connection ?? pool.connection(for: context?.serverId ?? "") ?? localConnection
         guard let draft = target.session.beginProjectDraft(projectId: projectId, botId: botId) else { return }
-        let home = ProjectHomeRef(serverId: target.id, projectId: projectId)
-        if mainNavigation.projectHomeOrContext != home {
-            mainNavigation.openProjectHome(home)
-        }
         selectConversation(ConversationRef(serverId: target.id, conversationId: draft.id))
     }
 }

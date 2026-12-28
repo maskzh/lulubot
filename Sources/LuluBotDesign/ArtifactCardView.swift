@@ -1,3 +1,4 @@
+import LuluBotClient
 import LuluBotCore
 import SwiftUI
 

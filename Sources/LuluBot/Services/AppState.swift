@@ -79,9 +79,9 @@ final class AppState {
 
     /// 本机服务器已拿到首份快照（之前不判断是否需要引导，避免启动时闪过引导页）
     var hasLoadedSnapshot: Bool { mirror.hasLoadedSnapshot }
-    /// 当前选中的会话（跨服务器引用）
-    var selectedConversation: ConversationRef?
-    /// 主窗口主区导航状态（目的地枚举与项目返回上下文）
+    /// 当前主区展示的会话（对话入口的最近会话或项目内会话，由导航状态机派生）
+    var selectedConversation: ConversationRef? { mainNavigation.activeConversationRef }
+    /// 主窗口主区导航状态（当前入口与三入口记忆位点）
     var mainNavigation = MainNavigationState()
     /// 当前位于前台聚焦窗口的会话（由 AppDelegate 随窗口/应用激活实时同步，用于自动标已读与 Bark 抑制）
     var focusedConversation: ConversationRef?
@@ -316,7 +316,7 @@ final class AppState {
 
         if let raw = UserDefaults.standard.string(forKey: Self.selectedConversationDefaultsKey),
            let ref = ConversationRef(rawValue: raw) {
-            selectedConversation = ref
+            mainNavigation = MainNavigationState(lastChatRef: ref)
         }
 
         pool.onEvent = { [weak self] serverId, event, changed in
@@ -587,12 +587,12 @@ final class AppState {
         selectConversation(ConversationRef(serverId: serverId, conversationId: bot.id))
     }
 
-    /// 主窗口切到指定伺服器会话；从项目主页进入项目内话题时保留项目上下文以便返回，否则清空项目上下文
+    /// 主窗口切到指定会话：项目内话题进入项目入口并绑定所属项目主页，其余进入对话入口
     func selectConversation(_ ref: ConversationRef) {
         let projectId = pool.connection(for: ref)?.session.mirror.thread(id: ref.conversationId)?.projectId
-        mainNavigation.selectConversation(serverId: ref.serverId, conversationId: ref.conversationId, projectId: projectId)
-        guard selectedConversation != ref else { return }
-        selectedConversation = ref
+        let previous = mainNavigation.activeConversationRef
+        mainNavigation.selectConversation(ref, projectId: projectId)
+        guard previous != ref else { return }
         UserDefaults.standard.set(ref.compositeKey, forKey: Self.selectedConversationDefaultsKey)
         notifications.clearNotifications(for: ref)
         pool.connection(for: ref)?.session.toast = nil

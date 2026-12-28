@@ -1,0 +1,48 @@
+import Foundation
+import LuluBotCore
+import Observation
+
+/// 首页共享服务器筛选状态：Mac 与 iOS 的对话 / 项目 / 制品 / 搜索共用同一筛选口径
+@MainActor
+@Observable
+public final class HomeFilterState {
+    /// 所选服务器连接 id，nil 表示全部
+    public var selectedServerId: String?
+
+    public init(selectedServerId: String? = nil) {
+        self.selectedServerId = selectedServerId
+    }
+
+    /// 实际生效的服务器筛选：所选服务器已不在连接中时回退到全部（nil）
+    public func activeServerId<Models: ServerConversationModels>(
+        in connections: [ServerConnection<Models>]
+    ) -> String? {
+        guard let selectedServerId,
+              connections.contains(where: { $0.id == selectedServerId }) else { return nil }
+        return selectedServerId
+    }
+
+    /// 参与展示 / 搜索的连接：未筛选时为全部服务器
+    public func filteredConnections<Models: ServerConversationModels>(
+        from connections: [ServerConnection<Models>]
+    ) -> [ServerConnection<Models>] {
+        guard let serverId = activeServerId(in: connections) else { return connections }
+        return connections.filter { $0.id == serverId }
+    }
+
+    /// 是否已按具体服务器筛选（非「全部」）
+    public func isActive<Models: ServerConversationModels>(
+        in connections: [ServerConnection<Models>]
+    ) -> Bool {
+        activeServerId(in: connections) != nil
+    }
+
+    /// 连接列表变化时清理失效筛选
+    public func reconcile<Models: ServerConversationModels>(
+        with connections: [ServerConnection<Models>]
+    ) {
+        if let selectedServerId, !connections.contains(where: { $0.id == selectedServerId }) {
+            self.selectedServerId = nil
+        }
+    }
+}

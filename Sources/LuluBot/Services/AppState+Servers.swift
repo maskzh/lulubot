@@ -81,15 +81,20 @@ extension AppState {
         return connection.session.mirror.target(for: ref.conversationId) != nil
     }
 
-    /// 选中项失效（话题被关闭 / 服务器被移除 / 选中态与默认话题不一致）时顺延到第一项
+    /// 选中项失效（话题被关闭 / 服务器被移除 / 选中态与默认话题不一致）时回退
     func ensureValidSelection() {
         // 停留在项目主页或制品页时不因后台会话事件把用户踢回聊天
         guard case .conversation = mainDestination else { return }
         if let selected = selectedConversation, isConversationAvailable(selected) { return }
-        guard let first = sortedConversationItems.first else { return }
-        selectedConversation = first.ref
-        mainNavigation.fallbackConversation()
-        UserDefaults.standard.set(first.ref.compositeKey, forKey: AppState.selectedConversationDefaultsKey)
+        switch mainNavigation.section {
+        case .chats:
+            guard let first = sortedConversationItems.first else { return }
+            mainNavigation.fallbackConversation(to: first.ref)
+            UserDefaults.standard.set(first.ref.compositeKey, forKey: AppState.selectedConversationDefaultsKey)
+        case .projects, .artifacts:
+            // 项目内会话失效时退回所属项目主页
+            mainNavigation.fallbackConversation()
+        }
     }
 
     /// @ 菜单目录（与 iOS 共用 `EngineMirror.mentionCatalog`）；仅本机服务器附带本机扫描到的 Bot 专属技能
@@ -213,6 +218,7 @@ extension AppState {
     private func applyRemoteProfiles(_ next: [ServerProfile]) {
         let cleaned = ServerProfile.normalized(next, excludingLocal: true)
         let previousConnections = pool.connections
+        let previousSelected = selectedConversation
         remoteProfiles = cleaned
         profileStore.save(cleaned)
         let addresses = [ServerIdentifier.local] + cleaned.map(\.address)
@@ -225,8 +231,7 @@ extension AppState {
         for connection in pool.connections {
             configureConnection(connection)
         }
-        if let selected = selectedConversation, !activeIds.contains(selected.serverId) {
-            selectedConversation = nil
+        if let previousSelected, !activeIds.contains(previousSelected.serverId) {
             ensureValidSelection()
         }
         if let focused = focusedConversation, !activeIds.contains(focused.serverId) {
