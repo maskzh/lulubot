@@ -129,6 +129,8 @@ let package = Package(
                 "LuluBotKit",
                 "LuluBotCore",
                 "LuluBotDesign",
+                // Mac 端 UI 纯值组件（如 EdgeFadeCurve）单测，仅 macOS 链接主 App
+                .target(name: "LuluBot", condition: .when(platforms: [.macOS])),
                 .target(name: "LuluBotMenuBarKit", condition: .when(platforms: [.macOS])),
                 // 气泡原生排版测试直接读 Litext 的行信息
                 .product(name: "Litext", package: "Litext")

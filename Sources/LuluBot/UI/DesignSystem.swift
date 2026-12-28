@@ -21,8 +21,10 @@ enum WindowLayout {
     static let edgeHorizontalInset: CGFloat = 16
     /// 顶部玻璃胶囊与底部输入框单行高度（严格等高）
     static let controlHeight: CGFloat = DS.Control.capsuleHeight
-    /// 顶部柔和渐隐遮罩高度（edgeVerticalInset + controlHeight + 渐隐余量）
-    static let topFadeHeight: CGFloat = edgeVerticalInset + controlHeight + 18
+    /// 滚动边缘渐隐层的羽化余量：渐隐层越过顶栏 / 输入框等控件边缘向内容区延伸的高度
+    static let edgeFadeFeather: CGFloat = 24
+    /// 顶部柔和渐隐遮罩高度（edgeVerticalInset + controlHeight + edgeFadeFeather，与聊天页顶部渐隐一致）
+    static let topFadeHeight: CGFloat = edgeVerticalInset + controlHeight + edgeFadeFeather
     /// 浮动菜单相对触发按钮的间距（+ 菜单、@ 菜单、⌘K 更多菜单统一）
     static let popoverSpacing: CGFloat = DS.Popover.anchorSpacing
     /// 顶部「更多」菜单距顶边偏移（edgeVerticalInset + controlHeight + popoverSpacing）
@@ -54,24 +56,6 @@ enum WindowLayout {
 }
 
 // MARK: - 共享原生视觉组件
-
-/// 顶部柔和渐隐遮罩（设置窗口用；聊天窗口改用系统滚动边缘效果。保证滚动内容在顶部玻璃胶囊下方自然隐去）
-struct TopEdgeFadeOverlay: View {
-    var body: some View {
-        LinearGradient(
-            stops: [
-                .init(color: DS.Surface.pageBackground.opacity(0.96), location: 0),
-                .init(color: DS.Surface.pageBackground.opacity(0.75), location: 0.55),
-                .init(color: DS.Surface.pageBackground.opacity(0), location: 1)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .frame(height: WindowLayout.topFadeHeight)
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
-    }
-}
 
 /// 统一弹窗标题栏（快捷键一览等所有 Sheet 共用）
 struct SheetHeader<Trailing: View>: View {

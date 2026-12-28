@@ -12,9 +12,6 @@ final class MainContentController: NSViewController {
     private let artifacts: ArtifactsPaneController
     private let projectsEmpty: ProjectsEmptyPaneController
     private let state: AppState
-    /// 对话目的地是否处于可见状态（主窗口据此挂载或移除滚动边缘虚化的占位附属视图）
-    var onConversationActiveChange: ((Bool) -> Void)?
-    private var lastConversationActive: Bool?
     /// 是否已启动观察链（重显窗口触发的 viewDidAppear 不重复注册）
     private var hasStartedObserving = false
 
@@ -75,23 +72,16 @@ final class MainContentController: NSViewController {
         case .conversation:
             artifacts.hide()
             projectsEmpty.hide()
-            setConversationVisible(true)
+            conversation.view.isHidden = false
         case .artifacts:
-            setConversationVisible(false)
+            conversation.view.isHidden = true
             projectsEmpty.hide()
             artifacts.show()
         case .projectsEmpty:
-            setConversationVisible(false)
+            conversation.view.isHidden = true
             artifacts.hide()
             projectsEmpty.show()
         }
-    }
-
-    private func setConversationVisible(_ visible: Bool) {
-        conversation.view.isHidden = !visible
-        guard lastConversationActive != visible else { return }
-        lastConversationActive = visible
-        onConversationActiveChange?(visible)
     }
 }
 

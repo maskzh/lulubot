@@ -94,9 +94,7 @@ struct SettingsView: View {
             }
         }
         .scrollEdgeEffectStyle(.soft, for: .all)
-        .overlay(alignment: .top) {
-            TopEdgeFadeOverlay()
-        }
+        .edgeFade(.top)
         .overlay(alignment: .top) {
             settingsTabBar
                 .padding(.top, WindowLayout.edgeVerticalInset)

@@ -4,7 +4,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 项目独立窗口外壳：两栏 `NSSplitViewController`（左纯色不透明项目会话列表 + 右聊天区），复用对话面板与上下软虚化
+/// 项目独立窗口外壳：两栏 `NSSplitViewController`（左纯色不透明项目会话列表 + 右聊天区），复用对话面板与自绘上下渐隐层
 @MainActor
 final class ProjectStandaloneWindowController: NSSplitViewController {
     private let state: AppState
@@ -15,15 +15,13 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
     private let detailContainer = NSViewController()
     private let emptyHost = NSHostingView(rootView: AnyView(EmptyView()))
     private let detailItem: NSSplitViewItem
-    private var topAccessory: NSSplitViewItemAccessoryViewController?
-    private var bottomAccessory: NSSplitViewItemAccessoryViewController?
     /// 进入窗口时是否已请求刷新 Bot 状态（每个窗口只刷新一次）
     private var didRefreshBotStates = false
     /// 是否已把侧栏初始宽度调整为默认值
     private var didSetInitialSidebarWidth = false
     /// 当前右侧是否展示对话面板
     private var showsConversation = false
-    /// 上一次已应用的详情状态（相同则跳过重复 apply 与虚化刷新）
+    /// 上一次已应用的详情状态（相同则跳过重复 apply）
     private var lastDetailState: DetailState?
 
     init(state: AppState, projectWindowState: ProjectWindowState, actions: ChatWindowActions) {
@@ -92,7 +90,7 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
             emptyHost.topAnchor.constraint(equalTo: detailContainer.view.topAnchor),
             emptyHost.bottomAnchor.constraint(equalTo: detailContainer.view.bottomAnchor),
         ])
-        // 附属视图上下不画系统分隔线，只保留滚动边缘虚化
+        // 不画系统标题栏分隔线
         detailItem.titlebarSeparatorStyle = .none
         addSplitViewItem(detailItem)
 
@@ -126,7 +124,7 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
         }
     }
 
-    /// 观察当前选中会话与项目存在性，切换对话面板 / 空态并挂载或卸载上下虚化占位附属视图
+    /// 观察当前选中会话与项目存在性，切换对话面板 / 空态
     private func observeDetailState() {
         let detail = withObservationTracking {
             DetailState(
@@ -157,12 +155,9 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
                 emptyHost.rootView = AnyView(EmptyView())
                 showsConversation = true
             }
-            mountAccessoriesIfNeeded()
-            conversationPane.refreshSoftPockets()
         } else {
             showsConversation = false
             conversationPane.view.isHidden = true
-            unmountAccessories()
             emptyHost.isHidden = false
             let connection = context.connection
             let project = connection?.session.mirror.project(id: projectWindowState.projectRef.projectId)
@@ -181,28 +176,5 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
                 .environment(\.remoteFiles, context.remoteFiles)
             )
         }
-    }
-
-    private func mountAccessoriesIfNeeded() {
-        guard topAccessory == nil, bottomAccessory == nil else { return }
-        let top = ConversationPaneController.makeScrollAccessory()
-        let bottom = ConversationPaneController.makeScrollAccessory()
-        detailItem.addTopAlignedAccessoryViewController(top)
-        detailItem.addBottomAlignedAccessoryViewController(bottom)
-        topAccessory = top
-        bottomAccessory = bottom
-    }
-
-    private func unmountAccessories() {
-        if let top = topAccessory,
-           let index = detailItem.topAlignedAccessoryViewControllers.firstIndex(of: top) {
-            detailItem.removeTopAlignedAccessoryViewController(at: index)
-        }
-        topAccessory = nil
-        if let bottom = bottomAccessory,
-           let index = detailItem.bottomAlignedAccessoryViewControllers.firstIndex(of: bottom) {
-            detailItem.removeBottomAlignedAccessoryViewController(at: index)
-        }
-        bottomAccessory = nil
     }
 }

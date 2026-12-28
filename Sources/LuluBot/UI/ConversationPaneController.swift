@@ -6,17 +6,9 @@ import SwiftUI
 
 /// 对话面板（主窗口对话目的地与 Bot 独立窗口共用）：
 /// 承载共享对话滚动视图、聊天顶栏、输入框、回到底部按钮、录音浮层、轻提示与拖放描边；
-/// 软虚化由所属 `NSSplitViewItem` 上下各挂一个 1pt 占位附属视图触发生成，虚化范围跟随内容内边距（顶栏、输入框高度）。
+/// 上下边缘由自绘非线性渐隐层柔化滚动内容（颜色跟随页面底色，不拦截任何交互）。
 @MainActor
 final class ConversationPaneController: NSViewController {
-    /// 私有滚动口袋样式：1 为 soft（公开接口只能直接出 hard 效果）
-    static let softPocketStyle = 1
-    /// 私有滚动口袋的边：0 顶部、1 底部
-    static let pocketEdges = [0, 1]
-    /// 上下占位附属视图高度：为 0 时系统关掉该侧虚化；跟随输入框变高时系统改走玻璃样式口袋，
-    /// 该样式在这里算出非法尺寸（NaN / inf）而不显示，所以固定 1pt
-    static let scrollAccessoryHeight: CGFloat = 1
-
     private let state: AppState
     private let context: ChatWindowContext
     private let actions: ChatWindowActions
@@ -32,6 +24,10 @@ final class ConversationPaneController: NSViewController {
     /// 轻提示：挂在顶栏下方居中，不接收点击
     private let toastHost: PassthroughHostingView<ChatToastPane>
     private let dropRing = DropRingView()
+    /// 顶部渐隐层：覆盖顶栏并向内容区羽化延伸
+    private let topFade = EdgeFadeView(edge: .top)
+    /// 底部渐隐层：覆盖输入框并向内容区羽化延伸
+    private let bottomFade = EdgeFadeView(edge: .bottom)
 
     init(state: AppState, context: ChatWindowContext, actions: ChatWindowActions) {
         self.state = state
@@ -74,6 +70,9 @@ final class ConversationPaneController: NSViewController {
         addChild(deck)
         deck.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(deck.view)
+        // 渐隐层盖在滚动内容之上、所有顶栏 / 输入框宿主之下
+        view.addSubview(topFade)
+        view.addSubview(bottomFade)
         composer.sizingOptions = [.intrinsicContentSize]
         // 输入框自带 DS 边距，不再叠加窗口圆角安全区
         composer.safeAreaRegions = []
@@ -85,6 +84,8 @@ final class ConversationPaneController: NSViewController {
         view.addSubview(toastHost)
         view.addSubview(dropRing)
         // 顶栏、输入框与拖放描边用约束贴住对话区，跟随布局变化
+        topFade.translatesAutoresizingMaskIntoConstraints = false
+        bottomFade.translatesAutoresizingMaskIntoConstraints = false
         topBarHost.translatesAutoresizingMaskIntoConstraints = false
         composer.translatesAutoresizingMaskIntoConstraints = false
         jumpButtonHost.translatesAutoresizingMaskIntoConstraints = false
@@ -97,6 +98,16 @@ final class ConversationPaneController: NSViewController {
             deck.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             deck.view.topAnchor.constraint(equalTo: view.topAnchor),
             deck.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            // 顶部渐隐层覆盖完整顶栏，并向聊天内容区羽化延伸
+            topFade.leadingAnchor.constraint(equalTo: deck.view.leadingAnchor),
+            topFade.trailingAnchor.constraint(equalTo: deck.view.trailingAnchor),
+            topFade.topAnchor.constraint(equalTo: view.topAnchor),
+            topFade.heightAnchor.constraint(equalToConstant: ChatTopBarMetrics.height + WindowLayout.edgeFadeFeather),
+            // 底部渐隐层盖住输入框，并随输入框内容增高自动向上延伸羽化带
+            bottomFade.leadingAnchor.constraint(equalTo: deck.view.leadingAnchor),
+            bottomFade.trailingAnchor.constraint(equalTo: deck.view.trailingAnchor),
+            bottomFade.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomFade.topAnchor.constraint(equalTo: composer.topAnchor, constant: -WindowLayout.edgeFadeFeather),
             topBarHost.leadingAnchor.constraint(equalTo: deck.view.leadingAnchor),
             topBarHost.trailingAnchor.constraint(equalTo: deck.view.trailingAnchor),
             topBarHost.topAnchor.constraint(equalTo: view.topAnchor),
@@ -124,24 +135,11 @@ final class ConversationPaneController: NSViewController {
         ])
     }
 
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        applySoftPockets()
-    }
-
     override func viewDidLayout() {
         super.viewDidLayout()
         // 宽度变化时才回写，避免触发多余的 SwiftUI 重算
         let width = deck.view.bounds.width
         if abs(composerWidth.value - width) >= 1 { composerWidth.value = width }
-        // 布局变化（如输入框变高改了内边距）可能重建口袋，样式要跟着重设
-        applySoftPockets()
-        applyContentInsets()
-    }
-
-    /// 重新应用滚动边缘虚化与内容内边距（主窗口从其他目的地切回对话时调用）
-    func refreshSoftPockets() {
-        applySoftPockets()
         applyContentInsets()
     }
 
@@ -163,31 +161,6 @@ final class ConversationPaneController: NSViewController {
         guard scrollView.contentInsets.top != insets.top || scrollView.contentInsets.bottom != insets.bottom else { return }
         scrollView.contentInsets = insets
         deck.view.needsLayout = true
-    }
-
-    /// 私有接口：把上下口袋设成 soft 样式（与 SwiftUI `List` 的效果一致）；系统去掉该接口时退回公开的 hard 样式
-    private func applySoftPockets() {
-        let scrollView = deck.scrollView
-        let selector = NSSelectorFromString("setScrollPocketStyle:onEdge:")
-        guard scrollView.responds(to: selector) else { return }
-        typealias SetStyle = @convention(c) (AnyObject, Selector, Int, Int) -> Void
-        let setStyle = unsafeBitCast(scrollView.method(for: selector), to: SetStyle.self)
-        for edge in Self.pocketEdges {
-            setStyle(scrollView, selector, Self.softPocketStyle, edge)
-        }
-    }
-
-    /// 附属视图：1pt 占位，只让系统在这一侧生成滚动边缘虚化
-    static func makeScrollAccessory() -> NSSplitViewItemAccessoryViewController {
-        let accessoryView = NSView()
-        accessoryView.translatesAutoresizingMaskIntoConstraints = false
-        accessoryView.heightAnchor.constraint(equalToConstant: scrollAccessoryHeight).isActive = true
-        let controller = NSSplitViewItemAccessoryViewController()
-        controller.view = accessoryView
-        if #available(macOS 26.1, *) { controller.preferredScrollEdgeEffectStyle = .soft }
-        // 系统按「标题栏 + 附属视图 + 留白」推算的边距与顶栏、输入框不一致，改由 applyContentInsets 设置
-        controller.automaticallyAppliesContentInsets = false
-        return controller
     }
 }
 

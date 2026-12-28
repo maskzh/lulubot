@@ -6,10 +6,9 @@ import SwiftUI
 
 /// 聊天窗口外壳（主窗口与 Bot 独立窗口共用）：
 /// - 主窗口是 `NSSplitViewController`：普通不透明侧栏项承载三支柱侧栏，右侧主内容区由 `MainContentController` 在对话 / 项目主页 / 制品页之间切换。
-/// - 窗口内容是 `NSSplitViewController`（滚动边缘虚化只在这种结构下生效）：承载对话面板的分栏项上下各挂一个 1pt 高的占位附属视图，
-///   系统据此生成滚动边缘虚化；虚化范围跟随内容内边距（顶栏、输入框高度）；
-///   嵌在 SwiftUI 里的滚动视图拿不到这个效果，所以外壳必须是 AppKit。
-/// - 主窗口切到项目主页 / 制品页时移除占位附属视图，避免系统把虚化叠加到这些页面的 SwiftUI 滚动视图上。
+/// - 窗口内容是 `NSSplitViewController`：承载对话面板的分栏项不再挂载系统滚动边缘虚化的占位附属视图，
+///   上下柔化由对话面板自绘的 `EdgeFadeView` 渐隐层负责，切到其他页面时随对话面板一起隐藏。
+/// - 主窗口切到项目主页 / 制品页时不会把虚化叠加到这些页面的滚动视图上。
 enum ChatShell {
     /// 主窗口：侧栏 + 当前选中的会话 / 项目主页 / 制品页
     @MainActor
@@ -44,8 +43,6 @@ final class MainWindowController: NSSplitViewController {
     private let actions: ChatWindowActions
     private let content: MainContentController
     private let detailItem: NSSplitViewItem
-    private var topAccessory: NSSplitViewItemAccessoryViewController?
-    private var bottomAccessory: NSSplitViewItemAccessoryViewController?
     private var onboarding: NSHostingView<AnyView>?
     /// 进入窗口时是否已请求刷新 Bot 状态（每个窗口只刷新一次）
     private var didRefreshBotStates = false
@@ -97,18 +94,8 @@ final class MainWindowController: NSSplitViewController {
         rail.holdingPriority = .init(rawValue: 260)
         addSplitViewItem(rail)
 
-        // 附属视图上下不画系统分隔线，只保留滚动边缘虚化
+        // 不画系统标题栏分隔线
         detailItem.titlebarSeparatorStyle = .none
-        // 初始目的地为对话：上下各挂 1pt 占位附属视图（只占位，放真实内容会让系统虚化变成硬边）
-        let top = ConversationPaneController.makeScrollAccessory()
-        let bottom = ConversationPaneController.makeScrollAccessory()
-        detailItem.addTopAlignedAccessoryViewController(top)
-        detailItem.addBottomAlignedAccessoryViewController(bottom)
-        topAccessory = top
-        bottomAccessory = bottom
-        content.onConversationActiveChange = { [weak self] active in
-            self?.syncConversationAccessories(active: active)
-        }
         addSplitViewItem(detailItem)
 
         let shortcuts = PassthroughHostingView(rootView: ShellShortcutsHost(state: state, context: context))
@@ -142,31 +129,6 @@ final class MainWindowController: NSSplitViewController {
         }
     }
 
-    /// 按主区目的地挂载 / 移除对话区的滚动虚化占位附属视图
-    private func syncConversationAccessories(active: Bool) {
-        if active {
-            guard topAccessory == nil, bottomAccessory == nil else { return }
-            let top = ConversationPaneController.makeScrollAccessory()
-            let bottom = ConversationPaneController.makeScrollAccessory()
-            detailItem.addTopAlignedAccessoryViewController(top)
-            detailItem.addBottomAlignedAccessoryViewController(bottom)
-            topAccessory = top
-            bottomAccessory = bottom
-            content.conversation.refreshSoftPockets()
-        } else {
-            if let top = topAccessory,
-               let index = detailItem.topAlignedAccessoryViewControllers.firstIndex(of: top) {
-                detailItem.removeTopAlignedAccessoryViewController(at: index)
-            }
-            topAccessory = nil
-            if let bottom = bottomAccessory,
-               let index = detailItem.bottomAlignedAccessoryViewControllers.firstIndex(of: bottom) {
-                detailItem.removeBottomAlignedAccessoryViewController(at: index)
-            }
-            bottomAccessory = nil
-        }
-    }
-
     /// 首次启动引导页盖在整个窗口上（完成引导后移除）
     private func observeOnboarding() {
         let needsOnboarding = withObservationTracking {
@@ -188,7 +150,7 @@ final class MainWindowController: NSSplitViewController {
     }
 }
 
-/// 独立窗口外壳：单栏 `NSSplitViewController` 承载对话面板，保留滚动边缘虚化
+/// 独立窗口外壳：单栏 `NSSplitViewController` 承载对话面板，上下柔化由对话面板自绘渐隐层负责
 @MainActor
 final class StandaloneWindowController: NSSplitViewController {
     private let state: AppState
@@ -215,9 +177,7 @@ final class StandaloneWindowController: NSSplitViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         let detail = NSSplitViewItem(viewController: pane)
-        detail.addTopAlignedAccessoryViewController(ConversationPaneController.makeScrollAccessory())
-        detail.addBottomAlignedAccessoryViewController(ConversationPaneController.makeScrollAccessory())
-        // 附属视图上下不画系统分隔线，只保留滚动边缘虚化
+        // 不画系统标题栏分隔线
         detail.titlebarSeparatorStyle = .none
         addSplitViewItem(detail)
 

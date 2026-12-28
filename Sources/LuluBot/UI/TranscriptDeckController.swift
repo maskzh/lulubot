@@ -159,6 +159,9 @@ final class TranscriptDeckController: NSViewController {
 
 /// 对话区滚动视图：接收拖入的文件、图片与链接
 final class TranscriptScrollView: NSScrollView {
+    /// 分栏控制器自动注入的系统滚动边缘效果视图：滚动口袋与顶部背景层
+    private static let systemEdgeEffectViewNames: Set<String> = ["NSScrollPocket", "BackdropView"]
+
     var onDropTargetChange: (Bool) -> Void = { _ in }
     var onDrop: ([URL]) -> Void = { _ in }
 
@@ -168,6 +171,22 @@ final class TranscriptScrollView: NSScrollView {
     }
 
     required init?(coder _: NSCoder) { nil }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        suppressSystemEdgeEffect(in: subview)
+    }
+
+    override func layout() {
+        super.layout()
+        subviews.forEach(suppressSystemEdgeEffect)
+    }
+
+    /// 聊天页已自绘上下渐隐层，隐藏系统滚动口袋避免双层叠加或硬边
+    private func suppressSystemEdgeEffect(in subview: NSView) {
+        guard Self.systemEdgeEffectViewNames.contains(String(describing: type(of: subview))) else { return }
+        subview.isHidden = true
+    }
 
     override func draggingEntered(_: NSDraggingInfo) -> NSDragOperation {
         onDropTargetChange(true)
