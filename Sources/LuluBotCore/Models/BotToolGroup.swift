@@ -53,7 +53,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
         switch self {
         case .core: return L("核心通信", "Core Messaging")
         case .cards: return L("交互卡片", "Interactive Cards")
-        case .artifacts: return L("生成制品", "Generate Artifacts")
+        case .artifacts: return L("生成制品", "Artifacts")
         case .collaboration: return L("Bot 协作", "Bot Collaboration")
         case .schedules: return L("定时任务", "Scheduled Tasks")
         case .subagents: return L("编码子代理", "Coding Subagents")
