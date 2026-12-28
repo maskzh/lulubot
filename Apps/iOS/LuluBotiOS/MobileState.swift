@@ -32,8 +32,12 @@ final class MobileState {
     @ObservationIgnored private var isSceneActive = true
     /// 上一次已同步到系统的 App 图标角标数（避免重复写系统通知中心）
     @ObservationIgnored private var lastSyncedBadgeCount: Int?
-    /// 连接或快照尚未就绪时暂存的 `lulubot://open?conversation=<id>` 深链目标，就绪后自动跳转
-    @ObservationIgnored private var pendingDeepLinkConversationId: String?
+    /// 连接或快照尚未就绪时暂存的 `lulubot://open` 深链目标，就绪后自动跳转
+    @ObservationIgnored private var pendingDeepLink: ConversationDeepLink.Target?
+    /// 当前暂存深链是否已尝试拉取项目已关闭会话（每个目标只尝试一次）
+    @ObservationIgnored private var pendingDeepLinkClosedLookupAttempted = false
+    /// 当前暂存深链是否正在拉取项目已关闭会话
+    @ObservationIgnored private var pendingDeepLinkClosedLookupInFlight = false
 
     /// 导航栈里最上层的聊天页所属会话（含其上推入的会话详情页），用于只显示该会话的提示；
     /// 同时记下最近打开的会话，分享内容优先落到这里
@@ -421,24 +425,61 @@ final class MobileState {
         ))
     }
 
-    /// 处理 `lulubot://open?conversation=<id>` 深链：若已找到对应会话则立即跳转，否则暂存待连接与快照就绪后自动跳转
-    func openDeepLinkConversation(_ conversationId: String) {
-        pendingDeepLinkConversationId = conversationId
+    /// 处理 `lulubot://open` 深链：若已找到对应会话则立即跳转，否则暂存待连接与快照就绪后自动跳转
+    func openDeepLink(_ target: ConversationDeepLink.Target) {
+        pendingDeepLink = target
+        pendingDeepLinkClosedLookupAttempted = false
+        pendingDeepLinkClosedLookupInFlight = false
         applyPendingDeepLink()
     }
 
-    /// 尝试消费暂存的深链目标：在已加载快照的连接中精确匹配会话并跳转
+    /// 尝试消费暂存的深链目标：优先匹配开放/已缓存会话，找不到时按项目拉取一次已关闭会话，仍无则回退项目主页
     func applyPendingDeepLink() {
-        guard let targetId = pendingDeepLinkConversationId else { return }
-        for connection in connections where connection.session.mirror.hasLoadedSnapshot {
-            let mirror = connection.session.mirror
-            let matched = mirror.target(for: targetId) != nil
-            if matched {
-                pendingDeepLinkConversationId = nil
-                NavigationRequest.shared.conversationRef = ConversationRef(serverId: connection.id, conversationId: targetId)
+        guard let target = pendingDeepLink else { return }
+        let loaded = connections.filter { $0.session.mirror.hasLoadedSnapshot }
+        guard !loaded.isEmpty else { return }
+
+        if let conversationId = target.conversationId {
+            for connection in loaded {
+                guard let resolved = connection.session.mirror.target(for: conversationId) else { continue }
+                finishPendingDeepLink(.conversation(
+                    ConversationRef(serverId: connection.id, conversationId: resolved.id),
+                    projectId: resolved.thread.projectId ?? target.projectId
+                ))
                 return
             }
         }
+
+        guard let projectId = target.projectId,
+              let matched = loaded.first(where: { $0.session.mirror.project(id: projectId) != nil }) else { return }
+        if target.conversationId != nil {
+            // 拉取已关闭会话进行中：等待完成，避免期间其他事件提前回退到项目主页
+            if pendingDeepLinkClosedLookupInFlight { return }
+            if !pendingDeepLinkClosedLookupAttempted {
+                guard matched.isConnectionReady else { return }
+                pendingDeepLinkClosedLookupAttempted = true
+                pendingDeepLinkClosedLookupInFlight = true
+                let lookupTarget = target
+                Task { [weak self, weak matched] in
+                    if let matched {
+                        await matched.session.loadClosedThreads(projectId: projectId, reset: true)
+                    }
+                    guard let self, self.pendingDeepLink == lookupTarget else { return }
+                    self.pendingDeepLinkClosedLookupInFlight = false
+                    self.applyPendingDeepLink()
+                }
+                return
+            }
+        }
+        finishPendingDeepLink(.project(ProjectHomeRef(serverId: matched.id, projectId: projectId)))
+    }
+
+    /// 消费暂存深链并发出统一导航请求
+    private func finishPendingDeepLink(_ destination: NavigationRequestTarget) {
+        pendingDeepLink = nil
+        pendingDeepLinkClosedLookupAttempted = false
+        pendingDeepLinkClosedLookupInFlight = false
+        NavigationRequest.shared.target = destination
     }
 
     /// 当前应显示的应用内通知（按 serverId 精确过滤正在查看的会话）
@@ -474,7 +515,10 @@ final class MobileState {
         guard let notice = visibleNotice, let conversationId = notice.conversationId else { return }
         dismissNotice(notice)
         guard let connection = resolvedConnection(serverId: notice.serverId) else { return }
-        NavigationRequest.shared.conversationRef = ConversationRef(serverId: connection.id, conversationId: conversationId)
+        NavigationRequest.shared.target = .conversation(
+            ConversationRef(serverId: connection.id, conversationId: conversationId),
+            projectId: nil
+        )
     }
 
     /// 收起指定通知（按 serverId 精确路由）
@@ -579,7 +623,7 @@ final class MobileState {
             SharedStore.enqueuePendingShare(item)
         }
         if let lastTarget {
-            NavigationRequest.shared.conversationRef = lastTarget
+            NavigationRequest.shared.target = .conversation(lastTarget, projectId: nil)
         }
     }
 

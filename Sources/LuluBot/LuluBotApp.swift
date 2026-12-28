@@ -458,13 +458,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func currentFocusedConversation() -> ConversationRef? {
         guard NSApp.isActive, let keyWindow = NSApp.keyWindow else { return nil }
         let resolvedWindow: NSWindow? = {
-            if let parent = keyWindow.parent {
-                return parent
-            }
             if QLPreviewPanel.sharedPreviewPanelExists(), keyWindow === QLPreviewPanel.shared() {
                 return NSApp.mainWindow
             }
-            return keyWindow
+            // 原生 Sheet 的 parent 为空、宿主在 sheetParent 上，沿两条链路向上解析到宿主窗口
+            var window: NSWindow? = keyWindow
+            while let current = window, let host = current.sheetParent ?? current.parent {
+                window = host
+            }
+            return window
         }()
         guard let window = resolvedWindow else { return nil }
         if let standaloneKey = botPanels.first(where: { $0.value === window })?.key {

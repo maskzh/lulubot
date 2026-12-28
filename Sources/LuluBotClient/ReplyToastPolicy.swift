@@ -20,7 +20,7 @@ public struct ClientPresencePayload: Equatable, Sendable {
     }
 }
 
-/// 会话深链解析（`lulubot://open?conversation=<id>`，Mac 与 iOS 共用）
+/// 会话深链解析（`lulubot://open?conversation=<id>&project=<pid>`，Mac 与 iOS 共用）
 public enum ConversationDeepLink {
     /// 支持的 URL Scheme
     public static let scheme = "lulubot"
@@ -28,17 +28,43 @@ public enum ConversationDeepLink {
     public static let openHost = "open"
     /// 指定目标会话 ID 的查询参数名
     public static let conversationQueryKey = "conversation"
+    /// 指定目标项目 ID 的查询参数名
+    public static let projectQueryKey = "project"
+
+    /// 深链解析出的结构化目标（会话与项目至少一个非空）
+    public struct Target: Equatable, Sendable {
+        public let conversationId: String?
+        public let projectId: String?
+
+        public init(conversationId: String? = nil, projectId: String? = nil) {
+            self.conversationId = conversationId
+            self.projectId = projectId
+        }
+    }
+
+    /// 解析结构化深链目标：支持仅会话、会话+项目与仅项目三种形式；不匹配或全部为空时返回 nil
+    public static func parse(from url: URL) -> Target? {
+        guard url.scheme?.lowercased() == scheme,
+              url.host?.lowercased() == openHost,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        let queryItems = components.queryItems ?? []
+        /// 读取并去除首尾空白，空串视为未提供
+        func value(for key: String) -> String? {
+            guard let raw = queryItems.first(where: { $0.name == key })?.value else { return nil }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        let conversationId = value(for: conversationQueryKey)
+        let projectId = value(for: projectQueryKey)
+        guard conversationId != nil || projectId != nil else { return nil }
+        return Target(conversationId: conversationId, projectId: projectId)
+    }
 
     /// 解析 `lulubot://open?conversation=<id>` 并返回会话 ID；不匹配或为空时返回 nil
     public static func parseConversationId(from url: URL) -> String? {
-        guard url.scheme?.lowercased() == scheme,
-              url.host?.lowercased() == openHost,
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let raw = components.queryItems?.first(where: { $0.name == conversationQueryKey })?.value else {
-            return nil
-        }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        parse(from: url)?.conversationId
     }
 }
 

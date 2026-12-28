@@ -1,5 +1,6 @@
 import AppIntents
 import LuluBotClient
+import LuluBotCore
 import Observation
 
 /// 可在控制中心等系统入口里选择的话题，列表取自共享存储
@@ -65,20 +66,31 @@ struct OpenConversationIntent: ControlConfigurationIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         if let conversation {
-            NavigationRequest.shared.conversationRef = ConversationRef(
-                serverId: conversation.serverId ?? "",
-                conversationId: conversation.conversationId
+            NavigationRequest.shared.target = .conversation(
+                ConversationRef(
+                    serverId: conversation.serverId ?? "",
+                    conversationId: conversation.conversationId
+                ),
+                projectId: nil
             )
         }
         return .result()
     }
 }
 
-/// 系统入口（控制中心）请求打开的会话，App 的会话列表收到后跳转并清空
+/// 统一导航目标：会话跳转（可选带项目上下文）或项目主页跳转
+enum NavigationRequestTarget: Equatable {
+    /// 打开会话；`projectId` 非空时按项目会话规范三层栈路由
+    case conversation(ConversationRef, projectId: String?)
+    /// 直达项目主页
+    case project(ProjectHomeRef)
+}
+
+/// 系统入口（控制中心 / 通知 / 应用内横幅 / 深链）请求打开的导航目标，App 收到后跳转并清空
 @MainActor
 @Observable
 final class NavigationRequest {
     static let shared = NavigationRequest()
-    /// 系统入口（控制中心 / 通知）请求打开的跨服会话引用
-    var conversationRef: ConversationRef?
+    /// 请求打开的跨服会话或项目主页目标
+    var target: NavigationRequestTarget?
 }

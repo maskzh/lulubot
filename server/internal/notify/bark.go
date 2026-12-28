@@ -33,6 +33,10 @@ const (
 	barkLevelTimeSensitive = "timeSensitive"
 	// deepLinkConversationPrefix 点击通知直达 iOS 客户端指定会话的深链前缀。
 	deepLinkConversationPrefix = "lulubot://open?conversation="
+	// deepLinkProjectQueryPrefix 在会话深链后追加项目上下文参数的查询前缀。
+	deepLinkProjectQueryPrefix = "&project="
+	// deepLinkProjectOnlyPrefix 仅携带项目 ID 的项目深链前缀。
+	deepLinkProjectOnlyPrefix = "lulubot://open?project="
 	// barkMaskedSegment 脱敏后替换 Bark URL 路径段（含 device key）的占位符。
 	barkMaskedSegment = "***"
 	// maxErrorResponseBytes 读取失败响应体的最大字节数，避免超大响应体占内存。
@@ -144,13 +148,27 @@ func PlainPreview(markdown string, limit int) string {
 	return string(runes[:limit]) + "…"
 }
 
-// BuildBarkPayload 根据通知类型、Bot/群聊名称与会话键构造标准 Bark 推送载荷。
-func BuildBarkPayload(botName, groupName, conversationKey string, kind protocol.BotNotificationKind) BarkPayload {
+// BarkProjectContext 项目会话通知的项目上下文（用于标题、分组与深链路由）。
+type BarkProjectContext struct {
+	// ProjectID 会话所属项目 ID。
+	ProjectID string
+	// ProjectName 会话所属项目展示名。
+	ProjectName string
+	// ConversationTitle 项目会话标题（无状态副标题时作为副标题展示）。
+	ConversationTitle string
+}
+
+// BuildBarkPayload 根据通知类型、Bot/群聊名称、会话键与可选项目上下文构造标准 Bark 推送载荷。
+func BuildBarkPayload(botName, groupName, conversationKey string, kind protocol.BotNotificationKind, project *BarkProjectContext) BarkPayload {
 	title := strings.TrimSpace(botName)
 	if title == "" {
 		title = barkTestTitle
 	}
-	if gn := strings.TrimSpace(groupName); gn != "" {
+	if project != nil && strings.TrimSpace(project.ProjectID) != "" {
+		if pn := strings.TrimSpace(project.ProjectName); pn != "" {
+			title = pn + " · " + title
+		}
+	} else if gn := strings.TrimSpace(groupName); gn != "" {
 		title = title + " · " + gn
 	}
 
@@ -250,8 +268,22 @@ func BuildBarkPayload(botName, groupName, conversationKey string, kind protocol.
 		}
 	}
 
+	if project != nil && strings.TrimSpace(project.ProjectID) != "" && strings.TrimSpace(subtitle) == "" {
+		subtitle = strings.TrimSpace(project.ConversationTitle)
+	}
+
 	var deepLink string
-	if key := strings.TrimSpace(conversationKey); key != "" {
+	key := strings.TrimSpace(conversationKey)
+	group := key
+	if project != nil && strings.TrimSpace(project.ProjectID) != "" {
+		projectID := strings.TrimSpace(project.ProjectID)
+		group = projectID
+		if key != "" {
+			deepLink = deepLinkConversationPrefix + url.QueryEscape(key) + deepLinkProjectQueryPrefix + url.QueryEscape(projectID)
+		} else {
+			deepLink = deepLinkProjectOnlyPrefix + url.QueryEscape(projectID)
+		}
+	} else if key != "" {
 		deepLink = deepLinkConversationPrefix + url.QueryEscape(key)
 	}
 
@@ -259,7 +291,7 @@ func BuildBarkPayload(botName, groupName, conversationKey string, kind protocol.
 		Title:    title,
 		Subtitle: subtitle,
 		Body:     body,
-		Group:    strings.TrimSpace(conversationKey),
+		Group:    group,
 		Level:    level,
 		URL:      deepLink,
 	}

@@ -99,16 +99,10 @@ func (e *Engine) notifyLocked(bot protocol.Bot, kind protocol.BotNotificationKin
 	e.dispatchBarkNotificationLocked(bot, kind, conversationID)
 }
 
-// shouldSuppressBarkLocked 根据当前所有在线客户端的活跃状态与焦点会话，判定是否抑制 Bark 推送。
-func (e *Engine) shouldSuppressBarkLocked(targetConversationID string) bool {
+// shouldSuppressBarkLocked 统一前台活跃抑制规则：任一在线客户端处于前台活跃态即抑制 Bark 推送。
+func (e *Engine) shouldSuppressBarkLocked() bool {
 	for _, p := range e.clientPresences {
-		if !p.IsActive {
-			continue
-		}
-		if p.Platform == protocol.ClientPlatformIOS {
-			return true
-		}
-		if p.Platform == protocol.ClientPlatformMacOS && p.FocusedConversationID == targetConversationID {
+		if p.IsActive {
 			return true
 		}
 	}
@@ -123,18 +117,30 @@ func (e *Engine) dispatchBarkNotificationLocked(bot protocol.Bot, kind protocol.
 	}
 	targetKey := bot.ID
 	groupName := ""
+	var projectCtx *notify.BarkProjectContext
 	if conversationID != nil && strings.TrimSpace(*conversationID) != "" {
 		targetKey = strings.TrimSpace(*conversationID)
 		if targetKey != bot.ID {
 			if th, _, ok := e.findThreadLocked(targetKey); ok {
 				groupName = th.Title
+				if th.ProjectID != nil && strings.TrimSpace(*th.ProjectID) != "" {
+					projectID := strings.TrimSpace(*th.ProjectID)
+					projectCtx = &notify.BarkProjectContext{
+						ProjectID:         projectID,
+						ConversationTitle: th.Title,
+					}
+					if project, ok := e.findProjectLocked(projectID); ok {
+						projectCtx.ProjectID = project.ID
+						projectCtx.ProjectName = project.Name
+					}
+				}
 			}
 		}
 	}
-	if e.shouldSuppressBarkLocked(targetKey) {
+	if e.shouldSuppressBarkLocked() {
 		return
 	}
-	payload := notify.BuildBarkPayload(bot.Name, groupName, targetKey, kind)
+	payload := notify.BuildBarkPayload(bot.Name, groupName, targetKey, kind, projectCtx)
 	sender := e.barkSender
 	sec := e.secrets
 	e.spawn(func(ctx context.Context) {
@@ -419,10 +425,14 @@ func (e *Engine) reloadSurfacesLocked(broadcast bool) {
 						if sf.Title != nil && strings.TrimSpace(*sf.Title) != "" {
 							title = *sf.Title
 						}
+						var convID *string
+						if sf.ThreadID != "" && sf.ThreadID != bot.ID {
+							convID = &sf.ThreadID
+						}
 						e.notifyLocked(bot, protocol.BotNotificationKind{
 							Kind:  protocol.NotifyKindQuestion,
 							Title: &title,
-						}, nil)
+						}, convID)
 					}
 				}
 			}

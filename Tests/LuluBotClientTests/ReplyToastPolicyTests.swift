@@ -91,6 +91,28 @@ struct ReplyToastPolicyTests {
         #expect(ConversationDeepLink.parseConversationId(from: wrongScheme) == nil)
     }
 
+    @Test("结构化深链解析会话与项目上下文，并兼容既有仅会话调用")
+    func parsesStructuredDeepLinkTargets() throws {
+        let conversationOnly = try #require(URL(string: "lulubot://open?conversation=bot-1"))
+        #expect(ConversationDeepLink.parse(from: conversationOnly) == ConversationDeepLink.Target(conversationId: "bot-1", projectId: nil))
+        #expect(ConversationDeepLink.parseConversationId(from: conversationOnly) == "bot-1")
+
+        let withProject = try #require(URL(string: "lulubot://open?conversation=thread%2F1&project=prj%2F1"))
+        #expect(ConversationDeepLink.parse(from: withProject) == ConversationDeepLink.Target(conversationId: "thread/1", projectId: "prj/1"))
+
+        let projectOnly = try #require(URL(string: "lulubot://open?project=prj-1"))
+        #expect(ConversationDeepLink.parse(from: projectOnly) == ConversationDeepLink.Target(conversationId: nil, projectId: "prj-1"))
+        #expect(ConversationDeepLink.parseConversationId(from: projectOnly) == nil)
+
+        let emptyProject = try #require(URL(string: "lulubot://open?conversation=bot-1&project=%20"))
+        #expect(ConversationDeepLink.parse(from: emptyProject) == ConversationDeepLink.Target(conversationId: "bot-1", projectId: nil))
+
+        let allEmpty = try #require(URL(string: "lulubot://open?conversation=%20&project="))
+        #expect(ConversationDeepLink.parse(from: allEmpty) == nil)
+        #expect(ConversationDeepLink.parse(from: try #require(URL(string: "lulubot://share?conversation=bot-1"))) == nil)
+        #expect(ConversationDeepLink.parse(from: try #require(URL(string: "https://open?conversation=bot-1"))) == nil)
+    }
+
     @Test("ServerSettings 兼容缺省解码且包含远程访问、Bark 开关与语音转文字提供商字段")
     func serverSettingsCompatibility() throws {
         let decoded = try EngineProtocol.decode(ServerSettings.self, from: Data("{}".utf8))

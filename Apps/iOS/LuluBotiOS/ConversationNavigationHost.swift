@@ -467,6 +467,14 @@ final class ConversationStackContainerController: UIViewController {
             nav.popToViewController(existing, animated: true)
             return
         }
+        nav.pushViewController(makeProjectHomeController(for: connection, projectId: projectId), animated: true)
+    }
+
+    /// 构造项目主页宿主控制器（列表跳转与深链规范三层栈共用）
+    private func makeProjectHomeController(
+        for connection: ServerConnection<ConversationModels>,
+        projectId: String
+    ) -> ProjectHomeHostingController {
         let headerModel = ProjectHomeHeaderModel()
         let page = ProjectHomePage(
             session: connection.session,
@@ -493,7 +501,7 @@ final class ConversationStackContainerController: UIViewController {
         vc.navigationItem.largeTitleDisplayMode = .never
         vc.navigationItem.backButtonDisplayMode = .minimal
         vc.hidesBottomBarWhenPushed = true
-        nav.pushViewController(vc, animated: true)
+        return vc
     }
 
     /// 为项目成员开启懒创建草稿话题并推入其聊天页（发出首条消息前不产生服务端话题）
@@ -534,19 +542,109 @@ final class ConversationStackContainerController: UIViewController {
         }
     }
 
-    /// 监听分享与控制中心的深链跳转请求：由容器控制器常驻监听，避免栈底根视图离屏后暂停 `.onChange`
+    /// 监听分享、深链、应用内横幅与控制中心的跳转请求：由容器控制器常驻监听，避免栈底根视图离屏后暂停 `.onChange`
     private func startObservingNavigationRequest() {
-        let pendingRef = withObservationTracking {
-            NavigationRequest.shared.conversationRef
+        let pendingTarget = withObservationTracking {
+            NavigationRequest.shared.target
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.startObservingNavigationRequest()
             }
         }
-        guard let pendingRef else { return }
-        NavigationRequest.shared.conversationRef = nil
-        guard let resolved = resolveRef(pendingRef) else { return }
-        pushConversation(resolved, resetToRoot: true, animated: view.window != nil)
+        guard let pendingTarget else { return }
+        NavigationRequest.shared.target = nil
+        handleNavigationRequest(pendingTarget)
+    }
+
+    /// 统一处理导航请求：项目会话重建规范三层栈，单聊会话重建两层栈，项目回退直达项目主页
+    private func handleNavigationRequest(_ target: NavigationRequestTarget) {
+        switch target {
+        case .conversation(let ref, let projectId):
+            guard let resolved = resolveRef(ref),
+                  let connection = state.pool.connection(for: resolved),
+                  let chat = dequeueController(for: resolved) else { return }
+            let thread = connection.session.mirror.thread(id: resolved.conversationId)
+            if let effectiveProjectId = thread?.projectId ?? projectId, !effectiveProjectId.isEmpty,
+               let entry = tabEntry(.projects) {
+                let nav = entry.navigationController
+                dismissPresentedModals(for: nav)
+                let home = existingProjectHomeController(
+                    serverId: connection.id,
+                    projectId: effectiveProjectId,
+                    target: nav
+                ) ?? makeProjectHomeController(for: connection, projectId: effectiveProjectId)
+                home.updateDynamicTypeSize(dynamicTypeSize)
+                detachFromOtherNavigationStackIfNeeded(chat, target: nav)
+                homeTabs.selectedTab = entry.tab
+                setNavigationStack([entry.rootController, home, chat], on: nav)
+            } else if let entry = tabEntry(.chats) {
+                let nav = entry.navigationController
+                dismissPresentedModals(for: nav)
+                detachFromOtherNavigationStackIfNeeded(chat, target: nav)
+                homeTabs.selectedTab = entry.tab
+                setNavigationStack([entry.rootController, chat], on: nav)
+            } else {
+                return
+            }
+            syncVisibleConversation()
+            pruneStaleCachedControllers()
+            scheduleIdlePrewarmIfNeeded()
+        case .project(let homeRef):
+            let serverId = homeRef.serverId.isEmpty ? state.connections.first?.id : homeRef.serverId
+            guard let serverId,
+                  let connection = state.pool.connection(for: serverId),
+                  let entry = tabEntry(.projects) else { return }
+            let nav = entry.navigationController
+            dismissPresentedModals(for: nav)
+            let home = existingProjectHomeController(
+                serverId: connection.id,
+                projectId: homeRef.projectId,
+                target: nav
+            ) ?? makeProjectHomeController(for: connection, projectId: homeRef.projectId)
+            home.updateDynamicTypeSize(dynamicTypeSize)
+            homeTabs.selectedTab = entry.tab
+            setNavigationStack([entry.rootController, home], on: nav)
+            syncVisibleConversation()
+            pruneStaleCachedControllers()
+            scheduleIdlePrewarmIfNeeded()
+        }
+    }
+
+    /// 收起当前容器与目标导航栈上的模态页
+    private func dismissPresentedModals(for nav: UINavigationController) {
+        if nav.presentedViewController != nil { nav.dismiss(animated: false) }
+        if homeTabs.presentedViewController != nil { homeTabs.dismiss(animated: false) }
+        if presentedViewController != nil { dismiss(animated: false) }
+    }
+
+    /// 复用既有项目主页控制器（若挂在其他 Tab 栈先摘除），避免深链重建页面
+    private func existingProjectHomeController(
+        serverId: String,
+        projectId: String,
+        target nav: UINavigationController
+    ) -> ProjectHomeHostingController? {
+        for candidateNav in allNavigationControllers {
+            guard let index = candidateNav.viewControllers.firstIndex(where: {
+                guard let page = $0 as? ProjectHomeHostingController else { return false }
+                return page.serverId == serverId && page.projectId == projectId
+            }) else { continue }
+            let page = candidateNav.viewControllers[index] as? ProjectHomeHostingController
+            if candidateNav !== nav {
+                var stack = candidateNav.viewControllers
+                stack.remove(at: index)
+                candidateNav.setViewControllers(stack, animated: false)
+            }
+            return page
+        }
+        return nil
+    }
+
+    /// 重建导航栈：实例序列一致时跳过，统一禁用动画避免跨栈过渡期残留旧页
+    private func setNavigationStack(_ stack: [UIViewController], on nav: UINavigationController) {
+        let same = nav.viewControllers.count == stack.count
+            && zip(nav.viewControllers, stack).allSatisfy { $0 === $1 }
+        guard !same else { return }
+        nav.setViewControllers(stack, animated: false)
     }
 
     /// 解析系统入口传来的引用：旧单值缺省 serverId 时回退到首台连接
