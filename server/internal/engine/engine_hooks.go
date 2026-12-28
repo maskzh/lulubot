@@ -98,6 +98,10 @@ func (e *Engine) handleHook(botID, sessionKey string, payload []byte) {
 			if evName != "PreToolUse" || nextAct == nil {
 				return
 			}
+			// 自家 LuluBot MCP 的 Hook 常因异步上报晚于 reply 到达，静默窗口内忽略，交由同步 MCP 调用决定是否提前恢复
+			if isOwnLulubotMCPHook(raw) {
+				return
+			}
 			e.breakPostReplyGraceLocked(threadID)
 		}
 		if nextAct != nil {
@@ -267,6 +271,41 @@ func processHookActivity(raw map[string]any, botID string, previous *protocol.Bo
 	default:
 		return nil, false
 	}
+}
+
+// isOwnLulubotMCPHook 判断 Hook 载荷是否来自自家 LuluBot MCP 工具（兼容各 Agent 的原始载荷形态）。
+func isOwnLulubotMCPHook(raw map[string]any) bool {
+	toolName, input := hookToolNameAndInput(raw)
+	lowerName := strings.ToLower(strings.TrimSpace(toolName))
+	if lowerName == "" {
+		return false
+	}
+	// Claude Code / Codex 与 AGY 插件注入的 MCP 工具名带自家服务端前缀
+	if strings.HasPrefix(lowerName, "mcp__lulubot__") ||
+		strings.HasPrefix(lowerName, "mcp__lulubot_lulubot__") ||
+		strings.HasPrefix(lowerName, "mcp_lulubot_") {
+		return true
+	}
+	if lowerName == "call_mcp_tool" {
+		server := strings.ToLower(firstHookStr(input, "ServerName", "server_name"))
+		return server == "lulubot" || server == "lulubot_lulubot"
+	}
+	// Pi 等直接暴露裸工具名的 Agent
+	return lowerName == "reply"
+}
+
+// hookToolNameAndInput 提取 Claude Code / Codex / Pi 的 tool_name + tool_input 或 AGY 的 toolCall.name + toolCall.args。
+func hookToolNameAndInput(raw map[string]any) (string, map[string]any) {
+	if toolName, ok := raw["tool_name"].(string); ok && strings.TrimSpace(toolName) != "" {
+		input, _ := raw["tool_input"].(map[string]any)
+		return toolName, input
+	}
+	if toolCall, ok := raw["toolCall"].(map[string]any); ok {
+		toolName, _ := toolCall["name"].(string)
+		input, _ := toolCall["args"].(map[string]any)
+		return toolName, input
+	}
+	return "", nil
 }
 
 func normalizeHookEvent(raw map[string]any) (string, map[string]any) {

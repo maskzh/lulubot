@@ -517,15 +517,22 @@ func (e *Engine) refreshBotStates(ctx context.Context, terminalName string) {
 				}
 				sameTurn := grace.turn == nil || st.Turn == nil || *st.Turn == *grace.turn
 				newForegroundCmd := fgCmd != "" && fgCmd != grace.lastFgCmd
-				if !hasPending &&
+				windowValid := !hasPending &&
 					e.activeMainScheduleIDs[threadID] == "" &&
-					st.State == protocol.BotStateWorking &&
 					sameTurn &&
 					!newForegroundCmd &&
-					now.Before(grace.until) {
-					st.State = protocol.BotStateIdle
-				} else {
+					now.Before(grace.until)
+				if !windowValid {
 					e.turnState.cancelPostReplyGrace(threadID)
+				} else {
+					switch st.State {
+					case protocol.BotStateWorking, protocol.BotStateRunning:
+						st.State = protocol.BotStateIdle
+					case protocol.BotStateIdle:
+						// 静默窗口内保持 idle 并保留窗口，防止同回合 idle -> working 抖动重新露出
+					default:
+						e.turnState.cancelPostReplyGrace(threadID)
+					}
 				}
 			}
 			if !hasPending && st.State != protocol.BotStateWorking {

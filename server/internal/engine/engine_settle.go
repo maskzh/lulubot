@@ -279,9 +279,15 @@ func (e *Engine) clearWorkingBadgeIfIdleLocked(task protocol.DispatchTask) {
 	}
 }
 
-// startPostReplyGraceLocked 在 reply 结单时启动静默窗口并立即将 working 暂隐为 idle。
+// startPostReplyGraceLocked 在 reply 结单时启动静默窗口并立即将 working/running 暂隐为 idle。
 func (e *Engine) startPostReplyGraceLocked(threadID string, task protocol.DispatchTask) {
 	e.turnState.cancelPostReplyGrace(threadID)
+	// 作废结单前已发起的刷新，避免旧响应在静默窗口内覆盖状态或提前撤窗
+	e.threadRefreshSeq++
+	if e.threadLatestRequestedSeq == nil {
+		e.threadLatestRequestedSeq = make(map[string]uint64)
+	}
+	e.threadLatestRequestedSeq[threadID] = e.threadRefreshSeq
 	now := e.clock().UTC()
 	var turnCopy *int
 	lastFgCmd := ""
@@ -293,7 +299,7 @@ func (e *Engine) startPostReplyGraceLocked(threadID string, task protocol.Dispat
 		if st.ForegroundCommand != nil {
 			lastFgCmd = strings.TrimSpace(*st.ForegroundCommand)
 		}
-		if st.State == protocol.BotStateWorking {
+		if st.State == protocol.BotStateWorking || st.State == protocol.BotStateRunning {
 			st.State = protocol.BotStateIdle
 			e.threadStatuses[threadID] = st
 			e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
