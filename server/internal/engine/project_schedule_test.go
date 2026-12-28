@@ -295,18 +295,15 @@ func TestScheduleRotationClearsContextInPlace(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newProjectScheduleFixture(t)
 			var sched protocol.BotSchedule
-			var bot protocol.Bot
 			if tc.isProj {
 				sched = createProjectScheduleViaMCP(t, f, f.leadCaller, mcp.ScheduleCreateParams{
 					Name: "轮换项目任务", Prompt: "轮换完整指令", Bot: &f.worker.ID, SessionRotateRuns: ptrInt(1),
 				})
-				bot = f.worker
 			} else {
 				mainCaller := installTestThreadCaller(t, f.eng, f.lead.ID)
 				sched = createProjectScheduleViaMCP(t, f, mainCaller, mcp.ScheduleCreateParams{
 					Name: "轮换Bot任务", Prompt: "轮换完整指令", SessionRotateRuns: ptrInt(1),
 				})
-				bot = f.lead
 			}
 			oldThreadID := sched.ThreadID
 			oldExternal := "old-session-" + sched.ID
@@ -383,7 +380,6 @@ func TestScheduleRotationClearsContextInPlace(t *testing.T) {
 			if scheduleMessage == "" {
 				t.Fatalf("轮换首轮应重发完整 prompt，实际投递行: %+v", rows)
 			}
-			_ = bot
 		})
 	}
 }
@@ -418,7 +414,7 @@ func TestProjectScheduleAutoPauseOnArchiveRemoveAndLeadHandoff(t *testing.T) {
 		if err != nil || !res.Archived {
 			t.Fatalf("归档失败: res=%+v err=%v", res, err)
 		}
-		assertProjectSchedulePaused(t, f.eng, sched.ID, "", pendingID, sendingID)
+		assertProjectSchedulePaused(t, f.eng, sched.ID, "项目已归档", pendingID, sendingID)
 
 		if err := f.eng.toggleScheduleEnabled(sched); err == nil {
 			t.Fatalf("归档项目定时任务不应允许启用")
@@ -442,7 +438,7 @@ func TestProjectScheduleAutoPauseOnArchiveRemoveAndLeadHandoff(t *testing.T) {
 		if _, err := f.eng.removeProjectMember(projectMemberParams{ProjectID: f.project.ID, BotID: f.worker.ID}); err != nil {
 			t.Fatalf("移除成员失败: %v", err)
 		}
-		assertProjectSchedulePaused(t, f.eng, sched.ID, "", pendingID, sendingID)
+		assertProjectSchedulePaused(t, f.eng, sched.ID, "成员已移出项目", pendingID, sendingID)
 		cursor := eventCursor(t, f.eng)
 		f.eng.scheduler.CheckDue(context.Background())
 		if kinds := notifyKindsAfter(t, f.eng, cursor); hasScheduleFailedNotify(kinds) {
@@ -473,7 +469,7 @@ func TestProjectScheduleAutoPauseOnArchiveRemoveAndLeadHandoff(t *testing.T) {
 		if updated.LeadBotID != f.member2.ID || oldStillMember {
 			t.Fatalf("前置失败：旧 Lead 应脱离成员: lead=%s stillMember=%v", updated.LeadBotID, oldStillMember)
 		}
-		assertProjectSchedulePaused(t, f.eng, sched.ID, "", pendingID, sendingID)
+		assertProjectSchedulePaused(t, f.eng, sched.ID, "已不再是项目成员", pendingID, sendingID)
 		cursor := eventCursor(t, f.eng)
 		f.eng.scheduler.CheckDue(context.Background())
 		if kinds := notifyKindsAfter(t, f.eng, cursor); hasScheduleFailedNotify(kinds) {

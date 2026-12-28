@@ -37,6 +37,8 @@ const (
 	idleReclaimDuration = time.Hour
 	// targetBotNotFoundMessage 目标 Bot 已被删除时的失败状态文案。
 	targetBotNotFoundMessage = "目标 Bot 不存在"
+	// defaultPauseReason 暂停定时任务未提供原因时的兜底状态文案。
+	defaultPauseReason = "定时任务当前不满足执行条件"
 )
 
 // 定时任务参数与状态错误。

@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -353,56 +352,12 @@ func (e *Engine) applySchedulePausesTx(s *txSession, ids []string, reason string
 	return nil
 }
 
-// pauseSchedules 独立暂停路径：写盘暂停指定定时任务，递增暂停版本、作废未决投递并停掉后台会话。
+// pauseSchedules 统一暂停路径：由调度器写盘暂停并触发暂停版本递增、未决投递作废与会话清理。
 func (e *Engine) pauseSchedules(ids []string, reason string) error {
 	if len(ids) == 0 || e.scheduler == nil {
 		return nil
 	}
-	var paused []protocol.BotSchedule
-	for _, id := range ids {
-		prev, updated, err := e.scheduler.UpdateWithoutNotify(id, func(cur protocol.BotSchedule) (protocol.BotSchedule, error) {
-			cur.Enabled = false
-			cur.NextFireAt = nil
-			return cur, nil
-		})
-		if err != nil {
-			if errors.Is(err, schedule.ErrScheduleNotFound) {
-				continue
-			}
-			return err
-		}
-		if prev.Enabled {
-			paused = append(paused, updated)
-		}
-	}
-	if len(paused) == 0 {
-		return nil
-	}
-	pausedIDs := make([]string, len(paused))
-	for i, sc := range paused {
-		pausedIDs[i] = sc.ID
-	}
-	if err := e.commitOnLoop(func(s *txSession) error {
-		return e.applySchedulePausesTx(s, pausedIDs, reason, timeNowMs(e))
-	}); err != nil {
-		return err
-	}
-	if !e.doSync(func() {
-		byID := make(map[string]protocol.BotSchedule, len(paused))
-		for _, sc := range paused {
-			byID[sc.ID] = sc
-		}
-		for i := range e.schedules {
-			if next, ok := byID[e.schedules[i].ID]; ok {
-				e.schedules[i] = next
-			}
-		}
-		e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
-	}) {
-		return errEngineStopped
-	}
-	e.scheduler.DeactivateSchedules(paused)
-	return nil
+	return e.scheduler.Pause(ids, reason)
 }
 
 func (e *Engine) deleteSchedule(sched protocol.BotSchedule) {
@@ -575,16 +530,32 @@ func (e *Engine) handleSchedulePauseTransitionsLocked(prev, next []protocol.BotS
 		nextByID[sc.ID] = sc
 	}
 	var paused []string
+	reason := ""
 	for _, old := range prev {
 		cur, exists := nextByID[old.ID]
-		if exists && old.Enabled && !cur.Enabled && old.FireCount == cur.FireCount {
-			paused = append(paused, cur.ID)
+		if !exists || !old.Enabled || cur.Enabled || old.FireCount != cur.FireCount {
+			continue
+		}
+		paused = append(paused, cur.ID)
+		if reason == "" {
+			reason = schedulePauseReason(cur)
 		}
 	}
 	if len(paused) == 0 {
 		return
 	}
+	if reason == "" {
+		reason = "定时任务已暂停"
+	}
 	_ = e.withTx(func(s *txSession) error {
-		return e.applySchedulePausesTx(s, paused, "定时任务已暂停", timeNowMs(e))
+		return e.applySchedulePausesTx(s, paused, reason, timeNowMs(e))
 	})
+}
+
+// schedulePauseReason 提取定时任务 LastStatus 中记录的暂停原因。
+func schedulePauseReason(sched protocol.BotSchedule) string {
+	if sched.LastStatus == nil || sched.LastStatus.Type != protocol.ScheduleRunFailed || sched.LastStatus.Message == nil {
+		return ""
+	}
+	return strings.TrimSpace(*sched.LastStatus.Message)
 }

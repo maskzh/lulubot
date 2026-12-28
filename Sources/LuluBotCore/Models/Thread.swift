@@ -83,7 +83,7 @@ public struct BotThread: Codable, Equatable, Sendable, Identifiable {
     /// 是否为尚未真正创建的懒创建草稿话题
     public var isDraft: Bool { id.hasPrefix(Self.draftIdPrefix) }
     public var isDefault: Bool { kind == .default || id == botId }
-    /// 是否为系统后台话题（独立定时任务或非项目单聊的 Bot 间派单）：不进用户话题列表、不计入顶栏徽标与未读
+    /// 是否为系统后台话题（非项目的定时任务或派单）：不进用户话题列表、不计入顶栏徽标与未读
     public var isSystemBackground: Bool {
         (kind == .schedule || kind == .dispatch) && (projectId == nil || projectId == "")
     }

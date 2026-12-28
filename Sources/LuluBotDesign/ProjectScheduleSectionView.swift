@@ -2,7 +2,7 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目信息中的定时任务分组（Mac 与 iOS 共用）：展示本项目全部项目定时任务，支持行内操作与点击打开对应项目会话
+/// 项目信息中的定时任务分组（Mac 与 iOS 共用）：展示本项目全部项目定时任务，支持操作与点击打开对应项目会话
 public struct ProjectScheduleSectionView: View {
     let session: EngineSession
     let project: Project
@@ -53,52 +53,95 @@ public struct ProjectScheduleSectionView: View {
         }
     }
 
+    @ViewBuilder
     private func scheduleRow(_ schedule: BotSchedule) -> some View {
         let executor = mirror.bots.first { $0.id == schedule.botId }
-        let thread = schedule.threadId.flatMap { mirror.thread(id: $0) }
-        let canOpen = thread != nil && onOpenThread != nil
-        return HStack(spacing: DS.Spacing.sm) {
-            if canOpen {
-                Button {
-                    if let thread { onOpenThread?(thread.id) }
-                } label: {
-                    rowInfo(schedule, executor: executor)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                rowInfo(schedule, executor: executor)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if isEditable {
-                HStack(spacing: DS.Spacing.xs) {
-                    actionButton(
-                        systemName: schedule.enabled ? "pause.circle" : "play.circle",
-                        accessibilityLabel: schedule.enabled ? L("暂停定时任务", "Pause Schedule") : L("启用定时任务", "Enable Schedule"),
-                        help: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")
-                    ) {
+        #if os(iOS)
+        if isEditable {
+            scheduleRowContent(schedule, executor: executor)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(L("删除", "Delete"), role: .destructive) { pendingDelete = schedule }
+                    Button(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")) {
                         session.toggleScheduleEnabled(schedule)
                     }
-                    actionButton(
-                        systemName: "bolt",
-                        accessibilityLabel: L("立即执行", "Run Now"),
-                        help: L("立即执行", "Run Now")
-                    ) {
-                        session.runScheduleNow(schedule)
-                    }
-                    actionButton(
-                        systemName: "trash",
-                        accessibilityLabel: L("删除定时任务", "Delete Schedule"),
-                        help: L("删除", "Delete")
-                    ) {
-                        pendingDelete = schedule
-                    }
+                    .tint(.orange)
                 }
-                .fixedSize()
+                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                    Button(L("立即执行", "Run Now")) { session.runScheduleNow(schedule) }
+                        .tint(BrandTheme.accent)
+                }
+                .nativeContextActions {
+                    MenuModel(elements: [
+                        .action(title: L("立即执行", "Run Now"), icon: .systemImage("bolt")) {
+                            session.runScheduleNow(schedule)
+                        },
+                        .action(
+                            title: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable"),
+                            icon: .systemImage(schedule.enabled ? "pause" : "play")
+                        ) {
+                            session.toggleScheduleEnabled(schedule)
+                        },
+                        .action(title: L("删除", "Delete"), icon: .systemImage("trash"), role: .destructive) {
+                            pendingDelete = schedule
+                        }
+                    ])
+                }
+                .help(schedule.statusDetail)
+        } else {
+            scheduleRowContent(schedule, executor: executor)
+                .help(schedule.statusDetail)
+        }
+        #else
+        HStack(spacing: DS.Spacing.sm) {
+            scheduleRowContent(schedule, executor: executor)
+            HStack(spacing: DS.Spacing.xs) {
+                actionButton(
+                    systemName: schedule.enabled ? "pause.circle" : "play.circle",
+                    accessibilityLabel: schedule.enabled ? L("暂停定时任务", "Pause Schedule") : L("启用定时任务", "Enable Schedule"),
+                    help: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")
+                ) {
+                    session.toggleScheduleEnabled(schedule)
+                }
+                actionButton(
+                    systemName: "bolt",
+                    accessibilityLabel: L("立即执行", "Run Now"),
+                    help: L("立即执行", "Run Now")
+                ) {
+                    session.runScheduleNow(schedule)
+                }
+                actionButton(
+                    systemName: "trash",
+                    accessibilityLabel: L("删除定时任务", "Delete Schedule"),
+                    help: L("删除", "Delete")
+                ) {
+                    pendingDelete = schedule
+                }
             }
+            .fixedSize()
         }
         .help(schedule.statusDetail)
+        #endif
+    }
+
+    @ViewBuilder
+    private func scheduleRowContent(_ schedule: BotSchedule, executor: Bot?) -> some View {
+        let thread = schedule.threadId.flatMap { mirror.thread(id: $0) }
+        let canOpen = thread != nil && onOpenThread != nil
+        if canOpen {
+            Button {
+                if let thread { onOpenThread?(thread.id) }
+            } label: {
+                rowInfo(schedule, executor: executor)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .tint(.primary)
+        } else {
+            rowInfo(schedule, executor: executor)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
     }
 
     private func rowInfo(_ schedule: BotSchedule, executor: Bot?) -> some View {
@@ -138,6 +181,7 @@ public struct ProjectScheduleSectionView: View {
         }
     }
 
+    #if os(macOS)
     private func actionButton(
         systemName: String,
         accessibilityLabel: String,
@@ -156,4 +200,5 @@ public struct ProjectScheduleSectionView: View {
         .accessibilityLabel(accessibilityLabel)
         .help(help)
     }
+    #endif
 }

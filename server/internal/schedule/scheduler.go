@@ -179,7 +179,6 @@ func (s *Scheduler) CheckDue(ctx context.Context) {
 		if s.hooks.Eligible != nil {
 			if eligible, reason := s.hooks.Eligible(item, bot); !eligible {
 				s.pauseIneligible(item, reason)
-				s.deactivate(item, false)
 				continue
 			}
 		}
@@ -238,7 +237,6 @@ func (s *Scheduler) RunNow(ctx context.Context, scheduleID string) error {
 	if s.hooks.Eligible != nil {
 		if eligible, reason := s.hooks.Eligible(current, bot); !eligible {
 			s.pauseIneligible(current, reason)
-			s.deactivate(current, false)
 			return fmt.Errorf("定时任务不可执行：%s", reason)
 		}
 	}
@@ -275,7 +273,6 @@ func (s *Scheduler) ToggleEnabled(scheduleID string) (protocol.BotSchedule, erro
 		bot, ok := s.findBot(current.BotID)
 		if ok {
 			if eligible, reason := s.hooks.Eligible(current, bot); !eligible {
-				s.emitToast(fmt.Sprintf("无法启用定时任务「%s」：%s", current.Name, reason), current.BotID)
 				return protocol.BotSchedule{}, fmt.Errorf("无法启用定时任务：%s", reason)
 			}
 		}
@@ -381,25 +378,52 @@ func (s *Scheduler) Delete(scheduleID string) (bool, error) {
 	return deleted, nil
 }
 
-// DeactivateSchedules 供引擎外部暂停路径（项目归档、移出成员等）递增代次并停掉已暂停任务的会话。
-func (s *Scheduler) DeactivateSchedules(scheds []protocol.BotSchedule) {
-	for _, sc := range scheds {
-		s.deactivate(sc, false)
+// Pause 统一暂停指定定时任务：写入暂停状态与原因，广播变更并停掉关联会话；
+// 引擎通过定时任务变更事件在独立事务中递增暂停版本并作废未决投递。
+func (s *Scheduler) Pause(ids []string, reason string) error {
+	if len(ids) == 0 {
+		return nil
 	}
+	msg := strings.TrimSpace(reason)
+	if msg == "" {
+		msg = defaultPauseReason
+	}
+	idSet := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		idSet[id] = struct{}{}
+	}
+	s.storeMu.Lock()
+	var updated []protocol.BotSchedule
+	var firstErr error
+	for _, item := range s.store.LoadSchedules() {
+		if _, ok := idSet[item.ID]; !ok {
+			continue
+		}
+		item.Enabled = false
+		item.NextFireAt = nil
+		item.LastStatus = &protocol.ScheduleRunStatus{Type: protocol.ScheduleRunFailed, Message: &msg}
+		if err := s.store.UpdateSchedule(item); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		updated = append(updated, item)
+	}
+	s.storeMu.Unlock()
+	if len(updated) == 0 {
+		return firstErr
+	}
+	s.emitSchedulesChanged()
+	for _, item := range updated {
+		s.deactivate(item, false)
+	}
+	return firstErr
 }
 
 // pauseIneligible 定时任务不满足前置条件时自动暂停并写明原因，不触发失败告警。
 func (s *Scheduler) pauseIneligible(sched protocol.BotSchedule, reason string) {
-	msg := strings.TrimSpace(reason)
-	if msg == "" {
-		msg = "定时任务当前不满足执行条件"
-	}
-	_, _ = s.updateSchedule(sched.ID, func(cur *protocol.BotSchedule) {
-		cur.Enabled = false
-		cur.NextFireAt = nil
-		cur.LastStatus = &protocol.ScheduleRunStatus{Type: protocol.ScheduleRunFailed, Message: &msg}
-	})
-	s.emitSchedulesChanged()
+	_ = s.Pause([]string{sched.ID}, reason)
 }
 
 // deactivate 暂停或删除定时任务后清理在途状态：移出 firing、递增投递代次并清理关联会话。
