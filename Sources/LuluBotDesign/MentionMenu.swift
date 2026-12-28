@@ -22,34 +22,17 @@ public struct ComposerPopoverBadge: View {
 
 /// `@` 能力、技能与 Bot 菜单：与 `+` 菜单完全统一的 Liquid Glass 浮层设计，宽松双行排版 + 圆形彩色徽标 / Bot 头像
 public struct MentionMenuView: View {
-    let items: [MentionItem]
-    let bots: [Bot]
-    let selectedIndex: Int?
-    /// 键盘移动选中项时递增，触发滚动到选中项
-    let scrollRevision: Int
+    /// 菜单状态模型（候选、分组、选中项与滚动版本）
+    let model: MentionMenuModel
     /// 外部约束的最大高度（用于 iOS 顶层浮层按键盘与顶部安全区动态钳制，默认取设计令牌上限）
     let maxHeight: CGFloat
-    let onHover: (Int) -> Void
-    let onSelect: (MentionItem) -> Void
-
-    @State private var measuredContentHeight: CGFloat = 0
 
     public init(
-        items: [MentionItem],
-        bots: [Bot],
-        selectedIndex: Int?,
-        scrollRevision: Int,
-        maxHeight: CGFloat = DS.Layout.mentionMenuMaxHeight,
-        onHover: @escaping (Int) -> Void,
-        onSelect: @escaping (MentionItem) -> Void
+        model: MentionMenuModel,
+        maxHeight: CGFloat = DS.Layout.mentionMenuMaxHeight
     ) {
-        self.items = items
-        self.bots = bots
-        self.selectedIndex = selectedIndex
-        self.scrollRevision = scrollRevision
+        self.model = model
         self.maxHeight = maxHeight
-        self.onHover = onHover
-        self.onSelect = onSelect
     }
 
     /// 设计系统允许的默认最大高度
@@ -66,6 +49,8 @@ public struct MentionMenuView: View {
     private nonisolated static let minEstimatedHeight: CGFloat = 60
     /// 无匹配结果空态行高度
     private nonisolated static let emptyStateHeight: CGFloat = 52
+    /// 列表顶部滚动锚点标识（过滤结果变化时回到顶部）
+    private static let topAnchorID = "mention-menu-top"
 
     /// 实际生效的高度上限（同时不超过外部可用高度与设计令牌上限）
     private var effectiveMaxHeight: CGFloat {
@@ -86,92 +71,13 @@ public struct MentionMenuView: View {
         return min(max(estimate, minEstimatedHeight), cap)
     }
 
-    /// 内容高度测量更新容差（避免 LazyVStack 滚动时微小浮点抖动触发多余重排）
-    private static let heightMeasureTolerance: CGFloat = 0.5
-
-    private var resolvedScrollHeight: CGFloat {
-        let cap = effectiveMaxHeight
-        guard cap > 0 else { return 0 }
-        let estimated = Self.estimatedHeight(for: items, maxHeight: cap)
-        // 列表明显超出可视上限时直接采用上限高度，避免 LazyVStack 懒加载测量抖动
-        if estimated >= cap {
-            return cap
-        }
-        if measuredContentHeight > 0 {
-            return min(measuredContentHeight, cap)
-        }
-        return estimated
-    }
-
     public var body: some View {
         let cap = effectiveMaxHeight
-        let estimated = Self.estimatedHeight(for: items, maxHeight: cap)
-        let needsExactMeasurement = estimated < cap
-        let botLookup = Self.makeBotLookup(from: bots)
-
         Group {
-            if items.isEmpty {
-                HStack(spacing: DS.Spacing.md) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.callout)
-                        .foregroundStyle(.tertiary)
-                    Text(L("没有匹配的能力", "No matching capabilities"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14)
-                .frame(height: min(Self.emptyStateHeight, cap > 0 ? cap : Self.emptyStateHeight))
+            if model.items.isEmpty {
+                emptyState(cap: cap)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                                if index == 0 || items[index - 1].category != item.category {
-                                    if index > 0 {
-                                        Divider()
-                                            .padding(.horizontal, DS.Spacing.lg)
-                                            .padding(.vertical, DS.Spacing.xs)
-                                    }
-                                    Text(item.category.title)
-                                        .font(DS.Typography.sectionHeader)
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, DS.Spacing.lg)
-                                        .padding(.top, index == 0 ? DS.Spacing.xs : DS.Spacing.xxs)
-                                        .padding(.bottom, DS.Spacing.xs)
-                                }
-                                Button {
-                                    guard !item.isDisabled else { return }
-                                    onSelect(item)
-                                } label: {
-                                    MentionMenuRow(
-                                        item: item,
-                                        matchedBot: item.category == .bot ? botLookup.match(for: item) : nil,
-                                        isSelected: index == selectedIndex
-                                    )
-                                    .equatable()
-                                }
-                                .buttonStyle(.plain)
-                                // 禁用项不能点选、不随悬停高亮
-                                .disabled(item.isDisabled)
-                                .id(index)
-                                .onHover { if $0, !item.isDisabled { onHover(index) } }
-                            }
-                        }
-                        .padding(DS.Popover.containerPadding)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { nextHeight in
-                            guard needsExactMeasurement,
-                                  abs(measuredContentHeight - nextHeight) > Self.heightMeasureTolerance else { return }
-                            measuredContentHeight = nextHeight
-                        }
-                    }
-                    .frame(height: resolvedScrollHeight)
-                    // 内容不超宽，禁止横向弹性回弹（触控板横扫时内容不左右晃）
-                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                    .onChange(of: scrollRevision) { _, _ in
-                        if let selectedIndex { proxy.scrollTo(selectedIndex) }
-                    }
-                }
+                menuList(cap: cap)
             }
         }
         .frame(maxWidth: Self.maxWidth)
@@ -180,26 +86,102 @@ public struct MentionMenuView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: DS.Popover.cornerRadius))
     }
 
-    private struct BotLookup {
-        let byItemId: [String: Bot]
-        let byName: [String: Bot]
+    /// 无匹配结果空态
+    private func emptyState(cap: CGFloat) -> some View {
+        HStack(spacing: DS.Spacing.md) {
+            Image(systemName: "magnifyingglass")
+                .font(.callout)
+                .foregroundStyle(.tertiary)
+            Text(L("没有匹配的能力", "No matching capabilities"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: min(Self.emptyStateHeight, cap > 0 ? cap : Self.emptyStateHeight))
+    }
 
-        func match(for item: MentionItem) -> Bot? {
-            byItemId[item.id] ?? byName[item.title]
+    /// 按显式分组两层稳定遍历渲染；真实内容高度由布局立即钳制，不使用懒加载或残留高度状态
+    private func menuList(cap: CGFloat) -> some View {
+        ScrollViewReader { proxy in
+            MentionMenuScrollLayout(maxHeight: cap) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                        Color.clear
+                            .frame(height: 0)
+                            .id(Self.topAnchorID)
+                        ForEach(model.sections) { section in
+                            if !section.isFirst {
+                                Divider()
+                                    .padding(.horizontal, DS.Spacing.lg)
+                                    .padding(.vertical, DS.Spacing.xs)
+                            }
+                            Text(section.category.title)
+                                .font(DS.Typography.sectionHeader)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, DS.Spacing.lg)
+                                .padding(.top, section.isFirst ? DS.Spacing.xs : DS.Spacing.xxs)
+                                .padding(.bottom, DS.Spacing.xs)
+                            ForEach(section.rows) { row in
+                                rowButton(row)
+                            }
+                        }
+                    }
+                    .padding(DS.Popover.containerPadding)
+                }
+                // 内容不超宽，禁止横向弹性回弹（触控板横扫时内容不左右晃）
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            }
+            .onChange(of: model.contentRevision) { _, _ in
+                proxy.scrollTo(Self.topAnchorID, anchor: .top)
+            }
+            .onChange(of: model.scrollRevision) { _, _ in
+                guard let selectedID = model.selectedItem?.id else { return }
+                proxy.scrollTo(selectedID)
+            }
         }
     }
 
-    private static func makeBotLookup(from bots: [Bot]) -> BotLookup {
-        guard !bots.isEmpty else { return BotLookup(byItemId: [:], byName: [:]) }
-        var byItemId: [String: Bot] = Dictionary(minimumCapacity: bots.count)
-        var byName: [String: Bot] = Dictionary(minimumCapacity: bots.count)
-        for bot in bots {
-            byItemId["bot:\(bot.id)"] = bot
-            if byName[bot.name] == nil {
-                byName[bot.name] = bot
-            }
+    private func rowButton(_ row: MentionMenuRowModel) -> some View {
+        Button {
+            model.select(row.item)
+        } label: {
+            MentionMenuRow(
+                item: row.item,
+                matchedBot: model.botsByItemId[row.item.id],
+                isSelected: row.index == model.selectedIndex
+            )
+            .equatable()
         }
-        return BotLookup(byItemId: byItemId, byName: byName)
+        .buttonStyle(.plain)
+        // 禁用项不能点选、不随悬停高亮
+        .disabled(row.item.isDisabled)
+        .id(row.item.id)
+        .onHover { hovering in
+            if hovering { model.hover(row.index) }
+        }
+    }
+}
+
+/// 列表滚动容器：按真实内容高度贴合，超出上限才滚动（无懒加载估高与残留测量状态）
+private struct MentionMenuScrollLayout: Layout {
+    /// 允许的最大可视高度
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? DS.Layout.mentionMenuWidth
+        guard let scroll = subviews.first else { return .zero }
+        // 以不限高度测量内容真实高度，再按上限钳制
+        let content = scroll.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: width, height: min(content.height, maxHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let scroll = subviews.first else { return }
+        scroll.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
     }
 }
 

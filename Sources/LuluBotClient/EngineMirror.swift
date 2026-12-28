@@ -11,6 +11,8 @@ public final class EngineMirror {
     public static let visibleHistoryLimit = EngineProtocol.historyLimitPerConversation
 
     public private(set) var bots: [Bot] = []
+    /// Bot 列表单调版本号：每次 `bots` 变更递增，供 `@` 目录缓存轻量化校验
+    public private(set) var botsRevision = 0
     public private(set) var agents: [ExternalAgent] = []
     /// server 探测到已安装的 Agent id；旧版 server 不报时为 nil
     public private(set) var installedAgentIds: Set<String>?
@@ -47,6 +49,8 @@ public final class EngineMirror {
     public private(set) var imStatuses: [IMChannelKey: IMConnectionState] = [:]
     public private(set) var serverSettings = ServerSettings()
     public private(set) var sharedSkills: [String] = []
+    /// 共享技能列表单调版本号：每次 `sharedSkills` 变更递增，供 `@` 目录缓存轻量化校验
+    public private(set) var sharedSkillsRevision = 0
     /// 各会话已读游标（旧版 server 未上报时为 nil）
     public private(set) var readCursors: [String: Date]?
     /// server 所在机器是否已安装 Rex（旧版 server 未上报时为 nil）
@@ -73,13 +77,15 @@ public final class EngineMirror {
     public private(set) var earliestPendingByThread: [String: Date] = [:]
     /// 按话题 ID 索引的交互卡片
     private var surfacesByConversation: [String: [BotSurface]] = [:]
-    /// `@` 菜单目录缓存键（仅用于命中校验，不触发额外订阅）
+    /// `@` 菜单目录缓存键（仅用于命中校验，不触发额外订阅）：用版本号代替整份数组深度比较
     private struct MentionCatalogCacheKey: Equatable {
         let targetId: String?
         let preferences: ClientPreferences
-        let skills: [String]
+        let sharedSkillsRevision: Int
+        /// 显式传入的 Bot 专属技能（本机扫描）才参与比较，缺省时只看共享技能版本号
+        let botSkills: [String]?
         let extraTools: [String]
-        let bots: [Bot]
+        let botsRevision: Int
     }
 
     @ObservationIgnored private var mentionCatalogCache: (key: MentionCatalogCacheKey, items: [MentionItem])?
@@ -121,6 +127,7 @@ public final class EngineMirror {
         case .bots(let next):
             guard bots != next else { return false }
             bots = next
+            botsRevision &+= 1
             recomputeUnreadCounts()
         case .agents(let next):
             guard agents != next else { return false }
@@ -193,6 +200,7 @@ public final class EngineMirror {
         case .sharedSkills(let next):
             guard sharedSkills != next else { return false }
             sharedSkills = next
+            sharedSkillsRevision &+= 1
         case .readCursors(let next):
             guard readCursors != next else { return false }
             readCursors = next
@@ -780,9 +788,10 @@ extension EngineMirror {
         let cacheKey = MentionCatalogCacheKey(
             targetId: target?.id,
             preferences: preferences,
-            skills: resolvedSkills,
+            sharedSkillsRevision: sharedSkillsRevision,
+            botSkills: botSkills,
             extraTools: extraTools,
-            bots: bots
+            botsRevision: botsRevision
         )
         if let cached = mentionCatalogCache, cached.key == cacheKey {
             return cached.items
@@ -804,6 +813,7 @@ extension EngineMirror {
                     reason = nil
                 }
                 return MentionParser.BotCandidate(
+                    id: candidate.id,
                     name: candidate.name,
                     summary: candidate.summary,
                     disabledReason: reason
@@ -1057,6 +1067,7 @@ extension EngineMirror {
         var nextBots = bots
         nextBots[index].isPinned = pinned
         bots = nextBots
+        botsRevision &+= 1
         return .setConversationPinned(threadId: conversationId, pinned: pinned)
     }
 }

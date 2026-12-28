@@ -23,20 +23,21 @@ struct ChatComposerView: View {
     /// 读取中状态与输入框之间的间距
     private static let bannerSpacing: CGFloat = 10
 
-    /// 输入行底部一行输入框高度的条带（多行输入时浮层仍贴着最后一行上方，与原先位置一致）
-    private static func bottomLine(in size: CGSize, leading: CGFloat) -> CGRect {
-        CGRect(x: leading, y: size.height - fieldHeight, width: max(0, size.width - leading), height: fieldHeight)
+    /// 输入行整体顶边锚点（多行输入时也贴在输入框整体顶边上方，避免浮层盖住第一行文字）
+    private static func anchorAboveField(in size: CGSize, leading: CGFloat) -> CGRect {
+        CGRect(x: leading, y: 0, width: max(0, size.width - leading), height: size.height)
     }
 
     @State private var textHeight: CGFloat = textMinHeight
     @State private var isAddMenuPresented = false
     @State private var addMenuAnchor = NativeMenuAnchorBox()
-    @State private var mentionSelectedIndex = 0
-    /// 键盘移动 @ 菜单选中项的次数：只有键盘移动才滚动到选中项，悬停不滚动（避免边缘行来回抖）
-    @State private var mentionKeyboardRevision = 0
     @State private var suppressedMentionKey: String?
     /// 输入框是否持有焦点：失焦时 `@` 菜单收起
     @State private var isTextFocused = false
+    /// `@` 面板状态模型：悬停 / 方向键只更新模型，不触发本视图整树重绘或重新过滤
+    @State private var mentionPanel = MentionMenuModel()
+    /// 输入框编辑器代理：在光标处精准替换 `@query` 为胶囊
+    @State private var mentionEditor = MentionEditorProxy()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 所在窗口是否为当前活跃窗口：同一 Bot 的草稿在主窗口与独立窗口间共享，@ 菜单只在活跃窗口弹出
     @Environment(\.controlActiveState) private var controlActiveState
@@ -52,23 +53,28 @@ struct ChatComposerView: View {
         state.draft(for: ref)
     }
 
-    private var mentionCatalog: [MentionItem] {
-        guard let connection else { return [] }
-        return state.buildMentionCatalog(for: target, connection: connection)
-    }
-
     private var draftPlainKey: String {
         currentDraft.segments.plainText
     }
 
-    private var activeMentionMatch: (range: Range<String.Index>, query: String)? {
+    private var activeMentionMatch: MentionQuery? {
         guard controlActiveState == .key, isTextFocused, suppressedMentionKey != draftPlainKey else { return nil }
-        return currentDraft.activeMentionQuery
+        return state.activeMentionQuery(for: ref)
     }
 
-    private var filteredMentions: [MentionItem] {
-        guard let match = activeMentionMatch else { return [] }
-        return MentionParser.filter(mentionCatalog, query: match.query)
+    /// `@` 面板需要重新过滤的输入签名：只有查询词或影响目录的版本变化时才重跑过滤
+    private var mentionRequestKey: MentionPanelRequest? {
+        guard let match = activeMentionMatch, let target, let connection, let mirror else { return nil }
+        let skillKey = ConversationRef(serverId: connection.id, conversationId: target.bot.id).compositeKey
+        return MentionPanelRequest(
+            query: match.query,
+            targetId: target.id,
+            connectionId: connection.id,
+            preferences: state.clientPreferences,
+            botsRevision: mirror.botsRevision,
+            sharedSkillsRevision: mirror.sharedSkillsRevision,
+            botSkills: state.cachedSkillsByBot[skillKey]
+        )
     }
 
     private var pendingTask: DispatchTask? {
@@ -98,7 +104,7 @@ struct ChatComposerView: View {
                 isPresented: state.isCapturingContext,
                 placement: .aboveCenter,
                 spacing: Self.bannerSpacing,
-                anchorRect: { Self.bottomLine(in: $0, leading: 0) }
+                anchorRect: { Self.anchorAboveField(in: $0, leading: 0) }
             ) {
                 // 轻提示挂在聊天页顶部（见 ChatToastPane），这里只显示读取中的状态
                 HStack(spacing: 6) {
@@ -114,24 +120,13 @@ struct ChatComposerView: View {
             .anchoredPanel(
                 isPresented: activeMentionMatch != nil,
                 placement: .aboveLeading,
-                anchorRect: { Self.bottomLine(in: $0, leading: Self.fieldHeight + DS.Control.composerAddButtonSpacing) },
+                anchorRect: { Self.anchorAboveField(in: $0, leading: Self.fieldHeight + DS.Control.composerAddButtonSpacing) },
                 castsMenuShadow: true
             ) {
-                if let match = activeMentionMatch {
-                    let mentionItems = MentionParser.filter(mentionCatalog, query: match.query)
-                    MentionMenuView(
-                        items: mentionItems,
-                        bots: mirror?.bots ?? [],
-                        selectedIndex: selectedMentionIndex(in: mentionItems),
-                        scrollRevision: mentionKeyboardRevision,
-                        onHover: { next in
-                            if mentionSelectedIndex != next { mentionSelectedIndex = next }
-                        },
-                        onSelect: applyMention
-                    )
-                    // 浮层窗口按内容测量尺寸，可伸缩的列表会被量成最窄宽度，这里固定为设计宽度
-                    .frame(width: DS.Layout.mentionMenuWidth)
-                }
+                // 常驻模型驱动内容刷新，面板挂起后不再重赋值 rootView
+                MentionPanelHostView(model: mentionPanel)
+                    // 透传当前连接的远程文件管理器，确保远程 Bot 自定义头像正常加载
+                    .environment(\.remoteFiles, context.remoteFiles)
             }
             .animation(DS.Motion.resolve(DS.Motion.popover, reduceMotion: reduceMotion), value: isAddMenuPresented)
             .animation(DS.Motion.resolve(DS.Motion.popover, reduceMotion: reduceMotion), value: activeMentionMatch != nil)
@@ -140,9 +135,15 @@ struct ChatComposerView: View {
         .padding(.horizontal, WindowLayout.edgeHorizontalInset)
         .padding(.bottom, WindowLayout.edgeVerticalInset)
         .frame(maxWidth: .infinity)
+        .onAppear {
+            mentionPanel.onSelect = { item in applyMention(item) }
+            refreshMentionPanel(resetSelection: true)
+        }
         .onChange(of: draftPlainKey) { _, newValue in
             if suppressedMentionKey != newValue { suppressedMentionKey = nil }
-            mentionSelectedIndex = 0
+        }
+        .onChange(of: mentionRequestKey) { oldValue, newValue in
+            refreshMentionPanel(resetSelection: oldValue?.query != newValue?.query)
         }
         .onChange(of: activeMentionMatch != nil) { _, isOpen in
             if isOpen, let bot, let connection { state.refreshSkills(for: bot, serverId: connection.id) }
@@ -216,17 +217,18 @@ struct ChatComposerView: View {
                 placeholder: target.map { L("发消息给 \($0.name)", "Message \($0.name)") } ?? L("请先新建 Bot", "Create a Bot first"),
                 focusRevision: context.focusRevision,
                 isMentionMenuOpen: activeMentionMatch != nil,
+                mentionEditor: mentionEditor,
                 onSegmentsChanged: { segments in
                     state.syncDraftFromEditor(segments, for: ref)
                 },
+                onMentionQueryChanged: { match in
+                    state.updateActiveMentionQuery(match, for: context.ref)
+                },
                 onSubmit: { submit() },
                 onSendNow: { submit(sendNow: true) },
-                onMentionMoveUp: { shiftMention(-1) },
-                onMentionMoveDown: { shiftMention(1) },
-                onMentionConfirm: {
-                    let items = filteredMentions
-                    if let index = selectedMentionIndex(in: items) { applyMention(items[index]) }
-                },
+                onMentionMoveUp: { mentionPanel.moveSelection(by: -1) },
+                onMentionMoveDown: { mentionPanel.moveSelection(by: 1) },
+                onMentionConfirm: { mentionPanel.confirmSelection() },
                 onMentionDismiss: { suppressedMentionKey = draftPlainKey },
                 onPasteMediaFromClipboard: { state.attachFromClipboard(for: ref, includePlainText: false) },
                 onDropFileURLs: { urls in
@@ -285,24 +287,23 @@ struct ChatComposerView: View {
 
     // MARK: - `@` 菜单
 
-    /// 当前选中项：不可用项不能选中，落在不可用项上时顺延到下一个可用项
-    private func selectedMentionIndex(in items: [MentionItem]) -> Int? {
-        let clamped = min(max(mentionSelectedIndex, 0), max(items.count - 1, 0))
-        return items.availableMentionIndex(from: clamped, step: 1)
-    }
-
-    private func shiftMention(_ delta: Int) {
-        let items = filteredMentions
-        guard let current = selectedMentionIndex(in: items),
-              let next = items.availableMentionIndex(from: current + delta, step: delta) else { return }
-        mentionSelectedIndex = next
-        mentionKeyboardRevision += 1
+    /// 仅在查询词或目录版本变化时重跑过滤并更新面板模型
+    private func refreshMentionPanel(resetSelection: Bool = false) {
+        guard let match = activeMentionMatch, let target, let connection, let mirror else {
+            mentionPanel.clear()
+            return
+        }
+        let items = MentionParser.filter(state.buildMentionCatalog(for: target, connection: connection), query: match.query)
+        mentionPanel.update(items: items, bots: mirror.bots, resetSelection: resetSelection)
     }
 
     private func applyMention(_ item: MentionItem) {
         guard !item.isDisabled else { return }
-        mentionSelectedIndex = 0
-        state.insertInlineToken(InlineToken.fromMention(item), replacingActiveQuery: true, for: ref)
+        let token = InlineToken.fromMention(item)
+        // 优先由编辑器在光标处精准替换（含 IME 组字区），编辑器不可用时退回草稿尾部替换
+        if !mentionEditor.insert(token) {
+            state.insertInlineToken(token, replacingActiveQuery: true, for: ref)
+        }
         context.bumpFocus()
     }
 
@@ -311,6 +312,28 @@ struct ChatComposerView: View {
         guard let target, let connection else { return }
         state.dispatchDraft(for: target, connection: connection, sendNow: sendNow)
     }
+}
+
+/// `@` 面板内容宿主：只观察面板模型，悬停与键盘移动不触碰外层输入区
+private struct MentionPanelHostView: View {
+    let model: MentionMenuModel
+
+    var body: some View {
+        MentionMenuView(model: model)
+            // 浮层窗口按内容测量尺寸，可伸缩的列表会被量成最窄宽度，这里固定为设计宽度
+            .frame(width: DS.Layout.mentionMenuWidth)
+    }
+}
+
+/// `@` 面板重新过滤签名（查询词 + 影响目录的版本号）
+private struct MentionPanelRequest: Equatable {
+    let query: String
+    let targetId: String
+    let connectionId: String
+    let preferences: ClientPreferences
+    let botsRevision: Int
+    let sharedSkillsRevision: Int
+    let botSkills: [String]?
 }
 
 /// `+` 菜单项枚举（菜单展示与动作共用同一数据源）

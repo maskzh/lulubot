@@ -14,6 +14,8 @@ final class ChatComposerFocusBridge {
     private(set) var dismissRevision: UInt64 = 0
     /// 当前是否聚焦（用于控制 @ 菜单显示）
     var isFocused = false
+    /// 输入框编辑器代理：供 `@` 浮层在光标处精准插入胶囊
+    @ObservationIgnored let mentionEditor = MentionEditorProxy()
 
     func requestFocus() {
         focusRevision &+= 1
@@ -314,6 +316,9 @@ private struct ChatComposerInputHost: View {
             focusBridge: focusBridge,
             onSegmentsChanged: { segments in
                 drafts.syncFromEditor(segments, for: conversationId)
+            },
+            onMentionQueryChanged: { match in
+                drafts.updateActiveMentionQuery(match, for: conversationId)
             },
             onTapToken: handleTokenTap,
             onPasteImage: handlePasteImage,

@@ -16,7 +16,11 @@ struct ChatComposerTextView: NSViewRepresentable {
     let placeholder: String
     let focusRevision: Int
     let isMentionMenuOpen: Bool
+    /// 输入框编辑器代理：供 `@` 面板在光标处精准替换为胶囊
+    let mentionEditor: MentionEditorProxy
     let onSegmentsChanged: ([MessageSegment]) -> Void
+    /// 编辑器按光标与 IME 组字态实时上报活跃 `@` 查询（nil 表示未处于 `@` 输入态）
+    let onMentionQueryChanged: (MentionQuery?) -> Void
     let onSubmit: () -> Void
     /// ⌃↩：立即发送（没有进行中任务时等同普通发送）
     let onSendNow: () -> Void
@@ -84,6 +88,9 @@ struct ChatComposerTextView: NSViewRepresentable {
         context.coordinator.textView = textView
         context.coordinator.scrollView = scrollView
         context.coordinator.applyDraft(draft)
+        mentionEditor.insertHandler = { [weak coordinator = context.coordinator] token in
+            coordinator?.insertMentionToken(token) ?? false
+        }
         return scrollView
     }
 
@@ -140,13 +147,18 @@ struct ChatComposerTextView: NSViewRepresentable {
 
     static func buildAttributedString(from segments: [MessageSegment]) -> NSAttributedString {
         ComposerAttributedTextCodec.build(from: segments, baseAttributes: defaultTypingAttributes) { token, attrs in
-            let attachment = InlineTokenAttachment(token: token)
-            let tokenStr = NSMutableAttributedString(attachment: attachment)
-            var tokenAttrs = attrs
-            tokenAttrs[.toolTip] = token.detail ?? token.title
-            tokenStr.addAttributes(tokenAttrs, range: NSRange(location: 0, length: tokenStr.length))
-            return tokenStr
+            tokenAttributedString(for: token, attributes: attrs)
         }
+    }
+
+    /// 单枚内联胶囊的富文本表示（悬停提示取胶囊详情或标题）
+    static func tokenAttributedString(for token: InlineToken, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let attachment = InlineTokenAttachment(token: token)
+        let tokenStr = NSMutableAttributedString(attachment: attachment)
+        var tokenAttrs = attributes
+        tokenAttrs[.toolTip] = token.detail ?? token.title
+        tokenStr.addAttributes(tokenAttrs, range: NSRange(location: 0, length: tokenStr.length))
+        return tokenStr
     }
 
     static func extractSegments(from attributed: NSAttributedString) -> [MessageSegment] {
@@ -182,6 +194,55 @@ struct ChatComposerTextView: NSViewRepresentable {
             isApplyingProgrammatically = false
             recalculateHeight()
             textView.needsDisplay = true
+            // 程序化改写发生在 SwiftUI 更新周期内，延后一帧上报，避免修改状态触发视图更新告警
+            DispatchQueue.main.async { [weak self] in
+                self?.refreshMentionQuery()
+            }
+        }
+
+        /// 按光标位置（组字期取组字区末尾）与 IME 状态重算活跃 `@` 查询并上报
+        func refreshMentionQuery() {
+            guard let textView else { return }
+            let composing = textView.hasMarkedText()
+            let cursor: Int
+            if composing {
+                cursor = textView.markedRange().upperBound
+            } else {
+                cursor = textView.selectedRange().location
+            }
+            let match = MentionParser.activeQuery(in: textView.string, cursorUTF16Offset: cursor, isComposing: composing)
+            parent.onMentionQueryChanged(match)
+        }
+
+        /// 组字状态或取消组字后同步活跃查询
+        func mentionStateDidChange() {
+            refreshMentionQuery()
+        }
+
+        /// 在光标处把活跃 `@query`（含 IME 组字区）替换为胶囊，光标落在胶囊之后
+        func insertMentionToken(_ token: InlineToken) -> Bool {
+            guard let textView else { return false }
+            // 先按组字态算出完整范围（含组字区与分词空格），再结束组字替换，避免 unmark 后空格被误判结束
+            let composing = textView.hasMarkedText()
+            let cursor = composing ? textView.markedRange().upperBound : textView.selectedRange().location
+            guard let match = MentionParser.activeQuery(in: textView.string, cursorUTF16Offset: cursor, isComposing: composing) else {
+                return false
+            }
+            if composing {
+                textView.unmarkText()
+            }
+            let replacement = ChatComposerTextView.tokenAttributedString(
+                for: token,
+                attributes: ChatComposerTextView.defaultTypingAttributes
+            )
+            textView.typingAttributes = ChatComposerTextView.defaultTypingAttributes
+            textView.insertText(replacement, replacementRange: match.utf16Range)
+            textView.setSelectedRange(NSRange(location: match.utf16Range.location + replacement.length, length: 0))
+            let segments = ChatComposerTextView.extractSegments(from: textView.attributedString())
+            parent.onSegmentsChanged(segments)
+            recalculateHeight()
+            refreshMentionQuery()
+            return true
         }
 
         func refreshFontAttributes() {
@@ -201,6 +262,12 @@ struct ChatComposerTextView: NSViewRepresentable {
             parent.onSegmentsChanged(segments)
             recalculateHeight()
             textView.needsDisplay = true
+            refreshMentionQuery()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isApplyingProgrammatically else { return }
+            refreshMentionQuery()
         }
 
         func recalculateHeight() {
@@ -239,7 +306,10 @@ final class ComposerNSTextView: NSTextView {
     /// 焦点变化回报给 SwiftUI：失焦时收起 `@` 菜单，重新聚焦再弹出
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
-        if accepted { coordinator?.parent.onFocusChanged(true) }
+        if accepted {
+            coordinator?.parent.onFocusChanged(true)
+            coordinator?.mentionStateDidChange()
+        }
         return accepted
     }
 
@@ -253,6 +323,7 @@ final class ComposerNSTextView: NSTextView {
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         coordinator?.recalculateHeight()
+        coordinator?.mentionStateDidChange()
         needsDisplay = true
     }
 
@@ -260,6 +331,7 @@ final class ComposerNSTextView: NSTextView {
     override func unmarkText() {
         super.unmarkText()
         coordinator?.recalculateHeight()
+        coordinator?.mentionStateDidChange()
         needsDisplay = true
     }
 

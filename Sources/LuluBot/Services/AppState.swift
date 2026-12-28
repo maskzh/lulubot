@@ -125,6 +125,10 @@ final class AppState {
     @ObservationIgnored private var skillRebuildTask: Task<Void, Never>?
     /// 单 Bot 技能刷新任务（按复合键隔离）
     @ObservationIgnored private var skillRefreshTasksByBot: [String: Task<Void, Never>] = [:]
+    /// 单个 Bot 技能目录刷新的最短冷却时间（秒）：避免反复开闭 @ 菜单时连续全量扫盘
+    private static let skillRefreshCooldown: TimeInterval = 5
+    /// 各 Bot 上次触发技能扫描的时间（键为 `ConversationRef.compositeKey`）
+    @ObservationIgnored private var skillLastRefreshAt: [String: Date] = [:]
 
     var isCapturingContext: Bool = false
 
@@ -534,6 +538,11 @@ final class AppState {
         let store = store
         let agent = agent(for: bot)
         let key = ConversationRef(serverId: serverId, conversationId: bot.id).compositeKey
+        let now = Date()
+        if let last = skillLastRefreshAt[key], now.timeIntervalSince(last) < Self.skillRefreshCooldown {
+            return
+        }
+        skillLastRefreshAt[key] = now
         skillRefreshTasksByBot[key]?.cancel()
         skillRefreshTasksByBot[key] = Task { [weak self] in
             let skills = await Task.detached(priority: .utility) {

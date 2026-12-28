@@ -15,6 +15,8 @@ struct ChatComposerTextView: UIViewRepresentable {
     let placeholder: String
     let focusBridge: ChatComposerFocusBridge
     let onSegmentsChanged: ([MessageSegment]) -> Void
+    /// 编辑器按光标与 IME 组字态实时上报活跃 `@` 查询（nil 表示未处于 `@` 输入态）
+    let onMentionQueryChanged: (MentionQuery?) -> Void
     /// 点按胶囊：回传胶囊与它在输入框可见区域内的矩形（供弹窗锚定胶囊）
     let onTapToken: (InlineToken, CGRect) -> Void
     let onPasteImage: (UIImage) -> Bool
@@ -138,6 +140,9 @@ struct ChatComposerTextView: UIViewRepresentable {
         context.coordinator.lastDismissRevision = focusBridge.dismissRevision
         context.coordinator.lastDynamicTypeSize = dynamicTypeSize
         context.coordinator.applyDraft(draft)
+        focusBridge.mentionEditor.insertHandler = { [weak coordinator = context.coordinator] token in
+            coordinator?.insertMentionToken(token) ?? false
+        }
         textView.syncVoiceHoldAvailability()
         return textView
     }
@@ -232,6 +237,68 @@ struct ChatComposerTextView: UIViewRepresentable {
             textView.selectedRange = NSRange(location: textView.textStorage.length, length: 0)
             textView.syncPlaceholderVisibility()
             recalculateHeight()
+            // 程序化改写发生在 SwiftUI 更新周期内，延后一帧上报，避免修改状态触发视图更新告警
+            DispatchQueue.main.async { [weak self] in
+                self?.refreshMentionQuery()
+            }
+        }
+
+        /// 按光标位置（组字期取组字区末尾）与 IME 状态重算活跃 `@` 查询并上报
+        func refreshMentionQuery() {
+            guard let textView else { return }
+            let composing = textView.markedTextRange != nil
+            let cursor: Int
+            if let marked = textView.markedTextRange {
+                cursor = textView.offset(from: textView.beginningOfDocument, to: marked.end)
+            } else {
+                cursor = textView.selectedRange.location
+            }
+            let match = MentionParser.activeQuery(in: textView.text, cursorUTF16Offset: cursor, isComposing: composing)
+            parent.onMentionQueryChanged(match)
+        }
+
+        /// 组字状态或取消组字后同步活跃查询
+        func mentionStateDidChange() {
+            refreshMentionQuery()
+        }
+
+        /// 在光标处把活跃 `@query`（含 IME 组字区）替换为胶囊，光标落在胶囊之后
+        func insertMentionToken(_ token: InlineToken) -> Bool {
+            guard let textView else { return false }
+            // 先按组字态算出完整范围（含组字区与分词空格），再结束组字替换，避免 unmark 后空格被误判结束
+            let composing = textView.markedTextRange != nil
+            let cursor: Int
+            if let marked = textView.markedTextRange {
+                cursor = textView.offset(from: textView.beginningOfDocument, to: marked.end)
+            } else {
+                cursor = textView.selectedRange.location
+            }
+            guard let match = MentionParser.activeQuery(in: textView.text, cursorUTF16Offset: cursor, isComposing: composing) else {
+                return false
+            }
+            if composing {
+                textView.unmarkText()
+            }
+            let bodyFont = ChatComposerTextView.preferredBodyFont(for: textView.traitCollection)
+            let attachment = InlineTokenTextAttachment(
+                token: token,
+                bodyFont: bodyFont,
+                traitCollection: textView.traitCollection
+            )
+            let replacement = NSMutableAttributedString(attachment: attachment)
+            replacement.addAttributes(
+                ChatComposerTextView.defaultTypingAttributes(for: bodyFont),
+                range: NSRange(location: 0, length: replacement.length)
+            )
+            textView.typingAttributes = ChatComposerTextView.defaultTypingAttributes(for: bodyFont)
+            textView.textStorage.replaceCharacters(in: match.utf16Range, with: replacement)
+            textView.selectedRange = NSRange(location: match.utf16Range.location + replacement.length, length: 0)
+            textView.syncPlaceholderVisibility()
+            let segments = ChatComposerTextView.extractSegments(from: textView.attributedText)
+            parent.onSegmentsChanged(segments)
+            recalculateHeight()
+            refreshMentionQuery()
+            return true
         }
 
         /// 外观（浅/深色）或 Dynamic Type 变化时重绘全部内联微胶囊并刷新行高
@@ -273,6 +340,7 @@ struct ChatComposerTextView: UIViewRepresentable {
             if !parent.focusBridge.isFocused {
                 parent.focusBridge.isFocused = true
             }
+            refreshMentionQuery()
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
@@ -291,6 +359,12 @@ struct ChatComposerTextView: UIViewRepresentable {
             let segments = ChatComposerTextView.extractSegments(from: composerView.attributedText)
             parent.onSegmentsChanged(segments)
             recalculateHeight()
+            refreshMentionQuery()
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard !isApplyingProgrammatically else { return }
+            refreshMentionQuery()
         }
 
         func recalculateHeight() {
@@ -436,12 +510,14 @@ final class ComposerUITextView: UITextView, UIGestureRecognizerDelegate {
         super.setMarkedText(markedText, selectedRange: selectedRange)
         syncPlaceholderVisibility()
         coordinator?.recalculateHeight()
+        coordinator?.mentionStateDidChange()
     }
 
     override func unmarkText() {
         super.unmarkText()
         syncPlaceholderVisibility()
         coordinator?.recalculateHeight()
+        coordinator?.mentionStateDidChange()
     }
 
     // MARK: - 长按说话

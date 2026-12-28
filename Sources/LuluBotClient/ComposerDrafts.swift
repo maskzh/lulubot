@@ -15,8 +15,8 @@ public struct ComposerDraft: Equatable, Sendable {
         self.revision = revision
     }
 
-    /// 光标在末尾时的活跃 `@query`（仅检查最后一段纯文本）
-    public var activeMentionQuery: (range: Range<String.Index>, query: String)? {
+    /// 光标在末尾时的活跃 `@query`（仅检查最后一段纯文本，编辑器实时查询走 `ComposerDrafts.activeMentionQuery(for:)`）
+    public var activeMentionQuery: MentionQuery? {
         guard case .text(let tail) = segments.last else { return nil }
         return MentionParser.activeQuery(in: tail)
     }
@@ -28,6 +28,8 @@ public struct ComposerDraft: Equatable, Sendable {
 public final class ComposerDrafts {
     public private(set) var drafts: [String: ComposerDraft] = [:]
     public private(set) var attachmentsByID: [String: MessageAttachments] = [:]
+    /// 各会话输入框当前活跃的 `@` 查询（由编辑器按光标与 IME 状态实时上报，nil 表示未处于 `@` 输入态）
+    public private(set) var activeMentionQueries: [String: MentionQuery] = [:]
     /// 打字期间草稿防抖落盘的延迟时间，避免逐键写盘同时保证极短时间内落盘
     private static let saveDebounceInterval: Duration = .milliseconds(300)
     @ObservationIgnored private let store: DraftStore?
@@ -42,6 +44,22 @@ public final class ComposerDrafts {
 
     public func draft(for id: String) -> ComposerDraft {
         drafts[id] ?? ComposerDraft(botKey: id)
+    }
+
+    /// 指定会话当前活跃的 `@` 查询
+    public func activeMentionQuery(for id: String) -> MentionQuery? {
+        activeMentionQueries[id]
+    }
+
+    /// 编辑器上报活跃 `@` 查询（仅值变化时写入，避免光标微动触发无谓刷新）
+    public func updateActiveMentionQuery(_ query: MentionQuery?, for id: String) {
+        guard activeMentionQueries[id] != query else { return }
+        activeMentionQueries[id] = query
+    }
+
+    /// 程序化改写草稿后清理活跃查询，避免发送清空/预填瞬间残留旧面板
+    private func clearActiveMentionQuery(for id: String) {
+        updateActiveMentionQuery(nil, for: id)
     }
 
     public func attachments(for id: String) -> MessageAttachments {
@@ -71,6 +89,7 @@ public final class ComposerDrafts {
 
     public func setPlainText(_ text: String, for id: String) {
         mutate(id) { $0.segments = text.isEmpty ? [] : [.text(text)] }
+        clearActiveMentionQuery(for: id)
         pruneUnusedAttachments(keeping: [], for: id)
     }
 
@@ -98,6 +117,7 @@ public final class ComposerDrafts {
             current.segments.removeLast()
             if !tail.isEmpty { current.segments.append(.text(tail)) }
         }
+        clearActiveMentionQuery(for: id)
     }
 
     /// 插入原子化内联胶囊（同 attachmentKey 已存在时原地替换，避免重复叠加）
@@ -118,6 +138,9 @@ public final class ComposerDrafts {
             }
             // 不在前后补空格：间距由胶囊外留白提供，转成文本时由 `joinedText` 按需分隔
             current.segments = Self.coalesced(current.segments + [.token(token)])
+        }
+        if replacingActiveQuery {
+            clearActiveMentionQuery(for: id)
         }
     }
 
@@ -191,6 +214,7 @@ public final class ComposerDrafts {
     public func clear(for id: String, revision: Int) {
         drafts[id] = ComposerDraft(botKey: id, segments: [], revision: revision + 1)
         attachmentsByID[id] = MessageAttachments()
+        clearActiveMentionQuery(for: id)
         flushPersistence()
     }
 

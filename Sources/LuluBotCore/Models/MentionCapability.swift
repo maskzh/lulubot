@@ -41,6 +41,15 @@ public struct MentionItem: Equatable, Identifiable, Sendable {
     /// 是否处于禁用态
     public var isDisabled: Bool { !isAvailable }
 
+    /// 预计算的小写标题（避免过滤热路径重复转换）
+    let searchTitle: String
+    /// 预计算的小写规范引用名
+    let searchReferenceName: String
+    /// 预计算的小写自定义简介（默认占位副标题为空串，不参与匹配）
+    let searchSubtitle: String
+    /// 预计算的小写有效关键词（已剔除泛化分类词）
+    let searchKeywords: [String]
+
     public init(
         id: String,
         category: MentionCategory,
@@ -65,6 +74,28 @@ public struct MentionItem: Equatable, Identifiable, Sendable {
         self.agentHint = agentHint
         self.isAvailable = isAvailable && resolvedReason == nil
         self.unavailableReason = resolvedReason
+        self.searchTitle = title.lowercased()
+        self.searchReferenceName = referenceName.lowercased()
+        self.searchSubtitle = MentionParser.isPlaceholderSubtitle(subtitle) ? "" : subtitle.lowercased()
+        self.searchKeywords = keywords
+            .filter { !MentionParser.isGenericCategoryKeyword($0) }
+            .map { $0.lowercased() }
+    }
+}
+
+/// 输入框中正在输入的 `@` 查询：文本范围、UTF-16 范围与归一化后的查询词
+public struct MentionQuery: Equatable, Sendable {
+    /// `@query` 在完整文本中的 UTF-16 范围（用于编辑器精准替换）
+    public let utf16Range: NSRange
+    /// `@query` 在完整文本中的字符范围
+    public let range: Range<String.Index>
+    /// 用于过滤候选的查询词（IME 组字期已清理拼音分词空格与撇号）
+    public let query: String
+
+    public init(utf16Range: NSRange, range: Range<String.Index>, query: String) {
+        self.utf16Range = utf16Range
+        self.range = range
+        self.query = query
     }
 }
 
@@ -75,23 +106,84 @@ public enum MentionParser {
         BotStore.retiredInboxSkillName
     ]
 
-    /// 光标位于文本末尾时，解析正在输入的 `@query`（要求 `@` 在开头或紧跟空白字符）
-    /// 返回 `(triggerRange, query)`，未处于 `@` 输入态时返回 nil
-    public static func activeQuery(in text: String) -> (range: Range<String.Index>, query: String)? {
-        guard let atIndex = text.lastIndex(of: "@") else { return nil }
-        if atIndex > text.startIndex {
-            let prev = text[text.index(before: atIndex)]
-            if !prev.isWhitespace && !prev.isNewline {
-                return nil
-            }
+    /// 默认占位副标题（无自定义简介时的通用说明）：不参与关键词搜索，避免 `@c` / `@l` 误拉出整类条目
+    private static let placeholderSubtitles: Set<String> = [
+        "请它协作", "Collaborate with this Bot",
+        "技能", "Skill",
+        "扩展工具", "MCP Tool"
+    ]
+
+    /// 泛化分类关键词：不再作为子串参与匹配，仅在输入完整分类词时按分类兜底
+    private static let genericCategoryKeywords: Set<String> = ["bot", "skill", "tool"]
+
+    /// 完整分类词到分类的兜底映射
+    private static let categoryFallbackKeywords: [String: MentionCategory] = [
+        "bot": .bot,
+        "skill": .skill,
+        "tool": .tool
+    ]
+
+    /// 副标题是否为默认占位说明
+    static func isPlaceholderSubtitle(_ subtitle: String) -> Bool {
+        placeholderSubtitles.contains(subtitle)
+    }
+
+    /// 关键词是否为泛化分类词
+    static func isGenericCategoryKeyword(_ keyword: String) -> Bool {
+        genericCategoryKeywords.contains(keyword.lowercased())
+    }
+
+    /// 是否为邮箱本地部分常见字符（ASCII 字母数字与 `._%+-`）：紧跟 `@` 前出现时不触发提及
+    private static func isEmailLocalCharacter(_ ch: Character) -> Bool {
+        guard ch.unicodeScalars.count == 1, let scalar = ch.unicodeScalars.first else { return false }
+        switch scalar.value {
+        case 48...57, 65...90, 97...122, 46, 95, 37, 43, 45: return true
+        default: return false
         }
-        let queryStart = text.index(after: atIndex)
-        let query = String(text[queryStart...])
-        // 一旦输入空格或换行即结束 @ 匹配
-        if query.contains(where: { $0.isWhitespace || $0.isNewline }) {
+    }
+
+    /// 解析指定 UTF-16 光标位置前的 `@query`（缺省为文本末尾）；支持中文后紧跟 `@` 与 IME 组字态
+    /// - Parameters:
+    ///   - cursorUTF16Offset: 光标 UTF-16 偏移（缺省为文本末尾）
+    ///   - isComposing: 是否处于 IME 组字态（组字期的分词空格与撇号归一化清理，不因空格关闭面板）
+    public static func activeQuery(
+        in text: String,
+        cursorUTF16Offset: Int? = nil,
+        isComposing: Bool = false
+    ) -> MentionQuery? {
+        let totalUTF16 = text.utf16.count
+        let cursor = min(max(cursorUTF16Offset ?? totalUTF16, 0), totalUTF16)
+        let endIndex = String.Index(utf16Offset: cursor, in: text)
+        // 从光标向前找最近的 `@`（逐字符回退，避免热路径构造中间字符串）
+        var atIndex: String.Index?
+        var scan = endIndex
+        while scan > text.startIndex {
+            let previous = text.index(before: scan)
+            let ch = text[previous]
+            if ch == "@" {
+                atIndex = previous
+                break
+            }
+            // 非组字态遇到空白或任意换行即不可能再构成同一 `@query`，提前终止扫描
+            if ch.isNewline || (!isComposing && ch.isWhitespace) { break }
+            scan = previous
+        }
+        guard let atIndex else { return nil }
+        if atIndex > text.startIndex, isEmailLocalCharacter(text[text.index(before: atIndex)]) {
             return nil
         }
-        return (atIndex..<text.endIndex, query)
+        let rawQuery = text[text.index(after: atIndex)..<endIndex]
+        let query: String
+        if isComposing {
+            guard !rawQuery.contains(where: \.isNewline) else { return nil }
+            query = String(rawQuery.filter { !$0.isWhitespace && $0 != "'" && $0 != "’" })
+        } else {
+            // 非组字态下一旦输入空格或换行即结束 @ 匹配
+            guard !rawQuery.contains(where: { $0.isWhitespace || $0.isNewline }) else { return nil }
+            query = String(rawQuery)
+        }
+        let range = atIndex..<endIndex
+        return MentionQuery(utf16Range: NSRange(range, in: text), range: range, query: query)
     }
 
     /// 常见中英文标点，可视为内联 `@名称` 的自然结束边界
@@ -115,10 +207,8 @@ public enum MentionParser {
                 index = text.index(after: index)
                 continue
             }
-            let validLeading = index == text.startIndex || {
-                let prev = text[text.index(before: index)]
-                return prev.isWhitespace || prev.isNewline
-            }()
+            let validLeading = index == text.startIndex
+                || !isEmailLocalCharacter(text[text.index(before: index)])
             guard validLeading else {
                 index = text.index(after: index)
                 continue
@@ -183,28 +273,62 @@ public enum MentionParser {
     private static func isBoundary(at index: String.Index, in text: String) -> Bool {
         guard index < text.endIndex else { return true }
         let ch = text[index]
-        return ch.isWhitespace || ch.isNewline || trailingBoundaryPunctuation.contains(ch)
+        if ch.isWhitespace || ch.isNewline || trailingBoundaryPunctuation.contains(ch) { return true }
+        // 后接非邮箱本地字符（如中文）同样视为自然结束边界，避免把 `@Writer看看` 判成未结束
+        return !isEmailLocalCharacter(ch)
     }
 
-    /// 按关键词模糊过滤候选项（空查询返回全部）
+    /// 按相关性过滤并排序候选项（空查询返回全部）：
+    /// 保持 Bot → 能力 → 技能分组顺序，分类内按 title 精确 > title 前缀 > referenceName 前缀 > title 包含 > 自定义简介/关键词命中分层稳定排序
     public static func filter(_ items: [MentionItem], query: String) -> [MentionItem] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return items }
-        return items.filter { item in
-            if item.title.range(of: q, options: .caseInsensitive) != nil { return true }
-            if item.subtitle.range(of: q, options: .caseInsensitive) != nil { return true }
-            if item.referenceName.range(of: q, options: .caseInsensitive) != nil { return true }
-            return item.keywords.contains { $0.range(of: q, options: .caseInsensitive) != nil }
+        let fallbackCategory = categoryFallbackKeywords[q]
+        var ranked: [(item: MentionItem, categoryOrder: Int, relevance: Int, offset: Int)] = []
+        ranked.reserveCapacity(items.count)
+        for (offset, item) in items.enumerated() {
+            guard let relevance = relevance(of: item, lowerQuery: q, fallbackCategory: fallbackCategory) else { continue }
+            ranked.append((item, categoryOrder(of: item.category), relevance, offset))
         }
+        ranked.sort { lhs, rhs in
+            if lhs.categoryOrder != rhs.categoryOrder { return lhs.categoryOrder < rhs.categoryOrder }
+            if lhs.relevance != rhs.relevance { return lhs.relevance < rhs.relevance }
+            return lhs.offset < rhs.offset
+        }
+        return ranked.map(\.item)
+    }
+
+    /// 分类展示顺序：Bot → 能力 → 技能
+    private static func categoryOrder(of category: MentionCategory) -> Int {
+        switch category {
+        case .bot: return 0
+        case .tool: return 1
+        case .skill: return 2
+        }
+    }
+
+    /// 计算单条候选的相关性档位（数值越小越靠前），不匹配返回 nil
+    private static func relevance(of item: MentionItem, lowerQuery q: String, fallbackCategory: MentionCategory?) -> Int? {
+        if item.searchTitle == q { return 0 }
+        if item.searchTitle.hasPrefix(q) { return 1 }
+        if item.searchReferenceName.hasPrefix(q) { return 2 }
+        if item.searchTitle.contains(q) { return 3 }
+        if !item.searchSubtitle.isEmpty, item.searchSubtitle.contains(q) { return 4 }
+        if item.searchKeywords.contains(where: { $0.contains(q) }) { return 4 }
+        if let fallbackCategory, item.category == fallbackCategory { return 5 }
+        return nil
     }
 
     /// 构造 `@` 候选时的 Bot 描述
     public struct BotCandidate: Sendable {
+        /// Bot 唯一 ID（为空时退回用名称作为目录项 ID）
+        public let id: String
         public let name: String
         public let summary: String?
         public let disabledReason: String?
 
-        public init(name: String, summary: String?, disabledReason: String? = nil) {
+        public init(id: String = "", name: String, summary: String?, disabledReason: String? = nil) {
+            self.id = id
             self.name = name
             self.summary = summary
             self.disabledReason = disabledReason
@@ -242,7 +366,7 @@ public enum MentionParser {
         for bot in botCandidates {
             items.append(
                 MentionItem(
-                    id: "bot-\(bot.name)",
+                    id: bot.id.isEmpty ? "bot:\(bot.name)" : "bot:\(bot.id)",
                     category: .bot,
                     title: bot.name,
                     subtitle: bot.summary ?? L("请它协作", "Collaborate with this Bot"),

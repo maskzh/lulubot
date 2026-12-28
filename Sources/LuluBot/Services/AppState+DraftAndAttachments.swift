@@ -33,6 +33,17 @@ extension AppState {
         session.drafts.syncFromEditor(segments, for: ref.conversationId)
     }
 
+    /// 编辑器上报的当前活跃 `@` 查询（按光标位置与 IME 组字态实时维护）
+    func activeMentionQuery(for ref: ConversationRef?) -> MentionQuery? {
+        guard let ref, let session = session(for: ref) else { return nil }
+        return session.drafts.activeMentionQuery(for: ref.conversationId)
+    }
+
+    func updateActiveMentionQuery(_ query: MentionQuery?, for ref: ConversationRef?) {
+        guard let ref, let session = session(for: ref) else { return }
+        session.drafts.updateActiveMentionQuery(query, for: ref.conversationId)
+    }
+
     /// 在末尾插入纯文本触发符
     func appendTextTrigger(_ text: String, for ref: ConversationRef?) {
         guard let ref, let session = session(for: ref) else { return }

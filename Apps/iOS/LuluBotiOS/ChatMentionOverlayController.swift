@@ -35,34 +35,18 @@ private final class ChatMentionOverlayModel {
 /// 顶层 `@` 候选弹窗内容视图
 private struct ChatMentionOverlayView: View {
     let session: EngineSession
-    let conversationId: String
-    let focusBridge: ChatComposerFocusBridge
+    let menu: MentionMenuModel
     let overlayModel: ChatMentionOverlayModel
     let onMeasuredSize: (CGSize) -> Void
 
-    private var mirror: EngineMirror { session.mirror }
-    private var drafts: ComposerDrafts { session.drafts }
-
     var body: some View {
-        if overlayModel.isPresented,
-           let target = mirror.target(for: conversationId),
-           let mentionQuery = drafts.draft(for: conversationId).activeMentionQuery?.query {
-            MentionMenuView(
-                items: MentionParser.filter(mirror.mentionCatalog(for: target), query: mentionQuery),
-                bots: mirror.bots,
-                selectedIndex: nil,
-                scrollRevision: 0,
-                maxHeight: overlayModel.maxHeight,
-                onHover: { _ in },
-                onSelect: {
-                    guard !$0.isDisabled else { return }
-                    drafts.insertInlineToken(InlineToken.fromMention($0), replacingActiveQuery: true, for: target.id)
-                    focusBridge.requestFocus()
-                }
-            )
-            .frame(maxWidth: overlayModel.maxWidth, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { onMeasuredSize($0) }
+        if overlayModel.isPresented {
+            MentionMenuView(model: menu, maxHeight: overlayModel.maxHeight)
+                .frame(maxWidth: overlayModel.maxWidth, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                // 透传当前连接的远程文件管理器，确保远程 Bot 自定义头像正常加载
+                .environment(\.remoteFiles, session.remoteFiles)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { onMeasuredSize($0) }
         }
     }
 }
@@ -87,6 +71,8 @@ final class ChatMentionOverlayController {
     private weak var attachedHostController: UIViewController?
 
     private let overlayModel = ChatMentionOverlayModel()
+    /// `@` 菜单状态模型（候选、分组与选中项；触控面板不默认高亮首项）
+    private let menuModel = MentionMenuModel(selectsFirstItem: false)
     private let containerView = MentionOverlayPassthroughView()
     private var contentHost: UIHostingController<AnyView>?
 
@@ -111,6 +97,19 @@ final class ChatMentionOverlayController {
         self.dynamicTypeSize = dynamicTypeSize
         containerView.backgroundColor = .clear
         containerView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        menuModel.onSelect = { [weak self] item in
+            self?.insertMention(item)
+        }
+    }
+
+    /// 选中候选项：优先由编辑器在光标处精准替换（含 IME 组字区），编辑器不可用时退回草稿尾部替换
+    private func insertMention(_ item: MentionItem) {
+        guard !item.isDisabled else { return }
+        let token = InlineToken.fromMention(item)
+        if !focusBridge.mentionEditor.insert(token) {
+            drafts.insertInlineToken(token, replacingActiveQuery: true, for: conversationId)
+        }
+        focusBridge.requestFocus()
     }
 
     /// 绑定所属聊天页与底部输入栏视图并启动状态监听
@@ -177,11 +176,12 @@ final class ChatMentionOverlayController {
         guard isObserving else { return }
         withObservationTracking {
             let isFocused = focusBridge.isFocused
-            let hasActiveQuery = drafts.draft(for: conversationId).activeMentionQuery != nil
-            // 仅在输入框聚焦且存在活跃 `@` 查询时才订阅目标与阻断态，避免平时思考态高频刷新唤醒观察器
+            let hasActiveQuery = drafts.activeMentionQuery(for: conversationId) != nil
+            // 仅在输入框聚焦且存在活跃 `@` 查询时才订阅目标、阻断态与目录版本，避免平时思考态高频刷新唤醒观察器
             if isFocused && hasActiveQuery {
                 if let target = mirror.target(for: conversationId) {
                     _ = ChatDockBlockingState.isCovered(mirror: mirror, target: target)
+                    _ = mirror.mentionCatalog(for: target)
                 }
             }
         } onChange: { [weak self] in
@@ -200,7 +200,7 @@ final class ChatMentionOverlayController {
         }
 
         let target = mirror.target(for: conversationId)
-        let activeQuery = drafts.draft(for: conversationId).activeMentionQuery?.query
+        let activeQuery = drafts.activeMentionQuery(for: conversationId)
         let isCovered = target.map { ChatDockBlockingState.isCovered(mirror: mirror, target: $0) } ?? false
         let shouldPresent = MentionOverlayLayout.shouldPresent(
             hasTarget: target != nil,
@@ -215,6 +215,12 @@ final class ChatMentionOverlayController {
             detach()
             return
         }
+
+        // 面板内容由常驻模型驱动，仅在候选实际变化时更新
+        menuModel.update(
+            items: MentionParser.filter(mirror.mentionCatalog(for: target), query: activeQuery.query),
+            bots: mirror.bots
+        )
 
         let hostController = resolveHostController(for: owner)
         guard let hostView = hostController.view,
@@ -264,7 +270,7 @@ final class ChatMentionOverlayController {
             fallbackHeight = measuredContentSize.height
         } else {
             fallbackHeight = MentionMenuView.estimatedHeight(
-                for: MentionParser.filter(mirror.mentionCatalog(for: target), query: activeQuery),
+                for: menuModel.items,
                 maxHeight: placement.maxHeight
             )
         }
@@ -334,8 +340,7 @@ final class ChatMentionOverlayController {
         AnyView(
             ChatMentionOverlayView(
                 session: session,
-                conversationId: conversationId,
-                focusBridge: focusBridge,
+                menu: menuModel,
                 overlayModel: overlayModel,
                 onMeasuredSize: { [weak self] size in
                     self?.handleMeasuredSize(size)
@@ -366,6 +371,7 @@ final class ChatMentionOverlayController {
 
     private func detach() {
         overlayModel.isPresented = false
+        menuModel.clear()
         lastPlacement = nil
         measuredContentSize = .zero
         detachFromCurrentHost()
