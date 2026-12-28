@@ -334,27 +334,27 @@ struct ConversationDetailView: View {
         }
         .contentShape(Rectangle())
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(L("删除", "Delete"), role: .destructive) { session.perform(.deleteSchedule(schedule)) }
-            Button(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")) { session.perform(.toggleScheduleEnabled(schedule)) }
+            Button(L("删除", "Delete"), role: .destructive) { session.deleteSchedule(schedule) }
+            Button(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")) { session.toggleScheduleEnabled(schedule) }
                 .tint(.orange)
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
-            Button(L("立即执行", "Run Now")) { session.perform(.runScheduleNow(schedule)) }
+            Button(L("立即执行", "Run Now")) { session.runScheduleNow(schedule) }
                 .tint(BrandTheme.accent)
         }
         .nativeContextActions {
             MenuModel(elements: [
                 .action(title: L("立即执行", "Run Now"), icon: .systemImage("bolt")) {
-                    session.perform(.runScheduleNow(schedule))
+                    session.runScheduleNow(schedule)
                 },
                 .action(
                     title: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable"),
                     icon: .systemImage(schedule.enabled ? "pause" : "play")
                 ) {
-                    session.perform(.toggleScheduleEnabled(schedule))
+                    session.toggleScheduleEnabled(schedule)
                 },
                 .action(title: L("删除", "Delete"), icon: .systemImage("trash"), role: .destructive) {
-                    session.perform(.deleteSchedule(schedule))
+                    session.deleteSchedule(schedule)
                 }
             ])
         }

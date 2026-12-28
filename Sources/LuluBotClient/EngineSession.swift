@@ -165,6 +165,21 @@ public final class EngineSession {
         return nil
     }
 
+    /// 立即执行定时任务
+    public func runScheduleNow(_ schedule: BotSchedule) {
+        perform(.runScheduleNow(schedule))
+    }
+
+    /// 切换定时任务启用 / 暂停状态
+    public func toggleScheduleEnabled(_ schedule: BotSchedule) {
+        perform(.toggleScheduleEnabled(schedule))
+    }
+
+    /// 删除定时任务
+    public func deleteSchedule(_ schedule: BotSchedule) {
+        perform(.deleteSchedule(schedule))
+    }
+
     /// 新建话题并返回应选中的话题 ID；当前已是没有消息的非默认话题时停留当前并返回它，非活跃项目话题不允许新建
     public func startNewThread(botId: String, fromThreadId: String?, projectId: String? = nil) async -> String? {
         if let fromThreadId {

@@ -112,7 +112,14 @@ struct ProjectWindowSidebar: View {
         .buttonStyle(.plain)
         .hoverSidebarRow(in: shape, isSelected: false)
         .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
-            ProjectInfoView(session: connection.session, projectId: project.id)
+            ProjectInfoView(
+                session: connection.session,
+                projectId: project.id,
+                onOpenThread: { threadId in
+                    isProjectInfoPresented = false
+                    state.selectProjectWindowThread(threadId, in: projectWindowState, on: connection)
+                }
+            )
                 .frame(width: DS.Layout.popoverWidth)
                 .frame(maxHeight: DS.Layout.popoverMaxHeight)
         }

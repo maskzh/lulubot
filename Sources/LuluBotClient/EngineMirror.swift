@@ -840,9 +840,14 @@ public enum ScheduleAlertLevel: Equatable, Sendable {
 }
 
 extension EngineMirror {
-    /// 该 Bot 的全部定时任务
+    /// 该 Bot 的 Bot 级定时任务（严格排除项目定时任务）
     public func schedules(for bot: Bot) -> [BotSchedule] {
-        schedules.filter { $0.botId == bot.id }
+        schedules.filter { $0.botId == bot.id && $0.projectId == nil }
+    }
+
+    /// 指定项目的项目定时任务
+    public func schedules(forProject projectId: String) -> [BotSchedule] {
+        schedules.filter { $0.projectId == projectId }
     }
 
     /// 独立定时任务后台会话在线时的运行态（会话未启动或已回收时为 nil）
@@ -880,17 +885,17 @@ extension EngineMirror {
         }
     }
 
-    /// 指定 Bot 当前已启用的定时任务数（驱动两端顶栏角标）
+    /// 指定 Bot 当前已启用的 Bot 级定时任务数（驱动两端顶栏角标）
     public func enabledScheduleCount(for bot: Bot) -> Int {
-        schedules.reduce(0) { count, item in
-            count + (item.botId == bot.id && item.enabled ? 1 : 0)
+        schedules(for: bot).reduce(0) { count, item in
+            count + (item.enabled ? 1 : 0)
         }
     }
 
-    /// 该 Bot 各独立定时任务话题的运行态
+    /// 该 Bot 各独立 Bot 级定时任务话题的运行态
     private func scheduleSessionStatusList(of bot: Bot) -> [BotRuntimeStatus] {
-        schedules.compactMap { schedule in
-            guard schedule.botId == bot.id, schedule.sessionMode == .isolated else { return nil }
+        schedules(for: bot).compactMap { schedule in
+            guard schedule.sessionMode == .isolated else { return nil }
             return threadStatuses[schedule.threadId ?? schedule.id]
         }
     }
@@ -904,8 +909,7 @@ extension EngineMirror {
         if sessionStatuses.contains(where: { $0.state == .blocked }) {
             return .warning
         }
-        let hasFailedSchedule = schedules.contains { item in
-            guard item.botId == bot.id else { return false }
+        let hasFailedSchedule = schedules(for: bot).contains { item in
             if case .failed = item.lastStatus { return true }
             return false
         }
@@ -921,8 +925,8 @@ extension EngineMirror {
         } else if sessionStatuses.contains(where: { ScheduleAlertTracker.normalizedErrorMessage(from: $0) != nil }) {
             parts.append(L("后台定时会话异常", "Schedule session error"))
         }
-        let failedCount = schedules.reduce(0) { count, item in
-            guard item.botId == bot.id, case .failed = item.lastStatus else { return count }
+        let failedCount = schedules(for: bot).reduce(0) { count, item in
+            guard case .failed = item.lastStatus else { return count }
             return count + 1
         }
         if failedCount > 0 {

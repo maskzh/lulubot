@@ -51,14 +51,14 @@ extension AppState {
     }
 
     func runScheduleNow(_ schedule: BotSchedule, on connection: MacConnection? = nil) {
-        send(.runScheduleNow(schedule), on: connection)
+        (connection ?? localConnection).session.runScheduleNow(schedule)
     }
 
     func toggleScheduleEnabled(_ schedule: BotSchedule, on connection: MacConnection? = nil) {
-        send(.toggleScheduleEnabled(schedule), on: connection)
+        (connection ?? localConnection).session.toggleScheduleEnabled(schedule)
     }
 
     func deleteSchedule(_ schedule: BotSchedule, on connection: MacConnection? = nil) {
-        send(.deleteSchedule(schedule), on: connection)
+        (connection ?? localConnection).session.deleteSchedule(schedule)
     }
 }

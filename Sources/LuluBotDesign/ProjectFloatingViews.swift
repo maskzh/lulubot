@@ -6,15 +6,18 @@ import SwiftUI
 public struct ProjectInfoView: View {
     let session: EngineSession
     let projectId: String
+    let onOpenThread: ((String) -> Void)?
     @State private var pendingArchive: ProjectResult?
     @State private var isPrechecking = false
 
     public init(
         session: EngineSession,
-        projectId: String
+        projectId: String,
+        onOpenThread: ((String) -> Void)? = nil
     ) {
         self.session = session
         self.projectId = projectId
+        self.onOpenThread = onOpenThread
     }
 
     private var mirror: EngineMirror { session.mirror }
@@ -69,6 +72,7 @@ public struct ProjectInfoView: View {
             if project.status == .active {
                 inviteSection()
             }
+            ProjectScheduleSectionView(session: session, project: project, onOpenThread: onOpenThread)
             archiveSection(project)
         }
         #if os(macOS)

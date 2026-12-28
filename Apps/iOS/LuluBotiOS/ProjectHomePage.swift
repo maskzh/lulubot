@@ -56,7 +56,16 @@ struct ProjectHomePage: View {
             }
             .sheet(isPresented: $headerModel.isInfoPresented) {
                 NavigationStack {
-                    ProjectInfoView(session: session, projectId: projectId)
+                    ProjectInfoView(
+                        session: session,
+                        projectId: projectId,
+                        onOpenThread: { threadId in
+                            headerModel.isInfoPresented = false
+                            if let thread = mirror.thread(id: threadId) {
+                                onOpenThread(thread)
+                            }
+                        }
+                    )
                         .navigationTitle(L("项目信息", "Project Info"))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {

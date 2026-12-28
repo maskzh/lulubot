@@ -186,7 +186,17 @@ private struct SidebarProjectNode: View {
         .hoverSidebarRow(in: shape, isSelected: isSelected)
         .nativeContextActions { contextMenu }
         .popover(isPresented: $isProjectInfoPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
-            ProjectInfoView(session: item.connection.session, projectId: item.project.id)
+            ProjectInfoView(
+                session: item.connection.session,
+                projectId: item.project.id,
+                onOpenThread: { threadId in
+                    isProjectInfoPresented = false
+                    state.openProjectInMain(
+                        home,
+                        conversationRef: ConversationRef(serverId: item.connection.id, conversationId: threadId)
+                    )
+                }
+            )
                 .frame(width: DS.Layout.popoverWidth)
                 .frame(maxHeight: DS.Layout.popoverMaxHeight)
                 .environment(\.remoteFiles, item.connection.session.remoteFiles)
