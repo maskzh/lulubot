@@ -553,6 +553,28 @@ func (s *SQLStore) ListPendingBoardDeliveries(threadID string) ([]BoardDelivery,
 	return listBoardDeliveriesQ(s.readDB, "", threadID, []string{"pending", "enqueued"})
 }
 
+// ListPendingBoardDeliveryTargets 查询目标会话 pending/enqueued 看板投递行对应事件的 task_id 与 parent_task_id。
+func (s *SQLStore) ListPendingBoardDeliveryTargets(threadID string) ([]BoardDeliveryTarget, error) {
+	s.checkReadGuard()
+	rows, err := s.readDB.Query(`SELECT COALESCE(e.task_id, ''), COALESCE(e.parent_task_id, '')
+		FROM board_deliveries d
+		JOIN board_events e ON e.board_key = d.board_key AND e.seq = d.event_seq
+		WHERE d.target_thread_id = ? AND d.state IN ('pending', 'enqueued')`, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]BoardDeliveryTarget, 0)
+	for rows.Next() {
+		var t BoardDeliveryTarget
+		if err := rows.Scan(&t.TaskID, &t.ParentTaskID); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // ListBoardDeliveriesByWakeTask 读取绑定到指定唤醒任务的看板事件台账行。
 func (s *SQLStore) ListBoardDeliveriesByWakeTask(wakeTaskID string) ([]BoardDelivery, error) {
 	s.checkReadGuard()

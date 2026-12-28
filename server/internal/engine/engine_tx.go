@@ -12,13 +12,28 @@ import (
 // txSession 一次提交事务的会话：所有写入与副作用延迟到 COMMIT 成功后执行。
 type txSession struct {
 	store.TaskTx
-	e           *Engine
-	bootstrap   bool
-	broadcasts  []func()
-	afterCommit []func()
-	boardKeys   map[string]bool
+	e              *Engine
+	bootstrap      bool
+	broadcasts     []func()
+	afterCommit    []func()
+	boardKeys      map[string]bool
+	touchedWindows map[string][]protocol.DispatchTask
 	// undo 内存镜像修改的逆操作栈，回滚/panic 时倒序恢复，避免每笔事务全量深拷贝。
 	undo []func()
+}
+
+// snapshotTaskWindowLocked 在会话首次被事务改动前记录其旧任务窗口（bootstrap 不记录）。
+func (s *txSession) snapshotTaskWindowLocked(conversationID string) {
+	if s == nil || s.bootstrap {
+		return
+	}
+	if _, exists := s.touchedWindows[conversationID]; exists {
+		return
+	}
+	if s.touchedWindows == nil {
+		s.touchedWindows = make(map[string][]protocol.DispatchTask)
+	}
+	s.touchedWindows[conversationID] = s.e.taskWindowForConversationLocked(conversationID, protocol.HistoryLimitPerConversation)
 }
 
 func cloneTaskSnapshot(tk protocol.DispatchTask) protocol.DispatchTask {
@@ -96,7 +111,6 @@ func (e *Engine) commitOffLoop(fn func(*txSession) error) error {
 
 func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
 	oldCommitSeq := e.lastCommitSeq
-	oldWindow := protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)
 	s := &txSession{e: e, bootstrap: bootstrap}
 	var res store.TaskCommitResult
 	var err error
@@ -129,6 +143,7 @@ func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
 			return applyErr
 		}
 	}
+	gapRecovered := false
 	if res.CommitSeq != 0 {
 		if res.CommitSeq != oldCommitSeq+1 {
 			if !e.recoverCommitSeqGapLocked(res.CommitSeq) {
@@ -137,6 +152,7 @@ func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
 				return applyErr
 			}
 			e.reloadSurfacesLocked(!bootstrap)
+			gapRecovered = true
 		} else {
 			e.lastCommitSeq = res.CommitSeq
 		}
@@ -147,10 +163,9 @@ func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
 		}
 		e.taskSeqs[rec.Task.ID] = rec.Seq
 	}
-	e.applyCommitRemovalsLocked(res)
+	e.applyCommitRemovalsLocked(s, res)
 	if !bootstrap {
-		newWindow := protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)
-		e.broadcastTaskWindowLocked(oldWindow, newWindow)
+		e.broadcastCommittedTaskWindowsLocked(s, gapRecovered)
 	}
 	for _, cb := range s.broadcasts {
 		cb()
@@ -171,8 +186,40 @@ func (e *Engine) runCommit(fn func(*txSession) error, bootstrap bool) error {
 	return nil
 }
 
+// broadcastCommittedTaskWindowsLocked 只对事务改动过的会话计算增量并合并广播；
+// 序号缺口恢复或任一会话顺序校验失败时退回整份窗口推送。
+func (e *Engine) broadcastCommittedTaskWindowsLocked(s *txSession, gapRecovered bool) {
+	if gapRecovered {
+		e.broadcastLocked(protocol.EventTasks, protocol.TasksEventData{Tasks: protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)})
+		return
+	}
+	if len(s.touchedWindows) == 0 {
+		return
+	}
+	conversations := make([]string, 0, len(s.touchedWindows))
+	for cid := range s.touchedWindows {
+		conversations = append(conversations, cid)
+	}
+	sort.Strings(conversations)
+	merged := protocol.TaskDelta{Upserted: []protocol.DispatchTask{}, RemovedIDs: []string{}}
+	for _, cid := range conversations {
+		newWindow := e.taskWindowForConversationLocked(cid, protocol.HistoryLimitPerConversation)
+		delta, ok := computeTaskDelta(s.touchedWindows[cid], newWindow)
+		if !ok {
+			e.broadcastLocked(protocol.EventTasks, protocol.TasksEventData{Tasks: protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)})
+			return
+		}
+		merged.Upserted = append(merged.Upserted, delta.Upserted...)
+		merged.RemovedIDs = append(merged.RemovedIDs, delta.RemovedIDs...)
+	}
+	if len(merged.Upserted) == 0 && len(merged.RemovedIDs) == 0 {
+		return
+	}
+	e.broadcastLocked(protocol.EventTasksChanged, merged)
+}
+
 // applyCommitRemovalsLocked 按最终提交结果移除内存镜像中已归档/删除的任务与卡片。
-func (e *Engine) applyCommitRemovalsLocked(res store.TaskCommitResult) {
+func (e *Engine) applyCommitRemovalsLocked(s *txSession, res store.TaskCommitResult) {
 	removed := make(map[string]struct{}, len(res.Deleted)+len(res.Archived))
 	for _, id := range res.Deleted {
 		removed[id] = struct{}{}
@@ -183,6 +230,11 @@ func (e *Engine) applyCommitRemovalsLocked(res store.TaskCommitResult) {
 		delete(e.taskSeqs, id)
 	}
 	if len(removed) > 0 {
+		for _, tk := range e.tasks {
+			if _, gone := removed[tk.ID]; gone {
+				s.snapshotTaskWindowLocked(tk.ConversationID())
+			}
+		}
 		kept := make([]protocol.DispatchTask, 0, len(e.tasks))
 		for _, tk := range e.tasks {
 			if _, gone := removed[tk.ID]; !gone {

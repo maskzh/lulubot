@@ -578,6 +578,67 @@ func purgeBotStateForOverwriteTx(tx *sql.Tx, botID string) error {
 func (s *SQLStore) PurgeBotStateForOverwrite(botID string) error {
 	return s.withWriteTx(func(tx *sql.Tx) error { return purgeBotStateForOverwriteTx(tx, botID) })
 }
+
+// taskLineageMaxDepth 任务血缘向上回溯的最大层数（同时作为递归环保护上限）。
+const taskLineageMaxDepth = 64
+
+// TaskLineage 沿 parent_task_id 向上查询任务及其祖先链（含已归档行，最多 taskLineageMaxDepth 层，带环保护）。
+func (s *SQLStore) TaskLineage(taskID string) []TaskNode {
+	s.checkReadGuard()
+	if strings.TrimSpace(taskID) == "" {
+		return nil
+	}
+	rows, err := s.readDB.Query(`WITH RECURSIVE lineage(id, depth, path) AS (
+		SELECT id, 0, '/' || id || '/' FROM tasks WHERE id=?
+		UNION ALL
+		SELECT p.parent_task_id, l.depth + 1, l.path || p.parent_task_id || '/'
+		FROM lineage l JOIN tasks p ON p.id = l.id
+		WHERE p.parent_task_id IS NOT NULL AND p.parent_task_id <> '' AND l.depth + 1 < ?
+			AND instr(l.path, '/' || p.parent_task_id || '/') = 0
+	)
+	SELECT t.id, COALESCE(t.parent_task_id, ''), t.bot_id, t.thread_id, t.status,
+		COALESCE(json_extract(t.body, '$.senderBotId'), '')
+	FROM lineage l JOIN tasks t ON t.id = l.id ORDER BY l.depth ASC`, taskID, taskLineageMaxDepth)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	return scanTaskNodes(rows)
+}
+
+// TaskSubtree 沿 parent_task_id 向下递归查询 rootID 及其全部后代（含已归档行，UNION 去重防环）。
+func (s *SQLStore) TaskSubtree(rootID string) []TaskNode {
+	s.checkReadGuard()
+	if strings.TrimSpace(rootID) == "" {
+		return nil
+	}
+	rows, err := s.readDB.Query(`WITH RECURSIVE sub(id) AS (
+		SELECT id FROM tasks WHERE id=?
+		UNION
+		SELECT t.id FROM tasks t JOIN sub s ON t.parent_task_id = s.id
+	)
+	SELECT t.id, COALESCE(t.parent_task_id, ''), t.bot_id, t.thread_id, t.status,
+		COALESCE(json_extract(t.body, '$.senderBotId'), '')
+	FROM sub JOIN tasks t ON t.id = sub.id`, rootID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	return scanTaskNodes(rows)
+}
+
+func scanTaskNodes(rows *sql.Rows) []TaskNode {
+	out := make([]TaskNode, 0)
+	for rows.Next() {
+		var n TaskNode
+		if err := rows.Scan(&n.ID, &n.ParentID, &n.BotID, &n.ConversationID, &n.Status, &n.SenderBotID); err != nil {
+			return out
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
 func (s *SQLStore) ListBoardKeys() ([]string, error) {
 	s.checkReadGuard()
 	return queryStrings(s.readDB, `SELECT board_key FROM board_state ORDER BY board_key ASC`)

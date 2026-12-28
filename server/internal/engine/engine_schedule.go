@@ -440,7 +440,11 @@ func (e *Engine) handleSchedulePauseTransitionsLocked(prev, next []protocol.BotS
 			if _, err := s.BumpSchedulePauseVersion(id, nowMs); err != nil {
 				return err
 			}
-			var cancelledThreads []string
+			type cancelledAttempt struct {
+				threadID   string
+				deliveryID string
+			}
+			var cancelled []cancelledAttempt
 			for _, d := range open {
 				if d.Kind != deliveryKindSchedule {
 					continue
@@ -457,13 +461,13 @@ func (e *Engine) handleSchedulePauseTransitionsLocked(prev, next []protocol.BotS
 					if _, err := s.SetDeliveryState(d.ID, []string{deliveryStateSending}, deliveryStateSuperseded, "定时任务已暂停", nowMs); err != nil {
 						return err
 					}
-					cancelledThreads = append(cancelledThreads, d.ThreadID)
+					cancelled = append(cancelled, cancelledAttempt{threadID: d.ThreadID, deliveryID: d.ID})
 				}
 			}
-			if len(cancelledThreads) > 0 {
+			if len(cancelled) > 0 {
 				s.AfterCommit(func() {
-					for _, tid := range cancelledThreads {
-						e.cancelActiveAttempt(tid)
+					for _, item := range cancelled {
+						e.cancelActiveAttemptIf(item.threadID, []string{item.deliveryID})
 					}
 				})
 			}

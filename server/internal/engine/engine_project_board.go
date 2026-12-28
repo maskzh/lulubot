@@ -542,7 +542,7 @@ func (e *Engine) projectBoardSnapshotSectionLocked(project protocol.Project, rec
 	}
 	var pendingNames []string
 	if task.FromBotID == nil {
-		pendingNames = e.pendingBoardDownstreamNames(project.ID, task.ID, task.ThreadID, recipient.ID, threadOwners, threadProjects)
+		pendingNames = e.pendingBoardDownstreamNames(project.ID, task, recipient.ID)
 	}
 	attrs := []envelope.Attr{
 		envelope.AttrString("root", project.ID),

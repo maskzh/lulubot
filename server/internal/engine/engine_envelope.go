@@ -185,23 +185,24 @@ func combineAttachmentBody(prompt string, att *protocol.MessageAttachments) stri
 // computeTaskDelta 对比新旧任务窗口，计算客户端可直接合并的增量变更；
 // 若按客户端合并规则应用后的任务顺序与 newWindow 不一致，返回 false 通知调用方退回全量 tasks 推送。
 func computeTaskDelta(oldWindow, newWindow []protocol.DispatchTask) (protocol.TaskDelta, bool) {
-	oldByID := make(map[string]protocol.DispatchTask, len(oldWindow))
-	for _, tk := range oldWindow {
-		oldByID[tk.ID] = tk
+	oldIdx := make(map[string]int, len(oldWindow))
+	for i := range oldWindow {
+		oldIdx[oldWindow[i].ID] = i
 	}
-	newByID := make(map[string]protocol.DispatchTask, len(newWindow))
+	newIdx := make(map[string]int, len(newWindow))
 	upserted := make([]protocol.DispatchTask, 0)
-	for _, tk := range newWindow {
-		newByID[tk.ID] = tk
-		prev, exists := oldByID[tk.ID]
-		if !exists || !reflect.DeepEqual(prev, tk) {
+	for i := range newWindow {
+		tk := newWindow[i]
+		newIdx[tk.ID] = i
+		prev, exists := oldIdx[tk.ID]
+		if !exists || !reflect.DeepEqual(oldWindow[prev], tk) {
 			upserted = append(upserted, tk)
 		}
 	}
 	removed := make([]string, 0)
-	for _, tk := range oldWindow {
-		if _, exists := newByID[tk.ID]; !exists {
-			removed = append(removed, tk.ID)
+	for i := range oldWindow {
+		if _, exists := newIdx[oldWindow[i].ID]; !exists {
+			removed = append(removed, oldWindow[i].ID)
 		}
 	}
 	delta := protocol.TaskDelta{Upserted: upserted, RemovedIDs: removed}

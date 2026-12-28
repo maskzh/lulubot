@@ -621,7 +621,7 @@ func (e *Engine) formatBoardContextForTask(task protocol.DispatchTask, recipient
 	}
 	var pendingNames []string
 	if task.FromBotID == nil {
-		pendingNames = e.pendingBoardDownstreamNames(rootID, task.ID, task.ThreadID, recipient.ID, threadOwners, threadProjects)
+		pendingNames = e.pendingBoardDownstreamNames(rootID, task, recipient.ID)
 	}
 	if len(unread) == 0 {
 		if len(pendingNames) > 0 {
@@ -738,18 +738,60 @@ func boardKeyForTaskSnapshot(task protocol.DispatchTask, threadProjects map[stri
 	return ptrValue(task.RootTaskID)
 }
 
-func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, currentThreadID, selfBotID string, threadOwners, threadProjects map[string]string) []string {
-	isProject := isProjectBoardKey(rootID)
-	tasks := e.store.LoadTasks()
-	var byID map[string]protocol.DispatchTask
-	var currentChain map[string]struct{}
-	if isProject {
-		byID = make(map[string]protocol.DispatchTask, len(tasks))
-		for _, tk := range tasks {
-			byID[tk.ID] = tk
-		}
-		currentChain = boardTaskTreeChain(excludeTaskID, byID)
+// taskAnchorIDLocked 返回任务的等待锚点：用户/IM/定时任务（无发送方）为自身；
+// 唤醒任务沿父链找第一个同 Bot、同会话且无发送方的祖先，找不到时回退自身。
+func (e *Engine) taskAnchorIDLocked(task protocol.DispatchTask) string {
+	if task.SenderBotID == nil || strings.TrimSpace(*task.SenderBotID) == "" {
+		return task.ID
 	}
+	botID := task.BotID
+	convID := task.ConversationID()
+	for _, node := range e.store.TaskLineage(task.ID) {
+		if node.ID == task.ID {
+			continue
+		}
+		if node.BotID == botID && node.ConversationID == convID && node.SenderBotID == "" {
+			return node.ID
+		}
+	}
+	return task.ID
+}
+
+// taskFamilyLocked 返回任务等待锚点及其全部后代任务 ID 集合（含已归档行）。
+func (e *Engine) taskFamilyLocked(task protocol.DispatchTask) map[string]struct{} {
+	anchorID := e.taskAnchorIDLocked(task)
+	family := make(map[string]struct{})
+	for _, node := range e.store.TaskSubtree(anchorID) {
+		family[node.ID] = struct{}{}
+	}
+	if task.ID != "" {
+		family[task.ID] = struct{}{}
+	}
+	return family
+}
+
+// familyHasPendingTaskLocked 判断任务族内除当前任务外是否还有 queued/running 任务。
+func (e *Engine) familyHasPendingTaskLocked(task protocol.DispatchTask, family map[string]struct{}) bool {
+	for _, tk := range e.tasks {
+		if tk.ID == task.ID {
+			continue
+		}
+		if _, inFamily := family[tk.ID]; !inFamily {
+			continue
+		}
+		if protocol.IsPendingTaskStatus(tk.Status) {
+			return true
+		}
+	}
+	return false
+}
+
+// pendingBoardDownstreamNames 返回与静默结单同口径的未完成下游成员名单（其他 Bot 的待处理任务 + 未完成子代理）。
+func (e *Engine) pendingBoardDownstreamNames(boardKey string, task protocol.DispatchTask, selfBotID string) []string {
+	return e.pendingBoardDownstreamNamesInFamily(boardKey, task, selfBotID, e.taskFamilyLocked(task))
+}
+
+func (e *Engine) pendingBoardDownstreamNamesInFamily(boardKey string, task protocol.DispatchTask, selfBotID string, family map[string]struct{}) []string {
 	seen := make(map[string]struct{})
 	names := make([]string, 0)
 	addName := func(name string) {
@@ -763,22 +805,14 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, currentThrea
 		seen[trimmed] = struct{}{}
 		names = append(names, trimmed)
 	}
-	for _, tk := range tasks {
-		if tk.ID == excludeTaskID || tk.BotID == selfBotID {
+	for _, tk := range e.tasks {
+		if tk.ID == task.ID || tk.BotID == selfBotID {
 			continue
 		}
-		taskKey := boardKeyForTaskSnapshot(tk, threadProjects)
-		if threadProjects == nil {
-			taskKey = e.boardKeyForTaskLocked(tk)
-		}
-		if taskKey != rootID {
+		if _, inFamily := family[tk.ID]; !inFamily {
 			continue
 		}
 		if !protocol.IsPendingTaskStatus(tk.Status) {
-			continue
-		}
-		// 项目看板只统计与当前任务同派单树的未完成任务，避免同项目无关并行任务误报为下游
-		if isProject && !boardTaskTreeRelated(tk.ID, currentChain, byID) {
 			continue
 		}
 		name := tk.BotName
@@ -787,12 +821,16 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, currentThrea
 		}
 		addName(name)
 	}
-	if state, err := e.store.LoadBoardState(rootID); err == nil {
+	if state, err := e.store.LoadBoardState(boardKey); err == nil {
 		for id, watch := range state.Subagents {
 			if watch.Completed {
 				continue
 			}
-			if isProject && !projectSubagentBelongsToTask(watch, excludeTaskID, currentThreadID, currentChain, byID) {
+			parentTaskID := strings.TrimSpace(watch.ParentTaskID)
+			if parentTaskID == "" {
+				continue
+			}
+			if _, inFamily := family[parentTaskID]; !inFamily {
 				continue
 			}
 			subID := watch.SubagentID
@@ -806,55 +844,8 @@ func (e *Engine) pendingBoardDownstreamNames(rootID, excludeTaskID, currentThrea
 	return names
 }
 
-// boardTaskTreeChain 返回任务及其全部祖先任务 ID 集合（沿 ParentTaskID 回溯，防环）。
-func boardTaskTreeChain(taskID string, byID map[string]protocol.DispatchTask) map[string]struct{} {
-	chain := make(map[string]struct{})
-	cur := strings.TrimSpace(taskID)
-	for cur != "" {
-		if _, seen := chain[cur]; seen {
-			break
-		}
-		chain[cur] = struct{}{}
-		tk, ok := byID[cur]
-		if !ok {
-			break
-		}
-		cur = ptrValue(tk.ParentTaskID)
-	}
-	return chain
-}
-
-// boardTaskTreeRelated 判断候选任务是否与当前任务同属派单树（祖先链有交集）。
-func boardTaskTreeRelated(taskID string, currentChain map[string]struct{}, byID map[string]protocol.DispatchTask) bool {
-	if len(currentChain) == 0 {
-		return false
-	}
-	for id := range boardTaskTreeChain(taskID, byID) {
-		if _, ok := currentChain[id]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-// projectSubagentBelongsToTask 判断未完成子代理是否归属当前任务/当前会话/同派单树。
-func projectSubagentBelongsToTask(watch store.SubagentWatch, taskID, currentThreadID string, currentChain map[string]struct{}, byID map[string]protocol.DispatchTask) bool {
-	if taskID != "" && strings.TrimSpace(watch.ParentTaskID) == taskID {
-		return true
-	}
-	if currentThreadID != "" && strings.TrimSpace(watch.ParentThreadID) == currentThreadID {
-		return true
-	}
-	if parentTaskID := strings.TrimSpace(watch.ParentTaskID); parentTaskID != "" {
-		if boardTaskTreeRelated(parentTaskID, currentChain, byID) {
-			return true
-		}
-	}
-	return false
-}
-
 // canSilentlyCompleteOnTurnEndLocked 判断协调者单聊任务在回合结束且未调用 reply 时是否允许静默收口：
-// 仅当协作板上仍有未完成的下游成员，或本板已有待合并回流给自己的挂起唤醒时放行；全部收口后仍保留 reminder 兜底。
+// 仅当任务族内仍有待处理任务、未完成子代理，或本会话有属于该任务族的待处理看板投递时放行；全部收口后仍保留 reminder 兜底。
 func (e *Engine) canSilentlyCompleteOnTurnEndLocked(task protocol.DispatchTask) bool {
 	if task.FromBotID != nil && strings.TrimSpace(*task.FromBotID) != "" {
 		return false
@@ -863,15 +854,24 @@ func (e *Engine) canSilentlyCompleteOnTurnEndLocked(task protocol.DispatchTask) 
 	if rootID == "" {
 		return false
 	}
-	if len(e.pendingBoardDownstreamNames(rootID, task.ID, task.ThreadID, task.BotID, e.threadOwnerMapLocked(), nil)) > 0 {
+	family := e.taskFamilyLocked(task)
+	if e.familyHasPendingTaskLocked(task, family) {
 		return true
 	}
-	threadID := task.ThreadID
-	if threadID == "" {
-		threadID = task.BotID
-	}
-	if pending, err := e.store.ListPendingBoardDeliveries(threadID); err == nil && len(pending) > 0 {
+	if len(e.pendingBoardDownstreamNamesInFamily(rootID, task, task.BotID, family)) > 0 {
 		return true
+	}
+	targets, err := e.store.ListPendingBoardDeliveryTargets(task.ConversationID())
+	if err != nil {
+		return false
+	}
+	for _, target := range targets {
+		if _, ok := family[target.TaskID]; ok {
+			return true
+		}
+		if _, ok := family[target.ParentTaskID]; ok {
+			return true
+		}
 	}
 	return false
 }

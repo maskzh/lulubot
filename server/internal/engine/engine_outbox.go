@@ -482,19 +482,20 @@ func (e *Engine) supersedeThreadRowsForControlTx(s *txSession, threadID string, 
 		if d.Kind == deliveryKindStop {
 			continue
 		}
-		if err := e.supersedeControlAffectedRowTx(s, d, "控制操作作废", nowMs); err != nil {
+		if _, err := e.supersedeControlAffectedRowTx(s, d, "控制操作作废", nowMs); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// supersedeTaskRowsForCancelTx 取消任务时仅作废该任务的未决消息行；sending 追问保留待对账标记。
-func (e *Engine) supersedeTaskRowsForCancelTx(s *txSession, threadID, taskID string, nowMs int64) error {
+// supersedeTaskRowsForCancelTx 取消任务时仅作废该任务的未决消息行并返回被作废的行 ID；sending 追问保留待对账标记不计入。
+func (e *Engine) supersedeTaskRowsForCancelTx(s *txSession, threadID, taskID string, nowMs int64) ([]string, error) {
 	open, err := s.ListOpenDeliveries(threadID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	superseded := make([]string, 0)
 	for _, d := range open {
 		if d.TaskID != taskID {
 			continue
@@ -502,28 +503,34 @@ func (e *Engine) supersedeTaskRowsForCancelTx(s *txSession, threadID, taskID str
 		if d.Kind != deliveryKindDeliver && d.Kind != deliveryKindFollowup && d.Kind != deliveryKindReminder {
 			continue
 		}
-		if err := e.supersedeControlAffectedRowTx(s, d, "任务已取消", nowMs); err != nil {
-			return err
+		ok, err := e.supersedeControlAffectedRowTx(s, d, "任务已取消", nowMs)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			superseded = append(superseded, d.ID)
 		}
 	}
-	return nil
+	return superseded, nil
 }
 
-func (e *Engine) supersedeControlAffectedRowTx(s *txSession, d store.Delivery, reason string, nowMs int64) error {
+// supersedeControlAffectedRowTx 作废单行未决投递；sending 追问仅标记待对账并返回 false。
+func (e *Engine) supersedeControlAffectedRowTx(s *txSession, d store.Delivery, reason string, nowMs int64) (bool, error) {
 	switch d.State {
 	case deliveryStatePending:
-		_, err := s.SetDeliveryState(d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, reason, nowMs)
-		return err
+		return s.SetDeliveryState(d.ID, []string{deliveryStatePending}, deliveryStateSuperseded, reason, nowMs)
 	case deliveryStateSending:
 		if d.Kind == deliveryKindFollowup {
 			p := unmarshalDeliveryPayload(d.Payload)
 			p.ReconcileOnly = true
-			return s.UpdateDeliveryPayload(d.ID, marshalDeliveryPayload(p), nowMs)
+			if err := s.UpdateDeliveryPayload(d.ID, marshalDeliveryPayload(p), nowMs); err != nil {
+				return false, err
+			}
+			return false, nil
 		}
-		_, err := s.SetDeliveryState(d.ID, []string{deliveryStateSending}, deliveryStateSuperseded, reason, nowMs)
-		return err
+		return s.SetDeliveryState(d.ID, []string{deliveryStateSending}, deliveryStateSuperseded, reason, nowMs)
 	}
-	return nil
+	return false, nil
 }
 
 // requestStopThread 异步入队强停（不阻塞调用方）。

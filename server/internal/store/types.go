@@ -64,6 +64,22 @@ type BoardEntry struct {
 	DedupKey       string             `json:"dedupKey,omitempty"`
 }
 
+// TaskNode 任务血缘/子树查询的精简列视图（不解码 JSON body）。
+type TaskNode struct {
+	ID             string
+	ParentID       string
+	BotID          string
+	ConversationID string
+	Status         string
+	SenderBotID    string
+}
+
+// BoardDeliveryTarget 未完成看板投递行对应事件的 task_id / parent_task_id。
+type BoardDeliveryTarget struct {
+	TaskID       string
+	ParentTaskID string
+}
+
 type SubagentWatch struct {
 	SubagentID              string               `json:"subagentId"`
 	OwnerBotID              string               `json:"ownerBotId"`
@@ -239,7 +255,10 @@ type Store interface {
 	LoadSchedulePauseVersion(scheduleID string) int64
 	BumpSchedulePauseVersion(scheduleID string) (int64, error)
 	ListPendingBoardDeliveries(threadID string) ([]BoardDelivery, error)
+	ListPendingBoardDeliveryTargets(threadID string) ([]BoardDeliveryTarget, error)
 	ListBoardDeliveriesByWakeTask(wakeTaskID string) ([]BoardDelivery, error)
+	TaskLineage(taskID string) []TaskNode
+	TaskSubtree(rootID string) []TaskNode
 	ArtifactStore() *ArtifactStore
 }
 

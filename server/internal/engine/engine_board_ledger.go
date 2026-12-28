@@ -119,11 +119,7 @@ func (e *Engine) buildLedgerBoardSectionLocked(task protocol.DispatchTask, threa
 		attrs = append(attrs, envelope.AttrString(boardAttrTruncated, "true"))
 	}
 	if task.FromBotID == nil {
-		owners := e.threadOwnerMapLocked()
-		projects := e.threadProjectMapLocked()
-		coordinatorID := e.boardCoordinatorBotIDLocked(chosenBoard, "")
-		if pendingNames := e.pendingBoardDownstreamNames(chosenBoard, task.ID, threadID, task.BotID, owners, projects); len(pendingNames) > 0 {
-			_ = coordinatorID
+		if pendingNames := e.pendingBoardDownstreamNames(chosenBoard, task, task.BotID); len(pendingNames) > 0 {
 			attrs = append(attrs, envelope.AttrString(boardAttrPending, strings.Join(pendingNames, ", ")))
 		}
 	}

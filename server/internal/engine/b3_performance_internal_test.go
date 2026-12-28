@@ -164,9 +164,12 @@ func TestB3PerformanceGates(t *testing.T) {
 	allocPerCommit := (memAfter.TotalAlloc - memBefore.TotalAlloc) / uint64(len(commitDurs))
 	sort.Slice(commitDurs, func(i, j int) bool { return commitDurs[i] < commitDurs[j] })
 	p50 := b3Percentile(commitDurs, 0.50)
-	t.Logf("2000 任务真实规模：单次提交 p50=%v（阈值 ≤2ms，FULL），单次提交 alloc=%d B", p50, allocPerCommit)
+	t.Logf("2000 任务单会话：单次提交 p50=%v（阈值 ≤2ms，FULL），单次提交 alloc=%d B（阈值 ≤128 KiB）", p50, allocPerCommit)
 	if p50 > 2*time.Millisecond {
 		t.Fatalf("单次提交 p50=%v 超过阈值 2ms", p50)
+	}
+	if allocPerCommit > 128*1024 {
+		t.Fatalf("单次提交 alloc=%d B 超过阈值 128 KiB", allocPerCommit)
 	}
 
 	// 3. 载荷构造 p99。
@@ -185,6 +188,102 @@ func TestB3PerformanceGates(t *testing.T) {
 	t.Logf("载荷构造 p99=%v（阈值 ≤5ms）", p99)
 	if p99 > 5*time.Millisecond {
 		t.Fatalf("载荷构造 p99=%v 超过阈值 5ms", p99)
+	}
+
+	// 2000 条任务分散在 80 个会话（接近现网形态，窗口约等于全量），同样门禁。
+	engMany, _ := newB1Engine(t, &b1Runner{}, nil)
+	botMany, err := engMany.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	convs := make([]string, 0, 80)
+	convs = append(convs, botMany.ID)
+	var threadErr error
+	engMany.doSync(func() {
+		for i := 1; i < 80; i++ {
+			th, thErr := engMany.createThreadRecordLocked(botMany, fmt.Sprintf("conv-%02d", i), protocol.ThreadKindDispatch, nil, nil, nil, nil)
+			if thErr != nil {
+				threadErr = thErr
+				return
+			}
+			convs = append(convs, th.ID)
+		}
+	})
+	if threadErr != nil {
+		t.Fatalf("创建 80 会话失败: %v", threadErr)
+	}
+	manyNow := time.Now().UTC()
+	seedMany := make([]protocol.DispatchTask, 0, 2000)
+	for i := 0; i < 2000; i++ {
+		convID := convs[i%len(convs)]
+		tk := b3Task(fmt.Sprintf("perf-many-%04d", i), botMany, convID, protocol.TaskStatusRunning, manyNow.Add(-time.Duration(i)*time.Millisecond))
+		tk.Steps = append([]protocol.TaskStep(nil), perfSteps...)
+		seedMany = append(seedMany, tk)
+	}
+	var seedManyErr error
+	engMany.doSync(func() {
+		seedManyErr = engMany.commitLocked(func(s *txSession) error {
+			for _, tk := range seedMany {
+				rec, putErr := s.PutTask(tk)
+				if putErr != nil {
+					return putErr
+				}
+				engMany.applyTaskUpsertMemoryLocked(tk, rec.Seq)
+			}
+			return nil
+		})
+	})
+	if seedManyErr != nil {
+		t.Fatalf("写入 80 会话 2000 条性能测试任务失败: %v", seedManyErr)
+	}
+	var seededMany int
+	engMany.doSync(func() { seededMany = len(engMany.tasks) })
+	if seededMany < 2000 {
+		t.Fatalf("80 会话内存任务镜像应达到 2000 条，实际 %d", seededMany)
+	}
+	manyTaskID := seedMany[0].ID
+	for i := 0; i < 5; i++ {
+		engMany.doSync(func() {
+			_ = engMany.commitLocked(func(s *txSession) error {
+				_, _, txErr := engMany.mutateTaskCondTx(s, manyTaskID, func(tk *protocol.DispatchTask) bool {
+					tk.Label = ptrTo("perf")
+					return true
+				})
+				return txErr
+			})
+		})
+	}
+	runtime.ReadMemStats(&memBefore)
+	manyDurs := make([]time.Duration, 0, 120)
+	for i := 0; i < 120; i++ {
+		start := time.Now()
+		var commitErr error
+		if !engMany.doSync(func() {
+			commitErr = engMany.commitLocked(func(s *txSession) error {
+				_, _, txErr := engMany.mutateTaskCondTx(s, manyTaskID, func(tk *protocol.DispatchTask) bool {
+					tk.Label = ptrTo("perf")
+					return true
+				})
+				return txErr
+			})
+		}) {
+			t.Fatal("引擎已停止")
+		}
+		if commitErr != nil {
+			t.Fatalf("提交失败: %v", commitErr)
+		}
+		manyDurs = append(manyDurs, time.Since(start))
+	}
+	runtime.ReadMemStats(&memAfter)
+	allocMany := (memAfter.TotalAlloc - memBefore.TotalAlloc) / uint64(len(manyDurs))
+	sort.Slice(manyDurs, func(i, j int) bool { return manyDurs[i] < manyDurs[j] })
+	manyP50 := b3Percentile(manyDurs, 0.50)
+	t.Logf("2000 任务 80 会话：单次提交 p50=%v（阈值 ≤2ms，FULL），单次提交 alloc=%d B（阈值 ≤128 KiB）", manyP50, allocMany)
+	if manyP50 > 2*time.Millisecond {
+		t.Fatalf("80 会话单次提交 p50=%v 超过阈值 2ms", manyP50)
+	}
+	if allocMany > 128*1024 {
+		t.Fatalf("80 会话单次提交 alloc=%d B 超过阈值 128 KiB", allocMany)
 	}
 }
 

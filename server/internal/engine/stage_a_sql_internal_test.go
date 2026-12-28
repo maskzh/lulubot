@@ -806,13 +806,15 @@ func TestStageAEngineMirrorArchiveBoundaryAndOutOfOrder(t *testing.T) {
 		t.Fatalf("更新最大 seq 任务应保号: got=%d want=%d", afterSeq, beforeSeq)
 	}
 	// 删除最大 seq 后再插入不复用旧 seq
-	delRes, err := fault.SQLStore.CommitTasks(func(tx store.TaskTx) error {
-		return tx.DeleteTask("task-205")
+	var delErr error
+	eng.doSync(func() {
+		delErr = eng.commitLocked(func(s *txSession) error {
+			return s.DeleteTask("task-205")
+		})
 	})
-	if err != nil {
-		t.Fatal(err)
+	if delErr != nil {
+		t.Fatal(delErr)
 	}
-	eng.doSync(func() { eng.applyTaskCommitLocked(delRes, true) })
 	newTask := protocol.DispatchTask{
 		ID: "task-new", BotID: lead.ID, BotName: lead.Name, Prompt: "删最大后插入", ThreadID: lead.ID,
 		CreatedAt: protocol.NewTimestamp(sameTime), Status: protocol.TaskStatusCompleted,
@@ -838,7 +840,7 @@ func TestStageAEngineMirrorArchiveBoundaryAndOutOfOrder(t *testing.T) {
 		}
 	})
 
-	// 倒序回调（同一任务）：第 11 次改 B/同任务先到会因缺口触发全量重载，第 10 次后到仍保持库中最新状态
+	// 提交序号缺口（同一任务）：外部直接提交导致引擎提交序号落后，再提交触发缺口全量重载并保留内存 Steps
 	expectedNext := uint64(0)
 	eng.doSync(func() { expectedNext = eng.lastCommitSeq + 1 })
 	directCommit := func(fn func(tx store.TaskTx) error) store.TaskCommitResult {
@@ -853,7 +855,7 @@ func TestStageAEngineMirrorArchiveBoundaryAndOutOfOrder(t *testing.T) {
 		expectedNext++
 		return res
 	}
-	res10 := directCommit(func(tx store.TaskTx) error {
+	directCommit(func(tx store.TaskTx) error {
 		rec, ok, err := tx.GetTask("task-steps")
 		if err != nil || !ok {
 			return err
@@ -863,7 +865,7 @@ func TestStageAEngineMirrorArchiveBoundaryAndOutOfOrder(t *testing.T) {
 		_, err = tx.PutTask(cand)
 		return err
 	})
-	res11 := directCommit(func(tx store.TaskTx) error {
+	directCommit(func(tx store.TaskTx) error {
 		rec, ok, err := tx.GetTask("task-steps")
 		if err != nil || !ok {
 			return err
@@ -873,23 +875,22 @@ func TestStageAEngineMirrorArchiveBoundaryAndOutOfOrder(t *testing.T) {
 		_, err = tx.PutTask(cand)
 		return err
 	})
-	eng.doSync(func() { eng.applyTaskCommitLocked(res11, true) })
+	probe := stageANewRunningTask("task-gap-probe", lead, lead.ID, sameTime)
+	probe.Status = protocol.TaskStatusCompleted
+	stageAUpsertTask(t, eng, probe)
+	eng.doSync(func() { expectedNext = eng.lastCommitSeq + 1 })
 	if mem, _ := stageAMemoryTask(eng, "task-steps"); mem.Prompt != "第11次改B" || len(mem.Steps) != 1 {
-		t.Fatalf("缺口回调应触发全量重载并保留内存 Steps: %+v", mem)
-	}
-	eng.doSync(func() { eng.applyTaskCommitLocked(res10, true) })
-	if mem, _ := stageAMemoryTask(eng, "task-steps"); mem.Prompt != "第11次改B" || len(mem.Steps) != 1 {
-		t.Fatalf("旧提交后到应再次重载到库中最新状态并保留内存 Steps: %+v", mem)
+		t.Fatalf("缺口提交应触发全量重载并保留内存 Steps: %+v", mem)
 	}
 	assertStageAMirrorMatchesStore(t, eng, fault.SQLStore)
 
-	// 倒序回调（不同任务）：先改 B 后到达、删除 A 后到达，不丢 B 更新且不复活已删行
+	// 外部提交（不同任务）先删 A 再改 B：引擎随后提交触发缺口恢复，不丢 B 更新且不复活已删行
 	var cursor protocol.EventCursor
 	eng.doSync(func() { cursor = eng.eventLog.Cursor() })
-	resDelete := directCommit(func(tx store.TaskTx) error {
+	directCommit(func(tx store.TaskTx) error {
 		return tx.DeleteTask("task-181")
 	})
-	resUpdate := directCommit(func(tx store.TaskTx) error {
+	directCommit(func(tx store.TaskTx) error {
 		rec, ok, err := tx.GetTask("task-180")
 		if err != nil || !ok {
 			return err
@@ -899,13 +900,15 @@ func TestStageAEngineMirrorArchiveBoundaryAndOutOfOrder(t *testing.T) {
 		_, err = tx.PutTask(cand)
 		return err
 	})
-	eng.doSync(func() { eng.applyTaskCommitLocked(resUpdate, true) })
-	eng.doSync(func() { eng.applyTaskCommitLocked(resDelete, true) })
+	probe2 := stageANewRunningTask("task-gap-probe2", lead, lead.ID, sameTime)
+	probe2.Status = protocol.TaskStatusCompleted
+	stageAUpsertTask(t, eng, probe2)
+	eng.doSync(func() { expectedNext = eng.lastCommitSeq + 1 })
 	if mem, ok := stageAMemoryTask(eng, "task-181"); ok {
-		t.Fatalf("已删任务不得因后续回调复活: %+v", mem)
+		t.Fatalf("已删任务不得因后续提交复活: %+v", mem)
 	}
 	if mem, ok := stageAMemoryTask(eng, "task-180"); !ok || mem.Prompt != "不同任务B更新" {
-		t.Fatalf("不同任务倒序回调不得丢失前序更新: %+v", mem)
+		t.Fatalf("缺口恢复不得丢失前序更新: %+v", mem)
 	}
 	assertStageAMirrorMatchesStore(t, eng, fault.SQLStore)
 	var replayed string
@@ -917,8 +920,8 @@ func TestStageAEngineMirrorArchiveBoundaryAndOutOfOrder(t *testing.T) {
 		}
 	})
 	if !strings.Contains(replayed, "task-180") || !strings.Contains(replayed, "不同任务B更新") ||
-		strings.Contains(replayed, `"id":"task-181"`) || !strings.Contains(replayed, "task-156") {
-		t.Fatalf("客户端增量事件应包含不同任务更新并移除已删任务: %s", replayed)
+		strings.Contains(replayed, `"id":"task-181"`) {
+		t.Fatalf("缺口恢复客户端事件应包含最新任务更新且不含已删任务: %s", replayed)
 	}
 
 	// 停机落盘 Steps 后重启快照与库、增量回放保持一致

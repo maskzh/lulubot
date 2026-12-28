@@ -37,94 +37,35 @@ func (e *Engine) runOnLoop(fn func()) error {
 	return nil
 }
 
-// applyTaskCommitLocked 按 CommitSeq 连续应用提交结果；遇到序号缺口直接全量重载恢复镜像。
-func (e *Engine) applyTaskCommitLocked(res store.TaskCommitResult, broadcast bool) {
-	if res.CommitSeq == 0 {
-		return
+// taskWindowForConversationLocked 在有序内存镜像上按会话过滤最近 limit 条任务（攒够即停，按实际条数分配）。
+func (e *Engine) taskWindowForConversationLocked(conversationID string, limit int) []protocol.DispatchTask {
+	if limit <= 0 {
+		return []protocol.DispatchTask{}
 	}
-	if res.CommitSeq != e.lastCommitSeq+1 {
-		e.reloadTasksLocked(broadcast)
-		e.reloadSurfacesLocked(broadcast)
-		return
-	}
-	e.lastCommitSeq = res.CommitSeq
-	e.applyTaskCommitNowLocked(res, broadcast)
-}
-
-// applyTaskCommitNowLocked 局部替换/移除内存任务镜像，保留进行中任务内存 Steps，并按 (created_ms DESC, seq DESC) 重排。
-func (e *Engine) applyTaskCommitNowLocked(res store.TaskCommitResult, broadcast bool) {
-	if len(res.Upserted) == 0 && len(res.Archived) == 0 && len(res.Deleted) == 0 {
-		return
-	}
-	oldWindow := protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)
-	oldByID := make(map[string]protocol.DispatchTask, len(e.tasks))
+	count := 0
 	for _, tk := range e.tasks {
-		oldByID[tk.ID] = tk
-	}
-	removed := make(map[string]struct{}, len(res.Deleted)+len(res.Archived))
-	for _, id := range res.Deleted {
-		removed[id] = struct{}{}
-		delete(e.taskSeqs, id)
-	}
-	for _, id := range res.Archived {
-		removed[id] = struct{}{}
-		delete(e.taskSeqs, id)
-	}
-	if e.taskSeqs == nil {
-		e.taskSeqs = make(map[string]int64)
-	}
-	upserts := make(map[string]protocol.DispatchTask, len(res.Upserted))
-	for _, rec := range res.Upserted {
-		task := rec.Task
-		if old, exists := oldByID[task.ID]; exists && protocol.IsPendingTaskStatus(task.Status) && len(old.Steps) > 0 {
-			task.Steps = append([]protocol.TaskStep(nil), old.Steps...)
+		if tk.ConversationID() != conversationID {
+			continue
 		}
-		upserts[task.ID] = task
-		e.taskSeqs[task.ID] = rec.Seq
+		count++
+		if count >= limit {
+			break
+		}
 	}
-	next := make([]protocol.DispatchTask, 0, len(e.tasks)+len(upserts))
-	seen := make(map[string]struct{}, len(e.tasks)+len(upserts))
+	if count == 0 {
+		return []protocol.DispatchTask{}
+	}
+	out := make([]protocol.DispatchTask, 0, count)
 	for _, tk := range e.tasks {
-		if _, gone := removed[tk.ID]; gone {
+		if tk.ConversationID() != conversationID {
 			continue
 		}
-		if _, done := seen[tk.ID]; done {
-			continue
+		out = append(out, tk)
+		if len(out) >= count {
+			break
 		}
-		if upd, exists := upserts[tk.ID]; exists {
-			next = append(next, upd)
-		} else {
-			next = append(next, tk)
-		}
-		seen[tk.ID] = struct{}{}
 	}
-	for id, upd := range upserts {
-		if _, done := seen[id]; done {
-			continue
-		}
-		next = append(next, upd)
-		seen[id] = struct{}{}
-	}
-	sort.SliceStable(next, func(i, j int) bool {
-		im, jm := next[i].CreatedAt.UnixMilli(), next[j].CreatedAt.UnixMilli()
-		if im != jm {
-			return im > jm
-		}
-		si, sj := e.taskSeqs[next[i].ID], e.taskSeqs[next[j].ID]
-		if si != sj {
-			return si > sj
-		}
-		return next[i].ID < next[j].ID
-	})
-	e.tasks = next
-	if len(res.ArchivedSurfaces) > 0 {
-		e.reloadSurfacesLocked(broadcast)
-	}
-	if !broadcast {
-		return
-	}
-	newWindow := protocol.RecentTasksPerConversation(e.tasks, protocol.HistoryLimitPerConversation)
-	e.broadcastTaskWindowLocked(oldWindow, newWindow)
+	return out
 }
 
 // broadcastTaskWindowLocked 比较新旧最近任务窗口并广播增量或整份窗口事件。
@@ -172,7 +113,8 @@ func (e *Engine) upsertTaskCommitLocked(task protocol.DispatchTask, broadcast bo
 	return res, nil
 }
 
-// applyTaskUpsertMemoryLocked 将任务写入内存镜像并重排（保留进行中任务的内存 Steps，不广播）。
+// applyTaskUpsertMemoryLocked 将任务写入内存镜像（保留进行中任务的内存 Steps，不广播）；
+// 已有任务且 (created_ms, seq) 不变时原位替换不排序，新任务按序二分插入。
 func (e *Engine) applyTaskUpsertMemoryLocked(task protocol.DispatchTask, seq int64) {
 	if e.taskSeqs == nil {
 		e.taskSeqs = make(map[string]int64)
@@ -185,24 +127,53 @@ func (e *Engine) applyTaskUpsertMemoryLocked(task protocol.DispatchTask, seq int
 		}
 	}
 	if s := e.activeTx; s != nil {
-		existed := oldIdx >= 0
-		var oldTask protocol.DispatchTask
-		if existed {
-			oldTask = cloneTaskSnapshot(e.tasks[oldIdx])
-		}
+		s.snapshotTaskWindowLocked(task.ConversationID())
 		oldSeq, hadSeq := e.taskSeqs[task.ID]
-		s.recordUndo(func() { e.restoreTaskMemoryUndo(task.ID, oldTask, existed, oldSeq, hadSeq) })
+		if oldIdx >= 0 {
+			s.snapshotTaskWindowLocked(e.tasks[oldIdx].ConversationID())
+			oldTask := cloneTaskSnapshot(e.tasks[oldIdx])
+			s.recordUndo(func() { e.restoreTaskMemoryUndo(task.ID, oldTask, true, oldSeq, hadSeq) })
+		} else {
+			s.recordUndo(func() { e.restoreTaskMemoryUndo(task.ID, protocol.DispatchTask{}, false, oldSeq, hadSeq) })
+		}
 	}
 	if oldIdx >= 0 && protocol.IsPendingTaskStatus(task.Status) && len(e.tasks[oldIdx].Steps) > 0 {
 		task.Steps = append([]protocol.TaskStep(nil), e.tasks[oldIdx].Steps...)
 	}
 	if oldIdx >= 0 {
+		old := e.tasks[oldIdx]
+		oldSeq, hadSeq := e.taskSeqs[task.ID]
+		sameKey := hadSeq && old.CreatedAt.UnixMilli() == task.CreatedAt.UnixMilli() && oldSeq == seq
 		e.tasks[oldIdx] = task
-	} else {
-		e.tasks = append(e.tasks, task)
+		e.taskSeqs[task.ID] = seq
+		if !sameKey {
+			e.tasks = append(e.tasks[:oldIdx], e.tasks[oldIdx+1:]...)
+			e.insertTaskMemoryLocked(task, seq)
+		}
+		return
 	}
 	e.taskSeqs[task.ID] = seq
-	e.sortTasksMemoryLocked()
+	e.insertTaskMemoryLocked(task, seq)
+}
+
+// insertTaskMemoryLocked 按 (created_ms DESC, seq DESC, id ASC) 将任务二分插入有序内存镜像。
+func (e *Engine) insertTaskMemoryLocked(task protocol.DispatchTask, seq int64) {
+	createdMs := task.CreatedAt.UnixMilli()
+	idx := sort.Search(len(e.tasks), func(i int) bool {
+		cur := e.tasks[i]
+		curMs := cur.CreatedAt.UnixMilli()
+		if createdMs != curMs {
+			return createdMs > curMs
+		}
+		curSeq := e.taskSeqs[cur.ID]
+		if seq != curSeq {
+			return seq > curSeq
+		}
+		return task.ID < cur.ID
+	})
+	e.tasks = append(e.tasks, protocol.DispatchTask{})
+	copy(e.tasks[idx+1:], e.tasks[idx:])
+	e.tasks[idx] = task
 }
 
 // restoreTaskMemoryUndo 回滚单条任务的内存镜像与 seq 记录。

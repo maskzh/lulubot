@@ -85,27 +85,18 @@ func (e *Engine) settlePendingTasksLocked(threadID string, status protocol.BotRu
 			})
 			e.turnState.settleChecks[taskID] = timer
 		case turnProgressEnded:
-			var latest *protocol.DispatchTask
-			for _, cur := range e.store.LoadTasks() {
-				if cur.ID == tk.ID {
-					cp := cur
-					latest = &cp
-					break
+			if latest, ok := e.store.FindTaskByID(tk.ConversationID(), tk.ID); ok && latest.Status == protocol.TaskStatusRunning {
+				if latest.Reply != nil {
+					e.completeTaskLocked(latest)
+				} else if e.canSilentlyCompleteOnTurnEndLocked(latest) {
+					e.completeTaskLocked(latest)
+				} else if !latest.ReplyReminded {
+					if bot, ok := e.findBotLocked(tk.BotID); ok {
+						e.remindReplyLocked(latest, bot)
+					}
+				} else {
+					e.failTaskLocked(tk.ID, "Agent 结束了工作，但没有回复（可打开终端查看会话）")
 				}
-			}
-			if latest == nil || latest.Status != protocol.TaskStatusRunning {
-				continue
-			}
-			if latest.Reply != nil {
-				e.completeTaskLocked(*latest)
-			} else if e.canSilentlyCompleteOnTurnEndLocked(*latest) {
-				e.completeTaskLocked(*latest)
-			} else if !latest.ReplyReminded {
-				if bot, ok := e.findBotLocked(tk.BotID); ok {
-					e.remindReplyLocked(*latest, bot)
-				}
-			} else {
-				e.failTaskLocked(tk.ID, "Agent 结束了工作，但没有回复（可打开终端查看会话）")
 			}
 		case turnProgressAgentExited:
 			e.failTaskLocked(tk.ID, "Agent 已退出，请重试")

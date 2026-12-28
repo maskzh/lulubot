@@ -523,7 +523,8 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 		nowTS := protocol.NewTimestamp(time.UnixMilli(nowMs).UTC())
 		if latest.Status == protocol.TaskStatusRunning && latest.Reply != nil {
 			// 历史中间态 running+Reply：以回复为准结单 completed，先排 interrupt 再 flush 下一单。
-			if err := e.supersedeTaskRowsForCancelTx(s, threadID, latest.ID, nowMs); err != nil {
+			superseded, err := e.supersedeTaskRowsForCancelTx(s, threadID, latest.ID, nowMs)
+			if err != nil {
 				return err
 			}
 			epoch, err := taskCurrentRetryEpochTx(s, latest.ID)
@@ -535,7 +536,7 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 					return err
 				}
 			}
-			s.AfterCommit(func() { e.cancelActiveAttempt(threadID) })
+			s.AfterCommit(func() { e.cancelActiveAttemptIf(threadID, superseded) })
 			if _, _, _, err := e.completeTaskInTx(s, latest.ID, 0); err != nil {
 				return err
 			}
@@ -560,7 +561,8 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 			return nil
 		}
 		e.dismissActiveBlockingSurfacesForEndedTaskLocked(updated)
-		if err := e.supersedeTaskRowsForCancelTx(s, threadID, latest.ID, nowMs); err != nil {
+		superseded, err := e.supersedeTaskRowsForCancelTx(s, threadID, latest.ID, nowMs)
+		if err != nil {
 			return err
 		}
 		if latest.Status == protocol.TaskStatusRunning {
@@ -573,7 +575,7 @@ func (e *Engine) cancelTaskInternalLocked(task protocol.DispatchTask, flushWakes
 					return err
 				}
 			}
-			s.AfterCommit(func() { e.cancelActiveAttempt(threadID) })
+			s.AfterCommit(func() { e.cancelActiveAttemptIf(threadID, superseded) })
 		}
 		if err := e.routeFailedOrCancelledTaskTx(s, updated, true, reason); err != nil {
 			return err

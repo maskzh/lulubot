@@ -279,6 +279,28 @@ func (e *Engine) cancelActiveAttempt(threadID string) {
 	e.spawnPreemptWatch(threadID, at.workerID, at.deliveryID, at.attempt)
 }
 
+// cancelActiveAttemptIf 仅当话题当前在途 attempt 属于本事务作废的行时才取消并启动抢占退让计时。
+func (e *Engine) cancelActiveAttemptIf(threadID string, ids []string) {
+	at := e.activeAttempts[threadID]
+	if at == nil {
+		return
+	}
+	matched := false
+	for _, id := range ids {
+		if id == at.deliveryID {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return
+	}
+	if at.cancel != nil {
+		at.cancel()
+	}
+	e.spawnPreemptWatch(threadID, at.workerID, at.deliveryID, at.attempt)
+}
+
 func timeNowMs(e *Engine) int64 { return e.clock().UTC().UnixMilli() }
 
 func (e *Engine) finishDeliveryJob(job *deliveryJob, outcome deliveryOutcome) {
