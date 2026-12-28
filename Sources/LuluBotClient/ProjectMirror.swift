@@ -78,8 +78,8 @@ public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
     public let statusLevel: ProjectHomeRowStatus
     /// 实时状态文案：等你确认（阻塞消息 / 卡片标题，回退「等你确认」） / 工作中（会话实时动态） / 空闲 / 已完成
     public let statusText: String
-    /// 第二行前缀：成员名，或「派单方 → 成员」
-    public let prefixText: String
+    /// 第二行前缀：仅跨 Bot 派单时显示「派单方 → 成员」，普通会话与草稿为空
+    public let prefixText: String?
     /// 最新消息摘要（单行折叠）
     public let summary: String
     public let unreadCount: Int
@@ -93,7 +93,7 @@ public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
         dispatcher: Bot?,
         statusLevel: ProjectHomeRowStatus,
         statusText: String,
-        prefixText: String,
+        prefixText: String?,
         summary: String,
         unreadCount: Int,
         isClosed: Bool,
@@ -119,8 +119,11 @@ public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
         return summary.isEmpty ? thread.title : summary
     }
 
-    /// 第二行完整展示文案（前缀 + 正文）
-    public var previewText: String { "\(prefixText)\(L("：", ": "))\(detailText)" }
+    /// 第二行完整展示文案（有前缀时拼接前缀与冒号，否则只有正文）
+    public var previewText: String {
+        guard let prefixText, !prefixText.isEmpty else { return detailText }
+        return "\(prefixText)\(L("：", ": "))\(detailText)"
+    }
 }
 
 extension EngineMirror {
@@ -211,7 +214,7 @@ extension EngineMirror {
                     dispatcher: nil,
                     statusLevel: .idle,
                     statusText: L("新会话", "New Session"),
-                    prefixText: bot?.name ?? thread.botId,
+                    prefixText: nil,
                     summary: L("尚未发送", "Not sent yet"),
                     unreadCount: 0,
                     isClosed: false,
@@ -246,7 +249,8 @@ extension EngineMirror {
             nil
         }
         let ownerName = bot?.name ?? thread.botId
-        let prefix = dispatcher.map { "\($0.name) → \(ownerName)" } ?? ownerName
+        // 仅跨 Bot 派单保留发起方前缀，普通会话 / 自己派单 / 定时任务不显示前缀
+        let prefix: String? = dispatcher.map { "\($0.name) → \(ownerName)" }
         let summary = Self.singleLine(ConversationPreview.text(for: tasks(for: thread.id), fallback: ""))
         if isClosed {
             return ProjectHomeRow(

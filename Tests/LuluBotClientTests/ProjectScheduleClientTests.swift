@@ -124,7 +124,8 @@ struct ProjectScheduleClientTests {
         let rows = mirror.projectHomeRows(projectId: "prj-1")
         #expect(rows.map(\.id) == ["t-schedule", "t-user"])
         let scheduleRow = rows[0]
-        #expect(scheduleRow.prefixText == role.name)
+        #expect(scheduleRow.prefixText == nil)
+        #expect(scheduleRow.previewText == "定时汇报")
         #expect(scheduleRow.detailText == "定时汇报")
         #expect(scheduleRow.unreadCount == 1)
         #expect(mirror.unreadCount(for: "t-schedule") == 1)

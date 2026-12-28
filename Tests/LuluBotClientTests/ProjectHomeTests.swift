@@ -207,23 +207,30 @@ struct ProjectHomeTests {
         // 工作中无自报状态、工具活动与前台命令时回退「思考中」
         #expect(rows[1].statusText == L("思考中", "Thinking"))
         #expect(rows[2].statusLevel == .idle)
+        #expect(rows[2].prefixText == nil)
         #expect(rows[2].detailText == "最新空闲回复")
-        #expect(rows[2].previewText == "Lumi\(L("：", ": "))最新空闲回复")
+        #expect(rows[2].previewText == "最新空闲回复")
+        // 普通会话（等你确认 / 工作中 / 空闲）第二行均无成员前缀
+        #expect(rows[0].prefixText == nil)
+        #expect(rows[0].previewText == "等待确认")
+        #expect(rows[1].prefixText == nil)
+        #expect(rows[1].previewText == "\(L("思考中", "Thinking"))")
 
         let dispatchRow = rows.first { $0.id == "t-dispatch" }!
         #expect(dispatchRow.prefixText == "Lumi → Claude")
         #expect(dispatchRow.dispatcher?.id == "lead")
         #expect(dispatchRow.bot?.id == "role")
-        #expect(dispatchRow.previewText.hasPrefix("Lumi → Claude\(L("：", ": "))"))
+        #expect(dispatchRow.previewText == "Lumi → Claude\(L("：", ": "))派单回复")
 
         let selfRow = rows.first { $0.id == "t-self" }!
-        #expect(selfRow.prefixText == "Lumi")
+        #expect(selfRow.prefixText == nil)
+        #expect(selfRow.previewText == "自派回复")
         #expect(selfRow.dispatcher == nil)
         #expect(!rows.contains { $0.id == "t-empty" || $0.id == "t-schedule" })
         #expect(mirror.hasWaitingConfirmation(projectId: "prj-1"))
     }
 
-    @Test("已完成话题行使用「已完成」状态，保留派单前缀并按分页顺序展示")
+    @Test("已完成话题行使用「已完成」状态，仅跨 Bot 派单保留前缀并按分页顺序展示")
     func closedRowsUseClosedStatus() {
         let mirror = EngineMirror()
         let lead = makeBot("lead", name: "Lumi", isLead: true)
@@ -234,18 +241,39 @@ struct ProjectHomeTests {
             "t-closed", botId: "role", title: "已完成", kind: .dispatch,
             status: .closed, lastActiveAt: 5, dispatchedByBotId: "lead"
         )
-        mirror.applyClosedThreads(projectId: "prj-1", threads: [closed], nextCursor: nil, append: false)
+        let closedNormal = makeThread(
+            "t-closed-normal", botId: "role", title: "普通完成",
+            status: .closed, lastActiveAt: 4
+        )
+        mirror.applyClosedThreads(
+            projectId: "prj-1", threads: [closed, closedNormal], nextCursor: nil, append: false
+        )
 
         let rows = mirror.closedProjectRows(projectId: "prj-1")
-        #expect(rows.count == 1)
+        #expect(rows.count == 2)
         #expect(rows[0].isClosed)
         #expect(rows[0].statusLevel == .closed)
         #expect(rows[0].statusText == L("已完成", "Completed"))
         #expect(rows[0].prefixText == "Lumi → Claude")
         #expect(rows[0].previewText == "Lumi → Claude\(L("：", ": "))\(L("已完成", "Completed"))")
         #expect(rows[0].unreadCount == 0)
+        // 普通会话已完成时同样不显示前缀
+        #expect(rows[1].prefixText == nil)
+        #expect(rows[1].previewText == L("已完成", "Completed"))
         // 已关闭话题可从镜像按 id 解析（进入只读聊天页与发送自动重开需要）
         #expect(mirror.thread(id: "t-closed")?.status == .closed)
+    }
+
+    @Test("本地草稿会话行第二行无成员前缀")
+    func draftRowsHaveNoPrefix() throws {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-draft-prefix-\(UUID().uuidString).sock"), kind: .mobile))
+        session.mirror.apply(.bots([makeBot("role", name: "Claude", projectId: "prj-1")]))
+        session.mirror.apply(.projects([makeProject()]))
+        let draft = try #require(session.beginProjectDraft(projectId: "prj-1", botId: "role"))
+        let rows = session.mirror.projectWindowRows(projectId: "prj-1")
+        let draftRow = try #require(rows.first { $0.id == draft.id })
+        #expect(draftRow.prefixText == nil)
+        #expect(draftRow.previewText == L("尚未发送", "Not sent yet"))
     }
 
     // MARK: - 已关闭分页缓存
@@ -703,8 +731,9 @@ struct ProjectHomeTests {
         let idleRow = mirror.projectHomeRows(projectId: "prj-1").first { $0.id == "t-idle" }!
         #expect(idleRow.statusLevel == .idle)
         #expect(idleRow.summary == "第一行 第二行 第三行")
+        #expect(idleRow.prefixText == nil)
         #expect(idleRow.detailText == "第一行 第二行 第三行")
-        #expect(idleRow.previewText == "Lumi\(L("：", ": "))第一行 第二行 第三行")
+        #expect(idleRow.previewText == "第一行 第二行 第三行")
 
         let closedRow = mirror.closedProjectRows(projectId: "prj-1").first!
         #expect(closedRow.summary == "已 完成 回复")

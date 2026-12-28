@@ -268,9 +268,11 @@ struct ProjectWindowThreadRow: View, Equatable {
         .contentShape(shape)
     }
 
-    /// 副标题：前缀次要色 + 实时动态正文（等你确认橙色突出、工作中主色、空闲次要色）
+    /// 副标题：跨 Bot 派单前缀次要色 + 实时动态正文（等你确认橙色突出、工作中主色、空闲次要色）
     private var detailLine: Text {
-        Text("\(Text("\(row.prefixText)\(L("：", ": "))").foregroundStyle(Color.secondary))\(Text(row.detailText).foregroundStyle(detailColor))")
+        let detail = Text(row.detailText).foregroundStyle(detailColor)
+        guard let prefix = row.prefixText, !prefix.isEmpty else { return detail }
+        return Text("\(prefix)\(L("：", ": "))").foregroundStyle(Color.secondary) + detail
     }
 
     private var detailColor: Color {

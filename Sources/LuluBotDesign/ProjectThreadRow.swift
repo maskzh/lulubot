@@ -2,7 +2,7 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目主页单条话题行（Mac 与 iOS 共用）：成员大头像 + 标题 + 时间，第二行「成员：」或「派单方 → 成员：」+ 状态/摘要，右侧未读数
+/// 项目主页单条话题行（Mac 与 iOS 共用）：成员大头像 + 标题 + 时间，第二行状态/摘要（跨 Bot 派单时带「派单方 → 成员：」前缀），右侧未读数
 public struct ProjectThreadRow: View {
     let row: ProjectHomeRow
 
@@ -46,12 +46,11 @@ public struct ProjectThreadRow: View {
         .accessibilityLabel("\(row.thread.title)，\(row.previewText)")
     }
 
-    /// 第二行正文：前缀用次要色，状态 / 摘要正文按状态等级着色
+    /// 第二行正文：有跨 Bot 派单前缀时以次要色显示前缀与冒号，正文按状态等级着色
     private var detailLine: Text {
-        Text("\(row.prefixText)\(L("：", ": "))")
-            .foregroundStyle(Color.secondary)
-            + Text(row.detailText)
-            .foregroundStyle(detailColor)
+        let detail = Text(row.detailText).foregroundStyle(detailColor)
+        guard let prefix = row.prefixText, !prefix.isEmpty else { return detail }
+        return Text("\(prefix)\(L("：", ": "))").foregroundStyle(Color.secondary) + detail
     }
 
     /// 第二行正文颜色：等你确认橙色突出，工作中主色清晰可读，空闲与已完成使用次要色
