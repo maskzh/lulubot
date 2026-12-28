@@ -179,7 +179,7 @@ public struct BotAvatar: View {
 
 /// 叠放成员头像组（Mac 与 iOS 共用稳定组件）：
 /// 每个头像保留完整 `avatarSize` 圆形背景，分隔描边画在圆外（`.padding(rimWidth)` + 外层底色圆），
-/// 严禁使用 `.strokeBorder` 内缩挤压圆形背景；超出 `maxVisible` 时以独立胶囊展示 `+N`。
+/// 严禁使用 `.strokeBorder` 内缩挤压圆形背景；超出 `maxVisible` 时以同直径外描边正圆展示 `+N` 并与头像统一叠放。
 public struct BotAvatarStack: View {
     let bots: [Bot]
     let avatarSize: CGFloat
@@ -208,24 +208,23 @@ public struct BotAvatarStack: View {
         let visible = Array(bots.prefix(maxVisible))
         let overflow = bots.count - visible.count
         if !visible.isEmpty || overflow > 0 {
-            HStack(spacing: DS.Spacing.xs) {
-                if !visible.isEmpty {
-                    HStack(spacing: -(DS.Spacing.xs + rimWidth)) {
-                        ForEach(visible) { bot in
-                            BotAvatar(bot: bot, size: avatarSize)
-                                .padding(rimWidth)
-                                .background(rimColor, in: Circle())
-                        }
-                    }
+            HStack(spacing: -(DS.Spacing.xs + rimWidth)) {
+                ForEach(visible) { bot in
+                    BotAvatar(bot: bot, size: avatarSize)
+                        .padding(rimWidth)
+                        .background(rimColor, in: Circle())
                 }
                 if overflow > 0 {
                     Text("+\(overflow)")
                         .font(.system(size: DS.FontSize.avatarOverflow, weight: .medium, design: .rounded))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(DS.Typography.compactMetaMinimumScale)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, DS.Spacing.sm)
-                        .frame(minWidth: avatarSize, minHeight: avatarSize, maxHeight: avatarSize)
-                        .background(DS.Surface.avatarNeutralFill, in: Capsule())
+                        .frame(width: avatarSize, height: avatarSize)
+                        .background(DS.Surface.avatarNeutralFill, in: Circle())
+                        .padding(rimWidth)
+                        .background(rimColor, in: Circle())
                         .accessibilityLabel(L("另有 \(overflow) 位成员", "\(overflow) more members"))
                 }
             }
