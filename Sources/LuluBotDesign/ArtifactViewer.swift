@@ -31,6 +31,11 @@ public struct ArtifactPageTheme: Equatable, Sendable {
     public var nsColor: NSColor {
         NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
     }
+    #elseif os(iOS)
+    /// 转换为对应 sRGB UIKit 颜色（供 WebView 底层底色使用）
+    public var uiColor: UIColor {
+        UIColor(red: red, green: green, blue: blue, alpha: 1)
+    }
     #endif
 
     /// 解析 `rgb(r, g, b)`、`rgba(r, g, b, a)` 与 CSS Color 4 `color(srgb r g b [/ a])`；完全透明时返回 nil
@@ -208,6 +213,70 @@ public final class ArtifactWKWebView: WKWebView {
 }
 #endif
 
+/// iOS Artifact 预览页导航栏 Chrome 外观方案：
+/// 将导航栏（含 Liquid Glass 按钮）外观与内容区 `WKWebView` 外观解耦，
+/// 避免为匹配固定色网页覆写导航栈 `colorScheme` 时把 `WKWebView` 锁死而无法响应系统明暗切换。
+public struct ArtifactNavigationChromePlan: Equatable, Sendable {
+    /// 导航栏 Chrome 需要覆写的明暗外观；`nil` 表示直接继承系统外观
+    public let chromeIsDark: Bool?
+    /// 内容区 `WKWebView` 是否需显式回绑到真实系统外观，防止继承被覆写的导航栈外观
+    public let pinsContentToSystemAppearance: Bool
+
+    public init(chromeIsDark: Bool?, pinsContentToSystemAppearance: Bool) {
+        self.chromeIsDark = chromeIsDark
+        self.pinsContentToSystemAppearance = pinsContentToSystemAppearance
+    }
+
+    /// 结合当前系统外观与网页实测背景主题生成导航栏外观方案
+    public static func resolve(systemIsDark: Bool, pageTheme: ArtifactPageTheme?) -> ArtifactNavigationChromePlan {
+        guard let pageTheme else {
+            return ArtifactNavigationChromePlan(chromeIsDark: nil, pinsContentToSystemAppearance: false)
+        }
+        // 网页明暗与系统一致时不覆写外观，保持原生继承链零延迟响应切换
+        if pageTheme.isDark == systemIsDark {
+            return ArtifactNavigationChromePlan(chromeIsDark: nil, pinsContentToSystemAppearance: false)
+        }
+        // 网页背景明暗与系统相反时仅覆写导航栈外观，同时把 WKWebView 回绑到真实系统外观
+        return ArtifactNavigationChromePlan(chromeIsDark: pageTheme.isDark, pinsContentToSystemAppearance: true)
+    }
+}
+
+#if os(iOS)
+/// 将预览 Sheet 根视图底色同步为网页主背景色（与 macOS 窗口底色同构），
+/// 让 Sheet 安全区留白与顶部 Liquid Glass 按钮的色彩保持一致
+private struct ArtifactSheetBackground: UIViewControllerRepresentable {
+    let color: UIColor
+
+    func makeUIViewController(context: Context) -> ArtifactSheetBackgroundController {
+        let controller = ArtifactSheetBackgroundController()
+        controller.backgroundColor = color
+        return controller
+    }
+
+    func updateUIViewController(_ controller: ArtifactSheetBackgroundController, context: Context) {
+        controller.backgroundColor = color
+        controller.apply()
+    }
+}
+
+private final class ArtifactSheetBackgroundController: UIViewController {
+    var backgroundColor: UIColor = .systemBackground
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        apply()
+    }
+
+    /// 找到 Sheet 根控制器并同步底色（仅当自身挂在宿主控制器下时才生效）
+    func apply() {
+        var root: UIViewController? = self
+        while let parent = root?.parent { root = parent }
+        guard let root, root !== self else { return }
+        root.viewIfLoaded?.backgroundColor = backgroundColor
+    }
+}
+#endif
+
 /// Mac 与 iOS 共用的沙箱 Artifact 预览视图：
 /// - Mac 端不自绘顶栏，网页忽略顶部安全区铺满窗口顶端，由外层纯透明无标题栏的原生工具栏仅承载刷新按钮；
 /// - iOS 端采用无标题纯透明顶栏，网页铺满上下安全区，仅保留关闭与刷新按钮。
@@ -220,10 +289,12 @@ public struct ArtifactViewerContent: View {
     public let onThemeChange: ((ArtifactPageTheme?) -> Void)?
     public let onClose: (() -> Void)?
 
+    @Environment(\.colorScheme) private var systemColorScheme
     @State private var localReloadToken = 0
     @State private var pageTitle: String?
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var pageTheme: ArtifactPageTheme?
 
     public init(
         reference: ArtifactReference,
@@ -243,6 +314,28 @@ public struct ArtifactViewerContent: View {
 
     private var effectiveReloadToken: Int {
         localReloadToken + externalReloadToken
+    }
+
+    /// 导航栏 Chrome 外观方案：网页明暗与系统相反时覆写导航栈外观
+    private var chromePlan: ArtifactNavigationChromePlan {
+        ArtifactNavigationChromePlan.resolve(systemIsDark: systemColorScheme == .dark, pageTheme: pageTheme)
+    }
+
+    /// 导航栈实际生效的外观：未覆写时直接沿用系统外观
+    private var chromeColorScheme: ColorScheme {
+        switch chromePlan.chromeIsDark {
+        case .some(true): return .dark
+        case .some(false): return .light
+        case .none: return systemColorScheme
+        }
+    }
+
+    /// 记录页面主题并继续转发给外部回调
+    private func handleThemeChange(_ theme: ArtifactPageTheme?) {
+        #if os(iOS)
+        pageTheme = theme
+        #endif
+        onThemeChange?(theme)
     }
 
     public var body: some View {
@@ -276,6 +369,12 @@ public struct ArtifactViewerContent: View {
                     }
                 }
         }
+        // 始终显式传入外观（无覆写时即系统外观），保持视图结构稳定不重建 WKWebView
+        .environment(\.colorScheme, chromeColorScheme)
+        .background(ArtifactSheetBackground(color: pageTheme?.uiColor ?? .systemBackground))
+        .onChange(of: url) { _, _ in
+            pageTheme = nil
+        }
         #else
         webBody
             .ignoresSafeArea(edges: .top)
@@ -284,14 +383,7 @@ public struct ArtifactViewerContent: View {
 
     private var webBody: some View {
         ZStack {
-            ArtifactWebView(
-                url: url,
-                reloadToken: effectiveReloadToken,
-                pageTitle: $pageTitle,
-                isLoading: $isLoading,
-                errorMessage: $errorMessage,
-                onThemeChange: onThemeChange
-            )
+            artifactWebView
 
             if let errorMessage {
                 VStack(spacing: DS.Spacing.md) {
@@ -325,6 +417,30 @@ public struct ArtifactViewerContent: View {
         .onChange(of: pageTitle) { _, next in
             onTitleChange?(next)
         }
+    }
+
+    private var artifactWebView: some View {
+        #if os(iOS)
+        ArtifactWebView(
+            url: url,
+            reloadToken: effectiveReloadToken,
+            pageTitle: $pageTitle,
+            isLoading: $isLoading,
+            errorMessage: $errorMessage,
+            onThemeChange: handleThemeChange,
+            systemColorScheme: systemColorScheme,
+            pinsContentToSystemAppearance: chromePlan.pinsContentToSystemAppearance
+        )
+        #else
+        ArtifactWebView(
+            url: url,
+            reloadToken: effectiveReloadToken,
+            pageTitle: $pageTitle,
+            isLoading: $isLoading,
+            errorMessage: $errorMessage,
+            onThemeChange: handleThemeChange
+        )
+        #endif
     }
 }
 
@@ -384,6 +500,10 @@ public struct ArtifactWebView: UIViewRepresentable {
     @Binding public var isLoading: Bool
     @Binding public var errorMessage: String?
     public var onThemeChange: ((ArtifactPageTheme?) -> Void)?
+    /// 真实系统外观（供 WKWebView 回绑，避免被导航栈外观覆写锁死 prefers-color-scheme）
+    public var systemColorScheme: ColorScheme
+    /// 导航栈外观是否已被覆写；覆写时必须把 WKWebView 显式钉回真实系统外观
+    public var pinsContentToSystemAppearance: Bool
 
     public func makeCoordinator() -> ArtifactWebCoordinator {
         ArtifactWebCoordinator(
@@ -402,6 +522,11 @@ public struct ArtifactWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
+        context.coordinator.syncSystemAppearance(
+            systemColorScheme: systemColorScheme,
+            pinsContentToSystemAppearance: pinsContentToSystemAppearance,
+            in: webView
+        )
         context.coordinator.loadIfNeeded(url: url, reloadToken: reloadToken, in: webView)
         return webView
     }
@@ -409,6 +534,11 @@ public struct ArtifactWebView: UIViewRepresentable {
     public func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.artifactBaseURL = url
         context.coordinator.onTheme = onThemeChange
+        context.coordinator.syncSystemAppearance(
+            systemColorScheme: systemColorScheme,
+            pinsContentToSystemAppearance: pinsContentToSystemAppearance,
+            in: webView
+        )
         context.coordinator.loadIfNeeded(url: url, reloadToken: reloadToken, in: webView)
     }
 
@@ -480,6 +610,10 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
     private var hasReportedTheme = false
     private var lastReportedTheme: ArtifactPageTheme?
     private var themeProbeTask: Task<Void, Never>?
+    #if os(iOS)
+    /// 上一次同步的真实系统外观，用于系统明暗切换时触发网页重测
+    private var lastSystemIsDark: Bool?
+    #endif
 
     public init(
         artifactBaseURL: URL,
@@ -522,6 +656,8 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
             lastReportedTheme = nil
             #if os(macOS)
             webView.underPageBackgroundColor = .windowBackgroundColor
+            #elseif os(iOS)
+            webView.underPageBackgroundColor = .systemBackground
             #endif
         }
         onLoading(true)
@@ -530,6 +666,26 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
         request.cachePolicy = .reloadIgnoringLocalCacheData
         webView.load(request)
     }
+
+    #if os(iOS)
+    /// 同步真实系统外观：导航栈外观被覆写时把 WKWebView 钉回真实系统外观，并在系统明暗切换时重测网页背景色
+    func syncSystemAppearance(
+        systemColorScheme: ColorScheme,
+        pinsContentToSystemAppearance: Bool,
+        in webView: WKWebView
+    ) {
+        let isDark = systemColorScheme == .dark
+        let desiredStyle: UIUserInterfaceStyle = pinsContentToSystemAppearance ? (isDark ? .dark : .light) : .unspecified
+        if webView.overrideUserInterfaceStyle != desiredStyle {
+            webView.overrideUserInterfaceStyle = desiredStyle
+        }
+        let systemChanged = lastSystemIsDark != nil && lastSystemIsDark != isDark
+        lastSystemIsDark = isDark
+        if systemChanged {
+            handleEffectiveAppearanceChange(in: webView)
+        }
+    }
+    #endif
 
     /// 系统或 App 明暗外观切换时触发：等页面完成媒体查询样式重算后重测背景色
     public func handleEffectiveAppearanceChange(in webView: WKWebView) {
@@ -595,6 +751,8 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
     private func reportTheme(_ theme: ArtifactPageTheme?, in webView: WKWebView) {
         #if os(macOS)
         webView.underPageBackgroundColor = theme?.nsColor ?? .windowBackgroundColor
+        #elseif os(iOS)
+        webView.underPageBackgroundColor = theme?.uiColor ?? .systemBackground
         #endif
         guard !hasReportedTheme || lastReportedTheme != theme else { return }
         hasReportedTheme = true
