@@ -26,8 +26,8 @@ public struct ProjectCardView: View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             headerRow
             statusRow
-            Divider()
             metaRow
+                .padding(.top, DS.Spacing.xxs)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -107,7 +107,7 @@ public struct ProjectCardView: View {
         }
     }
 
-    /// 底部：细分隔线下方左侧态势计数 + 右侧成员叠放头像组
+    /// 底部：左侧态势计数 + 右侧成员叠放头像组
     private var metaRow: some View {
         HStack(alignment: .center, spacing: DS.Spacing.sm) {
             if metaSegments.isEmpty {
