@@ -170,8 +170,7 @@ public struct ProjectCardView: View {
             }
             let text = Text(segment.text).foregroundStyle(segment.color)
             if let symbol = segment.symbol {
-                var icon = Text(Image(systemName: symbol))
-                if let symbolColor = segment.symbolColor { icon = icon.foregroundStyle(symbolColor) }
+                var icon = Text(Image(systemName: symbol)).foregroundStyle(segment.symbolColor ?? segment.color)
                 if let symbolFontSize = segment.symbolFontSize { icon = icon.font(.system(size: symbolFontSize)) }
                 result = Text("\(result)\(icon) \(text)")
             } else {
