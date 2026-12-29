@@ -174,8 +174,8 @@ struct ProjectHomeTitleView: View {
 
     var body: some View {
         if let project = session.mirror.project(id: projectId) {
-            HStack(spacing: DS.Spacing.sm) {
-                ProjectIcon(name: project.name, size: DS.Avatar.xs)
+            HStack(spacing: DS.Spacing.md) {
+                ProjectIcon(name: project.name, size: DS.Avatar.md)
                 Text(project.name)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.primary)

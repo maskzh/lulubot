@@ -29,7 +29,7 @@ struct BotInfoSheet: View {
 
     private enum ProfileField { case name, summary, model }
 
-    private static let avatarSize: CGFloat = 46
+    private static let avatarSize: CGFloat = DS.Avatar.sheet
 
     private var mirror: EngineMirror { connection.session.mirror }
 

@@ -131,6 +131,10 @@ public enum DS {
         public static let lg: CGFloat = pt(28)
         /// iOS 会话列表与快捷方式（iOS 44pt，对齐系统「信息」列表）
         public static let xl: CGFloat = pt(36)
+        /// Mac Bot 详情页 Sheet 头部头像（Mac 48pt / iOS 59pt）
+        public static let sheet: CGFloat = pt(48)
+        /// 空对话页居中大头像（Mac 56pt / iOS 69pt）
+        public static let empty: CGFloat = pt(56)
         /// iOS 会话详情页顶部大头像（iOS 108pt）
         public static let detail: CGFloat = pt(88)
         /// 叠放成员头像之间的卡片底色描边宽度（防止头像粘连并透出卡片底）
@@ -482,7 +486,7 @@ public enum DS {
         public static let rowCornerRadius: CGFloat = cornerRadius - containerPadding
         public static let rowHorizontalPadding: CGFloat = Spacing.md
         public static let rowVerticalPadding: CGFloat = Spacing.sm
-        public static let iconSize: CGFloat = pt(28)
+        public static let iconSize: CGFloat = Avatar.lg
         public static let iconTextSpacing: CGFloat = Spacing.lg
         /// 菜单外框与触发按钮之间的间距（双端所有菜单统一）
         public static let anchorSpacing: CGFloat = Spacing.md

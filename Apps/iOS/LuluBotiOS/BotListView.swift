@@ -508,8 +508,8 @@ struct BotListView: View {
 
 /// iOS 首页会话列表行排版尺寸（对齐 Apple「信息」列表舒展比例）
 enum BotListRowMetrics {
-    /// 首页会话列表头像直径（对齐 Apple「信息」列表大圆头像比例）
-    static let avatarSize: CGFloat = 48
+    /// 首页会话列表头像直径（统一复用 `DS.Avatar.xl` = iOS 44pt，与同端项目会话行及 Mac 侧栏等比对齐）
+    static let avatarSize: CGFloat = DS.Avatar.xl
     /// 列表行上下内边距（配合标题与两行摘要，使总行高落在约 84pt 的舒展区间）
     static let rowVerticalInset: CGFloat = 11
     /// 列表行左右外边距（标准 iOS 列表边距）
@@ -523,8 +523,8 @@ enum BotListRowMetrics {
     )
     /// 摘要预览固定行数（对齐 Apple「信息」列表的 2 行等高节奏）
     static let previewLineLimit = 2
-    /// 头像与右侧正文之间的水平间距（分隔线起端随之对齐到 16 + 48 + 12 = 76pt 正文左缘）
-    static let avatarTextSpacing: CGFloat = 12
+    /// 头像与右侧正文之间的水平间距（复用 `DS.Spacing.lg` = iOS 12pt，与同端列表及 Mac 侧栏等比对齐）
+    static let avatarTextSpacing: CGFloat = DS.Spacing.lg
     /// 标题行与摘要行之间的垂直间距
     static let titleSubtitleSpacing: CGFloat = 4
     /// 摘要两行文本之间的行距

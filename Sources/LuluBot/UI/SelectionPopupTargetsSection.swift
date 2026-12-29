@@ -39,7 +39,7 @@ struct SelectionPopupTargetsSection: View {
     private func row(item: ServerConversationItem<ConversationModels>, isEnabled: Bool) -> some View {
         let target = item.target
         let key = item.ref.compositeKey
-        return HStack(spacing: DS.Spacing.sm) {
+        return HStack(spacing: DS.Spacing.md) {
             Image(systemName: "line.3.horizontal")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
@@ -54,7 +54,7 @@ struct SelectionPopupTargetsSection: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 Text(target.name)
-                    .font(.callout)
+                    .font(.body)
                     .lineLimit(1)
                 if state.isMultiServer {
                     Text(state.serverTitle(for: item.connection.id))

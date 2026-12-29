@@ -75,12 +75,15 @@ struct FixedPreviewLinesTests {
         #expect(emptyHeight == initialHeight)
     }
 
-    @Test("ProjectIcon 默认圆角按尺寸等比派生，显式传入时尊重调用方")
+    @Test("ProjectIcon 圆角恒按 0.24 比例从边长派生，跨尺寸保持统一几何比例")
     func projectIconCornerRadius() {
-        let small = ProjectIcon(name: "lulubot", size: 30)
-        #expect(small.cornerRadius > 0)
-        #expect(small.cornerRadius < 30 / 2)
-        #expect(ProjectIcon(name: "lulubot", size: 30, cornerRadius: DS.Radius.sm).cornerRadius == DS.Radius.sm)
+        for size in [DS.Avatar.xs, DS.Avatar.md, DS.Avatar.lg, DS.Avatar.xl] {
+            let icon = ProjectIcon(name: "lulubot", size: size)
+            #expect(icon.cornerRadius == size * ProjectIcon.cornerRadiusRatio)
+            #expect(icon.cornerRadius > 0)
+            #expect(icon.cornerRadius < size / 2)
+        }
+        #expect(DS.Popover.iconSize == DS.Avatar.lg)
     }
 
     @Test("ProjectIcon 徽标状态：无忙碌呼吸态，仅等你确认时为阻塞橙点")

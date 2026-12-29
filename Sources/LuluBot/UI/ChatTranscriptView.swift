@@ -105,7 +105,7 @@ struct TranscriptEmptyState: View {
     let target: ChatTarget
 
     /// 空对话页头像直径
-    private static let avatarSize: CGFloat = 56
+    private static let avatarSize: CGFloat = DS.Avatar.empty
     /// 斑点装饰区域相对头像的倍数
     private static let spotsScale: CGFloat = 3
 

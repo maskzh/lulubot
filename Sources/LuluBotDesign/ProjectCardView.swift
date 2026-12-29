@@ -8,8 +8,8 @@ public struct ProjectCardView: View {
     /// 多服务器且未按单服筛选时展示在元信息末尾的服务器名
     let serverName: String?
 
-    /// 卡片头部项目图标边长
-    private static var iconSize: CGFloat { DS.Avatar.md }
+    /// 卡片头部项目图标边长（跨端对齐 Mac 项目树父行与独立窗口项目行）
+    private static var iconSize: CGFloat { DS.Avatar.lg }
 
     public init(data: ProjectListItemData, serverName: String? = nil) {
         self.data = data

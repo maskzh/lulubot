@@ -66,7 +66,7 @@ public struct LuluAvatar: View {
 /// **稳定比例不变量**：emoji 相对圆形背景的视觉留白始终与首页大头像对齐，由 `emojiScale(for:)` 按尺寸自动收敛
 /// （小头像 `<= DS.Avatar.md` 取 `0.44`，大头像 `>= DS.Avatar.xl` 取 `0.56`，中间线性过渡），调用方无需也不应手调比例。
 public struct BotAvatarView: View {
-    /// 大头像（`>= DS.Avatar.xl`，含首页 48pt 列表头像）emoji 字号占圆形直径的比例
+    /// 大头像（`>= DS.Avatar.xl`，含首页 44pt 列表头像）emoji 字号占圆形直径的比例
     public static let defaultEmojiScale: CGFloat = 0.56
     /// 小头像（`<= DS.Avatar.md`）emoji 字号占圆形直径的比例：补偿 Apple Color Emoji 小字号光学偏大，使圆形留白比例与首页一致
     public static let compactEmojiScale: CGFloat = 0.44

@@ -115,8 +115,8 @@ public enum MenuBarStatusRenderer {
 /// 菜单栏下拉菜单统一构建器（正式 Helper 与开发态 `StatusBarController` 共用唯一实现）
 @MainActor
 public enum MenuBarMenuBuilder {
-    /// 菜单项左侧头像画布边长（pt）
-    public static let itemIconSize: CGFloat = 16
+    /// 菜单项左侧头像画布边长（pt，对齐 `DS.Avatar.menuSide` = Mac 18pt）
+    public static let itemIconSize: CGFloat = 18
     /// 头像位图渲染倍率（@2x 清晰输出）
     private static let iconScale: CGFloat = 2
     /// 头像缓存最大条目数，超出时重置避免长期运行内存增长
@@ -127,14 +127,14 @@ public enum MenuBarMenuBuilder {
     private static let luluBackgroundColor = CGColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 0.16)
     /// 首字母头像焦糖品牌底色（与 `BrandTheme.accent` 同源）
     private static let brandAccentColor = NSColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 1)
-    /// Emoji 头像字号占头像直径比例
-    private static let emojiFontRatio: CGFloat = 0.56
-    /// 首字母头像字号占头像直径比例
-    private static let initialFontRatio: CGFloat = 0.46
+    /// Emoji 头像字号占头像直径比例（对齐 `BotAvatarView.compactEmojiScale`）
+    private static let emojiFontRatio: CGFloat = 0.44
+    /// 首字母头像字号占头像直径比例（对齐 `BotAvatarView`）
+    private static let initialFontRatio: CGFloat = 0.42
     /// 项目图标圆角方形底（浅焦糖，与侧栏 ProjectIcon 浅焦糖底一致）
     private static let projectIconBackgroundColor = CGColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 0.16)
-    /// 项目图标圆角半径占图标边长比例
-    private static let projectIconCornerRatio: CGFloat = 0.25
+    /// 项目图标圆角半径占图标边长比例（对齐 `ProjectIcon.cornerRadiusRatio`）
+    private static let projectIconCornerRatio: CGFloat = 0.24
     /// 项目图标首字字号占图标边长比例（与侧栏 ProjectIcon 一致的 0.46）
     private static let projectIconInitialFontRatio: CGFloat = 0.46
     /// 空项目名回退文件夹符号占图标边长比例（与侧栏 ProjectIcon 一致的 0.46）
@@ -242,7 +242,7 @@ public enum MenuBarMenuBuilder {
         menu.addItem(quitItem)
     }
 
-    /// 渲染单个 Bot 会话的 16×16pt @2x 圆形头像，带内存缓存
+    /// 渲染单个 Bot 会话的 18×18pt @2x 圆形头像，带内存缓存
     public static func conversationAvatar(for item: MenuBarIPC.ConversationItem) -> NSImage {
         let key = avatarCacheKey(for: item)
         if let cached = avatarCache[key] { return cached }
@@ -257,7 +257,7 @@ public enum MenuBarMenuBuilder {
         return image
     }
 
-    /// 绘制 16×16pt @2x 圆角方形项目图标（浅焦糖底 + 焦糖项目名首字，空名回退 `folder.fill`），按项目名缓存
+    /// 绘制 18×18pt @2x 圆角方形项目图标（浅焦糖底 + 焦糖项目名首字，空名回退 `folder.fill`），按项目名缓存
     public static func projectIcon(name: String) -> NSImage {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let cached = projectIconCache[trimmed] { return cached }
@@ -284,9 +284,9 @@ public enum MenuBarMenuBuilder {
             ).applying(NSImage.SymbolConfiguration(paletteColors: [brandAccentColor]))
             guard let glyph = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil)?
                 .withSymbolConfiguration(config) else { return }
+            // 与 SwiftUI `Image(systemName:).font(.system(size: size * 0.46, weight: .semibold))` 一致：按符号自然尺寸居中绘制，超界才等比收缩
             let src = glyph.size
-            let side = bounds.width * 0.6
-            let scale = min(side / src.width, side / src.height)
+            let scale = min(1, bounds.width / max(src.width, 1), bounds.height / max(src.height, 1))
             let size = NSSize(width: src.width * scale, height: src.height * scale)
             let rect = NSRect(
                 x: bounds.midX - size.width / 2,

@@ -126,7 +126,7 @@ struct ProjectWindowSidebar: View {
                     hasWaitingConfirmation: overview?.hasWaitingConfirmation ?? false
                 )
                 Text(project.name)
-                    .font(.body.weight(.semibold))
+                    .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)

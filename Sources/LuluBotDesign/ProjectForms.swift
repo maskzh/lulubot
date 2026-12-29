@@ -133,7 +133,7 @@ public struct ProjectCreateForm: View {
                         Text(L("负责人", "Lead"))
                         Spacer(minLength: DS.Spacing.sm)
                         if let selected = candidates.first(where: { $0.id == selectedLeadId }) {
-                            BotAvatar(bot: selected, size: DS.Avatar.xs)
+                            BotAvatar(bot: selected, size: DS.Avatar.sm)
                             Text(selected.name)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -176,7 +176,7 @@ private struct ProjectLeadPicker: View {
                     selectedLeadId = bot.id
                     dismiss()
                 } label: {
-                    HStack(spacing: DS.Spacing.md) {
+                    HStack(spacing: DS.Spacing.sm) {
                         BotAvatar(bot: bot, size: DS.Avatar.sm)
                         Text(bot.name)
                             .foregroundStyle(.primary)

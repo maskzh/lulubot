@@ -37,8 +37,7 @@ struct SidebarProjectParentRow: View {
                     ProjectIcon(
                         name: data.project.name,
                         size: SidebarMetrics.projectTreeAvatarSize,
-                        hasWaitingConfirmation: data.hasWaitingConfirmation,
-                        cornerRadius: DS.Radius.sm
+                        hasWaitingConfirmation: data.hasWaitingConfirmation
                     )
                     Text(data.project.name)
                         .font(.headline)

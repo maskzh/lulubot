@@ -11,7 +11,7 @@ public struct ProjectThreadRow: View {
     }
 
     public var body: some View {
-        HStack(alignment: .center, spacing: DS.Spacing.xl) {
+        HStack(alignment: .center, spacing: DS.Spacing.lg) {
             avatar
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                 HStack(alignment: .center, spacing: DS.Spacing.md) {

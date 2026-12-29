@@ -47,7 +47,7 @@ struct SidebarConversationRow: View, Equatable {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .center, spacing: DS.Spacing.md) {
+        HStack(alignment: .center, spacing: DS.Spacing.lg) {
             BotAvatar(bot: data.bot, size: SidebarMetrics.avatarSize, status: data.badgeState)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
@@ -150,12 +150,11 @@ struct SidebarProjectRow: View, Equatable {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .center, spacing: DS.Spacing.md) {
+        HStack(alignment: .center, spacing: DS.Spacing.lg) {
             ProjectIcon(
                 name: data.project.name,
                 size: SidebarMetrics.avatarSize,
-                hasWaitingConfirmation: data.hasWaitingConfirmation,
-                cornerRadius: DS.Radius.sm
+                hasWaitingConfirmation: data.hasWaitingConfirmation
             )
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
@@ -261,7 +260,7 @@ struct SidebarArtifactRow: View {
     }
 
     var body: some View {
-        HStack(spacing: DS.Spacing.md) {
+        HStack(spacing: DS.Spacing.lg) {
             Image(systemName: ArtifactPresentation(kind: kind).symbolName)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(BrandTheme.accent)

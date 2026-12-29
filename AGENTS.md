@@ -68,7 +68,7 @@
   - 间距用 `DS.Spacing`（2/4/6/8/10/12/16/20/24）；
   - 对话流块间距只由 `TranscriptSpacing.gap(prev, next)`（档位 `DS.TranscriptGap`：块内 / 同一发言人连续 / 消息之间（换发言人、跨任务统一）/ 分隔）给出，两端共用，采用「内容块零内边距、间距全用外补」模型：Builder 把相邻块间距按 `splitTop` / `splitBottom` 对半写入上行 `bottomPadding` 与下行 `topPadding`（总和恒等于原间距），首行顶部取列表顶部留白一半，末行下外补由两端列表按尾部上下文（尾行 / 操作栏 / 列表底）用 `splitBottom(listBottomInset)` 补齐，剩余一半作为列表外边距；尾行与列表首尾留白由两端列表调用同一组函数（测量与显示共用）；回复长按预览与定位高亮只框内容块容器（块 + 自身上下外补，不含列表首尾外边距）；Mac 悬停操作栏行计入其后的间距；
   - 圆角用 `DS.Radius`（浮动菜单行圆角 `DS.Popover.rowCornerRadius` 由 `cornerRadius - containerPadding` 派生，保证双端数学同心）；
-  - 头像用 `DS.Avatar`（16/20/24/28/36/88）；
+  - 头像用 `DS.Avatar`（16/20/24/28/36/48/56/88）；
   - 全局页面底色用 `DS.Surface.pageBackground`（`#if canImport(UIKit)` 取 `pageBackgroundUIColor`，`#if canImport(AppKit)` 取 `pageBackgroundNSColor`）：浅色为 sRGB `#FCFCFC`（替代刺眼纯白），深色自动回退原生 `.systemBackground` / `.windowBackgroundColor`；iOS 通栏 `.plain` 列表须配合 `.scrollContentBackground(.hidden)` + `.background(...)` + 行 `.listRowBackground(...)`，原生分组表单（`Form` / `.insetGrouped`）保持系统原生分组灰底不动；
   - 卡片、角标等需要精确字号的地方用 `DS.FontSize`（11/11.5/12.5/13/14/16），其余用系统语义字号；
   - 行距用 `DS.Typography.lineSpacing` / `codeLineSpacing`；

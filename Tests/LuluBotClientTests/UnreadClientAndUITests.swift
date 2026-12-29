@@ -200,6 +200,8 @@ struct UnreadClientAndUITests {
             quitAction: #selector(DummyTarget.onQuit)
         )
 
+        // 菜单栏下拉与 App 内原生菜单共用 18pt 头像规格
+        #expect(MenuBarMenuBuilder.itemIconSize == DS.Avatar.menuSide)
         // 打开主窗口 + 分隔线 + 3 个会话 + 分隔线 + 设置 + 退出 = 8 项
         #expect(menu.items.count == 8)
         let conversationItems = Array(menu.items[2...4])
