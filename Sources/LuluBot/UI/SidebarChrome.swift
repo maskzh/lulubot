@@ -24,6 +24,12 @@ enum SidebarMetrics {
     static let agentIconSize: CGFloat = DS.FontSize.md
     /// 侧栏底部工具按钮热区边长
     static let footerButtonSize: CGFloat = 28
+    /// 侧栏底部服务器状态图标容器边长（与右侧图标字号相称，并给状态圆点留出热区内余量）
+    static let footerStatusIconSize: CGFloat = DS.FontSize.xl
+    /// 侧栏底部服务器状态圆点直径（小于输入态圆点，避免盖住服务器图标）
+    static let footerStatusDotSize: CGFloat = DS.Spacing.sm
+    /// 侧栏底部服务器状态圆点相对图标容器右下角的偏移
+    static let footerStatusDotOffset: CGFloat = DS.Spacing.xxs
     /// 搜索框高度
     static let searchFieldHeight: CGFloat = 28
     /// 分段切换器轨道内边距
@@ -112,19 +118,73 @@ struct SidebarSectionSwitcher: View {
     }
 }
 
+/// 侧栏搜索显隐状态机产出的视图副作用
+enum SidebarSearchEffect: Equatable {
+    /// 展开并聚焦搜索框
+    case presentAndFocus
+    /// 清空搜索词并保持展开
+    case clearQuery
+    /// 收起并清空搜索词
+    case dismissAndClear
+    /// 收起搜索框
+    case dismiss
+}
+
+/// 侧栏搜索按需展示状态机（纯逻辑，视图层据此执行聚焦 / 清空等副作用）
+struct SidebarSearchPresentation: Equatable {
+    /// 用户主动展开标记，与搜索词非空共同决定搜索框是否可见
+    private(set) var isPresented = false
+
+    /// 搜索框是否可见：主动展开或搜索词非空（调试路由直接写入 query 时也可见）
+    func isVisible(query: String) -> Bool {
+        isPresented || !query.isEmpty
+    }
+
+    /// 点击顶部搜索按钮：收起态展开聚焦，展开态收起并清空搜索词
+    mutating func toggle(query: String) -> SidebarSearchEffect {
+        if isVisible(query: query) {
+            isPresented = false
+            return query.isEmpty ? .dismiss : .dismissAndClear
+        }
+        isPresented = true
+        return .presentAndFocus
+    }
+
+    /// ⌘F 快捷键：展开并聚焦搜索框
+    mutating func focusShortcut() -> SidebarSearchEffect {
+        isPresented = true
+        return .presentAndFocus
+    }
+
+    /// 搜索框内按 Esc：有搜索词只清空并保持展开，空搜索词则收起
+    mutating func escape(query: String) -> SidebarSearchEffect {
+        if query.isEmpty {
+            isPresented = false
+            return .dismiss
+        }
+        isPresented = true
+        return .clearQuery
+    }
+
+    /// 切换顶部入口：搜索词为空时收起搜索框，有搜索词时不打断
+    mutating func sectionChanged(query: String) {
+        guard query.isEmpty else { return }
+        isPresented = false
+    }
+}
+
 /// 侧栏全局搜索框（原生 NSSearchField）：⌘F 聚焦、Esc 清空，双向绑定 HomeSearchModel.query
 struct SidebarSearchField: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
     let focusToken: Int
+    let onEscape: () -> Void
 
     func makeCoordinator() -> Coordinator {
         let binding = $text
         return Coordinator(onChange: { next in
             if binding.wrappedValue != next { binding.wrappedValue = next }
-        }, onClear: {
-            if !binding.wrappedValue.isEmpty { binding.wrappedValue = "" }
-        }, initialFocusToken: focusToken)
+        }, onEscape: onEscape, initialFocusToken: focusToken)
     }
 
     func makeNSView(context: Context) -> SidebarSearchNSSearchField {
@@ -139,7 +199,12 @@ struct SidebarSearchField: NSViewRepresentable {
         field.target = context.coordinator
         field.action = #selector(Coordinator.performSearch(_:))
         field.onEscape = { [weak coordinator = context.coordinator] in
-            coordinator?.clear()
+            coordinator?.handleEscape()
+        }
+        // 条件渲染后首次挂载立即聚焦，避免首次点击或首次 ⌘F 丢失焦点
+        field.pendingFocus = true
+        DispatchQueue.main.async { [weak field] in
+            field?.focusIfPending()
         }
         return field
     }
@@ -149,9 +214,7 @@ struct SidebarSearchField: NSViewRepresentable {
         context.coordinator.onChange = { next in
             if binding.wrappedValue != next { binding.wrappedValue = next }
         }
-        context.coordinator.onClear = {
-            if !binding.wrappedValue.isEmpty { binding.wrappedValue = "" }
-        }
+        context.coordinator.onEscape = onEscape
         field.placeholderString = placeholder
         if field.stringValue != text {
             field.stringValue = text
@@ -164,17 +227,21 @@ struct SidebarSearchField: NSViewRepresentable {
         }
     }
 
-    /// 搜索框代理：文本变化回写绑定、取消时清空且不传递给窗口关闭
+    static func dismantleNSView(_ field: SidebarSearchNSSearchField, coordinator _: Coordinator) {
+        field.releaseFirstResponder()
+    }
+
+    /// 搜索框代理：文本变化回写绑定、Esc 交给展示状态机
     @MainActor
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         var onChange: (String) -> Void
-        var onClear: () -> Void
+        var onEscape: () -> Void
         /// 上一次已处理的聚焦触发计数
         var lastFocusToken: Int
 
-        init(onChange: @escaping (String) -> Void, onClear: @escaping () -> Void, initialFocusToken: Int) {
+        init(onChange: @escaping (String) -> Void, onEscape: @escaping () -> Void, initialFocusToken: Int) {
             self.onChange = onChange
-            self.onClear = onClear
+            self.onEscape = onEscape
             self.lastFocusToken = initialFocusToken
         }
 
@@ -190,25 +257,54 @@ struct SidebarSearchField: NSViewRepresentable {
 
         func control(_ control: NSControl, textView _: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
-            (control as? NSSearchField)?.stringValue = ""
-            onClear()
+            handleEscape()
             return true
         }
 
-        func clear() {
-            onClear()
+        func handleEscape() {
+            onEscape()
         }
     }
 }
 
-/// 原生搜索框子类：拦截 Esc 取消事件，交给代理清空搜索词而不触发窗口关闭
+/// 原生搜索框子类：拦截 Esc 取消事件，延迟挂载聚焦并在移出窗口时归还第一响应者
 final class SidebarSearchNSSearchField: NSSearchField {
     /// Esc 取消回调
     var onEscape: (() -> Void)?
+    /// 挂载时窗口尚未就绪则在进入窗口后补做聚焦
+    var pendingFocus = false
 
     // 常量不需要主线程隔离：AppKit 在命令派发时调用
     nonisolated override func cancelOperation(_ sender: Any?) {
         MainActor.assumeIsolated { onEscape?() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        focusIfPending()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            releaseFirstResponder()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    /// 首次挂载且窗口就绪时取得第一响应者
+    func focusIfPending() {
+        guard pendingFocus, let window else { return }
+        pendingFocus = false
+        window.makeFirstResponder(self)
+    }
+
+    /// 搜索框或其字段编辑器持有焦点时归还给窗口
+    func releaseFirstResponder() {
+        guard let window else { return }
+        let editor = currentEditor()
+        if window.firstResponder === self || (editor != nil && window.firstResponder === editor) {
+            window.makeFirstResponder(nil)
+        }
     }
 }
 
@@ -405,17 +501,17 @@ struct SidebarServerStatusIcon: View {
 
     var body: some View {
         Image(systemName: icon.symbolName)
-            .font(.system(size: DS.FontSize.lg, weight: .medium))
+            .font(.callout.weight(.medium))
             .foregroundStyle(.secondary)
-            .frame(width: DS.Avatar.sm, height: DS.Avatar.sm)
+            .frame(width: SidebarMetrics.footerStatusIconSize, height: SidebarMetrics.footerStatusIconSize)
             .overlay(alignment: .bottomTrailing) {
                 Circle()
                     .fill(status.color)
-                    .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
+                    .frame(width: SidebarMetrics.footerStatusDotSize, height: SidebarMetrics.footerStatusDotSize)
                     .overlay {
-                        Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: DS.Stroke.hairline)
+                        Circle().strokeBorder(DS.Surface.sidebarBackground, lineWidth: DS.Stroke.hairline)
                     }
-                    .offset(x: DS.Spacing.xxs, y: DS.Spacing.xxs)
+                    .offset(x: SidebarMetrics.footerStatusDotOffset, y: SidebarMetrics.footerStatusDotOffset)
             }
     }
 }

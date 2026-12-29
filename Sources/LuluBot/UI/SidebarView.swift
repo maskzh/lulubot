@@ -17,6 +17,8 @@ struct MacSidebarPane: View {
     @State private var sidebarDialogs = SidebarDialogsModel()
     /// 项目树折叠状态宿主（已归档分区与项目展开）
     @State private var sidebarTreeState = SidebarTreeStateModel()
+    /// 搜索框按需展开 / 收起状态机
+    @State private var searchPresentation = SidebarSearchPresentation()
 
     private struct SidebarPendingBotDelete: Identifiable {
         let bot: Bot
@@ -43,13 +45,18 @@ struct MacSidebarPane: View {
             SidebarHeader(
                 state: state,
                 newMenuAnchor: newMenuAnchor,
+                isSearchVisible: isSearchVisible,
+                onToggleSearch: { toggleSearch() },
                 onNewAction: { presentNewMenu() }
             )
-            SidebarSearchBar(
-                search: state.homeSearch,
-                placeholder: L("搜索", "Search"),
-                focusToken: state.sidebarSearchFocusRevision
-            )
+            if isSearchVisible {
+                SidebarSearchBar(
+                    search: state.homeSearch,
+                    placeholder: L("搜索", "Search"),
+                    focusToken: state.sidebarSearchFocusRevision,
+                    onEscape: { handleSearchEscape() }
+                )
+            }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             SidebarFooter(
@@ -74,6 +81,13 @@ struct MacSidebarPane: View {
         }
         .onChange(of: state.sortedConnections.map(\.id), initial: true) { _, _ in
             state.reconcileServerFilter()
+        }
+        .onChange(of: state.sidebarSearchFocusRevision) { _, _ in
+            // ⌘F：展开搜索框；已挂载时由 focusToken 变化聚焦，首次挂载由 makeNSView 立即聚焦
+            _ = searchPresentation.focusShortcut()
+        }
+        .onChange(of: state.mainNavigation.section) { _, _ in
+            searchPresentation.sectionChanged(query: state.homeSearch.query)
         }
         .confirmationDialog(
             L("删除「\(pendingDeleteBot?.bot.name ?? "")」？", "Delete \"\(pendingDeleteBot?.bot.name ?? "")\"?"),
@@ -152,6 +166,27 @@ struct MacSidebarPane: View {
                 set: { sidebarDialogs.renameThreadTitle = $0 }
             )
         )
+    }
+
+    /// 搜索框是否可见：主动展开或搜索词非空
+    private var isSearchVisible: Bool {
+        searchPresentation.isVisible(query: state.homeSearch.query)
+    }
+
+    /// 顶部搜索按钮：收起态展开聚焦，展开态清空并收起
+    private func toggleSearch() {
+        let effect = searchPresentation.toggle(query: state.homeSearch.query)
+        if effect != .presentAndFocus {
+            state.homeSearch.query = ""
+        }
+    }
+
+    /// 搜索框内 Esc：有搜索词时清空并保持展开，空搜索词时收起
+    private func handleSearchEscape() {
+        let effect = searchPresentation.escape(query: state.homeSearch.query)
+        if effect != .presentAndFocus {
+            state.homeSearch.query = ""
+        }
     }
 
     /// 项目信息 Sheet 是否呈现
@@ -249,10 +284,12 @@ struct MacSidebarPane: View {
     }
 }
 
-/// 侧栏顶部：红绿灯同行右侧的上下文「+」新建按钮 + 三段入口切换器（置于红绿灯下方）
+/// 侧栏顶部：红绿灯同行右侧的搜索与上下文「+」新建按钮 + 三段入口切换器（置于红绿灯下方）
 private struct SidebarHeader: View {
     @Bindable var state: AppState
     let newMenuAnchor: NativeMenuAnchorBox
+    let isSearchVisible: Bool
+    let onToggleSearch: () -> Void
     let onNewAction: () -> Void
 
     private var section: MainSection { state.mainNavigation.section }
@@ -267,22 +304,16 @@ private struct SidebarHeader: View {
 
     var body: some View {
         VStack(spacing: DS.Spacing.md) {
-            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧放上下文新建按钮
+            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧放搜索与上下文新建按钮
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                if section != .artifacts {
-                    Button(action: onNewAction) {
-                        Image(systemName: "plus")
-                            .font(.system(size: DS.FontSize.lg, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: SidebarMetrics.createButtonSize, height: SidebarMetrics.createButtonSize)
-                            .contentShape(Circle())
+                GlassEffectContainer(spacing: DS.Spacing.sm) {
+                    HStack(spacing: DS.Spacing.sm) {
+                        searchButton
+                        if section != .artifacts {
+                            createButton
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .nativeMenuAnchor(newMenuAnchor)
-                    .accessibilityLabel(createLabel)
-                    .help(createLabel)
                 }
             }
             .frame(height: WindowLayout.controlHeight)
@@ -292,6 +323,37 @@ private struct SidebarHeader: View {
         .padding(.horizontal, SidebarMetrics.horizontalPadding)
         .padding(.bottom, DS.Spacing.md)
     }
+
+    /// 搜索按钮：与新建按钮同尺寸同样式，展开态图标用品牌色
+    private var searchButton: some View {
+        Button(action: onToggleSearch) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: DS.FontSize.lg, weight: .semibold))
+                .foregroundStyle(isSearchVisible ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.primary))
+                .frame(width: SidebarMetrics.createButtonSize, height: SidebarMetrics.createButtonSize)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel(L("搜索", "Search"))
+        .help(L("搜索 (⌘F)", "Search (⌘F)"))
+    }
+
+    /// 上下文新建按钮（制品入口隐藏）
+    private var createButton: some View {
+        Button(action: onNewAction) {
+            Image(systemName: "plus")
+                .font(.system(size: DS.FontSize.lg, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: SidebarMetrics.createButtonSize, height: SidebarMetrics.createButtonSize)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .nativeMenuAnchor(newMenuAnchor)
+        .accessibilityLabel(createLabel)
+        .help(createLabel)
+    }
 }
 
 /// 侧栏搜索框宿主：绑定共享搜索模型并放在分段切换器下方
@@ -299,9 +361,10 @@ private struct SidebarSearchBar: View {
     @Bindable var search: HomeSearchModel<ConversationModels>
     let placeholder: String
     let focusToken: Int
+    let onEscape: () -> Void
 
     var body: some View {
-        SidebarSearchField(text: $search.query, placeholder: placeholder, focusToken: focusToken)
+        SidebarSearchField(text: $search.query, placeholder: placeholder, focusToken: focusToken, onEscape: onEscape)
             .frame(height: SidebarMetrics.searchFieldHeight)
             .padding(.horizontal, SidebarMetrics.horizontalPadding)
             .padding(.bottom, DS.Spacing.md)
