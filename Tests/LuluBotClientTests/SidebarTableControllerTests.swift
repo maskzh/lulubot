@@ -618,37 +618,125 @@ struct SidebarTableControllerTests {
         #expect(!heightsSource.contains("projectTreeIndent"))
     }
 
-    @Test("侧栏列表顶部留白收口进滚动视图，三入口与搜索框下方无不可见空白带")
+    @Test("侧栏列表顶部留白收口进滚动视图，悬浮顶部控件高度与首行位置确定性一致")
     func sidebarListTopInsetContract() throws {
         #expect(SidebarMetrics.listTopInset == DS.Spacing.xl)
-        #expect(SidebarTableController.scrollContentInsets.top == SidebarMetrics.listTopInset)
-        #expect(SidebarTableController.scrollContentInsets.left == 0)
-        #expect(SidebarTableController.scrollContentInsets.bottom == DS.Spacing.sm)
-        #expect(SidebarTableController.scrollContentInsets.right == 0)
+        let collapsedHeader = WindowLayout.sidebarHeaderHeight
+            + DS.Spacing.md
+            + SidebarMetrics.switcherItemHeight
+            + SidebarMetrics.switcherTrackPadding * 2
+        #expect(SidebarMetrics.floatingHeaderHeight(showsSearch: false) == collapsedHeader)
+        #expect(
+            SidebarMetrics.floatingHeaderHeight(showsSearch: true)
+                == collapsedHeader + DS.Spacing.md + SidebarMetrics.searchFieldHeight
+        )
+        #expect(
+            SidebarMetrics.listContentTopInset(showsSearch: false)
+                == SidebarMetrics.floatingHeaderHeight(showsSearch: false) + SidebarMetrics.listTopInset
+        )
+        #expect(
+            SidebarMetrics.listContentTopInset(showsSearch: true)
+                == SidebarMetrics.floatingHeaderHeight(showsSearch: true) + SidebarMetrics.listTopInset
+        )
+
+        for showsSearch in [false, true] {
+            let insets = SidebarTableController.scrollContentInsets(showsSearch: showsSearch)
+            #expect(insets.top == SidebarMetrics.listContentTopInset(showsSearch: showsSearch))
+            #expect(insets.left == 0)
+            #expect(insets.bottom == DS.Spacing.sm)
+            #expect(insets.right == 0)
+        }
 
         let controller = try Self.codeLines("Sources/LuluBot/UI/SidebarTableController.swift")
-        #expect(controller.contains("scrollView.contentInsets = Self.scrollContentInsets"))
+        #expect(controller.contains("scrollView.contentInsets = Self.contentInsets(top: topContentInset)"))
+        #expect(controller.contains("scrollView.contentInsets = Self.contentInsets(top: newTop)"))
+        #expect(controller.contains("clipView.scroll(to: newOrigin)"))
+        #expect(controller.contains("func update(showsSearch: Bool)"))
+        #expect(!controller.contains("GeometryReader"))
 
-        // 三入口底边直接贴齐滚动区顶边：SidebarHeader 不保留底部内补
+        // 顶部控件透明悬浮在完整高度的列表之上，渐隐层与头部不拦截命中
         let sidebar = try Self.codeLines("Sources/LuluBot/UI/SidebarView.swift")
+        #expect(sidebar.contains("ZStack(alignment: .top) {"))
+        #expect(sidebar.contains("EdgeFadeOverlay("))
+        #expect(sidebar.contains("edge: .top"))
+        #expect(sidebar.contains("edgeInset: WindowLayout.sidebarHeaderHeight"))
+        #expect(sidebar.contains("height: SidebarMetrics.floatingHeaderHeight(showsSearch: isSearchVisible) + WindowLayout.edgeFadeFeather"))
+        #expect(sidebar.contains("color: DS.Surface.sidebarBackground"))
+        #expect(sidebar.contains(".allowsHitTesting(false)"))
+        #expect(!sidebar.contains("WindowDragGesture"))
         let headerStart = try #require(sidebar.range(of: "private struct SidebarHeader"))
         let searchStart = try #require(sidebar.range(of: "private struct SidebarSearchBar"))
         let headerBlock = String(sidebar[headerStart.lowerBound..<searchStart.lowerBound])
         let searchBlock = String(sidebar[searchStart.lowerBound...])
         #expect(!headerBlock.contains(".padding(.bottom"))
+        #expect(!headerBlock.contains(".background"))
         // 搜索框顶部与三入口拉开间距，底部不留内补，结果同样可滚到搜索框下缘
         #expect(searchBlock.contains(".padding(.top, DS.Spacing.md)"))
         #expect(!searchBlock.contains(".padding(.bottom"))
-        // 侧栏纵向容器零间距，滚动区顶边紧邻上方控件
+        #expect(!searchBlock.contains(".background"))
+        // 侧栏纵向容器零间距，悬浮层覆盖在列表之上
         #expect(sidebar.contains("VStack(spacing: 0) {"))
 
-        // 制品筛选短列表与表格列表共用统一顶部留白，底部保持 8pt
+        // 分段切换器保留原版手写轨道与选中态白胶囊，不使用原生分段控件或玻璃
+        let chrome = try Self.codeLines("Sources/LuluBot/UI/SidebarChrome.swift")
+        #expect(chrome.contains(".background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))"))
+        #expect(chrome.contains("DS.Surface.sidebarSegmentFill"))
+        #expect(chrome.contains("SidebarMetrics.switcherTrackPadding"))
+        #expect(chrome.contains("SidebarMetrics.switcherItemHeight"))
+        #expect(!chrome.contains("NSSegmentedControl"))
+        #expect(!chrome.contains(".glassEffect"))
+
+        // 制品筛选短列表与表格列表共用动态顶部留白，底部保持 8pt
         let lists = try Self.codeLines("Sources/LuluBot/UI/SidebarLists.swift")
         let artifactStart = try #require(lists.range(of: "struct SidebarArtifactFilterList"))
         let artifactEnd = try #require(lists.range(of: "enum SidebarSearchSectionKind"))
         let artifactBlock = String(lists[artifactStart.lowerBound..<artifactEnd.lowerBound])
-        #expect(artifactBlock.contains(".padding(.top, SidebarMetrics.listTopInset)"))
+        #expect(artifactBlock.contains(".padding(.top, SidebarMetrics.listContentTopInset(showsSearch: showsSearch))"))
         #expect(artifactBlock.contains(".padding(.bottom, DS.Spacing.md)"))
+    }
+
+    @Test("搜索框展开 / 收起时顶部内边距动态更新，顶部附近贴住新留白、远距滚动保持文档位移")
+    func topContentInsetDynamicUpdate() {
+        let collapsed = SidebarTableController.scrollContentInsets(showsSearch: false).top
+        let expanded = SidebarTableController.scrollContentInsets(showsSearch: true).top
+        #expect(expanded - collapsed == SidebarMetrics.searchFieldHeight + DS.Spacing.md)
+
+        // 顶部静止：展开 / 收起始终贴住新的顶部留白
+        let expandedFromTop = SidebarTableController.clipOriginPreservingTop(
+            origin: CGPoint(x: 0, y: -collapsed),
+            previousTopInset: collapsed,
+            newTopInset: expanded
+        )
+        #expect(expandedFromTop == CGPoint(x: 0, y: -expanded))
+        let collapsedFromTop = SidebarTableController.clipOriginPreservingTop(
+            origin: CGPoint(x: 0, y: -expanded),
+            previousTopInset: expanded,
+            newTopInset: collapsed
+        )
+        #expect(collapsedFromTop == CGPoint(x: 0, y: -collapsed))
+
+        // 顶部附近（小幅滚动）：回到新的顶部留白
+        let nearTop = SidebarTableController.clipOriginPreservingTop(
+            origin: CGPoint(x: 0, y: -collapsed + SidebarTableController.nearTopTolerance / 2),
+            previousTopInset: collapsed,
+            newTopInset: expanded
+        )
+        #expect(nearTop == CGPoint(x: 0, y: -expanded))
+
+        // 远离顶部：可见文档位移保持不变，不跳回顶部
+        let scrolled: CGFloat = 240
+        let expandedOrigin = SidebarTableController.clipOriginPreservingTop(
+            origin: CGPoint(x: 0, y: scrolled - collapsed),
+            previousTopInset: collapsed,
+            newTopInset: expanded
+        )
+        #expect(abs((expandedOrigin.y + expanded) - scrolled) < 0.001)
+        let collapsedOrigin = SidebarTableController.clipOriginPreservingTop(
+            origin: expandedOrigin,
+            previousTopInset: expanded,
+            newTopInset: collapsed
+        )
+        #expect(abs((collapsedOrigin.y + collapsed) - scrolled) < 0.001)
     }
 
     // MARK: - 源码守卫

@@ -55,6 +55,8 @@ struct SidebarConversationCell: View {
 /// 侧栏制品筛选导航（短列表保持 SwiftUI）：类型分组绑定共享 ArtifactModel.selectedKind，多服时显示服务器分组
 struct SidebarArtifactFilterList: View {
     @Bindable var state: AppState
+    /// 顶部搜索框是否展开：决定列表顶部悬浮控件留白高度
+    let showsSearch: Bool
 
     var body: some View {
         let model = state.artifactModel
@@ -97,7 +99,7 @@ struct SidebarArtifactFilterList: View {
                 }
             }
             .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
-            .padding(.top, SidebarMetrics.listTopInset)
+            .padding(.top, SidebarMetrics.listContentTopInset(showsSearch: showsSearch))
             .padding(.bottom, DS.Spacing.md)
         }
         .scrollIndicators(.never)

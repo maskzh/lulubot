@@ -42,23 +42,39 @@ struct MacSidebarPane: View {
             set: { if !$0 { newProjectConnection = nil } }
         )
         VStack(spacing: 0) {
-            SidebarHeader(
-                state: state,
-                newMenuAnchor: newMenuAnchor,
-                isSearchVisible: isSearchVisible,
-                onToggleSearch: { toggleSearch() },
-                onNewAction: { presentNewMenu() }
-            )
-            if isSearchVisible {
-                SidebarSearchBar(
-                    search: state.homeSearch,
-                    placeholder: L("搜索", "Search"),
-                    focusToken: state.sidebarSearchFocusRevision,
-                    onEscape: { handleSearchEscape() }
-                )
+            ZStack(alignment: .top) {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .top) {
+                        EdgeFadeOverlay(
+                            edge: .top,
+                            height: SidebarMetrics.floatingHeaderHeight(showsSearch: isSearchVisible) + WindowLayout.edgeFadeFeather,
+                            edgeInset: WindowLayout.sidebarHeaderHeight,
+                            color: DS.Surface.sidebarBackground
+                        )
+                        .allowsHitTesting(false)
+                    }
+                // 顶部控件透明悬浮在列表之上，不画不透明背景块
+                VStack(spacing: 0) {
+                    SidebarHeader(
+                        state: state,
+                        newMenuAnchor: newMenuAnchor,
+                        isSearchVisible: isSearchVisible,
+                        onToggleSearch: { toggleSearch() },
+                        onNewAction: { presentNewMenu() }
+                    )
+                    if isSearchVisible {
+                        SidebarSearchBar(
+                            search: state.homeSearch,
+                            placeholder: L("搜索", "Search"),
+                            focusToken: state.sidebarSearchFocusRevision,
+                            onEscape: { handleSearchEscape() }
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
             }
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             SidebarFooter(
                 state: state,
                 onShowShortcuts: { state.shortcutsToggleRevision += 1 },
@@ -222,12 +238,13 @@ struct MacSidebarPane: View {
                 dialogs: sidebarDialogs,
                 treeState: sidebarTreeState,
                 mode: sidebarTableMode,
+                showsSearch: isSearchVisible,
                 onRequestDeleteBot: { bot, ref, connection in
                     pendingDeleteBot = SidebarPendingBotDelete(bot: bot, ref: ref, connection: connection)
                 }
             )
         } else {
-            SidebarArtifactFilterList(state: state)
+            SidebarArtifactFilterList(state: state, showsSearch: isSearchVisible)
         }
     }
 

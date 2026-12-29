@@ -75,8 +75,27 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
     private let treeState: SidebarTreeStateModel
     private let onRequestDeleteBot: (Bot, ConversationRef, MacConnection) -> Void
 
-    /// 侧栏表格滚动区内容内边距：顶部留白收口进滚动视图内部，底部留少量呼吸间隙
-    static let scrollContentInsets = NSEdgeInsets(top: SidebarMetrics.listTopInset, left: 0, bottom: DS.Spacing.sm, right: 0)
+    /// 列表视为「停在顶部附近」的最大文档位移：搜索框展开 / 收起时回到新的顶部留白
+    static let nearTopTolerance: CGFloat = DS.Spacing.xxl
+
+    /// 侧栏表格滚动区内容内边距：顶部为悬浮控件高度 + 列表顶部留白（随搜索框显隐变化），底部留少量呼吸间隙
+    static func scrollContentInsets(showsSearch: Bool) -> NSEdgeInsets {
+        contentInsets(top: SidebarMetrics.listContentTopInset(showsSearch: showsSearch))
+    }
+
+    /// 按顶部内边距构造滚动区内容内边距
+    private static func contentInsets(top: CGFloat) -> NSEdgeInsets {
+        NSEdgeInsets(top: top, left: 0, bottom: DS.Spacing.sm, right: 0)
+    }
+
+    /// 顶部内边距变化后应保持的 clipView 原点：原本停在顶部附近时紧贴新留白，否则保持当前可见文档位移
+    static func clipOriginPreservingTop(origin: CGPoint, previousTopInset: CGFloat, newTopInset: CGFloat) -> CGPoint {
+        let documentOffset = origin.y + previousTopInset
+        if documentOffset <= nearTopTolerance {
+            return CGPoint(x: origin.x, y: -newTopInset)
+        }
+        return CGPoint(x: origin.x, y: origin.y + previousTopInset - newTopInset)
+    }
 
     let scrollView = SidebarScrollView()
     let tableView = SidebarTableView()
@@ -92,6 +111,8 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
     private var observationGeneration: UInt64 = 0
     /// 是否已有排队中的结构刷新
     private var hasScheduledRefresh = false
+    /// 当前滚动区顶部内容内边距（随搜索框展开 / 收起动态更新）
+    private(set) var topContentInset: CGFloat = SidebarMetrics.listContentTopInset(showsSearch: false)
 
     init(
         state: AppState,
@@ -119,7 +140,7 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = false
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = Self.scrollContentInsets
+        scrollView.contentInsets = Self.contentInsets(top: topContentInset)
         root.addSubview(scrollView)
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -169,6 +190,28 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         mode = newMode
         guard isViewLoaded else { return }
         startObserving(forceReload: true)
+    }
+
+    /// 外部搜索框显隐变化：同步更新滚动区顶部内边距并保持首行位置
+    func update(showsSearch: Bool) {
+        updateTopContentInset(SidebarMetrics.listContentTopInset(showsSearch: showsSearch))
+    }
+
+    /// 动态更新顶部内容内边距：列表停在顶部附近时紧贴新留白，其余情况保持当前可见文档位移
+    func updateTopContentInset(_ newTop: CGFloat) {
+        let previousTop = topContentInset
+        guard abs(previousTop - newTop) > 0.5 else { return }
+        topContentInset = newTop
+        guard isViewLoaded else { return }
+        let clipView = scrollView.contentView
+        let newOrigin = Self.clipOriginPreservingTop(
+            origin: clipView.bounds.origin,
+            previousTopInset: previousTop,
+            newTopInset: newTop
+        )
+        scrollView.contentInsets = Self.contentInsets(top: newTop)
+        clipView.scroll(to: newOrigin)
+        scrollView.reflectScrolledClipView(clipView)
     }
 
     // MARK: - 表格配置
@@ -390,20 +433,25 @@ struct SidebarTableHost: NSViewControllerRepresentable {
     let dialogs: SidebarDialogsModel
     let treeState: SidebarTreeStateModel
     let mode: SidebarListMode
+    /// 顶部搜索框是否展开：决定列表顶部悬浮控件留白高度
+    let showsSearch: Bool
     let onRequestDeleteBot: (Bot, ConversationRef, MacConnection) -> Void
 
     func makeNSViewController(context _: Context) -> SidebarTableController {
-        SidebarTableController(
+        let controller = SidebarTableController(
             state: state,
             actions: actions,
             dialogs: dialogs,
             treeState: treeState,
             onRequestDeleteBot: onRequestDeleteBot
         )
+        controller.update(showsSearch: showsSearch)
+        return controller
     }
 
     func updateNSViewController(_ controller: SidebarTableController, context _: Context) {
         controller.update(mode: mode)
+        controller.update(showsSearch: showsSearch)
     }
 }
 
@@ -414,6 +462,8 @@ struct SidebarTableContainer: View {
     let dialogs: SidebarDialogsModel
     let treeState: SidebarTreeStateModel
     let mode: SidebarListMode
+    /// 顶部搜索框是否展开：透传表格控制器动态调整顶部留白
+    let showsSearch: Bool
     let onRequestDeleteBot: (Bot, ConversationRef, MacConnection) -> Void
 
     var body: some View {
@@ -423,6 +473,7 @@ struct SidebarTableContainer: View {
             dialogs: dialogs,
             treeState: treeState,
             mode: mode,
+            showsSearch: showsSearch,
             onRequestDeleteBot: onRequestDeleteBot
         )
         .overlay(alignment: .top) {

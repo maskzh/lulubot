@@ -52,6 +52,16 @@ enum SidebarMetrics {
     static let previewLineLimit = 2
     /// 搜索结果分组之间额外留白：补足表格统一行间距之外的组间距离
     static let searchGroupGap: CGFloat = DS.Spacing.xl - rowSpacing
+    /// 悬浮顶部控件总高度：红绿灯同行按钮 + 分段切换器，展开搜索时再计入搜索框高度与上间距
+    static func floatingHeaderHeight(showsSearch: Bool) -> CGFloat {
+        let headerHeight = WindowLayout.sidebarHeaderHeight + DS.Spacing.md + switcherItemHeight + switcherTrackPadding * 2
+        let searchHeight = showsSearch ? DS.Spacing.md + searchFieldHeight : 0
+        return headerHeight + searchHeight
+    }
+    /// 列表首行顶部内边距：悬浮顶部控件高度 + 列表顶部留白（静止时首行紧贴顶部控件下方）
+    static func listContentTopInset(showsSearch: Bool) -> CGFloat {
+        floatingHeaderHeight(showsSearch: showsSearch) + listTopInset
+    }
 }
 
 /// 主窗口一级入口在侧栏里的展示文案与图标
