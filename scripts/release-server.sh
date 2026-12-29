@@ -10,7 +10,13 @@ TAP_REPO="maskzh/homebrew-tap"
 BIN_NAME="lulubot"
 # formula 名（桌面端 cask 已占用 lulubot，避免 Homebrew 同名冲突）
 FORMULA_TOKEN="lulubot-server"
-VERSION="${1:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${ROOT_DIR}/AppBundle/Info.plist")}"
+if [ -n "${1:-}" ]; then
+  VERSION="$1"
+elif [ -x /usr/libexec/PlistBuddy ]; then
+  VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${ROOT_DIR}/AppBundle/Info.plist")"
+else
+  VERSION="$(python3 -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["CFBundleShortVersionString"])' "${ROOT_DIR}/AppBundle/Info.plist")"
+fi
 # 发布平台列表（GOOS/GOARCH；macOS 仅 arm64，与桌面端一致）
 PLATFORMS=("darwin/arm64" "linux/amd64" "linux/arm64")
 
@@ -114,6 +120,7 @@ if ! grep -q "${FORMULA_TOKEN}" "${WORK_DIR}/tap/README.md"; then
 fi
 git -C "${WORK_DIR}/tap" add -A
 git -C "${WORK_DIR}/tap" commit --quiet -m "${FORMULA_TOKEN} ${VERSION}"
+git -C "${WORK_DIR}/tap" pull --rebase --quiet
 git -C "${WORK_DIR}/tap" push --quiet
 
 echo "已发布 ${TAG}：brew install ${TAP_REPO%%/*}/tap/${FORMULA_TOKEN}"

@@ -79,6 +79,7 @@ if ! grep -q "maskzh/tap/${CASK_TOKEN}" "${WORK_DIR}/tap/README.md"; then
 fi
 git -C "${WORK_DIR}/tap" add -A
 git -C "${WORK_DIR}/tap" commit --quiet -m "${CASK_TOKEN} ${VERSION}"
+git -C "${WORK_DIR}/tap" pull --rebase --quiet
 git -C "${WORK_DIR}/tap" push --quiet
 
 echo "已发布 ${TAG}：brew install --cask maskzh/tap/${CASK_TOKEN}"

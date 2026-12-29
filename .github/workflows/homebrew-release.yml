@@ -1,4 +1,5 @@
-# 主干分支版本号更新后自动构建并发布桌面端 Cask 与 lulubot-server Formula 到 Homebrew tap（maskzh/homebrew-tap）
+# 主干分支版本号更新后自动构建并发布到 Homebrew tap（maskzh/homebrew-tap）
+# 拆分为独立 job：Server 在 ubuntu-latest 秒级交叉编译发布，桌面端在 macos-26 独立构建发布。
 name: homebrew-release
 
 on:
@@ -12,39 +13,82 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  release-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 检查是否需要发布 Server
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || github.token }}
+        run: |
+          VERSION="$(python3 -c 'import plistlib; print(plistlib.load(open("AppBundle/Info.plist", "rb"))["CFBundleShortVersionString"])')"
+          TAG="lulubot-server-v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          if gh release view "${TAG}" -R maskzh/homebrew-tap >/dev/null 2>&1; then
+            echo "${TAG} 已存在，跳过 Server 发布。"
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "检测到未发布 Server 版本 ${TAG}。"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 校验 HOMEBREW_TAP_TOKEN
+        if: steps.check.outputs.should_release == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "${TAP_TOKEN}" ]; then
+            echo "::error::缺少仓库 Secret HOMEBREW_TAP_TOKEN（需对 maskzh/homebrew-tap 具备 Contents: Read and write 权限）"
+            exit 1
+          fi
+
+      - name: 安装 Go
+        if: steps.check.outputs.should_release == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: 配置 Git 与 gh 鉴权
+        if: steps.check.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+
+      - name: 构建并发布 Server Formula
+        if: steps.check.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: ./scripts/release-server.sh "${{ steps.check.outputs.version }}"
+
+  release-app:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
-      - name: 检查是否需要发布
+      - name: 检查是否需要发布桌面端
         id: check
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || github.token }}
         run: |
           VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' AppBundle/Info.plist)"
-          APP_TAG="lulubot-v${VERSION}"
-          SERVER_TAG="lulubot-server-v${VERSION}"
+          TAG="lulubot-v${VERSION}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
-          if gh release view "${APP_TAG}" -R maskzh/homebrew-tap >/dev/null 2>&1; then
-            echo "${APP_TAG} 已存在，跳过桌面端发布。"
-            echo "should_release_app=false" >> "$GITHUB_OUTPUT"
+          if gh release view "${TAG}" -R maskzh/homebrew-tap >/dev/null 2>&1; then
+            echo "${TAG} 已存在，跳过桌面端发布。"
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
           else
-            echo "检测到未发布桌面端版本 ${APP_TAG}。"
-            echo "should_release_app=true" >> "$GITHUB_OUTPUT"
-          fi
-
-          if gh release view "${SERVER_TAG}" -R maskzh/homebrew-tap >/dev/null 2>&1; then
-            echo "${SERVER_TAG} 已存在，跳过 Server 发布。"
-            echo "should_release_server=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "检测到未发布 Server 版本 ${SERVER_TAG}。"
-            echo "should_release_server=true" >> "$GITHUB_OUTPUT"
+            echo "检测到未发布桌面端版本 ${TAG}。"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: 校验 HOMEBREW_TAP_TOKEN
-        if: steps.check.outputs.should_release_app == 'true' || steps.check.outputs.should_release_server == 'true'
+        if: steps.check.outputs.should_release == 'true'
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
@@ -54,18 +98,18 @@ jobs:
           fi
 
       - name: 选择 Xcode
-        if: steps.check.outputs.should_release_app == 'true'
+        if: steps.check.outputs.should_release == 'true'
         run: sudo xcode-select -s /Applications/Xcode.app
 
       - name: 安装 Go
-        if: steps.check.outputs.should_release_app == 'true' || steps.check.outputs.should_release_server == 'true'
+        if: steps.check.outputs.should_release == 'true'
         uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
 
       - name: 缓存 SwiftPM 依赖
-        if: steps.check.outputs.should_release_app == 'true'
+        if: steps.check.outputs.should_release == 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -76,7 +120,7 @@ jobs:
             spm-${{ runner.os }}-
 
       - name: 配置 Git 与 gh 鉴权
-        if: steps.check.outputs.should_release_app == 'true' || steps.check.outputs.should_release_server == 'true'
+        if: steps.check.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
@@ -85,13 +129,7 @@ jobs:
           gh auth setup-git
 
       - name: 构建并发布桌面端 Cask
-        if: steps.check.outputs.should_release_app == 'true'
+        if: steps.check.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: ./scripts/release.sh
-
-      - name: 构建并发布 Server Formula
-        if: steps.check.outputs.should_release_server == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: ./scripts/release-server.sh "${{ steps.check.outputs.version }}"
