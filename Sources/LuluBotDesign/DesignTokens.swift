@@ -135,6 +135,18 @@ public enum DS {
         public static let detail: CGFloat = pt(88)
         /// 叠放成员头像之间的卡片底色描边宽度（防止头像粘连并透出卡片底）
         public static let stackedRimWidth: CGFloat = pt(1.5)
+        /// 原生菜单项成员头像直径（Mac 18pt、iOS 24pt，与各端菜单行高相称）
+        #if os(iOS)
+        public static let menuSide: CGFloat = 24
+        #else
+        public static let menuSide: CGFloat = 18
+        #endif
+        /// 原生菜单项成员头像画布安全留白（Mac 1pt、iOS 2pt，为金星与鹿角外探留出空间，普通成员与 Lead 同画布保持圆心一致）
+        #if os(iOS)
+        public static let menuCanvasInset: CGFloat = 2
+        #else
+        public static let menuCanvasInset: CGFloat = 1
+        #endif
     }
 
     /// 固定点数字号阶梯：仅用于需要精确字号的紧凑元素（卡片、角标），其余一律用系统语义字号

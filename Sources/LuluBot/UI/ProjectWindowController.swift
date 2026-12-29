@@ -167,7 +167,8 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
                     resolveMembers: { [weak self] in
                         guard let self else { return [] }
                         return self.context.connection?.session.mirror.members(of: self.projectWindowState.projectRef.projectId) ?? []
-                    }
+                    },
+                    remoteFiles: connection?.session.remoteFiles
                 ) { [weak self] bot in
                     guard let self, let connection = self.context.connection,
                           let project = connection.session.mirror.project(id: self.projectWindowState.projectRef.projectId) else { return }

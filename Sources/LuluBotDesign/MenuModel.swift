@@ -1,18 +1,15 @@
 import Foundation
+import LuluBotClient
+import LuluBotCore
 
 // 平台无关的声明式菜单模型（Mac 与 iOS 共用）：一份菜单定义交给各端原生渲染器
 // （iOS `UIMenu`、Mac `NSMenu`），不在 SwiftUI 里使用系统自带的菜单视图与右键修饰符。
 
-/// 菜单系统符号的语义着色（只暴露语义名，不暴露裸颜色值）
-public enum MenuIconTint: Equatable, Sendable {
-    /// Lead 星标金黄色（与头像徽标金星一致，不用品牌焦糖色）
-    case leadGold
-}
-
-/// 菜单图标：SF Symbol 名（可带语义着色）或资源图片名（Agent 品牌图标用资源图片并保留原色）
+/// 菜单图标：SF Symbol 名、资源图片名（Agent 品牌图标用资源图片并保留原色）或 Bot 圆形头像（Lead 带右下角金星徽标）
 public enum MenuIcon: Equatable, Sendable {
-    case systemImage(String, tint: MenuIconTint? = nil)
+    case systemImage(String)
     case assetImage(String)
+    case botAvatar(Bot, isLead: Bool = false)
 }
 
 /// 菜单快捷键修饰键（只有 Mac 渲染器展示并响应，iOS 忽略）
@@ -137,10 +134,13 @@ public struct MenuElement {
 public struct MenuModel {
     public var title: String?
     public var elements: [MenuElement]
+    /// 渲染远程自定义头像图片所用的连接文件缓存；不涉及远程头像的菜单保持 nil
+    public var remoteFiles: RemoteFiles?
 
-    public init(title: String? = nil, elements: [MenuElement]) {
+    public init(title: String? = nil, elements: [MenuElement], remoteFiles: RemoteFiles? = nil) {
         self.title = title
         self.elements = elements
+        self.remoteFiles = remoteFiles
     }
 
     /// 没有任何可见元素时不弹菜单

@@ -1,3 +1,6 @@
+import LuluBotClient
+import LuluBotCore
+import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -11,10 +14,10 @@ public enum NativeMenuBuilder {
     /// 构建 iOS 原生菜单；分隔线与分组渲染成 iOS 菜单的组间分隔线
     public static func uiMenu(_ model: MenuModel) -> UIMenu
     {
-        UIMenu(title: model.title ?? "", children: uiElements(model.elements))
+        UIMenu(title: model.title ?? "", children: uiElements(model.elements, remoteFiles: model.remoteFiles))
     }
 
-    private static func uiElements(_ elements: [MenuElement]) -> [UIMenuElement] {
+    private static func uiElements(_ elements: [MenuElement], remoteFiles: RemoteFiles?) -> [UIMenuElement] {
         // 按分隔线 / 分组切段：iOS 菜单没有分隔元素，只能用内联子菜单的边界画分隔线
         var segments: [(title: String?, items: [UIMenuElement])] = []
         var current: [UIMenuElement] = []
@@ -36,14 +39,18 @@ public enum NativeMenuBuilder {
                 flush()
             case .group(let title, let children):
                 flush()
-                let items = uiElements(children)
+                let items = uiElements(children, remoteFiles: remoteFiles)
                 if !items.isEmpty {
                     segments.append((title, items))
                 }
             case .action(let action):
-                current.append(uiAction(action))
+                current.append(uiAction(action, remoteFiles: remoteFiles))
             case .submenu(let title, let icon, let children):
-                current.append(UIMenu(title: title, image: icon?.uiImage, children: uiElements(children)))
+                current.append(UIMenu(
+                    title: title,
+                    image: icon?.uiImage(remoteFiles: remoteFiles),
+                    children: uiElements(children, remoteFiles: remoteFiles)
+                ))
             }
         }
         flush()
@@ -57,7 +64,7 @@ public enum NativeMenuBuilder {
         }
     }
 
-    private static func uiAction(_ action: MenuAction) -> UIAction {
+    private static func uiAction(_ action: MenuAction, remoteFiles: RemoteFiles?) -> UIAction {
         var attributes: UIMenuElement.Attributes = []
         if !action.isEnabled {
             attributes.insert(.disabled)
@@ -68,7 +75,7 @@ public enum NativeMenuBuilder {
         return UIAction(
             title: action.title,
             subtitle: action.subtitle,
-            image: action.icon?.uiImage,
+            image: action.icon?.uiImage(remoteFiles: remoteFiles),
             identifier: nil,
             discoverabilityTitle: nil,
             attributes: attributes,
@@ -84,11 +91,11 @@ public enum NativeMenuBuilder {
         let menu = NSMenu(title: model.title ?? "")
         // 状态由模型决定，不让 AppKit 按响应链自动启用 / 禁用
         menu.autoenablesItems = false
-        append(model.elements, to: menu)
+        append(model.elements, to: menu, remoteFiles: model.remoteFiles)
         return menu
     }
 
-    private static func append(_ elements: [MenuElement], to menu: NSMenu) {
+    private static func append(_ elements: [MenuElement], to menu: NSMenu, remoteFiles: RemoteFiles?) {
         for element in elements {
             switch element.content {
             case .separator:
@@ -97,13 +104,13 @@ public enum NativeMenuBuilder {
                 if let title {
                     menu.addItem(.sectionHeader(title: title))
                 }
-                append(children, to: menu)
+                append(children, to: menu, remoteFiles: remoteFiles)
             case .submenu(let title, let icon, let children):
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                setImage(icon, on: item)
+                setImage(icon, on: item, remoteFiles: remoteFiles)
                 let submenu = NSMenu(title: title)
                 submenu.autoenablesItems = false
-                append(children, to: submenu)
+                append(children, to: submenu, remoteFiles: remoteFiles)
                 item.submenu = submenu
                 menu.addItem(item)
             case .action(let action):
@@ -112,7 +119,12 @@ public enum NativeMenuBuilder {
                 item.target = box
                 // target 不持有对象，用 representedObject 保住闭包
                 item.representedObject = box
-                setImage(action.icon, on: item, tint: action.role == .destructive ? .systemRed : nil)
+                setImage(
+                    action.icon,
+                    on: item,
+                    tint: action.role == .destructive ? .systemRed : nil,
+                    remoteFiles: remoteFiles
+                )
                 item.isEnabled = action.isEnabled
                 item.state = action.isChecked ? .on : .off
                 item.subtitle = action.subtitle
@@ -132,8 +144,8 @@ public enum NativeMenuBuilder {
 
     /// macOS 27 起 AppKit 默认隐藏菜单项图片，模型里给了图标就要求始终显示；
     /// tint 用于删除类菜单项：系统符号图标与红色标题同色（模板图会被菜单染成文字色）
-    private static func setImage(_ icon: MenuIcon?, on item: NSMenuItem, tint: NSColor? = nil) {
-        guard var image = icon?.nsImage else { return }
+    private static func setImage(_ icon: MenuIcon?, on item: NSMenuItem, tint: NSColor? = nil, remoteFiles: RemoteFiles?) {
+        guard var image = icon?.nsImage(remoteFiles: remoteFiles) else { return }
         if let tint, image.isTemplate, let tinted = image.withSymbolConfiguration(.init(paletteColors: [tint])) {
             tinted.isTemplate = false
             image = tinted
@@ -142,6 +154,59 @@ public enum NativeMenuBuilder {
         if #available(macOS 27.0, *) {
             item.preferredImageVisibility = .visible
         }
+    }
+    #endif
+
+    /// 头像画布边长：头像直径外预留安全留白，普通成员与 Lead 同画布保证圆心与直径严格一致
+    private static var avatarCanvasSide: CGFloat {
+        DS.Avatar.menuSide + DS.Avatar.menuCanvasInset * 2
+    }
+
+    /// 成员头像内容：复用唯一真源 `BotAvatarView`，Lead 在右下角叠加金黄色星标徽标
+    private static func avatarContent(bot: Bot, isLead: Bool, remoteFiles: RemoteFiles?) -> some View {
+        let side = DS.Avatar.menuSide
+        let image = loadedAvatarImage(for: bot, remoteFiles: remoteFiles)
+        let avatar = BotAvatarView(bot: bot, size: side, image: image)
+        return Group {
+            if isLead {
+                avatar.botStatusBadge(state: .idle, avatarSize: side, isLead: true)
+            } else {
+                avatar
+            }
+        }
+        .padding(DS.Avatar.menuCanvasInset)
+        .frame(width: avatarCanvasSide, height: avatarCanvasSide)
+    }
+
+    /// 自定义头像路径优先按连接隔离的 RemoteFiles 加载，未命中再回退单服兼容入口
+    private static func loadedAvatarImage(for bot: Bot, remoteFiles: RemoteFiles?) -> Image? {
+        guard let path = bot.avatar, path.hasPrefix("/") else { return nil }
+        return remoteFiles.flatMap { BotAvatarImages.loadForFiles?(path, $0) } ?? BotAvatarImages.load?(path)
+    }
+
+    #if canImport(UIKit)
+    /// 渲染头像位图：注入当前实时深浅色与至少 2x 缩放，固定原色渲染不随菜单着色
+    fileprivate static func avatarImage(bot: Bot, isLead: Bool, remoteFiles: RemoteFiles?) -> UIImage? {
+        let traits = UITraitCollection.current
+        let content = avatarContent(bot: bot, isLead: isLead, remoteFiles: remoteFiles)
+            .environment(\.colorScheme, traits.userInterfaceStyle == .dark ? .dark : .light)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = max(traits.displayScale, 2)
+        return renderer.uiImage?.withRenderingMode(.alwaysOriginal)
+    }
+    #elseif canImport(AppKit)
+    /// 渲染头像位图：注入当前实时深浅色与至少 2x 缩放，逻辑尺寸为画布点数，原色且模板属性为 false
+    fileprivate static func avatarImage(bot: Bot, isLead: Bool, remoteFiles: RemoteFiles?) -> NSImage? {
+        let isDark = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let content = avatarContent(bot: bot, isLead: isLead, remoteFiles: remoteFiles)
+            .environment(\.colorScheme, isDark ? .dark : .light)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = max(NSScreen.main?.backingScaleFactor ?? 2, 2)
+        guard let cgImage = renderer.cgImage else { return nil }
+        let side = avatarCanvasSide
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: side, height: side))
+        image.isTemplate = false
+        return image
     }
     #endif
 }
@@ -187,32 +252,18 @@ extension MenuKeyModifiers {
 }
 #endif
 
-extension MenuIconTint {
-    /// Lead 金星 sRGB 分量（与 StatusBadge 星标金黄渐变下缘一致，双端共用）
-    fileprivate static let leadGoldComponents: (red: CGFloat, green: CGFloat, blue: CGFloat) = (1.0, 0.68, 0.0)
-}
-
 #if canImport(UIKit)
 extension MenuIcon {
-    /// 映射成 UIKit 图片：品牌资源保留原色，系统图标默认跟随按钮前景，带语义着色时固定原色渲染
-    var uiImage: UIImage? {
+    /// 映射成 UIKit 图片：品牌资源保留原色，系统图标默认跟随按钮前景，Bot 头像按原色渲染位图
+    @MainActor
+    func uiImage(remoteFiles: RemoteFiles? = nil) -> UIImage? {
         switch self {
-        case .systemImage(let name, let tint):
-            let image = UIImage(systemName: name)
-            guard let tint else { return image }
-            return image?.withTintColor(tint.uiColor, renderingMode: .alwaysOriginal)
+        case .systemImage(let name):
+            return UIImage(systemName: name)
         case .assetImage(let name):
             return UIImage(named: name)?.withRenderingMode(.alwaysOriginal)
-        }
-    }
-}
-
-extension MenuIconTint {
-    /// 着色对应的 UIKit 颜色
-    var uiColor: UIColor {
-        switch self {
-        case .leadGold:
-            return UIColor(red: Self.leadGoldComponents.red, green: Self.leadGoldComponents.green, blue: Self.leadGoldComponents.blue, alpha: 1)
+        case .botAvatar(let bot, let isLead):
+            return NativeMenuBuilder.avatarImage(bot: bot, isLead: isLead, remoteFiles: remoteFiles)
         }
     }
 }
@@ -223,15 +274,15 @@ extension MenuIcon {
     /// 系统图标的符号字号（pt），与菜单正文一致
     private static let menuSymbolPointSize: CGFloat = 13
 
-    /// 映射成 AppKit 图片：品牌资源保留原色，系统图标作为模板图（带语义着色时固定原色）；尺寸统一，避免各图标原始尺寸不一
-    var nsImage: NSImage? {
+    /// 映射成 AppKit 图片：品牌资源保留原色，系统图标作为模板图；尺寸统一，避免各图标原始尺寸不一；Bot 头像按原色渲染位图
+    @MainActor
+    func nsImage(remoteFiles: RemoteFiles? = nil) -> NSImage? {
         switch self {
-        case .systemImage(let name, let tint):
-            let base = NSImage.SymbolConfiguration(pointSize: Self.menuSymbolPointSize, weight: .regular)
-            let config = tint.map { NSImage.SymbolConfiguration(paletteColors: [$0.nsColor]).applying(base) } ?? base
+        case .systemImage(let name):
+            let config = NSImage.SymbolConfiguration(pointSize: Self.menuSymbolPointSize, weight: .regular)
             let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
                 .withSymbolConfiguration(config)
-            image?.isTemplate = tint == nil
+            image?.isTemplate = true
             return image
         case .assetImage(let name):
             guard let source = NSImage(named: name), source.size.width > 0, source.size.height > 0 else { return nil }
@@ -241,16 +292,8 @@ extension MenuIcon {
             image.size = NSSize(width: source.size.width * scale, height: source.size.height * scale)
             image.isTemplate = false
             return image
-        }
-    }
-}
-
-extension MenuIconTint {
-    /// 着色对应的 AppKit 颜色
-    var nsColor: NSColor {
-        switch self {
-        case .leadGold:
-            return NSColor(srgbRed: Self.leadGoldComponents.red, green: Self.leadGoldComponents.green, blue: Self.leadGoldComponents.blue, alpha: 1)
+        case .botAvatar(let bot, let isLead):
+            return NativeMenuBuilder.avatarImage(bot: bot, isLead: isLead, remoteFiles: remoteFiles)
         }
     }
 }

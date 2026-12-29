@@ -45,6 +45,7 @@ struct ProjectHomePage: View {
                 // 顶栏右侧「+」按钮：活跃项目单个圆形玻璃按钮，成员或归档状态变化时随 mirror 更新实时刷新
                 ProjectNewThreadToolbarBridge(
                     members: members,
+                    remoteFiles: session.remoteFiles,
                     isActive: project?.status == .active,
                     onNewThread: onNewThread
                 )
@@ -78,6 +79,7 @@ struct ProjectHomePage: View {
 /// iOS 项目主页顶栏右侧「新建会话」按钮桥接：活跃项目显示单个独立圆形玻璃「+」，单成员直接开草稿，多成员展开延迟构建的原生成员菜单
 struct ProjectNewThreadToolbarBridge: UIViewControllerRepresentable {
     let members: [ProjectMember]
+    let remoteFiles: RemoteFiles
     let isActive: Bool
     let onNewThread: (Bot) -> Void
 
@@ -86,12 +88,13 @@ struct ProjectNewThreadToolbarBridge: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.sync(members: members, isActive: isActive, onNewThread: onNewThread)
+        controller.sync(members: members, remoteFiles: remoteFiles, isActive: isActive, onNewThread: onNewThread)
     }
 
     @MainActor
     final class Controller: UIViewController {
         private var members: [ProjectMember] = []
+        private var remoteFiles: RemoteFiles?
         private var isActive = false
         private var onNewThread: (Bot) -> Void = { _ in }
         private var newThreadItem: UIBarButtonItem?
@@ -108,8 +111,9 @@ struct ProjectNewThreadToolbarBridge: UIViewControllerRepresentable {
             applyToolbarIfAttached()
         }
 
-        func sync(members: [ProjectMember], isActive: Bool, onNewThread: @escaping (Bot) -> Void) {
+        func sync(members: [ProjectMember], remoteFiles: RemoteFiles, isActive: Bool, onNewThread: @escaping (Bot) -> Void) {
             self.members = members
+            self.remoteFiles = remoteFiles
             self.isActive = isActive
             self.onNewThread = onNewThread
             applyToolbarIfAttached()
@@ -150,7 +154,7 @@ struct ProjectNewThreadToolbarBridge: UIViewControllerRepresentable {
                         image: UIImage(systemName: "plus"),
                         menu: deferredMenu { [weak self] in
                             guard let self else { return MenuModel(elements: []) }
-                            return ProjectNewThreadMenu.model(members: self.members) { bot in
+                            return ProjectNewThreadMenu.model(members: self.members, remoteFiles: self.remoteFiles) { bot in
                                 self.onNewThread(bot)
                             }
                         }

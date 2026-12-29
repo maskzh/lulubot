@@ -89,7 +89,7 @@ struct ProjectWindowSidebar: View {
             return
         }
         NativeMenuPresenter.present(
-            ProjectNewThreadMenu.model(members: members) { bot in
+            ProjectNewThreadMenu.model(members: members, remoteFiles: connection.session.remoteFiles) { bot in
                 openDraft(botId: bot.id, on: connection)
             },
             from: newThreadMenuAnchor,
@@ -332,6 +332,8 @@ struct ProjectWindowEmptyView: View {
     let project: Project?
     /// 点击时实时读取项目最新成员（沿用项目成员既有排序，Lead 在首位），避免空态停留期间增删成员后拿到过期快照
     let resolveMembers: () -> [ProjectMember]
+    /// 远程自定义头像渲染所用连接文件缓存
+    let remoteFiles: RemoteFiles?
     let onNewDraft: (Bot) -> Void
 
     @State private var newThreadMenuAnchor = NativeMenuAnchorBox()
@@ -369,7 +371,7 @@ struct ProjectWindowEmptyView: View {
             return
         }
         NativeMenuPresenter.present(
-            ProjectNewThreadMenu.model(members: members) { bot in
+            ProjectNewThreadMenu.model(members: members, remoteFiles: remoteFiles) { bot in
                 onNewDraft(bot)
             },
             from: newThreadMenuAnchor,

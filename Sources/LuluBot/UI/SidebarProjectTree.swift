@@ -269,7 +269,7 @@ private struct SidebarProjectNode: View {
         elements.append(.action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
             onOpenWindow()
         })
-        return MenuModel(elements: elements)
+        return MenuModel(elements: elements, remoteFiles: item.connection.session.remoteFiles)
     }
 
     /// 本项目当前成员（沿用项目成员既有排序，Lead 在首位）
@@ -285,7 +285,7 @@ private struct SidebarProjectNode: View {
             return
         }
         NativeMenuPresenter.present(
-            ProjectNewThreadMenu.model(members: members) { bot in
+            ProjectNewThreadMenu.model(members: members, remoteFiles: item.connection.session.remoteFiles) { bot in
                 openDraft(botId: bot.id)
             },
             from: newThreadMenuAnchor,

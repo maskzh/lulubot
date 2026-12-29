@@ -111,7 +111,7 @@ private struct UIKitMenuButton: UIViewRepresentable {
             UIImage.SymbolConfiguration(pointSize: iconSize),
             forImageIn: .normal
         )
-        button.setImage(scaledImage(icon.uiImage, side: iconSize), for: .normal)
+        button.setImage(scaledImage(icon.uiImage(), side: iconSize), for: .normal)
         coordinator?.icon = icon
     }
 
@@ -179,7 +179,7 @@ private struct AppKitMenuButton: NSViewRepresentable {
     }
 
     private static func image(for icon: MenuIcon, side: CGFloat) -> NSImage? {
-        guard let image = icon.nsImage else { return nil }
+        guard let image = icon.nsImage() else { return nil }
         if case .assetImage = icon {
             image.size = NSSize(width: side, height: side)
         }
