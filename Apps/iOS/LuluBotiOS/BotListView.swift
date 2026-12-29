@@ -152,14 +152,12 @@ struct BotListView: View {
         }
     }
 
-    /// 首页两个分区各自的原生列表样式：对话通栏 plain，项目原生分组卡片
+    /// 首页两个分区各自的原生列表样式：对话通栏 plain，项目全局底色卡片流
     @ViewBuilder
     private var listContent: some View {
         if section == .projects {
             projectList
-                .listStyle(.insetGrouped)
-                .listSectionSpacing(DS.Spacing.lg)
-                .contentMargins(.top, DS.Spacing.md, for: .scrollContent)
+                .background(DS.Surface.pageBackground)
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .scrollDismissesKeyboard(.interactively)
         } else {
@@ -190,22 +188,23 @@ struct BotListView: View {
 
     // MARK: - 项目分区
 
-    /// 项目分区：原生 insetGrouped 卡片，每个活跃项目一张独立卡片，末尾按需附归档入口
+    /// 项目分区：全局统一底色上的描边卡片流，每个活跃项目一张独立卡片，末尾按需附归档入口
     private var projectList: some View {
         let activeProjects = filteredProjectItems()
         let archivedCount = filteredConnections.reduce(0) { $0 + $1.session.mirror.archivedProjects.count }
         let showsServerName = isMultiServer && activeServerFilterId == nil
-        return List {
-            ForEach(activeProjects, id: \.id) { item in
-                Section {
+        return ScrollView {
+            LazyVStack(spacing: DS.Spacing.lg) {
+                ForEach(activeProjects, id: \.id) { item in
                     projectCard(item, showsServerName: showsServerName)
                 }
-            }
-            if archivedCount > 0 {
-                Section {
+                if archivedCount > 0 {
                     archivedEntryRow(count: archivedCount)
                 }
             }
+            .padding(.horizontal, DS.Spacing.xxl)
+            .padding(.top, DS.Spacing.md)
+            .padding(.bottom, DS.Spacing.xxxl)
         }
         .overlay {
             if activeProjects.isEmpty && archivedCount == 0 {
@@ -224,7 +223,7 @@ struct BotListView: View {
         return state.pool.archivedProjectItems().filter { visibleIds.contains($0.connection.id) }
     }
 
-    /// 单张项目卡片：整卡可点击进入项目主页，保留原生行点击高亮
+    /// 单张项目卡片：整卡可点击进入项目主页，保留按压反馈与连续圆角细描边
     private func projectCard(_ item: ServerProjectItem<ConversationModels>, showsServerName: Bool) -> some View {
         Button {
             onOpenProject(item.connection, item.project.id)
@@ -233,16 +232,11 @@ struct BotListView: View {
                 data: item.listItem,
                 serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil
             )
+            .padding(.horizontal, DS.Spacing.xl)
+            .padding(.vertical, DS.Spacing.lg)
         }
-        .tint(.primary)
+        .buttonStyle(ProjectCardButtonStyle())
         .environment(\.remoteFiles, item.connection.session.remoteFiles)
-        .listRowInsets(EdgeInsets(
-            top: DS.Spacing.lg,
-            leading: DS.Spacing.xl,
-            bottom: DS.Spacing.lg,
-            trailing: DS.Spacing.xl
-        ))
-        .listRowSeparator(.hidden)
     }
 
     /// 列表末尾归档入口行（仅存在已归档项目时显示）
@@ -264,10 +258,10 @@ struct BotListView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
-            .contentShape(Rectangle())
+            .padding(.horizontal, DS.Spacing.xl)
+            .padding(.vertical, DS.Spacing.xl)
         }
-        .tint(.primary)
-        .listRowSeparator(.hidden)
+        .buttonStyle(ProjectCardButtonStyle())
     }
 
     @ViewBuilder
@@ -622,5 +616,22 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
         }
+    }
+}
+
+/// 项目卡片按钮样式：纯白（浅色）/ #1C1C1E（深色）底面 + 连续圆角细描边，按下时叠加中性轻高亮
+private struct ProjectCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
+        configuration.label
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DS.Surface.groupedCardBackground, in: shape)
+            .overlay {
+                if configuration.isPressed {
+                    shape.fill(DS.Surface.iconHoverFill)
+                }
+            }
+            .hairlineBorder(cornerRadius: DS.Radius.xl)
+            .contentShape(shape)
     }
 }
