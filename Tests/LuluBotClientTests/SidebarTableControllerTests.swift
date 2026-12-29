@@ -460,6 +460,164 @@ struct SidebarTableControllerTests {
         )
     }
 
+    @Test("项目树子行短单行 / 长摘要截断 / 未读与派单前缀严格等高且不超过固定行高")
+    func projectThreadRowHeightsAreStable() {
+        _ = NSApplication.shared
+        let rowWidth = WindowLayout.sidebarWidth - SidebarMetrics.listHorizontalPadding * 2
+        let bot = Bot(id: "sample-bot", name: "示例 Bot", agentId: "codex", workspacePath: "/tmp/sample-bot")
+        let thread = BotThread(id: "sample-thread", botId: bot.id, projectId: "sample-project", title: "示例会话", kind: .user)
+
+        func makeRow(
+            statusLevel: ProjectHomeRowStatus,
+            statusText: String,
+            prefixText: String?,
+            summary: String,
+            unreadCount: Int
+        ) -> ProjectHomeRow {
+            ProjectHomeRow(
+                thread: thread,
+                bot: bot,
+                dispatcher: nil,
+                statusLevel: statusLevel,
+                statusText: statusText,
+                prefixText: prefixText,
+                summary: summary,
+                unreadCount: unreadCount,
+                isClosed: false,
+                lastActiveAt: Date(timeIntervalSince1970: 1_800_000_000)
+            )
+        }
+
+        func measure(_ row: ProjectHomeRow) -> CGFloat {
+            let view = ProjectWindowThreadRow(
+                row: row,
+                isSelected: false,
+                isProjectActive: true,
+                onSelect: {},
+                menu: nil
+            )
+            .frame(width: rowWidth)
+            let host = NSHostingView(rootView: view)
+            host.layoutSubtreeIfNeeded()
+            return ceil(host.fittingSize.height)
+        }
+
+        let shortRow = makeRow(statusLevel: .working, statusText: "Thinking", prefixText: nil, summary: "", unreadCount: 0)
+        let longRow = makeRow(
+            statusLevel: .idle,
+            statusText: "空闲",
+            prefixText: nil,
+            summary: String(repeating: "这是一段用于测高的超长中文会话摘要内容，", count: 12),
+            unreadCount: 0
+        )
+        let decoratedRow = makeRow(
+            statusLevel: .waitingConfirmation,
+            statusText: "等你确认",
+            prefixText: "Lumi → 示例 Bot",
+            summary: "这是一段用于测高的中文摘要",
+            unreadCount: 99
+        )
+
+        let shortHeight = measure(shortRow)
+        let longHeight = measure(longRow)
+        let decoratedHeight = measure(decoratedRow)
+        let fixedHeight = SidebarRowHeights.height(for: .projectThread(home("sample-project"), "sample-thread"))
+
+        #expect(shortHeight == longHeight, "单行(\(shortHeight)) 与长摘要截断(\(longHeight)) 应严格等高")
+        #expect(decoratedHeight == shortHeight, "未读角标与派单前缀(\(decoratedHeight)) 不应撑高子行(\(shortHeight))")
+        #expect(shortHeight <= fixedHeight, "子行高度(\(shortHeight)) 超过固定行高(\(fixedHeight))")
+    }
+
+    @Test("项目父行展开 / 折叠与未读角标均严格等高且不超过固定行高")
+    func projectParentRowHeightsAreStable() {
+        _ = NSApplication.shared
+        let rowWidth = WindowLayout.sidebarWidth - SidebarMetrics.listHorizontalPadding * 2
+        let project = Project(id: "sample-project", name: "示例项目", leadBotId: "sample-bot")
+
+        func makeData(unreadCount: Int) -> ProjectListItemData {
+            let overview = ProjectOverview(
+                project: project,
+                leadName: "示例 Bot",
+                memberCount: 3,
+                isBusy: true,
+                unreadCount: unreadCount
+            )
+            return ProjectListItemData(
+                project: project,
+                overview: overview,
+                latestActivity: Date(timeIntervalSince1970: 1_800_000_000)
+            )
+        }
+
+        func measure(_ data: ProjectListItemData, isExpanded: Bool) -> CGFloat {
+            let view = SidebarProjectParentRow(
+                data: data,
+                isSelected: false,
+                isExpanded: isExpanded,
+                isProjectActive: true,
+                helpText: "示例项目",
+                newThreadMenuAnchor: NativeMenuAnchorBox(),
+                onToggleExpand: {},
+                onOpenWindow: {},
+                onNewThread: {},
+                onShowInfo: {}
+            )
+            .frame(width: rowWidth)
+            let host = NSHostingView(rootView: view)
+            host.layoutSubtreeIfNeeded()
+            return ceil(host.fittingSize.height)
+        }
+
+        let expanded = measure(makeData(unreadCount: 0), isExpanded: true)
+        let collapsed = measure(makeData(unreadCount: 0), isExpanded: false)
+        let unreadExpanded = measure(makeData(unreadCount: 99), isExpanded: true)
+        let unreadCollapsed = measure(makeData(unreadCount: 99), isExpanded: false)
+        let fixedHeight = SidebarRowHeights.height(for: .project(home("sample-project")))
+
+        #expect(expanded == collapsed, "展开(\(expanded)) 与折叠(\(collapsed)) 应严格等高")
+        #expect(unreadExpanded == expanded, "未读角标不应撑高展开态父行(\(unreadExpanded) / \(expanded))")
+        #expect(unreadCollapsed == collapsed, "未读角标不应撑高折叠态父行(\(unreadCollapsed) / \(collapsed))")
+        #expect(expanded <= fixedHeight, "父行高度(\(expanded)) 超过固定行高(\(fixedHeight))")
+    }
+
+    @Test("项目树与项目独立窗口左对齐参数契约：无缩进且 28pt 图标与标题同列")
+    func projectTreeAlignmentContract() throws {
+        #expect(SidebarMetrics.projectTreeDisclosureWidth == DS.FontSize.lg)
+        #expect(SidebarMetrics.projectTreeAvatarSize == DS.Avatar.lg)
+        #expect(SidebarMetrics.projectTreeRowVerticalPadding == DS.Spacing.sm)
+        #expect(SidebarMetrics.projectTreePreviewLineLimit == 1)
+
+        // 主窗口项目树父行、子行与项目独立窗口头部 / 列表行共用同一外缘 8 + 内边距 6 = 14，
+        // 图标 / 头像 14..42（28pt），间距 8 后标题统一起于 50
+        let listPadding = SidebarMetrics.listHorizontalPadding
+        let iconLeading = listPadding + SidebarMetrics.rowHorizontalPadding
+        let titleLeading = iconLeading + SidebarMetrics.projectTreeAvatarSize + DS.Spacing.md
+        #expect(iconLeading == 14)
+        #expect(titleLeading == 50)
+
+        // 源码契约：父行已移除左侧折叠三角且右侧仅悬停时显示操作；子行无缩进且共享 28pt 头像与单行紧凑规范
+        let treeSource = try Self.codeLines("Sources/LuluBot/UI/SidebarProjectTree.swift")
+        #expect(!treeSource.contains("projectTreeChevronWidth"))
+        #expect(!treeSource.contains("projectTreeIndent"))
+        #expect(treeSource.contains("size: SidebarMetrics.projectTreeAvatarSize"))
+        #expect(treeSource.contains("isHovering || !isExpanded"))
+        #expect(treeSource.contains(".padding(.trailing, DS.Spacing.xs)"))
+        let viewsSource = try Self.codeLines("Sources/LuluBot/UI/ProjectWindowViews.swift")
+        #expect(!viewsSource.contains("enum Style"))
+        #expect(!viewsSource.contains("leadingInset"))
+        #expect(viewsSource.contains(".padding(.horizontal, SidebarMetrics.rowHorizontalPadding)"))
+        #expect(viewsSource.contains(".frame(minHeight: DS.Control.unreadBadgeHeight)"))
+        #expect(viewsSource.contains("size: SidebarMetrics.projectTreeAvatarSize"))
+        #expect(viewsSource.contains(".padding(.vertical, SidebarMetrics.projectTreeRowVerticalPadding)"))
+        #expect(viewsSource.contains(".fixedPreviewLines(SidebarMetrics.projectTreePreviewLineLimit"))
+        // 顶行保留 12pt 外边距，projectInfoRow / 归档提示 / 列表三处共用 8pt 外缘
+        #expect(viewsSource.contains(".padding(.horizontal, SidebarMetrics.horizontalPadding)"))
+        let listHorizontalPaddingUses = viewsSource.components(separatedBy: ".padding(.horizontal, SidebarMetrics.listHorizontalPadding)").count - 1
+        #expect(listHorizontalPaddingUses >= 3)
+        let heightsSource = try Self.codeLines("Sources/LuluBot/UI/SidebarRowHeights.swift")
+        #expect(!heightsSource.contains("projectTreeIndent"))
+    }
+
     // MARK: - 源码守卫
 
     @Test("侧栏列表已移除违规滚动边缘效果，表格行不再挂载 NativeContextMenuOverlay")

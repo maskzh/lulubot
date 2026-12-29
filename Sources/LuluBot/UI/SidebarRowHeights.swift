@@ -122,7 +122,6 @@ enum SidebarRowHeights {
                 row: sampleProjectHomeRow(),
                 isSelected: false,
                 isProjectActive: true,
-                leadingInset: SidebarMetrics.projectTreeIndent,
                 onSelect: {},
                 menu: nil
             ))

@@ -32,8 +32,14 @@ enum SidebarMetrics {
     static let switcherItemHeight: CGFloat = DS.Control.tabItemHeight
     /// 顶部新建按钮与右侧顶栏玻璃按钮一致的视觉尺寸
     static let createButtonSize: CGFloat = DS.FontSize.xl + DS.Spacing.xl
-    /// 项目会话树中会话子行相对项目父行的左侧缩进
-    static let projectTreeIndent: CGFloat = DS.Spacing.xl
+    /// 项目树父行右端折叠指示占位宽度
+    static let projectTreeDisclosureWidth: CGFloat = DS.FontSize.lg
+    /// 项目行与项目会话行（主窗口项目树与项目独立窗口复用）图标 / 头像边长
+    static let projectTreeAvatarSize: CGFloat = DS.Avatar.lg
+    /// 项目会话行（两处复用）垂直内边距
+    static let projectTreeRowVerticalPadding: CGFloat = DS.Spacing.sm
+    /// 项目会话行（两处复用）预览固定占位行数
+    static let projectTreePreviewLineLimit = 1
     /// 列表行描述固定占位行数（避免实时动态长短变化引起行高抖动，与 iOS 保持一致）
     static let previewLineLimit = 2
     /// 搜索结果分组之间额外留白：补足表格统一行间距之外的组间距离

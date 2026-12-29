@@ -24,7 +24,7 @@ struct ProjectWindowSidebar: View {
             header(project: project, connection: connection)
             if let project, project.status != .active {
                 ProjectReadOnlyNotice(project: project)
-                    .padding(.horizontal, SidebarMetrics.horizontalPadding)
+                    .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
                     .padding(.bottom, DS.Spacing.sm)
             }
             Rectangle()
@@ -77,11 +77,12 @@ struct ProjectWindowSidebar: View {
             }
             .frame(height: WindowLayout.controlHeight)
             .padding(.top, WindowLayout.edgeVerticalInset)
+            // 顶行与主窗口顶部控件保持 12pt 外边距
+            .padding(.horizontal, SidebarMetrics.horizontalPadding)
             if let project, let connection {
                 projectInfoRow(project: project, connection: connection)
             }
         }
-        .padding(.horizontal, SidebarMetrics.horizontalPadding)
         .padding(.bottom, DS.Spacing.md)
     }
 
@@ -121,7 +122,7 @@ struct ProjectWindowSidebar: View {
             HStack(spacing: DS.Spacing.md) {
                 ProjectIcon(
                     name: project.name,
-                    size: DS.Avatar.md,
+                    size: SidebarMetrics.projectTreeAvatarSize,
                     hasWaitingConfirmation: overview?.hasWaitingConfirmation ?? false
                 )
                 Text(project.name)
@@ -138,6 +139,8 @@ struct ProjectWindowSidebar: View {
         }
         .buttonStyle(.plain)
         .hoverSidebarRow(in: shape, isSelected: false)
+        // 与下方列表共用 listHorizontalPadding，悬停底块上下等宽齐平
+        .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
         .macSheet(isPresented: $isProjectInfoPresented, sizing: .form) { size in
             ProjectInfoSheet(
                 session: connection.session,
@@ -235,8 +238,6 @@ struct ProjectWindowThreadRow: View, Equatable {
     let row: ProjectHomeRow
     let isSelected: Bool
     let isProjectActive: Bool
-    /// 主窗口侧栏项目树子行左侧缩进（项目独立窗口为 0）
-    var leadingInset: CGFloat = 0
     let onSelect: @MainActor () -> Void
     /// 右键菜单构建闭包（nil 表示由外层表格提供菜单或不需要菜单）
     var menu: (@MainActor () -> MenuModel)? = nil
@@ -246,7 +247,6 @@ struct ProjectWindowThreadRow: View, Equatable {
         lhs.row == rhs.row
             && lhs.isSelected == rhs.isSelected
             && lhs.isProjectActive == rhs.isProjectActive
-            && lhs.leadingInset == rhs.leadingInset
     }
 
     private var shape: RoundedRectangle {
@@ -264,7 +264,6 @@ struct ProjectWindowThreadRow: View, Equatable {
         .help(row.previewText)
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
         .hoverSidebarRow(in: shape, isSelected: isSelected)
-        .padding(.leading, leadingInset)
     }
 
     private var rowButton: some View {
@@ -293,15 +292,17 @@ struct ProjectWindowThreadRow: View, Equatable {
                 }
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     detailLine
-                        .fixedPreviewLines(SidebarMetrics.previewLineLimit, font: .subheadline)
+                        .fixedPreviewLines(SidebarMetrics.projectTreePreviewLineLimit, font: .subheadline)
                     if row.unreadCount > 0 {
                         UnreadCountBadge(count: row.unreadCount)
                     }
                 }
+                // 单行预览低于未读角标高度时由本行补足，出现角标不引起行高跳动
+                .frame(minHeight: DS.Control.unreadBadgeHeight)
             }
         }
         .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-        .padding(.vertical, SidebarMetrics.rowVerticalPadding)
+        .padding(.vertical, SidebarMetrics.projectTreeRowVerticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(shape)
     }
@@ -324,11 +325,11 @@ struct ProjectWindowThreadRow: View, Equatable {
     @ViewBuilder
     private var avatar: some View {
         if let bot = row.bot {
-            BotAvatar(bot: bot, size: SidebarMetrics.avatarSize, status: avatarStatus)
+            BotAvatar(bot: bot, size: SidebarMetrics.projectTreeAvatarSize, status: avatarStatus)
         } else {
             Circle()
                 .fill(DS.Surface.avatarNeutralFill)
-                .frame(width: SidebarMetrics.avatarSize, height: SidebarMetrics.avatarSize)
+                .frame(width: SidebarMetrics.projectTreeAvatarSize, height: SidebarMetrics.projectTreeAvatarSize)
         }
     }
 

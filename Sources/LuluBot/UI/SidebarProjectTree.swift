@@ -4,7 +4,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 侧栏项目父行（活跃与已归档共用）：折叠三角 + 项目图标 + 名称 + 未读 + 行尾快捷按钮
+/// 侧栏项目父行（活跃与已归档共用）：项目图标 + 名称 + 未读 + 悬停展开的右侧操作与折叠指示
 struct SidebarProjectParentRow: View {
     let data: ProjectListItemData
     let isSelected: Bool
@@ -16,6 +16,9 @@ struct SidebarProjectParentRow: View {
     let onOpenWindow: () -> Void
     let onNewThread: () -> Void
     let onShowInfo: () -> Void
+
+    /// 行悬停态：仅控制右侧辅助操作与折叠指示显隐
+    @State private var isHovering = false
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
@@ -31,14 +34,9 @@ struct SidebarProjectParentRow: View {
                 }
             } label: {
                 HStack(spacing: DS.Spacing.xs) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: DS.FontSize.md)
                     ProjectIcon(
                         name: data.project.name,
-                        size: DS.Avatar.md,
+                        size: SidebarMetrics.projectTreeAvatarSize,
                         hasWaitingConfirmation: data.hasWaitingConfirmation,
                         cornerRadius: DS.Radius.sm
                     )
@@ -46,6 +44,8 @@ struct SidebarProjectParentRow: View {
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                        // 图标与项目名间距 8pt（外层 xs 4pt 再加 xs 4pt）
+                        .padding(.leading, DS.Spacing.xs)
                     // 未读红点紧跟项目名，与右侧快捷按钮保持舒适间距，长标题正常截断
                     if data.unreadCount > 0 {
                         UnreadCountBadge(count: data.unreadCount)
@@ -60,18 +60,33 @@ struct SidebarProjectParentRow: View {
             .buttonStyle(.plain)
             .help(helpText)
 
-            trailingButtons
+            trailingAccessories
         }
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
         .hoverSidebarRow(in: shape, isSelected: isSelected)
+        .onHover { isHovering = $0 }
     }
 
-    /// 右侧克制展示的快捷按钮：活跃项目「+」新建会话 + 项目信息
-    private var trailingButtons: some View {
+    /// 右侧辅助区：悬停显示「+ / ⓘ」，折叠指示折叠时常驻、展开时仅悬停显示，始终锚定最右端
+    private var trailingAccessories: some View {
         HStack(spacing: DS.Spacing.xxs) {
-            if isProjectActive {
-                Button(action: onNewThread) {
-                    Image(systemName: "plus")
+            if isHovering {
+                if isProjectActive {
+                    Button(action: onNewThread) {
+                        Image(systemName: "plus")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverIconButton()
+                    .nativeMenuAnchor(newThreadMenuAnchor)
+                    .accessibilityLabel(L("新建会话", "New Session"))
+                    .help(L("新建会话", "New Session"))
+                }
+                Button(action: onShowInfo) {
+                    Image(systemName: "info.circle")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
@@ -79,23 +94,26 @@ struct SidebarProjectParentRow: View {
                 }
                 .buttonStyle(.plain)
                 .hoverIconButton()
-                .nativeMenuAnchor(newThreadMenuAnchor)
-                .accessibilityLabel(L("新建会话", "New Session"))
-                .help(L("新建会话", "New Session"))
+                .accessibilityLabel(L("项目信息", "Project Info"))
+                .help(L("项目信息", "Project Info"))
             }
-            Button(action: onShowInfo) {
-                Image(systemName: "info.circle")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                    .contentShape(Circle())
+            if isHovering || !isExpanded {
+                Button(action: onToggleExpand) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: SidebarMetrics.projectTreeDisclosureWidth, height: DS.Control.smallIconButtonSize)
+                        .contentShape(Rectangle())
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .buttonStyle(.plain)
+                .hoverTextButton()
+                .accessibilityLabel(isExpanded ? L("折叠", "Collapse") : L("展开", "Expand"))
             }
-            .buttonStyle(.plain)
-            .hoverIconButton()
-            .accessibilityLabel(L("项目信息", "Project Info"))
-            .help(L("项目信息", "Project Info"))
         }
-        .padding(.trailing, SidebarMetrics.rowHorizontalPadding)
+        .padding(.trailing, DS.Spacing.xs)
+        .animation(DS.Motion.hover, value: isHovering)
+        .animation(DS.Motion.hover, value: isExpanded)
     }
 }
 
@@ -188,7 +206,6 @@ struct SidebarProjectThreadCell: View {
                 row: row,
                 isSelected: state.selectedConversationRef == ref,
                 isProjectActive: project.status == .active,
-                leadingInset: SidebarMetrics.projectTreeIndent,
                 onSelect: { state.selectConversation(ref) },
                 menu: nil
             )
@@ -207,7 +224,7 @@ struct SidebarProjectEmptyRow: View {
             .font(.subheadline)
             .foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, SidebarMetrics.projectTreeIndent + SidebarMetrics.rowHorizontalPadding)
+            .padding(.leading, SidebarMetrics.rowHorizontalPadding)
             .padding(.vertical, DS.Spacing.xs)
     }
 }
