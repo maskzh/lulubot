@@ -37,6 +37,12 @@ func (e *Engine) buildTaskDeliveryPayloadLocked(task protocol.DispatchTask, bot 
 	if boardKey == "" {
 		boardKey = ptrValue(task.RootTaskID)
 	}
+	var integration protocol.AgentIntegration
+	if th, _, ok := e.findThreadLocked(threadID); ok {
+		integration, _ = e.integrationForThreadLocked(th, bot)
+	} else {
+		integration = e.botIntegrationLocked(bot)
+	}
 	maxBoardSeq := 0
 	ledgerSection, ledgerBoard, ledgerSeqs := e.buildLedgerBoardSectionLocked(task, threadID, boardKey)
 	buildMsg := func(coldStart bool) string {
@@ -56,7 +62,7 @@ func (e *Engine) buildTaskDeliveryPayloadLocked(task protocol.DispatchTask, bot 
 		msg := ""
 		switch kind {
 		case deliveryKindDeliver:
-			msg = formatDispatchEnvelopeWithBoard(task, origin, boardSection, token, epoch)
+			msg = formatDispatchEnvelopeWithBoard(task, origin, boardSection, token, epoch, integration)
 		case deliveryKindFollowup:
 			if fu != nil {
 				msg = formatFollowUpEnvelope(*fu, task, origin, token, epoch)

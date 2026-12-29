@@ -22,6 +22,8 @@ const (
 	maxStepsPerTask = 200
 	// replyReminderText 本轮结束未调用 reply 时的标准提醒正文。
 	replyReminderText = "你结束了本轮工作，但没有调用 reply，对方看不到你的任何回复。"
+	// agyDeliverReplyHint 实验观察项：AGY 常规任务投递信封正文末尾附加的 reply 提醒。
+	agyDeliverReplyHint = "完成后必须调用 reply 工具交付结论。"
 	// turnProgressInProgress 本轮仍在进行中的判定状态。
 	turnProgressInProgress = "inProgress"
 	// turnProgressSettling 已回到空闲但仍处于确认期的判定状态。
@@ -123,10 +125,10 @@ func taskOriginAttrs(task protocol.DispatchTask, botName func(string) string) []
 }
 
 func formatDispatchEnvelope(task protocol.DispatchTask, origin []envelope.Attr) string {
-	return formatDispatchEnvelopeWithBoard(task, origin, "", "", 0)
+	return formatDispatchEnvelopeWithBoard(task, origin, "", "", 0, "")
 }
 
-func formatDispatchEnvelopeWithBoard(task protocol.DispatchTask, origin []envelope.Attr, boardSection, sendToken string, attempt int) string {
+func formatDispatchEnvelopeWithBoard(task protocol.DispatchTask, origin []envelope.Attr, boardSection, sendToken string, attempt int, integration protocol.AgentIntegration) string {
 	attrs := make([]envelope.Attr, 0, len(origin)+4)
 	attrs = append(attrs, envelope.AttrString("task", task.ID))
 	if attempt > 0 {
@@ -142,6 +144,9 @@ func formatDispatchEnvelopeWithBoard(task protocol.DispatchTask, origin []envelo
 	body := combineAttachmentBody(task.Prompt, task.Attachments)
 	if strings.TrimSpace(boardSection) != "" {
 		body = boardSection + "\n" + body
+	}
+	if integration == protocol.IntegrationAgy && !isForwardedBotReply(task) {
+		body = strings.TrimRight(body, "\n") + "\n\n" + agyDeliverReplyHint
 	}
 	return envelope.WrapEnvelope(attrs, body)
 }
