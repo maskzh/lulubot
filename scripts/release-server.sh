@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 发布 Go 单二进制 lulubot（server / CLI / MCP 等）到公开的 Homebrew tap：交叉编译多平台 → 打包 → 上传 Release → 更新 Formula。
-# 版本号独立于桌面端，由参数传入（X.Y.Z）；同一版本只能发布一次。
+# 版本号默认与桌面端一致（取自 AppBundle/Info.plist），也可通过参数指定（X.Y.Z）；同一版本只能发布一次。
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,7 +10,7 @@ TAP_REPO="maskzh/homebrew-tap"
 BIN_NAME="lulubot"
 # formula 名（桌面端 cask 已占用 lulubot，避免 Homebrew 同名冲突）
 FORMULA_TOKEN="lulubot-server"
-VERSION="${1:-}"
+VERSION="${1:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${ROOT_DIR}/AppBundle/Info.plist")}"
 # 发布平台列表（GOOS/GOARCH；macOS 仅 arm64，与桌面端一致）
 PLATFORMS=("darwin/arm64" "linux/amd64" "linux/arm64")
 
