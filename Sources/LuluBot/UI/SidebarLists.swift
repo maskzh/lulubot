@@ -97,7 +97,8 @@ struct SidebarArtifactFilterList: View {
                 }
             }
             .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
-            .padding(.vertical, DS.Spacing.md)
+            .padding(.top, SidebarMetrics.listTopInset)
+            .padding(.bottom, DS.Spacing.md)
         }
         .scrollIndicators(.never)
     }

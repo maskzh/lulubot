@@ -321,7 +321,6 @@ private struct SidebarHeader: View {
             SidebarSectionSwitcher(state: state)
         }
         .padding(.horizontal, SidebarMetrics.horizontalPadding)
-        .padding(.bottom, DS.Spacing.md)
     }
 
     /// 搜索按钮：与新建按钮同尺寸同样式，展开态图标用品牌色
@@ -367,6 +366,6 @@ private struct SidebarSearchBar: View {
         SidebarSearchField(text: $search.query, placeholder: placeholder, focusToken: focusToken, onEscape: onEscape)
             .frame(height: SidebarMetrics.searchFieldHeight)
             .padding(.horizontal, SidebarMetrics.horizontalPadding)
-            .padding(.bottom, DS.Spacing.md)
+            .padding(.top, DS.Spacing.md)
     }
 }

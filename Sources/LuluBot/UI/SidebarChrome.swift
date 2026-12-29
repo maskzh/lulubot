@@ -10,6 +10,8 @@ enum SidebarMetrics {
     static let horizontalPadding: CGFloat = DS.Spacing.xl
     /// 列表滚动区水平外边距
     static let listHorizontalPadding: CGFloat = DS.Spacing.md
+    /// 侧栏列表顶部滚动留白：与水平外边距一致，静止保持呼吸感、滚动时内容可直抵三入口 / 搜索框下缘
+    static let listTopInset: CGFloat = DS.Spacing.xl
     /// 单行内部水平内边距
     static let rowHorizontalPadding: CGFloat = DS.Spacing.sm
     /// 单行内部垂直内边距

@@ -75,6 +75,9 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
     private let treeState: SidebarTreeStateModel
     private let onRequestDeleteBot: (Bot, ConversationRef, MacConnection) -> Void
 
+    /// 侧栏表格滚动区内容内边距：顶部留白收口进滚动视图内部，底部留少量呼吸间隙
+    static let scrollContentInsets = NSEdgeInsets(top: SidebarMetrics.listTopInset, left: 0, bottom: DS.Spacing.sm, right: 0)
+
     let scrollView = SidebarScrollView()
     let tableView = SidebarTableView()
     private let tableMenu = SidebarTableMenu()
@@ -116,7 +119,7 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = false
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(top: DS.Spacing.sm, left: 0, bottom: DS.Spacing.sm, right: 0)
+        scrollView.contentInsets = Self.scrollContentInsets
         root.addSubview(scrollView)
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),

@@ -618,6 +618,39 @@ struct SidebarTableControllerTests {
         #expect(!heightsSource.contains("projectTreeIndent"))
     }
 
+    @Test("侧栏列表顶部留白收口进滚动视图，三入口与搜索框下方无不可见空白带")
+    func sidebarListTopInsetContract() throws {
+        #expect(SidebarMetrics.listTopInset == DS.Spacing.xl)
+        #expect(SidebarTableController.scrollContentInsets.top == SidebarMetrics.listTopInset)
+        #expect(SidebarTableController.scrollContentInsets.left == 0)
+        #expect(SidebarTableController.scrollContentInsets.bottom == DS.Spacing.sm)
+        #expect(SidebarTableController.scrollContentInsets.right == 0)
+
+        let controller = try Self.codeLines("Sources/LuluBot/UI/SidebarTableController.swift")
+        #expect(controller.contains("scrollView.contentInsets = Self.scrollContentInsets"))
+
+        // 三入口底边直接贴齐滚动区顶边：SidebarHeader 不保留底部内补
+        let sidebar = try Self.codeLines("Sources/LuluBot/UI/SidebarView.swift")
+        let headerStart = try #require(sidebar.range(of: "private struct SidebarHeader"))
+        let searchStart = try #require(sidebar.range(of: "private struct SidebarSearchBar"))
+        let headerBlock = String(sidebar[headerStart.lowerBound..<searchStart.lowerBound])
+        let searchBlock = String(sidebar[searchStart.lowerBound...])
+        #expect(!headerBlock.contains(".padding(.bottom"))
+        // 搜索框顶部与三入口拉开间距，底部不留内补，结果同样可滚到搜索框下缘
+        #expect(searchBlock.contains(".padding(.top, DS.Spacing.md)"))
+        #expect(!searchBlock.contains(".padding(.bottom"))
+        // 侧栏纵向容器零间距，滚动区顶边紧邻上方控件
+        #expect(sidebar.contains("VStack(spacing: 0) {"))
+
+        // 制品筛选短列表与表格列表共用统一顶部留白，底部保持 8pt
+        let lists = try Self.codeLines("Sources/LuluBot/UI/SidebarLists.swift")
+        let artifactStart = try #require(lists.range(of: "struct SidebarArtifactFilterList"))
+        let artifactEnd = try #require(lists.range(of: "enum SidebarSearchSectionKind"))
+        let artifactBlock = String(lists[artifactStart.lowerBound..<artifactEnd.lowerBound])
+        #expect(artifactBlock.contains(".padding(.top, SidebarMetrics.listTopInset)"))
+        #expect(artifactBlock.contains(".padding(.bottom, DS.Spacing.md)"))
+    }
+
     // MARK: - 源码守卫
 
     @Test("侧栏列表已移除违规滚动边缘效果，表格行不再挂载 NativeContextMenuOverlay")
