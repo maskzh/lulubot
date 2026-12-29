@@ -162,7 +162,6 @@ struct SidebarProjectRow: View, Equatable {
             ProjectIcon(
                 name: data.project.name,
                 size: SidebarMetrics.avatarSize,
-                isBusy: data.isBusy,
                 hasWaitingConfirmation: data.hasWaitingConfirmation,
                 cornerRadius: DS.Radius.sm
             )

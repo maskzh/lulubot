@@ -2,12 +2,11 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目圆角方形图标（与长期 Bot 圆形头像区分；品牌浅底 + 项目名首字，空名回退文件夹符号，徽标表示等你确认 / 忙碌）
+/// 项目圆角方形图标（与长期 Bot 圆形头像区分；品牌浅底 + 项目名首字，空名回退文件夹符号，只有等你确认时显示静态橙色圆点，不显示忙碌呼吸角标）
 public struct ProjectIcon: View {
     let name: String
     let size: CGFloat
-    let isBusy: Bool
-    /// 是否存在等你确认的话题（橙色圆点，优先于忙碌点）
+    /// 是否存在等你确认的话题（静态橙色圆点）
     let hasWaitingConfirmation: Bool
     let cornerRadius: CGFloat
     /// 首字字号占图标边长的比例
@@ -19,13 +18,11 @@ public struct ProjectIcon: View {
     public init(
         name: String,
         size: CGFloat,
-        isBusy: Bool = false,
         hasWaitingConfirmation: Bool = false,
         cornerRadius: CGFloat? = nil
     ) {
         self.name = name
         self.size = size
-        self.isBusy = isBusy
         self.hasWaitingConfirmation = hasWaitingConfirmation
         self.cornerRadius = cornerRadius ?? size * Self.cornerRadiusRatio
     }
@@ -35,9 +32,9 @@ public struct ProjectIcon: View {
         guard let first = trimmed.first else { return nil }
         return String(first).uppercased()
     }
-    private var badgeState: BotRuntimeState {
-        if hasWaitingConfirmation { return .blocked }
-        return isBusy ? .working : .offline
+    /// 项目图标徽标状态：仅等你确认时为阻塞橙点，其余无状态角标（不显示忙碌呼吸态）
+    var badgeState: BotRuntimeState {
+        hasWaitingConfirmation ? .blocked : .offline
     }
     public var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -99,7 +96,6 @@ public struct ProjectListRow: View {
     let secondarySubtitle: String?
     let date: Date?
     let unreadCount: Int
-    let isBusy: Bool
     let hasWaitingConfirmation: Bool
     let isArchived: Bool
     /// 列表头像直径（对齐 iOS 首页会话列表行）
@@ -112,12 +108,11 @@ public struct ProjectListRow: View {
         secondarySubtitle: String? = nil,
         date: Date? = nil,
         unreadCount: Int = 0,
-        isBusy: Bool = false,
         hasWaitingConfirmation: Bool = false,
         isArchived: Bool = false
     ) {
         self.project = project; self.subtitle = subtitle; self.secondarySubtitle = secondarySubtitle
-        self.date = date; self.unreadCount = unreadCount; self.isBusy = isBusy
+        self.date = date; self.unreadCount = unreadCount
         self.hasWaitingConfirmation = hasWaitingConfirmation; self.isArchived = isArchived
     }
     public var body: some View {
@@ -125,7 +120,6 @@ public struct ProjectListRow: View {
             ProjectIcon(
                 name: project.name,
                 size: Self.iconSize,
-                isBusy: isBusy,
                 hasWaitingConfirmation: hasWaitingConfirmation
             )
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {

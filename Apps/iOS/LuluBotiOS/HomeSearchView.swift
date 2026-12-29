@@ -92,7 +92,6 @@ struct HomeSearchView: View {
                 project: row.project,
                 subtitle: row.cleanSubtitle,
                 unreadCount: row.unreadCount,
-                isBusy: row.isBusy,
                 hasWaitingConfirmation: row.hasWaitingConfirmation
             )
         }

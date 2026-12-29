@@ -83,6 +83,16 @@ struct FixedPreviewLinesTests {
         #expect(ProjectIcon(name: "lulubot", size: 30, cornerRadius: DS.Radius.sm).cornerRadius == DS.Radius.sm)
     }
 
+    @Test("ProjectIcon 徽标状态：无忙碌呼吸态，仅等你确认时为阻塞橙点")
+    func projectIconBadgeState() {
+        let idle = ProjectIcon(name: "lulubot", size: DS.Avatar.md)
+        #expect(idle.badgeState == .offline)
+        #expect(BotStatusBadgeKind.resolve(state: idle.badgeState) == .none)
+        let waiting = ProjectIcon(name: "lulubot", size: DS.Avatar.md, hasWaitingConfirmation: true)
+        #expect(waiting.badgeState == .blocked)
+        #expect(BotStatusBadgeKind.resolve(state: waiting.badgeState) == .blocked)
+    }
+
     @Test("ProjectHomeRow 展示前缀统一：派单取 prefixText，普通会话取负责成员名")
     func projectHomeRowDisplayText() {
         let bot = Bot(id: "bot-lumi", name: "Lumi", agentId: "codex", workspacePath: "/tmp/lumi")

@@ -5,7 +5,7 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// iOS 项目主页顶栏与页面共享的状态：点击项目胶囊打开项目信息 sheet
+/// iOS 项目主页顶栏与页面共享的状态：点击项目标题打开项目信息 sheet
 @MainActor
 @Observable
 final class ProjectHomeHeaderModel {
@@ -13,7 +13,7 @@ final class ProjectHomeHeaderModel {
     var isInfoPresented = false
 }
 
-/// iOS 项目主页：共享 ProjectHomeView 承载话题列表，顶栏中部为交互玻璃项目胶囊，右侧活跃项目只保留新建话题按钮
+/// iOS 项目主页：共享 ProjectHomeView 承载话题列表，顶栏中部直接展示项目图标与项目名（无外层胶囊），右侧活跃项目只保留新建话题按钮
 struct ProjectHomePage: View {
     let session: EngineSession
     let projectId: String
@@ -87,8 +87,8 @@ struct ProjectHomePage: View {
     }
 }
 
-/// iOS 项目主页顶栏中部项目胶囊（交互玻璃，与 Mac 端项目主页胶囊风格一致）
-struct ProjectHomeTitleCapsule: View {
+/// iOS 项目主页顶栏中部项目标题（直接展示项目图标与项目名，无外层胶囊）
+struct ProjectHomeTitleView: View {
     let session: EngineSession
     let projectId: String
 
@@ -104,11 +104,9 @@ struct ProjectHomeTitleCapsule: View {
                     .frame(maxWidth: DS.Control.sessionHeaderTitleMaxWidth, alignment: .leading)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.leading, DS.Control.sessionHeaderLeadingPadding)
-            .padding(.trailing, DS.Control.sessionHeaderTrailingPadding)
+            .padding(.horizontal, DS.Spacing.sm)
             .frame(height: DS.Control.capsuleHeight)
             .contentShape(Rectangle())
-            .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(project.name)
             .accessibilityAddTraits(.isButton)
@@ -116,7 +114,7 @@ struct ProjectHomeTitleCapsule: View {
     }
 }
 
-/// 项目主页宿主控制器：携带所属服务器与项目，供导航宿主识别并避免重复压栈；顶栏中部经原生 titleView 承载项目胶囊
+/// 项目主页宿主控制器：携带所属服务器与项目，供导航宿主识别并避免重复压栈；顶栏中部经原生 titleView 承载项目标题
 @MainActor
 final class ProjectHomeHostingController: UIHostingController<AnyView> {
     let serverId: String
@@ -140,14 +138,14 @@ final class ProjectHomeHostingController: UIHostingController<AnyView> {
         self.dynamicTypeSize = dynamicTypeSize
         self.headerModel = headerModel
         super.init(rootView: rootView)
-        setupTitleCapsule()
+        setupTitleView()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// 顶栏中部项目胶囊：原生 titleView + 独立宿主严格居中、单层交互玻璃，点击手势直接打开项目信息 sheet
-    private func setupTitleCapsule() {
+    /// 顶栏中部项目标题：原生 titleView + 独立宿主严格居中，点击手势直接打开项目信息 sheet
+    private func setupTitleView() {
         titleHost = UIHostingController(rootView: makeTitleRootView())
         titleHost.sizingOptions = [.intrinsicContentSize]
         titleHost.safeAreaRegions = []
@@ -159,17 +157,17 @@ final class ProjectHomeHostingController: UIHostingController<AnyView> {
 
     private func makeTitleRootView() -> AnyView {
         AnyView(
-            ProjectHomeTitleCapsule(session: session, projectId: projectId)
+            ProjectHomeTitleView(session: session, projectId: projectId)
                 .dynamicTypeSize(dynamicTypeSize)
         )
     }
 
-    /// 短按项目胶囊：展开项目信息 sheet
+    /// 短按项目标题：展开项目信息 sheet
     @objc private func handleTitleTap() {
         headerModel.isInfoPresented = true
     }
 
-    /// 系统动态字号变化：重建项目胶囊宿主以跟随字号缩放
+    /// 系统动态字号变化：重建项目标题宿主以跟随字号缩放
     func updateDynamicTypeSize(_ next: DynamicTypeSize) {
         guard dynamicTypeSize != next else { return }
         dynamicTypeSize = next

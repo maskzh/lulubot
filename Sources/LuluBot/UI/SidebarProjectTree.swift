@@ -159,7 +159,6 @@ private struct SidebarProjectNode: View {
                     ProjectIcon(
                         name: data.project.name,
                         size: DS.Avatar.md,
-                        isBusy: data.isBusy,
                         hasWaitingConfirmation: data.hasWaitingConfirmation,
                         cornerRadius: DS.Radius.sm
                     )

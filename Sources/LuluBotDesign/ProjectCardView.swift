@@ -39,7 +39,6 @@ public struct ProjectCardView: View {
             ProjectIcon(
                 name: project.name,
                 size: Self.iconSize,
-                isBusy: overview.isBusy,
                 hasWaitingConfirmation: overview.hasWaitingConfirmation
             )
             Text(project.name)
