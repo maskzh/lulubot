@@ -171,7 +171,7 @@ struct SettingsView: View {
                         Text(size.displayName).tag(size)
                     }
                 }
-                Picker(L("通知跳转到", "Open Notifications In"), selection: Binding(
+                Picker(L("默认打开窗口", "Default Window"), selection: Binding(
                     get: { state.clientPreferences.notificationOpensIn },
                     set: { target in
                         var updated = state.clientPreferences
@@ -181,6 +181,7 @@ struct SettingsView: View {
                 )) {
                     ForEach(NotificationOpenTarget.allCases) { Text($0.displayName).tag($0) }
                 }
+                .help(L("适用于系统通知、菜单栏与深链", "Applies to notifications, menu bar, and deep links"))
                 LaunchAtLoginRow(systemService: state.systemService)
                 LabeledContent {
                     HotKeyRecorder(state: state)

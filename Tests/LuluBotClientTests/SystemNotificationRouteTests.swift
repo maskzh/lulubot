@@ -41,4 +41,65 @@ struct SystemNotificationRouteTests {
         #expect(ConversationStandaloneRoute.resolve(ref: ref, projectId: nil) == .conversationWindow(ref))
         #expect(ConversationStandaloneRoute.resolve(ref: ref, projectId: "") == .conversationWindow(ref))
     }
+
+    @Test("按默认打开窗口偏好与对应独立窗口可见态统一决策私聊会话、项目会话与项目的打开目的地")
+    func resolvesOpenDestinationByPreference() {
+        let privateRef = ConversationRef(serverId: "local", conversationId: "bot-1")
+        let projectConversation = ConversationRef(serverId: "remote:7788", conversationId: "thread-1")
+        let home = ProjectHomeRef(serverId: "remote:7788", projectId: "prj-1")
+
+        #expect(
+            ConversationStandaloneRoute.resolveConversation(
+                ref: privateRef, projectId: nil, preference: .mainWindow, isStandaloneVisible: false
+            ) == .mainConversation(privateRef)
+        )
+        #expect(
+            ConversationStandaloneRoute.resolveConversation(
+                ref: privateRef, projectId: nil, preference: .mainWindow, isStandaloneVisible: true
+            ) == .standaloneConversation(privateRef)
+        )
+        #expect(
+            ConversationStandaloneRoute.resolveConversation(
+                ref: privateRef, projectId: nil, preference: .standaloneWindow, isStandaloneVisible: false
+            ) == .standaloneConversation(privateRef)
+        )
+
+        #expect(
+            ConversationStandaloneRoute.resolveConversation(
+                ref: projectConversation, projectId: "prj-1", preference: .mainWindow, isStandaloneVisible: false
+            ) == .mainProject(home, conversation: projectConversation)
+        )
+        #expect(
+            ConversationStandaloneRoute.resolveConversation(
+                ref: projectConversation, projectId: "prj-1", preference: .mainWindow, isStandaloneVisible: true
+            ) == .standaloneProject(home, conversation: projectConversation)
+        )
+        #expect(
+            ConversationStandaloneRoute.resolveConversation(
+                ref: projectConversation, projectId: "prj-1", preference: .standaloneWindow, isStandaloneVisible: false
+            ) == .standaloneProject(home, conversation: projectConversation)
+        )
+
+        #expect(
+            ConversationStandaloneRoute.resolveProject(
+                home, preference: .mainWindow, isStandaloneVisible: false
+            ) == .mainProject(home, conversation: nil)
+        )
+        #expect(
+            ConversationStandaloneRoute.resolveProject(
+                home, conversationRef: projectConversation, preference: .mainWindow, isStandaloneVisible: true
+            ) == .standaloneProject(home, conversation: projectConversation)
+        )
+        #expect(
+            ConversationStandaloneRoute.resolveProject(
+                home, preference: .standaloneWindow, isStandaloneVisible: false
+            ) == .standaloneProject(home, conversation: nil)
+        )
+
+        #expect(ConversationStandaloneRoute.shouldOpenStandalone(preference: .mainWindow, isStandaloneVisible: false) == false)
+        #expect(ConversationStandaloneRoute.shouldOpenStandalone(preference: .mainWindow, isStandaloneVisible: true))
+        #expect(ConversationStandaloneRoute.shouldOpenStandalone(preference: .standaloneWindow, isStandaloneVisible: false))
+        #expect(ConversationOpenDestination.standaloneProject(home, conversation: nil).isStandalone)
+        #expect(!ConversationOpenDestination.mainProject(home, conversation: nil).isStandalone)
+    }
 }

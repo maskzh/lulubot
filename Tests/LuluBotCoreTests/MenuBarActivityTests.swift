@@ -45,17 +45,19 @@ struct MenuBarActivityTests {
             conversations: [MenuBarIPC.ConversationItem(id: "bot-1", serverId: "local", name: "Lulu", unreadCount: 1)],
             projects: [project],
             language: .english,
-            quickEntryHotKey: nil
+            quickEntryHotKey: nil,
+            openTarget: .standaloneWindow
         )
         let encoded = try #require(MenuBarIPC.encodeState(payload))
         let decoded = try #require(MenuBarIPC.decodeState(from: encoded))
         #expect(decoded == payload)
         #expect(decoded.projects == [project])
+        #expect(decoded.openTarget == .standaloneWindow)
     }
 
     @Test("旧版状态载荷缺少 projects 字段时仍能解码为空数组")
     func legacyPayloadWithoutProjectsDecodes() throws {
-        // 旧版主应用不发送 projects 字段，也不带 quickEntryHotKey
+        // 旧版主应用不发送 projects 字段，也不带 quickEntryHotKey 与 openTarget
         let legacy = #"{"conversations":[],"hasActiveTasks":false,"language":"en","totalUnread":0}"#
         let decoded = try #require(MenuBarIPC.decodeState(from: legacy))
         #expect(decoded.projects.isEmpty)
@@ -63,6 +65,7 @@ struct MenuBarActivityTests {
         #expect(decoded.totalUnread == 0)
         #expect(decoded.language == .english)
         #expect(decoded.quickEntryHotKey == nil)
+        #expect(decoded.openTarget == .mainWindow)
     }
 
     @Test("打开项目动作负载往返，非法负载返回 nil")

@@ -313,7 +313,8 @@ final class AppState {
             conversations: items,
             projects: projects,
             language: clientPreferences.language,
-            quickEntryHotKey: quickEntryHotKey
+            quickEntryHotKey: quickEntryHotKey,
+            openTarget: clientPreferences.notificationOpensIn
         )
     }
 

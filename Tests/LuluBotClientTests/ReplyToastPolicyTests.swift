@@ -113,6 +113,47 @@ struct ReplyToastPolicyTests {
         #expect(ConversationDeepLink.parse(from: try #require(URL(string: "https://open?conversation=bot-1"))) == nil)
     }
 
+    @Test("深链兼容 lulu scheme，解析 server 参数并可经 openURL 转义往返")
+    func parsesLuluSchemeServerAndBuildsOpenURL() throws {
+        let legacy = try #require(URL(string: "lulu://open?conversation=bot-123"))
+        #expect(ConversationDeepLink.parseConversationId(from: legacy) == "bot-123")
+        #expect(ConversationDeepLink.parse(from: legacy) == ConversationDeepLink.Target(conversationId: "bot-123"))
+
+        let withServer = try #require(
+            URL(string: "lulubot://open?conversation=thread-1&project=prj-1&server=Mac-Mini.TS.net%3A7788")
+        )
+        #expect(
+            ConversationDeepLink.parse(from: withServer)
+                == ConversationDeepLink.Target(conversationId: "thread-1", projectId: "prj-1", serverId: "Mac-Mini.TS.net:7788")
+        )
+
+        let legacyProject = try #require(URL(string: "lulu://open?project=prj-1&server=local"))
+        #expect(
+            ConversationDeepLink.parse(from: legacyProject)
+                == ConversationDeepLink.Target(projectId: "prj-1", serverId: "local")
+        )
+
+        let conversationURL = try #require(
+            ConversationDeepLink.openURL(conversationId: "bot/abc 1", serverId: "remote:7788")
+        )
+        #expect(conversationURL.scheme == "lulubot")
+        #expect(conversationURL.host == "open")
+        #expect(
+            ConversationDeepLink.parse(from: conversationURL)
+                == ConversationDeepLink.Target(conversationId: "bot/abc 1", serverId: "remote:7788")
+        )
+
+        let projectURL = try #require(ConversationDeepLink.openURL(projectId: "prj/1", serverId: "local"))
+        #expect(
+            ConversationDeepLink.parse(from: projectURL)
+                == ConversationDeepLink.Target(projectId: "prj/1", serverId: "local")
+        )
+
+        #expect(ConversationDeepLink.openURL() == nil)
+        #expect(ConversationDeepLink.openURL(conversationId: "", projectId: nil) == nil)
+        #expect(ConversationDeepLink.openURL(serverId: "local") == nil)
+    }
+
     @Test("ServerSettings 兼容缺省解码且包含远程访问、Bark 开关与语音转文字提供商字段")
     func serverSettingsCompatibility() throws {
         let decoded = try EngineProtocol.decode(ServerSettings.self, from: Data("{}".utf8))

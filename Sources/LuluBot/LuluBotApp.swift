@@ -122,47 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupFocusTracking()
         observeDockBadge()
         observeSelectedTargetForFocus()
-        // 点击系统通知：按设置打开独立窗口（项目会话走项目独立两栏窗口）；设为主窗口时，该对话的独立窗口已打开则聚焦它，否则在主窗口直达该对话
+        // 点击系统通知：统一走 openConversationTarget（按「默认打开窗口」偏好与对应独立窗口可见态决策）
         appState.notifications.onOpenBotFromNotification = { [weak self] ref in
             guard let self else { return }
             self.appState.notifications.clearNotifications(for: ref)
-            let prefersStandalone = self.appState.clientPreferences.notificationOpensIn == .standaloneWindow
-            let route = ConversationStandaloneRoute.resolve(
-                ref: ref,
-                projectId: self.appState.target(for: ref)?.thread.projectId
-            )
-            let hasTarget = self.appState.target(for: ref) != nil
-            let opensStandalone: Bool
-            switch route {
-            case .projectWindow(let projectRef, _):
-                opensStandalone = hasTarget
-                    && (prefersStandalone || self.projectPanels[projectRef.compositeKey]?.panel.isVisible == true)
-            case .conversationWindow:
-                opensStandalone = hasTarget
-                    && (prefersStandalone || self.botPanels[ref.compositeKey]?.isVisible == true)
-            }
-            let effect = self.reopenCoordinator.handleNotificationClick(
-                opensStandaloneWindow: opensStandalone,
-                now: Date()
-            )
-            if effect.cancelledPendingReopen {
-                self.pendingReopenTask?.cancel()
-                self.pendingReopenTask = nil
-            }
-            if effect.shouldDismissMainWindow {
-                self.chatPanel?.orderOut(nil)
-            }
-            if opensStandalone {
-                switch route {
-                case .projectWindow(let projectRef, let conversationRef):
-                    self.openProjectWindow(for: projectRef, conversationRef: conversationRef)
-                case .conversationWindow:
-                    self.openWindow(for: ref)
-                }
-            } else {
-                self.appState.focusConversation(for: ref)
-                self.presentChatPanel(captureContext: false, activateKeyboard: true)
-            }
+            self.openConversationTarget(ref, fromNotification: true)
         }
 
         observeHotKeys()
@@ -390,11 +354,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 state: appState,
                 onOpenChat: { [weak self] in self?.toggleQuickEntry(forceShow: true) },
                 onOpenConversation: { [weak self] ref in
-                    guard let self, self.appState.target(for: ref) != nil else { return }
-                    self.openWindow(for: ref)
+                    self?.openConversationTarget(ref)
                 },
                 onOpenProject: { [weak self] projectRef in
-                    self?.openProjectWindow(for: projectRef)
+                    self?.openProjectTarget(projectRef)
                 },
                 onOpenSettings: { [weak self] in self?.showSettings() },
                 onQuit: { [weak self] in self?.quitCompletely() }
@@ -414,12 +377,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .openChat:
                     self.toggleQuickEntry(forceShow: true)
                 case .openConversation(let serverId, let id):
-                    let ref = ConversationRef(serverId: serverId, conversationId: id)
-                    if self.appState.target(for: ref) != nil {
-                        self.openWindow(for: ref)
-                    }
+                    self.openConversationTarget(ConversationRef(serverId: serverId, conversationId: id))
                 case .openProject(let serverId, let id):
-                    self.openProjectWindow(for: ProjectHomeRef(serverId: serverId, projectId: id))
+                    self.openProjectTarget(ProjectHomeRef(serverId: serverId, projectId: id))
                 case .openSettings:
                     self.showSettings()
                 case .quitCompletely:
@@ -445,6 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         withObservationTracking {
             let payload = appState.menuBarStatePayload()
             let _ = appState.clientPreferences.language
+            let _ = appState.clientPreferences.notificationOpensIn
             let _ = appState.quickEntryHotKey
             if lastReportedMenuBarPayload != payload {
                 lastReportedMenuBarPayload = payload
@@ -886,27 +847,140 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             showSettings(section: section)
         case "chat", "open", "":
-            if let botName = query["bot"],
-               let item = appState.sortedConversationItems.first(where: {
-                   $0.target.name.localizedCaseInsensitiveCompare(botName) == .orderedSame || $0.target.id == botName
-               }) {
-                appState.focusConversation(for: item.ref)
+            if let deepLink = ConversationDeepLink.parse(from: url) {
+                if let conversationId = deepLink.conversationId {
+                    if let ref = resolveDeepLinkConversation(id: conversationId, serverId: deepLink.serverId) {
+                        openConversationTarget(ref)
+                        return
+                    }
+                    if let projectId = deepLink.projectId,
+                       let projectRef = resolveDeepLinkProject(id: projectId, serverId: deepLink.serverId) {
+                        openProjectTarget(projectRef)
+                        return
+                    }
+                } else if let projectId = deepLink.projectId,
+                          let projectRef = resolveDeepLinkProject(id: projectId, serverId: deepLink.serverId) {
+                    openProjectTarget(projectRef)
+                    return
+                }
+            }
+            let sends = query["send"] == "1" || query["send"]?.lowercased() == "true"
+            if let botName = query["bot"] {
+                let item = appState.sortedConversationItems.first(where: {
+                    $0.target.name.localizedCaseInsensitiveCompare(botName) == .orderedSame || $0.target.id == botName
+                })
+                if let item {
+                    if let prompt = query["prompt"], !prompt.isEmpty {
+                        // 草稿按会话 id 共享存储，写入目标会话后独立窗口也能读到
+                        appState.setDraftPlainText(prompt, for: item.ref)
+                    }
+                    openConversationTarget(item.ref)
+                    if sends {
+                        appState.dispatchDraft(for: item.target, connection: item.connection)
+                    }
+                    return
+                }
             }
             if let prompt = query["prompt"], !prompt.isEmpty {
                 appState.draftPrompt = prompt
             }
             presentChatPanel(captureContext: false, activateKeyboard: true)
-            if query["send"] == "1" || query["send"]?.lowercased() == "true" {
-                if let target = appState.selectedConversationItem?.target {
-                    appState.dispatchDraft(for: target, connection: appState.selectedConversationItem?.connection)
-                }
+            if sends, let item = appState.selectedConversationItem {
+                appState.dispatchDraft(for: item.target, connection: item.connection)
             }
         default:
             presentChatPanel(captureContext: false, activateKeyboard: true)
         }
     }
 
+    /// 跨服务器定位深链会话：指定 serverId 时只查该服务器，否则按连接顺序查找
+    private func resolveDeepLinkConversation(id: String, serverId: String?) -> ConversationRef? {
+        if let serverId {
+            let ref = ConversationRef(serverId: serverId, conversationId: id)
+            return appState.target(for: ref) != nil ? ref : nil
+        }
+        for connection in appState.pool.connections where connection.session.mirror.target(for: id) != nil {
+            return ConversationRef(serverId: connection.id, conversationId: id)
+        }
+        return nil
+    }
+
+    /// 跨服务器定位深链项目：指定 serverId 时只查该服务器，否则按连接顺序查找
+    private func resolveDeepLinkProject(id: String, serverId: String?) -> ProjectHomeRef? {
+        if let serverId {
+            guard let connection = appState.pool.connection(for: serverId),
+                  connection.session.mirror.project(id: id) != nil else { return nil }
+            return ProjectHomeRef(serverId: connection.id, projectId: id)
+        }
+        for connection in appState.pool.connections where connection.session.mirror.project(id: id) != nil {
+            return ProjectHomeRef(serverId: connection.id, projectId: id)
+        }
+        return nil
+    }
+
     // MARK: - 窗口路由
+
+    /// 打开会话唯一入口：系统通知、菜单栏与深链统一按「默认打开窗口」偏好与对应独立窗口可见态决策
+    private func openConversationTarget(_ ref: ConversationRef, fromNotification: Bool = false) {
+        let target = appState.target(for: ref)
+        if !fromNotification, target == nil { return }
+        let route = ConversationStandaloneRoute.resolve(ref: ref, projectId: target?.thread.projectId)
+        let isStandaloneVisible: Bool = switch route {
+        case .projectWindow(let projectRef, _): projectPanels[projectRef.compositeKey]?.panel.isVisible == true
+        case .conversationWindow: botPanels[ref.compositeKey]?.isVisible == true
+        }
+        let destination: ConversationOpenDestination? = target == nil ? nil : ConversationStandaloneRoute.resolveConversation(
+            ref: ref,
+            projectId: target?.thread.projectId,
+            preference: appState.clientPreferences.notificationOpensIn,
+            isStandaloneVisible: isStandaloneVisible
+        )
+        if fromNotification {
+            let effect = reopenCoordinator.handleNotificationClick(
+                opensStandaloneWindow: destination?.isStandalone ?? false,
+                now: Date()
+            )
+            if effect.cancelledPendingReopen {
+                pendingReopenTask?.cancel()
+                pendingReopenTask = nil
+            }
+            if effect.shouldDismissMainWindow {
+                chatPanel?.orderOut(nil)
+            }
+        }
+        switch destination {
+        case .standaloneConversation, .standaloneProject:
+            openWindow(for: ref)
+        case .mainConversation:
+            appState.focusConversation(for: ref)
+            presentChatPanel(captureContext: false, activateKeyboard: true)
+        case .mainProject(let projectRef, let conversationRef):
+            focusProjectInMainWindow(projectRef, conversationRef: conversationRef)
+        case nil:
+            appState.focusConversation(for: ref)
+            presentChatPanel(captureContext: false, activateKeyboard: true)
+        }
+    }
+
+    /// 打开项目唯一入口：菜单栏与深链统一按「默认打开窗口」偏好与项目独立窗口可见态决策
+    private func openProjectTarget(_ projectRef: ProjectHomeRef, conversationRef: ConversationRef? = nil) {
+        guard let connection = appState.pool.connection(for: projectRef.serverId),
+              connection.session.mirror.project(id: projectRef.projectId) != nil else { return }
+        let destination = ConversationStandaloneRoute.resolveProject(
+            projectRef,
+            conversationRef: conversationRef,
+            preference: appState.clientPreferences.notificationOpensIn,
+            isStandaloneVisible: projectPanels[projectRef.compositeKey]?.panel.isVisible == true
+        )
+        switch destination {
+        case .standaloneProject:
+            openProjectWindow(for: projectRef, conversationRef: conversationRef)
+        case .mainProject:
+            focusProjectInMainWindow(projectRef, conversationRef: conversationRef)
+        default:
+            break
+        }
+    }
 
     func showSettings(section: SettingsSection? = nil) {
         enterDock()

@@ -145,9 +145,11 @@ public enum MenuBarIPC {
         public let language: AppLanguage
         /// 主窗口全局快捷键（Helper 菜单显示用，含默认快捷键）
         public let quickEntryHotKey: HotKeyCombo?
+        /// 点开 Bot / 项目时默认打开的窗口（旧版载荷缺省时按主窗口处理）
+        public let openTarget: NotificationOpenTarget
 
         private enum CodingKeys: String, CodingKey {
-            case hasActiveTasks, totalUnread, conversations, projects, language, quickEntryHotKey
+            case hasActiveTasks, totalUnread, conversations, projects, language, quickEntryHotKey, openTarget
         }
 
         public init(
@@ -156,7 +158,8 @@ public enum MenuBarIPC {
             conversations: [ConversationItem],
             projects: [ProjectItem] = [],
             language: AppLanguage,
-            quickEntryHotKey: HotKeyCombo?
+            quickEntryHotKey: HotKeyCombo?,
+            openTarget: NotificationOpenTarget = .mainWindow
         ) {
             self.hasActiveTasks = hasActiveTasks
             self.totalUnread = totalUnread
@@ -164,9 +167,10 @@ public enum MenuBarIPC {
             self.projects = projects
             self.language = language
             self.quickEntryHotKey = quickEntryHotKey
+            self.openTarget = openTarget
         }
 
-        /// 兼容旧版载荷：缺少 `projects` 字段时按空数组解码
+        /// 兼容旧版载荷：缺少 `projects` 字段时按空数组解码，缺少 `openTarget` 时按主窗口解码
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             hasActiveTasks = try container.decode(Bool.self, forKey: .hasActiveTasks)
@@ -175,6 +179,7 @@ public enum MenuBarIPC {
             projects = try container.decodeIfPresent([ProjectItem].self, forKey: .projects) ?? []
             language = try container.decode(AppLanguage.self, forKey: .language)
             quickEntryHotKey = try container.decodeIfPresent(HotKeyCombo.self, forKey: .quickEntryHotKey)
+            openTarget = try container.decodeIfPresent(NotificationOpenTarget.self, forKey: .openTarget) ?? .mainWindow
         }
     }
 

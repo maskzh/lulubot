@@ -110,27 +110,45 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     }
 
     @objc private func handleOpenChat() {
-        openInHostApp(deepLink: "lulu://open", fallbackAction: .openChat)
+        openInHostApp(url: URL(string: "lulu://open"), fallbackAction: .openChat)
     }
 
     @objc private func handleOpenConversation(_ sender: NSMenuItem) {
         let items = activeConversations
         guard items.indices.contains(sender.tag) else { return }
-        // 话题独立窗口允许直接在当前全屏 Space 上方打开，不切走全屏 Space
         let item = items[sender.tag]
-        postAction(.openConversation(serverId: item.serverId ?? MenuBarIPC.localServerId, id: item.id))
+        let serverId = item.serverId ?? MenuBarIPC.localServerId
+        let action = MenuBarIPC.Action.openConversation(serverId: serverId, id: item.id)
+        if statePayload?.openTarget == .standaloneWindow {
+            // 独立窗口允许直接在当前全屏 Space 上方打开，不切走全屏 Space
+            postAction(action)
+        } else {
+            openInHostApp(
+                url: ConversationDeepLink.openURL(conversationId: item.id, serverId: serverId),
+                fallbackAction: action
+            )
+        }
     }
 
     @objc private func handleOpenProject(_ sender: NSMenuItem) {
         let items = activeProjects
         guard items.indices.contains(sender.tag) else { return }
-        // 项目独立窗口与 Bot 独立窗口一致：直接在当前全屏 Space 上方打开，不切走全屏 Space
         let item = items[sender.tag]
-        postAction(.openProject(serverId: item.serverId ?? MenuBarIPC.localServerId, id: item.id))
+        let serverId = item.serverId ?? MenuBarIPC.localServerId
+        let action = MenuBarIPC.Action.openProject(serverId: serverId, id: item.id)
+        if statePayload?.openTarget == .standaloneWindow {
+            // 项目独立窗口与 Bot 独立窗口一致：直接在当前全屏 Space 上方打开，不切走全屏 Space
+            postAction(action)
+        } else {
+            openInHostApp(
+                url: ConversationDeepLink.openURL(projectId: item.id, serverId: serverId),
+                fallbackAction: action
+            )
+        }
     }
 
     @objc private func handleOpenSettings() {
-        openInHostApp(deepLink: "lulu://settings", fallbackAction: .openSettings)
+        openInHostApp(url: URL(string: "lulu://settings"), fallbackAction: .openSettings)
     }
 
     @objc private func handleQuit() {
@@ -139,8 +157,8 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
     /// 打开主窗口 / 设置需从全屏 Space 切回桌面 Space：走 LaunchServices（NSWorkspace.open with activates=true）
     /// 由系统级权限激活宿主 App 并切换 Space，绕开 macOS 14+ 对后台进程 NSApp.activate() 的协作式激活限制
-    private func openInHostApp(deepLink: String, fallbackAction: MenuBarIPC.Action) {
-        guard let url = URL(string: deepLink), let appURL = hostAppURL else {
+    private func openInHostApp(url: URL?, fallbackAction: MenuBarIPC.Action) {
+        guard let url, let appURL = hostAppURL else {
             postAction(fallbackAction)
             return
         }
