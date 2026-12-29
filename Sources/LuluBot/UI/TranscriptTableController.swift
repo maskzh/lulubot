@@ -5,6 +5,44 @@ import LuluBotDesign
 import Observation
 import SwiftUI
 
+/// 对话刷新基线：记录上次的滚底触发输入；`isInitialLoad` 只同步基线、不重放离线期间的滚底事件
+struct TranscriptSyncBaseline: Equatable {
+    struct Triggers: Equatable {
+        var userMessageAdded = false
+        var pendingIncreased = false
+        var replyArrived = false
+    }
+
+    private(set) var userKey: String?
+    private(set) var pendingCount: Int
+    private(set) var arrivedReplyId: String?
+
+    init(userKey: String?, pendingCount: Int, arrivedReplyId: String?) {
+        self.userKey = userKey
+        self.pendingCount = pendingCount
+        self.arrivedReplyId = arrivedReplyId
+    }
+
+    mutating func consume(
+        latestUserKey: String?,
+        pendingCount: Int,
+        arrivedReplyId: String?,
+        isInitialLoad: Bool
+    ) -> Triggers {
+        defer {
+            userKey = latestUserKey
+            self.pendingCount = pendingCount
+            self.arrivedReplyId = arrivedReplyId
+        }
+        guard !isInitialLoad else { return Triggers() }
+        return Triggers(
+            userMessageAdded: latestUserKey != nil && latestUserKey != userKey,
+            pendingIncreased: pendingCount > self.pendingCount,
+            replyArrived: arrivedReplyId != nil && arrivedReplyId != self.arrivedReplyId
+        )
+    }
+}
+
 /// Mac 原生对话流（与 iOS `ChatTranscriptCollectionController` 同构）：
 /// - `NSTableView` 只为可见行建单元格并复用；回复正文用原生 `TranscriptMarkdownView`，其余行托管 `LuluBotDesign` 共享行视图
 /// - 行高按宽度测量并缓存，托管行内容自己变高（图片加载、卡片状态）时上报并只刷新该行
@@ -75,14 +113,14 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
     private var lastThinkingStart: Date?
     private var lastSubagents: [SubagentTerminalInfo] = []
     private var lastTailLayouts: [ListItem: TailLayout] = [:]
-    /// 上一次「加载更早」的数量与忙碌状态
+    /// 上一次「加载更早」的数量、忙碌状态与语言
     private var lastLoadEarlierCount = 0
     private var lastLoadEarlierLoading = false
-    private var lastUserKey: String?
+    private var lastLoadEarlierLanguage: ResolvedLanguage?
     /// 上一次应用的展示行，用于识别冷缓存回填等正文内容变化（尾部条件行变化不计入）
     private var lastDisplayRows: [TranscriptDisplayRow] = []
-    private var lastPendingCount: Int
-    private var lastArrivedReplyId: String?
+    /// 滚底触发判定基线
+    private var syncBaseline: TranscriptSyncBaseline
     private var hasScheduledSync = false
     /// 是否正在观察模型变化；脱离窗口时停止，挂载时恢复
     private var isObserving = false
@@ -108,9 +146,11 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         self.connection = connection
         self.model = connection.conversationModels.model(for: ref.conversationId)
         self.openURLAction = ChatTranscriptView.makeOpenURLAction(state: state, connection: connection)
-        self.lastUserKey = model.latestUserKey
-        self.lastPendingCount = model.pendingCount
-        self.lastArrivedReplyId = model.arrivedReplyId
+        self.syncBaseline = TranscriptSyncBaseline(
+            userKey: model.latestUserKey,
+            pendingCount: model.pendingCount,
+            arrivedReplyId: model.arrivedReplyId
+        )
         super.init()
         let column = NSTableColumn(identifier: .init("main"))
         column.resizingMask = .autoresizingMask
@@ -146,8 +186,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         scrollView.documentView = tableView
         scrollDriver.attach(scrollView)
         widthDidChange()
-        // 脱离期间可能错过更新：挂载时先同步一次，再恢复离开时的视口锚点
-        apply(isInitialLoad: false)
+        // 脱离期间可能错过更新：按首次加载语义同步数据并刷新滚底基线，避免把离线期间的新消息当新发送冲掉历史锚点
+        apply(isInitialLoad: true)
         // 换上文档视图时滚动位置已被复位：首次贴底；切回时贴底的回到底部，翻看历史的按离开时的行重新定位（离开期间宽度或内容可能已变）
         if let savedAnchor, scrollDriver.hasAppeared {
             restore(savedAnchor)
@@ -366,11 +406,13 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             changedItems.insert(.row(id))
         }
         let isLoadingEarlier = model.isLoadingEarlier
-        if model.hasEarlierMessages, lastLoadEarlierCount != hiddenCount || lastLoadEarlierLoading != isLoadingEarlier {
+        if model.hasEarlierMessages,
+           lastLoadEarlierCount != hiddenCount || lastLoadEarlierLoading != isLoadingEarlier || lastLoadEarlierLanguage != language {
             changedItems.insert(.loadEarlier)
         }
         lastLoadEarlierCount = hiddenCount
         lastLoadEarlierLoading = isLoadingEarlier
+        lastLoadEarlierLanguage = language
         if thinkingStart != nil, thinkingChanged || lastTailLayouts[.tailThinking] != nextTailLayouts[.tailThinking] {
             changedItems.insert(.tailThinking)
         }
@@ -396,26 +438,17 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         if let anchor { restore(anchor) }
         animatesNextUpdate = false
 
-        if isInitialLoad {
-            lastUserKey = model.latestUserKey
-            lastPendingCount = model.pendingCount
-            lastArrivedReplyId = model.arrivedReplyId
-            return
-        }
-        let newUserKey = model.latestUserKey
-        let newPendingCount = model.pendingCount
-        let newArrivedReplyId = model.arrivedReplyId
-        let userMessageAdded = newUserKey != nil && newUserKey != lastUserKey
-        let pendingIncreased = newPendingCount > lastPendingCount
-        let replyArrived = newArrivedReplyId != nil && newArrivedReplyId != lastArrivedReplyId
-        lastUserKey = newUserKey
-        lastPendingCount = newPendingCount
-        lastArrivedReplyId = newArrivedReplyId
-
+        let triggers = syncBaseline.consume(
+            latestUserKey: model.latestUserKey,
+            pendingCount: model.pendingCount,
+            arrivedReplyId: model.arrivedReplyId,
+            isInitialLoad: isInitialLoad
+        )
+        guard !isInitialLoad else { return }
         guard isActive, scrollDriver.hasAppeared else { return }
-        if userMessageAdded || pendingIncreased {
+        if triggers.userMessageAdded || triggers.pendingIncreased {
             scrollDriver.scrollToBottom()
-        } else if replyArrived, let replyId = newArrivedReplyId {
+        } else if triggers.replyArrived, let replyId = model.arrivedReplyId {
             let rowIds = rows.filter { $0.scrollReplyId == replyId }.map(\.id)
             scrollDriver.handleArrivedReply(replyId, rowIds: rowIds) { [weak self] id in
                 guard let self, let index = self.items.firstIndex(of: .row(id)) else { return nil }

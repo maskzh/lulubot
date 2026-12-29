@@ -64,7 +64,15 @@ struct ReplySegmentModelTests {
             blocks: [],
             preparedSegments: [.markdown("甲"), .markdown("乙")]
         ) == [.markdown("甲"), .markdown("乙")])
-        #expect(TranscriptRowBuilder.replySegments(text: longText, blocks: []).isEmpty)
+        let fallback = TranscriptRowBuilder.replySegments(text: longText, blocks: [])
+        #expect(fallback.count == 1)
+        if case .markdown(let placeholder) = fallback.first {
+            #expect(!placeholder.isEmpty)
+            #expect(placeholder.count <= MarkdownDocument.defaultReplyPlaceholderCharacters)
+            #expect(!placeholder.contains("\n"))
+        } else {
+            Issue.record("冷缓存长回复应产出极轻单行占位")
+        }
         #expect(TranscriptRowBuilder.replySegments(text: "短文", blocks: []) == [.markdown("短文")])
     }
 
@@ -127,5 +135,137 @@ struct ReplySegmentModelTests {
         }
         #expect(attributed[prompt]?.runs.contains { $0.link != nil } == true)
         #expect(attributed[collapsed]?.runs.contains { $0.link != nil } == true)
+    }
+
+    private func completedTask(id: String, at date: Date, prompt: String = "问题", reply: String) -> DispatchTask {
+        var task = DispatchTask(
+            id: id, botId: "a", botName: "A", prompt: prompt, threadId: "a",
+            createdAt: date
+        )
+        task.status = .completed
+        task.reply = TaskReply(text: reply, createdAt: date.addingTimeInterval(1))
+        return task
+    }
+
+    @Test("冷缓存长回复占位保住 -b0：本地展开更早历史后立刻可定位")
+    func coldLongReplyPlaceholderResolvesOnLocalExpand() throws {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let longText = longReply(prefix: "唯一前缀 \(UUID().uuidString)")
+        let tasks = (0..<22).map { idx in
+            completedTask(
+                id: "local-\(idx)",
+                at: base.addingTimeInterval(Double(idx)),
+                reply: idx == 0 ? longText : "短回复 \(idx)"
+            )
+        }
+        let model = BotConversationModel(botId: "a", fileExists: { _ in true }, showsReplyActions: false)
+        model.update(tasks: tasks)
+        #expect(!model.displayRows.contains { $0.id == "r-local-0-b0" })
+
+        let resolution = try #require(model.revealAndResolveRowId(for: .reply(taskId: "local-0")))
+        #expect(resolution.rowId == "r-local-0-b0")
+        #expect(resolution.didExpandHistory)
+        let firstRow = try #require(model.displayRows.first { $0.id == "r-local-0-b0" })
+        guard case .replyMarkdown(_, let placeholder) = firstRow.kind else {
+            Issue.record("应为正文占位行")
+            return
+        }
+        #expect(!placeholder.isEmpty)
+        #expect(placeholder.count <= MarkdownDocument.defaultReplyPlaceholderCharacters)
+    }
+
+    @Test("冷缓存长回复占位保住 -b0：服务端回拉更早历史后立刻可定位")
+    func coldLongReplyPlaceholderResolvesAfterServerHistoryFetch() async throws {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let longText = longReply(prefix: "唯一前缀 \(UUID().uuidString)")
+        let oldTask = completedTask(id: "server-old", at: base, reply: longText)
+        let recent = (0..<3).map { idx in
+            completedTask(
+                id: "server-recent-\(idx)",
+                at: base.addingTimeInterval(Double(idx + 10)),
+                reply: "短回复 \(idx)"
+            )
+        }
+        let model = BotConversationModel(botId: "a", fileExists: { _ in true }, showsReplyActions: false)
+        model.earlierHistoryLoader = { _, _, _ in
+            TaskHistoryPage(tasks: [oldTask], surfaces: [], hasMore: false)
+        }
+        model.update(tasks: recent)
+
+        let resolution = try #require(await model.resolveRowIdIncludingHistory(for: .reply(taskId: oldTask.id)))
+        #expect(resolution.rowId == "r-server-old-b0")
+        let row = try #require(model.displayRows.first { $0.id == "r-server-old-b0" })
+        guard case .replyMarkdown(_, let placeholder) = row.kind else {
+            Issue.record("应为正文占位行")
+            return
+        }
+        #expect(!placeholder.isEmpty)
+        #expect(placeholder.count <= MarkdownDocument.defaultReplyPlaceholderCharacters)
+    }
+
+    @Test("377 个 a + 空格 + URL 折叠截断不产生错误链接，完整链接保留")
+    func collapsedPreviewDoesNotCreateBrokenLink() async throws {
+        let brokenURL = "https://example.com/docs/awesome"
+        let unique = UUID().uuidString
+        let prompt = String(repeating: "a", count: 377) + " " + brokenURL + " 末尾\(unique)"
+        let plan = UserMessageCollapse.makePlan(for: [.text(prompt)])
+        #expect(plan.isTruncatedForPreview)
+        let prefix = try #require(TranscriptInlineTextView.Configuration.textFragments(plan.collapsedSegments).first)
+        #expect(prefix.count == 400)
+        #expect(prefix.hasSuffix("https://example.com/do"))
+
+        let model = BotConversationModel(botId: "a", fileExists: { _ in true }, showsReplyActions: false)
+        let task = completedTask(id: "u-broken-\(unique)", at: Date(timeIntervalSince1970: 0), prompt: prompt, reply: "回复")
+        model.update(tasks: [task])
+        let texts = try await waitForUserTexts(model, taskId: task.id) { dict in
+            dict[prompt]?.runs.contains { $0.link?.absoluteString == brokenURL } == true && dict[prefix] != nil
+        }
+        #expect(texts[prompt]?.runs.contains { $0.link?.absoluteString == brokenURL } == true)
+        #expect(texts[prefix]?.runs.contains { $0.link != nil } == false)
+    }
+
+    @Test("折叠截断前的完整链接保留 .link，被腰斩的链接不残留")
+    func collapsedPreviewKeepsCompleteLinkAndDropsCutLink() async throws {
+        let completeURL = "https://example.com/ok"
+        let brokenURL = "https://example.com/docs/awesome"
+        let head = "请看 \(completeURL) 然后 "
+        let cutLength = 22
+        let aCount = 400 - head.count - 1 - cutLength
+        #expect(aCount > 0)
+        let unique = UUID().uuidString
+        let prompt = head + String(repeating: "a", count: aCount) + " " + brokenURL + " 末尾\(unique)"
+        let plan = UserMessageCollapse.makePlan(for: [.text(prompt)])
+        let prefix = try #require(TranscriptInlineTextView.Configuration.textFragments(plan.collapsedSegments).first)
+        #expect(prefix.count == 400)
+        #expect(prefix.contains(completeURL))
+        #expect(prefix.hasSuffix("https://example.com/do"))
+
+        let model = BotConversationModel(botId: "a", fileExists: { _ in true }, showsReplyActions: false)
+        let task = completedTask(id: "u-keep-\(unique)", at: Date(timeIntervalSince1970: 0), prompt: prompt, reply: "回复")
+        model.update(tasks: [task])
+        let texts = try await waitForUserTexts(model, taskId: task.id) { dict in
+            dict[prompt]?.runs.contains { $0.link?.absoluteString == brokenURL } == true && dict[prefix] != nil
+        }
+        let links = texts[prefix]?.runs.compactMap { $0.link?.absoluteString } ?? []
+        #expect(links == [completeURL])
+        #expect(texts[prompt]?.runs.contains { $0.link?.absoluteString == brokenURL } == true)
+    }
+
+    private func waitForUserTexts(
+        _ model: BotConversationModel,
+        taskId: String,
+        condition: ([String: AttributedString]) -> Bool
+    ) async throws -> [String: AttributedString] {
+        let deadline = ContinuousClock.now + Self.waitLimit
+        var latest: [String: AttributedString] = [:]
+        while ContinuousClock.now < deadline {
+            if let row = model.displayRows.first(where: { $0.id == "u-\(taskId)" }),
+               case .userMessage(_, _, _, _, _, _, _, let texts) = row.kind {
+                latest = texts
+                if condition(texts) { return texts }
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return latest
     }
 }

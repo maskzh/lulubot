@@ -414,15 +414,15 @@ public final class BotConversationModel {
                         ))
                     }
                 } else {
-                    // 冷缓存：先放占位空块（绝不在主线程同步解析或做 fileExists），由后台高优任务毫秒级回填；
-                    // 短文保持整段占位，超长回复等待后台一次回填完整分片，避免占位阶段主线程整篇测绘
+                    // 冷缓存：先放占位（绝不在主线程做 fileExists 或整篇排版），由后台高优任务毫秒级回填；
+                    // 短文保持整段占位，超长回复用极轻单行占位保住 -b0（跳转 / 展开历史可立即定位），后台完成后原地替换为完整分片
                     let placeholderSegments: [MarkdownSegment]
                     if let cachedSegments {
                         placeholderSegments = cachedSegments
                     } else if reply.text.utf8.count <= MarkdownDocument.defaultReplyChunkUTF8Bytes {
                         placeholderSegments = [.markdown(reply.text)]
                     } else {
-                        placeholderSegments = []
+                        placeholderSegments = [.markdown(MarkdownDocument.replyPlaceholder(reply.text))]
                     }
                     immediateItems.append(PreparedTranscriptItem(
                         timelineItem: item,
@@ -446,6 +446,9 @@ public final class BotConversationModel {
                     ? Self.extractUserTextFragments(prompt: task.userFacingPrompt, segments: task.segments)
                     : []
                 let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments, homeDirectory: homeDirectory)
+                let userAttributedTexts = task.senderBotId == nil && !task.isSystemMessage
+                    ? Self.mergingCollapsedUserTexts(cachedTexts, prompt: task.userFacingPrompt, segments: task.segments)
+                    : cachedTexts
                 let needsUserJob = !cachedReachable.uncached.isEmpty || !uncachedTexts.isEmpty
                 immediateItems.append(PreparedTranscriptItem(
                     timelineItem: item,
@@ -454,7 +457,7 @@ public final class BotConversationModel {
                     imagePixelSizes: [:],
                     reachableFilePaths: cachedReachable.reachable,
                     fileSubtitles: [:],
-                    userAttributedTexts: cachedTexts,
+                    userAttributedTexts: userAttributedTexts,
                     isFullyPrepared: !needsUserJob
                 ))
                 if needsUserJob {
@@ -470,6 +473,7 @@ public final class BotConversationModel {
                 let cachedReachable = MediaMetadataCache.shared.cachedReachablePaths(from: filePaths)
                 let textFragments = Self.extractUserTextFragments(prompt: followUp.userFacingPrompt, segments: followUp.segments)
                 let (cachedTexts, uncachedTexts) = Self.collectCachedUserTexts(from: textFragments, homeDirectory: homeDirectory)
+                let userAttributedTexts = Self.mergingCollapsedUserTexts(cachedTexts, prompt: followUp.userFacingPrompt, segments: followUp.segments)
                 let needsFollowUpJob = !cachedReachable.uncached.isEmpty || !uncachedTexts.isEmpty
                 immediateItems.append(PreparedTranscriptItem(
                     timelineItem: item,
@@ -478,7 +482,7 @@ public final class BotConversationModel {
                     imagePixelSizes: [:],
                     reachableFilePaths: cachedReachable.reachable,
                     fileSubtitles: [:],
-                    userAttributedTexts: cachedTexts,
+                    userAttributedTexts: userAttributedTexts,
                     isFullyPrepared: !needsFollowUpJob
                 ))
                 if needsFollowUpJob {
@@ -613,7 +617,15 @@ public final class BotConversationModel {
 
             let mergedSizes = item.imagePixelSizes.merging(res.imagePixelSizes) { _, new in new }
             let mergedSubtitles = item.fileSubtitles.merging(res.fileSubtitles) { _, new in new }
-            let mergedUserTexts = item.userAttributedTexts.merging(res.userAttributedTexts) { _, new in new }
+            let baseUserTexts = item.userAttributedTexts.merging(res.userAttributedTexts) { _, new in new }
+            let mergedUserTexts: [String: AttributedString]
+            if case .user(let task) = item.timelineItem.entry, task.senderBotId == nil, !task.isSystemMessage {
+                mergedUserTexts = Self.mergingCollapsedUserTexts(baseUserTexts, prompt: task.userFacingPrompt, segments: task.segments)
+            } else if case .followUp(_, let followUp) = item.timelineItem.entry {
+                mergedUserTexts = Self.mergingCollapsedUserTexts(baseUserTexts, prompt: followUp.userFacingPrompt, segments: followUp.segments)
+            } else {
+                mergedUserTexts = baseUserTexts
+            }
             var mergedReachable = item.reachableFilePaths
             for (path, exists) in res.reachabilityUpdates {
                 if exists { mergedReachable.insert(path) } else { mergedReachable.remove(path) }
@@ -674,23 +686,63 @@ public final class BotConversationModel {
         }
     }
 
-    /// 提取用户气泡实际会渲染的文本段（与 `TranscriptInlineTextView` 的分段口径一致，按段查链接标注）
+    /// 用户气泡实际会渲染的发送消息片段（与 `UserMessageView` 的 effectiveSegments 口径一致）
+    private static func userMessageTextSource(prompt: String, segments: [MessageSegment]?) -> [MessageSegment] {
+        if let segments, segments.hasContent { return segments }
+        return prompt.isEmpty ? [] : [.text(prompt)]
+    }
+
+    /// 提取用户气泡完整文本段（与 `TranscriptInlineTextView` 的分段口径一致，按段查链接标注）
     private static func extractUserTextFragments(prompt: String, segments: [MessageSegment]?) -> [String] {
-        let resolved: [MessageSegment]
-        if let segments, segments.hasContent {
-            resolved = segments
-        } else if prompt.isEmpty {
-            return []
-        } else {
-            resolved = [.text(prompt)]
-        }
-        var fragments = TranscriptInlineTextView.Configuration.textFragments(resolved)
-        // 折叠态会截短文本段：把预览段一并纳入标注，确保折叠态与展开态都能命中链接下划线样式
+        TranscriptInlineTextView.Configuration.textFragments(userMessageTextSource(prompt: prompt, segments: segments))
+    }
+
+    /// 折叠态截短文本段的标注：从完整原文标注截取预览，不重新检测实体、不写入共享缓存；
+    /// 截断点落在链接 run 中间时清掉被腰斩那截的链接与下划线，避免产生截残错误链接
+    private static func mergingCollapsedUserTexts(
+        _ attributedTexts: [String: AttributedString],
+        prompt: String,
+        segments: [MessageSegment]?
+    ) -> [String: AttributedString] {
+        let resolved = userMessageTextSource(prompt: prompt, segments: segments)
+        guard !resolved.isEmpty else { return attributedTexts }
         let plan = UserMessageCollapse.makePlan(for: resolved)
-        if plan.isTruncatedForPreview {
-            fragments += TranscriptInlineTextView.Configuration.textFragments(plan.collapsedSegments)
+        guard plan.isTruncatedForPreview else { return attributedTexts }
+        let collapsedFragments = TranscriptInlineTextView.Configuration.textFragments(plan.collapsedSegments)
+        let fullFragments = TranscriptInlineTextView.Configuration.textFragments(resolved)
+        var result = attributedTexts
+        for prefix in collapsedFragments where result[prefix] == nil {
+            guard let full = fullFragments.first(where: { $0.count > prefix.count && $0.hasPrefix(prefix) }),
+                  let annotated = attributedTexts[full],
+                  let truncated = truncatedAttributed(annotated, characterLimit: prefix.count) else { continue }
+            result[prefix] = truncated
         }
-        return fragments
+        return result
+    }
+
+    /// 从完整原文的实体标注按字符截取折叠预览，并清除被截断链接 run 的链接与下划线属性
+    private static func truncatedAttributed(_ attributed: AttributedString, characterLimit: Int) -> AttributedString? {
+        guard characterLimit > 0 else { return nil }
+        var result = AttributedString()
+        var consumed = 0
+        for run in attributed.runs {
+            guard consumed < characterLimit else { break }
+            let runCount = attributed.characters.distance(from: run.range.lowerBound, to: run.range.upperBound)
+            let take = min(runCount, characterLimit - consumed)
+            guard take > 0 else { continue }
+            let lower = run.range.lowerBound
+            let upper = attributed.characters.index(lower, offsetBy: take)
+            var piece = AttributedString(attributed[lower..<upper])
+            if take < runCount, run.link != nil {
+                for pieceRun in piece.runs {
+                    piece[pieceRun.range].link = nil
+                    piece[pieceRun.range].swiftUI.underlineStyle = nil
+                }
+            }
+            result += piece
+            consumed += take
+        }
+        return result
     }
 
     /// 从内存缓存拆分已命中与待后台预编译的用户文本片段

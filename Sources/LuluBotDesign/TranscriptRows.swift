@@ -415,7 +415,7 @@ public enum TranscriptRowBuilder {
 
 extension TranscriptRowBuilder {
     /// 回复正文分段：优先使用后台预编译好的 `preparedSegments`（零主线程解析）；
-    /// 冷缓存占位时短文保持整段原文，超长回复返回空等待后台回填，不在主线程整篇解析测绘。
+    /// 冷缓存占位时短文保持整段原文，超长回复只放极轻单行占位保住 `-b0` 可定位，等后台原地回填完整分片。
     /// 仅图片类制品保留为内联图片段，视频 / 网页 / 未知类型制品转由卡片呈现。
     static func replySegments(
         text: String,
@@ -428,12 +428,15 @@ extension TranscriptRowBuilder {
         let segments: [MarkdownSegment]
         if !preparedSegments.isEmpty {
             segments = preparedSegments
-        } else if text.utf8.count > MarkdownDocument.defaultReplyChunkUTF8Bytes {
-            return []
         } else {
             let hasStandaloneImage = blocks.contains { if case .image = $0 { true } else { false } }
-            guard hasStandaloneImage else { return [.markdown(text)] }
-            segments = MarkdownDocument.segments(text, homeDirectory: homeDirectory)
+            if hasStandaloneImage {
+                segments = MarkdownDocument.segments(text, homeDirectory: homeDirectory)
+            } else if text.utf8.count > MarkdownDocument.defaultReplyChunkUTF8Bytes {
+                segments = [.markdown(MarkdownDocument.replyPlaceholder(text))]
+            } else {
+                return [.markdown(text)]
+            }
         }
         return segments.filter { segment in
             guard case .image(_, let url) = segment,

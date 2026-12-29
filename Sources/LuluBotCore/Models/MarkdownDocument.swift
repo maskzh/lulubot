@@ -139,18 +139,30 @@ public enum MarkdownDocument {
         return chunks
     }
 
-    /// 源码是否含引用式链接定义（独立行形如 `[label]: destination`）
+    /// 源码是否含引用式链接定义（`[label]: destination`，兼容 CRLF 与目的地换到下一非空行）
     private static func hasReferenceLinkDefinition(_ markdown: String) -> Bool {
-        markdown.split(separator: "\n", omittingEmptySubsequences: false).contains { line in
-            var rest = line.drop(while: { $0 == " " || $0 == "\t" })
-            guard rest.first == "[" else { return false }
+        let lines = markdown.split(whereSeparator: \.isNewline)
+        for (index, line) in lines.enumerated() {
+            // CommonMark 引用定义最多缩进 3 个空格；4 空格是缩进代码块，不能误判为引用定义
+            let leadingSpaces = line.prefix(while: { $0 == " " }).count
+            guard leadingSpaces <= 3 else { continue }
+            var rest = line.dropFirst(leadingSpaces)
+            guard rest.first == "[" else { continue }
             rest = rest.dropFirst()
-            guard let close = rest.firstIndex(of: "]") else { return false }
+            guard let close = rest.firstIndex(of: "]") else { continue }
             let suffix = rest[rest.index(after: close)...]
-            guard suffix.first == ":" else { return false }
+            guard suffix.first == ":" else { continue }
             let destination = String(suffix.dropFirst()).trimmingCharacters(in: .whitespaces)
-            return !destination.isEmpty
+            if !destination.isEmpty { return true }
+            // 同行仅空白：下一非空行是单个不含空白的合法目的地且不以 `[` 开头时同样视为引用定义
+            if let next = lines[(index + 1)...].first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                let candidate = String(next).trimmingCharacters(in: .whitespaces)
+                if !candidate.hasPrefix("["), !candidate.contains(where: \.isWhitespace) {
+                    return true
+                }
+            }
         }
+        return false
     }
 
     /// 预览与回复共用的分片底层：按顶层块边界、超长列表的列表项边界与独占图片切分，可选将表格与围栏代码块强制独立成片
@@ -168,25 +180,61 @@ public enum MarkdownDocument {
         for (index, byte) in utf8.enumerated() where byte == UInt8(ascii: "\n") {
             lineStarts.append(index + 1)
         }
-        func offset(_ location: SourceLocation) -> Int {
+        /// 源码位置所在行的原始行首偏移（保留首行前导缩进）
+        func lineStartOffset(_ location: SourceLocation) -> Int {
             let line = min(max(location.line - 1, 0), lineStarts.count - 1)
-            return min(lineStarts[line] + location.column - 1, utf8.count)
+            return lineStarts[line]
         }
         func sliceText(from start: Int, to end: Int) -> String? {
             guard start < end else { return nil }
-            let slice = String(decoding: utf8[start..<end], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            return slice.isEmpty ? nil : slice
+            // 只去除开头空白行，保留首个内容行的前导空格 / 制表符（缩进代码块不能丢缩进）
+            var lower = start
+            while lower < end {
+                var lineEnd = lower
+                while lineEnd < end, utf8[lineEnd] != UInt8(ascii: "\n") { lineEnd += 1 }
+                let isBlank = (lower..<lineEnd).allSatisfy { byte in
+                    byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") || byte == UInt8(ascii: "\r")
+                }
+                if isBlank {
+                    lower = lineEnd < end ? lineEnd + 1 : end
+                    continue
+                }
+                break
+            }
+            guard lower < end else { return nil }
+            // 去除尾部换行与纯空白行，保留最后一个内容行的原样内容
+            var upper = end
+            while upper > lower {
+                var lineEnd = upper
+                while lineEnd > lower, utf8[lineEnd - 1] == UInt8(ascii: "\n") || utf8[lineEnd - 1] == UInt8(ascii: "\r") {
+                    lineEnd -= 1
+                }
+                var lineStart = lineEnd
+                while lineStart > lower, utf8[lineStart - 1] != UInt8(ascii: "\n") { lineStart -= 1 }
+                let isBlank = (lineStart..<lineEnd).allSatisfy { byte in
+                    byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") || byte == UInt8(ascii: "\r")
+                }
+                if isBlank {
+                    upper = lineStart
+                } else {
+                    upper = lineEnd
+                    break
+                }
+            }
+            guard lower < upper else { return nil }
+            return String(decoding: utf8[lower..<upper], as: UTF8.self)
         }
 
         enum Unit {
-            case text(start: Int, end: Int)
+            /// `orderedNumber` 非 nil 表示展开后的有序列表项真实序号（分片以该项开头时需重编首行前缀）
+            case text(start: Int, end: Int, orderedNumber: Int?)
             /// 表格 / 围栏代码块：整篇超预算时独立成片，不腰斩也不与相邻段落混在同一大块
             case isolated(start: Int, end: Int)
             case image(alt: String, url: URL)
         }
 
         let topBlocks = Array(document.blockChildren)
-        let blockStarts: [Int?] = topBlocks.map { $0.range.map { offset($0.lowerBound) } }
+        let blockStarts: [Int?] = topBlocks.map { $0.range.map { lineStartOffset($0.lowerBound) } }
         let isolateBlocks = isolatesTablesAndCodeBlocks && utf8.count > budget
         var units: [Unit] = []
 
@@ -214,43 +262,53 @@ public enum MarkdownDocument {
             // 超长连续列表按顶层 ListItem 边界展开，保留原始前缀（- / 1. / 2.），防止单块几十上百 KB 拖慢 CoreText
             if (blockEnd - blockStart) > budget {
                 let listItems: [ListItem]?
+                let orderedStart: Int?
                 if let unordered = child as? UnorderedList {
                     listItems = Array(unordered.listItems)
+                    orderedStart = nil
                 } else if let ordered = child as? OrderedList {
                     listItems = Array(ordered.listItems)
+                    orderedStart = Int(ordered.startIndex)
                 } else {
                     listItems = nil
+                    orderedStart = nil
                 }
                 if let listItems, listItems.count > 1 {
                     let itemStarts = listItems.enumerated().map { idx, item -> Int in
                         if idx == 0 { return blockStart }
-                        return item.range.map { max(blockStart, min(offset($0.lowerBound), blockEnd)) } ?? blockStart
+                        return item.range.map { max(blockStart, min(lineStartOffset($0.lowerBound), blockEnd)) } ?? blockStart
                     }
                     for itemIdx in 0..<itemStarts.count {
                         let s = itemStarts[itemIdx]
                         let e = itemIdx + 1 < itemStarts.count ? itemStarts[itemIdx + 1] : blockEnd
                         if s < e {
-                            units.append(.text(start: s, end: e))
+                            let orderedNumber = orderedStart.map { $0 + itemIdx }
+                            units.append(.text(start: s, end: e, orderedNumber: orderedNumber))
                         }
                     }
                     continue
                 }
             }
 
-            units.append(.text(start: blockStart, end: blockEnd))
+            units.append(.text(start: blockStart, end: blockEnd, orderedNumber: nil))
         }
 
         var result: [MarkdownSegment] = []
         var chunkStart: Int?
         var chunkEnd = 0
+        var chunkOrderNumber: Int?
 
         func flushChunk() {
             guard let start = chunkStart else { return }
-            if let text = sliceText(from: start, to: chunkEnd) {
+            if var text = sliceText(from: start, to: chunkEnd) {
+                if let chunkOrderNumber {
+                    text = replacingOrderedListNumber(in: text, with: chunkOrderNumber)
+                }
                 result.append(.markdown(text))
             }
             chunkStart = nil
             chunkEnd = 0
+            chunkOrderNumber = nil
         }
 
         for unit in units {
@@ -263,24 +321,40 @@ public enum MarkdownDocument {
                 if let text = sliceText(from: start, to: end) {
                     result.append(.markdown(text))
                 }
-            case .text(let start, let end):
+            case .text(let start, let end, let orderedNumber):
                 if let currentStart = chunkStart {
                     // 若前后文本不连续（中间有跳过块）或合并后超过预算，先落盘当前分片
                     if start != chunkEnd || (end - currentStart) > budget {
                         flushChunk()
                         chunkStart = start
                         chunkEnd = end
+                        chunkOrderNumber = orderedNumber
                     } else {
                         chunkEnd = end
                     }
                 } else {
                     chunkStart = start
                     chunkEnd = end
+                    chunkOrderNumber = orderedNumber
                 }
             }
         }
         flushChunk()
         return result
+    }
+
+    /// 将分片首行的有序列表数字前缀替换为真实序号，保留原缩进与 `.` / `)` 分隔符
+    private static func replacingOrderedListNumber(in text: String, with number: Int) -> String {
+        var index = text.startIndex
+        while index < text.endIndex, text[index] == " " || text[index] == "\t" {
+            index = text.index(after: index)
+        }
+        let numberStart = index
+        while index < text.endIndex, text[index].isNumber {
+            index = text.index(after: index)
+        }
+        guard index > numberStart, index < text.endIndex, text[index] == "." || text[index] == ")" else { return text }
+        return String(text[..<numberStart]) + String(number) + String(text[index...])
     }
 
     private static func block(_ markup: any BlockMarkup, homeDirectory: String?) -> MarkdownBlock? {

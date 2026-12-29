@@ -108,4 +108,89 @@ struct ReplySegmentTests {
         #expect(imageIndices.count == 1)
         #expect(imageIndices[0] > 0 && imageIndices[0] < segments.count - 1)
     }
+
+    @Test("缩进代码块与缩进围栏分片后 CodeBlock.code 内容 100% 一致")
+    func indentedCodeAndFencedCodePreserveContent() {
+        let indentedCode = "    [hidden]:\n    https://example.com"
+        let fencedCode = "  ```python\n  def add(a, b):\n      return a + b\n  ```"
+        let paragraphA = (1...8).map { "说明段落 A\($0)：" + String(repeating: "内容", count: 20) }.joined(separator: "\n\n")
+        let paragraphB = (9...16).map { "说明段落 B\($0)：" + String(repeating: "细节", count: 20) }.joined(separator: "\n\n")
+        let markdown = "\(paragraphA)\n\n\(indentedCode)\n\n\(paragraphB)\n\n\(fencedCode)\n\n\(paragraphA)"
+
+        func codeBlocks(in markdown: String) -> [String] {
+            MarkdownDocument.parse(markdown).compactMap { block in
+                if case .codeBlock(_, let code) = block { return code }
+                return nil
+            }
+        }
+
+        let originalCodes = codeBlocks(in: markdown)
+        #expect(originalCodes.count == 2)
+        let segments = MarkdownDocument.replySegments(markdown, maxChunkUTF8Bytes: 200)
+        let chunks = segments.compactMap { segment -> String? in
+            if case .markdown(let chunk) = segment { return chunk }
+            return nil
+        }
+        #expect(chunks.count > 2)
+        #expect(chunks.allSatisfy { !MarkdownDocument.parse($0).isEmpty })
+        #expect(chunks.flatMap { codeBlocks(in: $0) } == originalCodes)
+    }
+
+    @Test("CRLF 行尾的引用式链接定义能被检出并禁用正文分片")
+    func referenceDefinitionWithCRLFDisablesChunking() {
+        let intro = "请看 [文档][doc] 的说明：" + String(repeating: "正文", count: 200)
+        let outro = "补充 [资料][doc]：" + String(repeating: "细节", count: 100)
+        let markdown = "\(intro)\r\n\r\n\(outro)\r\n\r\n[doc]: https://example.com/doc"
+        #expect(MarkdownDocument.replySegments(markdown, maxChunkUTF8Bytes: 200) == [.markdown(markdown)])
+    }
+
+    @Test("目的地换到下一非空行的引用式链接定义能被检出并禁用正文分片")
+    func referenceDefinitionWithNextLineDestinationDisablesChunking() {
+        let intro = "请看 [文档][doc] 的说明：" + String(repeating: "正文", count: 200)
+        let outro = "补充：" + String(repeating: "细节", count: 100)
+        let markdown = "\(intro)\n\n\(outro)\n\n[doc]:\n  https://example.com/doc"
+        #expect(MarkdownDocument.replySegments(markdown, maxChunkUTF8Bytes: 200) == [.markdown(markdown)])
+    }
+
+    @Test("全 1. 前缀的超长有序列表分片后各片首项真实起序连续 1..8")
+    func orderedListRenumbersChunksFromTrueItemNumber() throws {
+        let items = (1...8).map { idx in
+            "1. 第 \(idx) 项：" + String(repeating: "步骤内容", count: 40)
+        }
+        let markdown = items.joined(separator: "\n")
+        let segments = MarkdownDocument.replySegments(markdown, maxChunkUTF8Bytes: 100)
+        #expect(segments.count == 8)
+        for (index, segment) in segments.enumerated() {
+            guard case .markdown(let chunk) = segment else {
+                Issue.record("不应出现非 markdown 分片")
+                continue
+            }
+            let blocks = MarkdownDocument.parse(chunk)
+            guard case .list(let ordered, let start, let listItems) = blocks.first else {
+                Issue.record("分片 \(index) 应为有序列表：\(chunk.prefix(30))")
+                continue
+            }
+            #expect(ordered)
+            #expect(start == index + 1)
+            guard case .paragraph(let text) = listItems.first?.blocks.first else {
+                Issue.record("列表项应含段落")
+                continue
+            }
+            #expect(String(text.characters).contains("第 \(index + 1) 项"))
+        }
+    }
+
+    @Test("括号分隔符的缩进有序列表分片保留缩进与分隔符")
+    func orderedListWithParenDelimiterKeepsIndent() throws {
+        let items = (1...4).map { idx in
+            "  1) 第 \(idx) 项：" + String(repeating: "步骤内容", count: 40)
+        }
+        let markdown = items.joined(separator: "\n")
+        let segments = MarkdownDocument.replySegments(markdown, maxChunkUTF8Bytes: 120)
+        #expect(segments.count == 4)
+        for (index, segment) in segments.enumerated() {
+            guard case .markdown(let chunk) = segment else { continue }
+            #expect(chunk.hasPrefix("  \(index + 1))"))
+        }
+    }
 }
