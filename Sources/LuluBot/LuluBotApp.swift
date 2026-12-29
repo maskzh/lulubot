@@ -693,6 +693,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 connection: connection
             ).action()
             return true
+        case .newTopic:
+            // 仅单聊主会话可开启新话题：与「更多」菜单的显示边界保持一致
+            if projectWindowState != nil { return false }
+            if scope == .mainChat {
+                guard case .conversation = appState.mainDestination else { return false }
+            }
+            guard let targetRef = standaloneRef ?? appState.selectedConversationRef,
+                  let target = appState.target(for: targetRef),
+                  target.thread.isDefault,
+                  let connection = appState.connection(for: targetRef) else { return false }
+            appState.resetBotContext(target.bot, on: connection)
+            return true
         case .newThread:
             if let projectWindowState {
                 guard let connection = appState.pool.connection(for: projectWindowState.projectRef.serverId),
@@ -709,7 +721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             let targetRef = standaloneRef ?? appState.selectedConversationRef
             let connection = appState.connection(for: targetRef)
-            // 主窗口位于项目入口（项目空态或项目会话）时 ⌥⌘N 为当前项目新建懒创建草稿会话
+            // 主窗口位于项目入口（项目空态或项目会话）时 ⌘N 为当前项目新建懒创建草稿会话
             let isOnProjectHome = standaloneRef == nil && appState.mainProjectHome != nil
             let decision = connection?.session.mirror.newThreadShortcutDecision(
                 threadId: targetRef?.conversationId,

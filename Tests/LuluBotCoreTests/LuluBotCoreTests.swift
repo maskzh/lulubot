@@ -319,15 +319,23 @@ struct LuluBotCoreTests {
         #expect(!botItems.contains { $0.id == "finder" })
         #expect(!botItems.contains { $0.id == "terminal" })
         #expect(botItems.first { $0.id == "rex" }?.shortcuts == ["⌥⌘T"])
+        // 当前 Bot 分组同时列出开启新话题（⌥⌘N）与新建会话（⌘N）
+        #expect(botItems.first { $0.id == "new-topic" }?.shortcuts == ["⌥⌘N"])
+        #expect(botItems.first { $0.id == "new-thread" }?.shortcuts == ["⌘N"])
         // 未安装 Rex：不出现 Rex 入口，终端入口同样只标注 ⌥⌘T
         let noRexItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space", rexInstalled: false)
             .first { $0.id == "bot-actions" }?.items ?? []
         #expect(!noRexItems.contains { $0.id == "rex" })
         #expect(noRexItems.first { $0.id == "terminal" }?.shortcuts == ["⌥⌘T"])
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: .settings) == nil)
-        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .mainChat) == .newThread)
-        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .standaloneBot) == .newThread)
+        // ⌥⌘N 开启新话题、⌘N 新建会话：仅聊天窗口响应，非聊天作用域不触发
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .mainChat) == .newTopic)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .standaloneBot) == .newTopic)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: .settings) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: .command, scope: .mainChat) == .newThread)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: .command, scope: .standaloneBot) == .newThread)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: .command, scope: .settings) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: .command, scope: .other) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 40, characters: "k", modifiers: .command, scope: .standaloneBot) == .toggleMoreMenu)
         // ⌥⌘P 置顶 / 取消置顶：只作用于独立 Bot 窗口，主窗口与设置中不响应
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiP, characters: "p", modifiers: [.command, .option], scope: .standaloneBot) == .toggleWindowPin)

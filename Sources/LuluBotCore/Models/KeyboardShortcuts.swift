@@ -35,6 +35,9 @@ public enum AppShortcutAction: Equatable, Sendable {
     case togglePopoutWindow
     /// 打开会话终端（有 Rex 用 Rex，否则回退系统终端）
     case openSessionTerminal
+    /// 开启新话题（⌥⌘N，仅主会话）
+    case newTopic
+    /// 新建会话（⌘N）
     case newThread
     /// 独立 Bot 窗口置于最前 / 取消置顶
     case toggleWindowPin
@@ -230,7 +233,7 @@ public enum KeyboardShortcutMatcher {
             }
         }
 
-        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 打开会话终端、⌥⌘N 开启新话题
+        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 打开会话终端、⌥⌘N 开启新话题、⌘N 新建会话
         if isChatScope {
             if modifiers == [.command, .option] {
                 if lower == "o" || keyCode == KeyCode.ansiO {
@@ -240,8 +243,11 @@ public enum KeyboardShortcutMatcher {
                     return .openSessionTerminal
                 }
                 if lower == "n" || keyCode == KeyCode.ansiN {
-                    return .newThread
+                    return .newTopic
                 }
+            }
+            if modifiers == .command, lower == "n" || keyCode == KeyCode.ansiN {
+                return .newThread
             }
         }
 
@@ -328,7 +334,8 @@ public enum KeyboardShortcutMatcher {
                 shortcuts: ["⌥⌘T"]
             ))
         }
-        botActionItems.append(ShortcutReferenceItem(id: "new-thread", title: L("新建会话", "New Session"), shortcuts: ["⌥⌘N"]))
+        botActionItems.append(ShortcutReferenceItem(id: "new-topic", title: L("开启新话题", "New Topic"), shortcuts: ["⌥⌘N"]))
+        botActionItems.append(ShortcutReferenceItem(id: "new-thread", title: L("新建会话", "New Session"), shortcuts: ["⌘N"]))
         botActionItems.append(ShortcutReferenceItem(id: "pin", title: L("置于最前 / 取消置顶（独立窗口）", "Pin on Top / Unpin (Standalone Window)"), shortcuts: ["⌥⌘P"]))
         return [
             ShortcutReferenceSection(

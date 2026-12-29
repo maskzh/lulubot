@@ -753,7 +753,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         if isDefaultThread {
             elements.append(.action(
                 title: L("开启新话题", "New Topic"),
-                icon: .systemImage("arrow.counterclockwise")
+                icon: .systemImage("plus.bubble")
             ) { [weak self] in
                 self?.session.perform(.resetBotContext(target.bot))
             })

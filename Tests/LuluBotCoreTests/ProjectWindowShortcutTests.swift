@@ -24,7 +24,7 @@ struct ProjectWindowShortcutTests {
         let scope = AppShortcutScope.standaloneProject
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiP, characters: "p", modifiers: [.command, .option], scope: scope) == .toggleWindowPin)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiO, characters: "o", modifiers: [.command, .option], scope: scope) == .togglePopoutWindow)
-        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: [.command, .option], scope: scope) == .newThread)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiN, characters: "n", modifiers: .command, scope: scope) == .newThread)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiT, characters: "t", modifiers: [.command, .option], scope: scope) == .openSessionTerminal)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.tab, characters: "\t", modifiers: .control, scope: scope) == .selectNextBot)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.tab, characters: "\t", modifiers: [.control, .shift], scope: scope) == .selectPreviousBot)

@@ -208,7 +208,7 @@ public struct ContextResetDivider: View {
         HStack(spacing: DS.Spacing.lg) {
             VStack { Divider() }
             HStack(spacing: DS.Spacing.xs) {
-                Image(systemName: "arrow.counterclockwise")
+                Image(systemName: "plus.bubble")
                     .font(.caption2)
                 Text(L("新话题 · \(timeStr)", "New topic · \(timeStr)"))
                     .font(.caption2)

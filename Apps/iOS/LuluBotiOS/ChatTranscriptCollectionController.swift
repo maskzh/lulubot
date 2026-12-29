@@ -262,7 +262,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         pullHintLabel.center = CGPoint(x: collectionView.bounds.midX, y: visibleBottom - distance / 2)
     }
 
-    /// 提示文案：未到阈值为灰色「上拉清空上下文」；到阈值为品牌色回转图标加「松手清空上下文」（图标与「更多 › 清空上下文」一致）
+    /// 提示文案：未到阈值为灰色「上拉开启新话题」；到阈值为品牌色新话题图标加「松手开启新话题」（图标与「更多 › 开启新话题」一致）
     private static func pullHintText(armed: Bool, font: UIFont) -> NSAttributedString {
         guard armed else {
             return NSAttributedString(
@@ -272,7 +272,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         }
         let color = BrandTheme.uiAccent
         let text = NSMutableAttributedString()
-        if let image = UIImage(systemName: "arrow.counterclockwise", withConfiguration: UIImage.SymbolConfiguration(font: font))?
+        if let image = UIImage(systemName: "plus.bubble.fill", withConfiguration: UIImage.SymbolConfiguration(font: font))?
             .withTintColor(color, renderingMode: .alwaysOriginal) {
             text.append(NSAttributedString(attachment: NSTextAttachment(image: image)))
             text.append(NSAttributedString(string: " "))

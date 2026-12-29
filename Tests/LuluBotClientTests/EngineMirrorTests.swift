@@ -636,7 +636,7 @@ struct ThreadSwitcherAvailabilityTests {
         #expect(!ThreadSwitcherPresentation(mirror: mirror, bot: bot, threadId: "a-project").allowsThreadSwitching)
     }
 
-    @Test("⌥⌘N 新建话题入口复用话题切换判定：项目话题与系统后台话题拒绝，私聊与项目主页放行")
+    @Test("⌘N 新建会话入口复用话题切换判定：项目话题与系统后台话题拒绝，私聊与项目主页放行")
     func newThreadShortcutDecisionReusesThreadSwitching() {
         let (mirror, _) = makeMirror()
 

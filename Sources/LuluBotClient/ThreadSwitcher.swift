@@ -16,7 +16,7 @@ public struct ThreadSwitchItem: Identifiable, Equatable, Sendable {
     }
 }
 
-/// 聊天窗口「新建话题」（⌥⌘N / 话题菜单）入口裁决：项目话题统一在项目主页管理
+/// 聊天窗口「新建会话」（⌘N / 话题菜单）入口裁决：项目话题统一在项目主页管理
 public enum NewThreadShortcutDecision: Equatable, Sendable {
     /// 主窗口正停留在项目主页：走项目主页懒创建草稿
     case startProjectDraft
