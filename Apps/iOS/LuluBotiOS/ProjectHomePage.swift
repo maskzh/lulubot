@@ -26,6 +26,7 @@ struct ProjectHomePage: View {
 
     var body: some View {
         let project = mirror.project(id: projectId)
+        let members = project.map { mirror.members(of: $0.id) } ?? []
         ProjectHomeView(
             session: session,
             projectId: projectId,
@@ -40,20 +41,15 @@ struct ProjectHomePage: View {
                 // iOS 无多窗口：回到项目主页时清理未发送的本地草稿话题，不留空话题
                 session.discardDraftThreads(projectId: projectId)
             }
-            .toolbar {
-                if let project, project.status == .active {
-                    // 活跃项目右侧仅保留单个独立的圆形玻璃「+」按钮；归档项目不放置按钮
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            openDraft()
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .tint(.primary)
-                        .accessibilityLabel(L("新建会话", "New Session"))
-                    }
-                }
-            }
+            .background(
+                // 顶栏右侧「+」按钮：活跃项目单个圆形玻璃按钮，成员或归档状态变化时随 mirror 更新实时刷新
+                ProjectNewThreadToolbarBridge(
+                    members: members,
+                    isActive: project?.status == .active,
+                    onNewThread: onNewThread
+                )
+                .allowsHitTesting(false)
+            )
             .sheet(isPresented: $headerModel.isInfoPresented) {
                 NavigationStack {
                     ProjectInfoView(
@@ -77,13 +73,112 @@ struct ProjectHomePage: View {
                 .environment(\.remoteFiles, session.remoteFiles)
             }
     }
+}
 
-    /// 点右上角「+」：默认交给项目负责人，进入懒创建草稿页，发出首条消息才真正建话题
-    private func openDraft() {
-        guard let project = mirror.project(id: projectId) else { return }
-        let lead = mirror.bots.first { $0.id == project.leadBotId } ?? mirror.bots.first
-        guard let bot = lead else { return }
-        onNewThread(bot)
+/// iOS 项目主页顶栏右侧「新建会话」按钮桥接：活跃项目显示单个独立圆形玻璃「+」，单成员直接开草稿，多成员展开延迟构建的原生成员菜单
+struct ProjectNewThreadToolbarBridge: UIViewControllerRepresentable {
+    let members: [ProjectMember]
+    let isActive: Bool
+    let onNewThread: (Bot) -> Void
+
+    func makeUIViewController(context: Context) -> Controller {
+        Controller()
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.sync(members: members, isActive: isActive, onNewThread: onNewThread)
+    }
+
+    @MainActor
+    final class Controller: UIViewController {
+        private var members: [ProjectMember] = []
+        private var isActive = false
+        private var onNewThread: (Bot) -> Void = { _ in }
+        private var newThreadItem: UIBarButtonItem?
+        /// 「+」按钮当前形态：true 为直接动作（单成员），false 为菜单（多成员），nil 为尚未创建
+        private var lastIsAction: Bool?
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            applyToolbarIfAttached()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            applyToolbarIfAttached()
+        }
+
+        func sync(members: [ProjectMember], isActive: Bool, onNewThread: @escaping (Bot) -> Void) {
+            self.members = members
+            self.isActive = isActive
+            self.onNewThread = onNewThread
+            applyToolbarIfAttached()
+        }
+
+        /// 归档项目不放置按钮，活跃项目右侧仅保留单个「+」按钮
+        private func applyToolbarIfAttached() {
+            guard let parent else { return }
+            let navItem = parent.navigationItem
+            let items = makeNewThreadItem().map { [$0] } ?? []
+            let current = navItem.rightBarButtonItems ?? []
+            if current.count != items.count || zip(current, items).contains(where: { $0 !== $1 }) {
+                navItem.rightBarButtonItems = items.isEmpty ? nil : items
+            }
+        }
+
+        /// 单成员直接动作与多成员菜单两种形态按需重建
+        private func makeNewThreadItem() -> UIBarButtonItem? {
+            guard isActive else {
+                newThreadItem = nil
+                lastIsAction = nil
+                return nil
+            }
+            let isAction = ProjectNewThreadMenu.directBot(for: members) != nil
+            if newThreadItem == nil || lastIsAction != isAction {
+                lastIsAction = isAction
+                let item: UIBarButtonItem
+                if isAction {
+                    item = UIBarButtonItem(
+                        image: UIImage(systemName: "plus"),
+                        primaryAction: UIAction { [weak self] _ in
+                            guard let self, let bot = ProjectNewThreadMenu.directBot(for: self.members) else { return }
+                            self.onNewThread(bot)
+                        }
+                    )
+                } else {
+                    item = UIBarButtonItem(
+                        image: UIImage(systemName: "plus"),
+                        menu: deferredMenu { [weak self] in
+                            guard let self else { return MenuModel(elements: []) }
+                            return ProjectNewThreadMenu.model(members: self.members) { bot in
+                                self.onNewThread(bot)
+                            }
+                        }
+                    )
+                }
+                // 不与其它按钮共享玻璃背景，保持独立圆形按钮
+                item.sharesBackground = false
+                newThreadItem = item
+            }
+            newThreadItem?.accessibilityLabel = L("新建会话", "New Session")
+            return newThreadItem
+        }
+
+        /// 菜单每次展开前才构建，拿到最新成员列表
+        private func deferredMenu(_ model: @escaping @MainActor () -> MenuModel) -> UIMenu {
+            UIMenu(children: [
+                UIDeferredMenuElement.uncached { completion in
+                    let build: @MainActor () -> [UIMenuElement] = {
+                        NativeMenuBuilder.uiMenu(model()).children
+                    }
+                    if Foundation.Thread.isMainThread {
+                        MainActor.assumeIsolated { completion(build()) }
+                    } else {
+                        DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }
+                    }
+                }
+            ])
+        }
     }
 }
 

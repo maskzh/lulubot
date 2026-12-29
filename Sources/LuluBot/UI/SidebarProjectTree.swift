@@ -111,6 +111,7 @@ private struct SidebarProjectNode: View {
     let onOpenWindow: () -> Void
 
     @State private var isProjectInfoPresented = false
+    @State private var newThreadMenuAnchor = NativeMenuAnchorBox()
     @State private var pendingRenameThread: BotThread?
     @State private var renameThreadTitle = ""
 
@@ -206,8 +207,7 @@ private struct SidebarProjectNode: View {
         HStack(spacing: DS.Spacing.xxs) {
             if isProjectActive {
                 Button {
-                    state.expandProject(home)
-                    state.startProjectDraft(projectId: item.project.id, botId: item.project.leadBotId, on: item.connection)
+                    presentNewThread()
                 } label: {
                     Image(systemName: "plus")
                         .font(.caption.weight(.semibold))
@@ -217,6 +217,7 @@ private struct SidebarProjectNode: View {
                 }
                 .buttonStyle(.plain)
                 .hoverIconButton()
+                .nativeMenuAnchor(newThreadMenuAnchor)
                 .accessibilityLabel(L("新建会话", "New Session"))
                 .help(L("新建会话", "New Session"))
             }
@@ -247,10 +248,20 @@ private struct SidebarProjectNode: View {
     private var contextMenu: MenuModel {
         var elements: [MenuElement] = []
         if isProjectActive {
-            elements.append(.action(title: L("新建会话", "New Session"), icon: .systemImage("plus.bubble")) {
-                state.expandProject(home)
-                state.startProjectDraft(projectId: item.project.id, botId: item.project.leadBotId, on: item.connection)
-            })
+            let members = projectMembers
+            if let bot = ProjectNewThreadMenu.directBot(for: members) {
+                elements.append(.action(title: L("新建会话", "New Session"), icon: .systemImage("plus.bubble")) {
+                    openDraft(botId: bot.id)
+                })
+            } else {
+                elements.append(.submenu(
+                    title: L("新建会话", "New Session"),
+                    icon: .systemImage("plus.bubble"),
+                    elements: ProjectNewThreadMenu.elements(members: members) { bot in
+                        openDraft(botId: bot.id)
+                    }
+                ))
+            }
         }
         elements.append(.action(title: L("项目信息", "Project Info"), icon: .systemImage("info.circle")) {
             isProjectInfoPresented = true
@@ -259,6 +270,33 @@ private struct SidebarProjectNode: View {
             onOpenWindow()
         })
         return MenuModel(elements: elements)
+    }
+
+    /// 本项目当前成员（沿用项目成员既有排序，Lead 在首位）
+    private var projectMembers: [ProjectMember] {
+        item.connection.session.mirror.members(of: item.project.id)
+    }
+
+    /// 点项目行「+」：单成员直接开草稿，多成员在按钮下方弹出原生成员菜单
+    private func presentNewThread() {
+        let members = projectMembers
+        if let bot = ProjectNewThreadMenu.directBot(for: members) {
+            openDraft(botId: bot.id)
+            return
+        }
+        NativeMenuPresenter.present(
+            ProjectNewThreadMenu.model(members: members) { bot in
+                openDraft(botId: bot.id)
+            },
+            from: newThreadMenuAnchor,
+            placement: .belowTrailing
+        )
+    }
+
+    /// 为指定成员展开项目并开启懒创建草稿会话
+    private func openDraft(botId: String) {
+        state.expandProject(home)
+        state.startProjectDraft(projectId: item.project.id, botId: botId, on: item.connection)
     }
 
     /// 项目下的会话子行：复用项目独立窗口同一行视图与右键菜单（草稿会话 + 开放会话），暂无会话时显示轻量单行

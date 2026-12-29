@@ -9,6 +9,7 @@ struct ProjectWindowSidebar: View {
     let projectWindowState: ProjectWindowState
 
     @State private var isProjectInfoPresented = false
+    @State private var newThreadMenuAnchor = NativeMenuAnchorBox()
     @State private var pendingRenameThread: BotThread?
     @State private var renameTitle = ""
 
@@ -55,12 +56,7 @@ struct ProjectWindowSidebar: View {
                 Spacer(minLength: 0)
                 if let project, project.status == .active, let connection {
                     Button {
-                        state.startProjectDraft(
-                            projectId: project.id,
-                            botId: project.leadBotId,
-                            on: connection,
-                            in: projectWindowState
-                        )
+                        presentNewThread(project: project, connection: connection)
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: DS.FontSize.lg, weight: .semibold))
@@ -70,6 +66,7 @@ struct ProjectWindowSidebar: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
+                    .nativeMenuAnchor(newThreadMenuAnchor)
                     .accessibilityLabel(L("新建会话", "New Session"))
                     .help(L("新建会话", "New Session"))
                 }
@@ -82,6 +79,32 @@ struct ProjectWindowSidebar: View {
         }
         .padding(.horizontal, SidebarMetrics.horizontalPadding)
         .padding(.bottom, DS.Spacing.md)
+    }
+
+    /// 点右上角「+」：单成员直接开草稿，多成员在按钮下方弹出原生成员菜单
+    private func presentNewThread(project: Project, connection: MacConnection) {
+        let members = connection.session.mirror.members(of: project.id)
+        if let bot = ProjectNewThreadMenu.directBot(for: members) {
+            openDraft(botId: bot.id, on: connection)
+            return
+        }
+        NativeMenuPresenter.present(
+            ProjectNewThreadMenu.model(members: members) { bot in
+                openDraft(botId: bot.id, on: connection)
+            },
+            from: newThreadMenuAnchor,
+            placement: .belowTrailing
+        )
+    }
+
+    /// 为指定成员在项目独立窗口开启懒创建草稿会话
+    private func openDraft(botId: String, on connection: MacConnection) {
+        state.startProjectDraft(
+            projectId: projectWindowState.projectRef.projectId,
+            botId: botId,
+            on: connection,
+            in: projectWindowState
+        )
     }
 
     /// 项目信息行：圆角方形图标 + 单行项目名，点击弹出项目信息 Sheet
@@ -307,7 +330,11 @@ struct ProjectWindowThreadRow: View, Equatable {
 /// 项目独立窗口右侧空态（项目暂无会话 / 非活跃 / 已删除）
 struct ProjectWindowEmptyView: View {
     let project: Project?
-    let onNewDraft: () -> Void
+    /// 点击时实时读取项目最新成员（沿用项目成员既有排序，Lead 在首位），避免空态停留期间增删成员后拿到过期快照
+    let resolveMembers: () -> [ProjectMember]
+    let onNewDraft: (Bot) -> Void
+
+    @State private var newThreadMenuAnchor = NativeMenuAnchorBox()
 
     var body: some View {
         Group {
@@ -318,8 +345,11 @@ struct ProjectWindowEmptyView: View {
                     } description: {
                         Text(L("点右上角 + 或下方按钮新建会话", "Click + or the button below to start a new session"))
                     } actions: {
-                        Button(L("新建会话", "New Session"), action: onNewDraft)
-                            .buttonStyle(.bordered)
+                        Button(L("新建会话", "New Session")) {
+                            presentNewThread()
+                        }
+                        .buttonStyle(.bordered)
+                        .nativeMenuAnchor(newThreadMenuAnchor)
                     }
                 } else {
                     ContentUnavailableView(L("暂无开放会话", "No Open Sessions"), systemImage: "bubble.left.and.bubble.right")
@@ -329,6 +359,22 @@ struct ProjectWindowEmptyView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// 点新建会话按钮：单成员直接开草稿，多成员在按钮下方弹出原生成员菜单
+    private func presentNewThread() {
+        let members = resolveMembers()
+        if let bot = ProjectNewThreadMenu.directBot(for: members) {
+            onNewDraft(bot)
+            return
+        }
+        NativeMenuPresenter.present(
+            ProjectNewThreadMenu.model(members: members) { bot in
+                onNewDraft(bot)
+            },
+            from: newThreadMenuAnchor,
+            placement: .belowTrailing
+        )
     }
 }
 

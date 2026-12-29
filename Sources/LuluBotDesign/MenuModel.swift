@@ -3,9 +3,15 @@ import Foundation
 // 平台无关的声明式菜单模型（Mac 与 iOS 共用）：一份菜单定义交给各端原生渲染器
 // （iOS `UIMenu`、Mac `NSMenu`），不在 SwiftUI 里使用系统自带的菜单视图与右键修饰符。
 
-/// 菜单图标：SF Symbol 名或资源图片名（Agent 品牌图标用资源图片并保留原色）
+/// 菜单系统符号的语义着色（只暴露语义名，不暴露裸颜色值）
+public enum MenuIconTint: Equatable, Sendable {
+    /// Lead 星标金黄色（与头像徽标金星一致，不用品牌焦糖色）
+    case leadGold
+}
+
+/// 菜单图标：SF Symbol 名（可带语义着色）或资源图片名（Agent 品牌图标用资源图片并保留原色）
 public enum MenuIcon: Equatable, Sendable {
-    case systemImage(String)
+    case systemImage(String, tint: MenuIconTint? = nil)
     case assetImage(String)
 }
 

@@ -1,5 +1,7 @@
 #if canImport(AppKit)
 import AppKit
+import LuluBotClient
+import LuluBotCore
 import LuluBotDesign
 import Testing
 
@@ -17,6 +19,30 @@ struct NativeMenuBuilderTests {
         #expect(normal.isTemplate)
         #expect(!destructive.isTemplate)
         #expect(Self.hasRedPixel(destructive))
+    }
+
+    @Test("Lead 菜单项带副标题、分隔线与金黄色星标，语义着色图标固定原色渲染")
+    func tintedLeadStarIconIsGold() throws {
+        let lead = ProjectMember(
+            bot: Bot(id: "lead", name: "总管", agentId: "codex", workspacePath: "/tmp/lead"),
+            role: .lead
+        )
+        let other = ProjectMember(
+            bot: Bot(id: "other", name: "成员", agentId: "codex", workspacePath: "/tmp/other"),
+            role: .invited
+        )
+        let menu = NativeMenuBuilder.nsMenu(ProjectNewThreadMenu.model(members: [lead, other]) { _ in })
+        #expect(menu.items.count == 3)
+        #expect(menu.items[1].isSeparatorItem)
+        let leadItem = menu.items[0]
+        #expect(leadItem.title == "总管")
+        #expect(leadItem.subtitle == L("负责人", "Lead"))
+        let image = try #require(leadItem.image)
+        #expect(!image.isTemplate)
+        #expect(Self.hasGoldPixel(image))
+        let otherItem = menu.items[2]
+        #expect(otherItem.title == "成员")
+        #expect(otherItem.image == nil)
     }
 
     @Test("非 cell 整屏宿主必须走脱离宿主的局部快照预览，并按容器边界裁切外扩留白")
@@ -42,6 +68,20 @@ struct NativeMenuBuilderTests {
 
     /// 把图标画到位图里，判断是否有明显偏红的像素
     private static func hasRedPixel(_ image: NSImage) -> Bool {
+        hasPixel(image) { color in
+            color.redComponent > 0.6 && color.greenComponent < 0.45
+        }
+    }
+
+    /// 把图标画到位图里，判断是否有明显的金黄色像素
+    private static func hasGoldPixel(_ image: NSImage) -> Bool {
+        hasPixel(image) { color in
+            color.redComponent > 0.8 && color.greenComponent > 0.45 && color.blueComponent < 0.25
+        }
+    }
+
+    /// 按条件扫描图标位图像素
+    private static func hasPixel(_ image: NSImage, where matches: (NSColor) -> Bool) -> Bool {
         let side = Int(ceil(max(image.size.width, image.size.height)))
         guard side > 0, let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
@@ -53,8 +93,8 @@ struct NativeMenuBuilderTests {
         NSGraphicsContext.restoreGraphicsState()
         for x in 0..<side {
             for y in 0..<side {
-                guard let color = rep.colorAt(x: x, y: y), color.alphaComponent > 0.5 else { continue }
-                if color.redComponent > 0.6, color.greenComponent < 0.45 { return true }
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), color.alphaComponent > 0.5 else { continue }
+                if matches(color) { return true }
             }
         }
         return false

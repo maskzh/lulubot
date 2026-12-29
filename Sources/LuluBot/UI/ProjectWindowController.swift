@@ -162,12 +162,18 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
             let connection = context.connection
             let project = connection?.session.mirror.project(id: projectWindowState.projectRef.projectId)
             emptyHost.rootView = AnyView(
-                ProjectWindowEmptyView(project: project) { [weak self] in
+                ProjectWindowEmptyView(
+                    project: project,
+                    resolveMembers: { [weak self] in
+                        guard let self else { return [] }
+                        return self.context.connection?.session.mirror.members(of: self.projectWindowState.projectRef.projectId) ?? []
+                    }
+                ) { [weak self] bot in
                     guard let self, let connection = self.context.connection,
                           let project = connection.session.mirror.project(id: self.projectWindowState.projectRef.projectId) else { return }
                     self.state.startProjectDraft(
                         projectId: project.id,
-                        botId: project.leadBotId,
+                        botId: bot.id,
                         on: connection,
                         in: self.projectWindowState
                     )

@@ -187,15 +187,32 @@ extension MenuKeyModifiers {
 }
 #endif
 
+extension MenuIconTint {
+    /// Lead 金星 sRGB 分量（与 StatusBadge 星标金黄渐变下缘一致，双端共用）
+    fileprivate static let leadGoldComponents: (red: CGFloat, green: CGFloat, blue: CGFloat) = (1.0, 0.68, 0.0)
+}
+
 #if canImport(UIKit)
 extension MenuIcon {
-    /// 映射成 UIKit 图片：品牌资源保留原色，系统图标跟随按钮前景
+    /// 映射成 UIKit 图片：品牌资源保留原色，系统图标默认跟随按钮前景，带语义着色时固定原色渲染
     var uiImage: UIImage? {
         switch self {
-        case .systemImage(let name):
-            return UIImage(systemName: name)
+        case .systemImage(let name, let tint):
+            let image = UIImage(systemName: name)
+            guard let tint else { return image }
+            return image?.withTintColor(tint.uiColor, renderingMode: .alwaysOriginal)
         case .assetImage(let name):
             return UIImage(named: name)?.withRenderingMode(.alwaysOriginal)
+        }
+    }
+}
+
+extension MenuIconTint {
+    /// 着色对应的 UIKit 颜色
+    var uiColor: UIColor {
+        switch self {
+        case .leadGold:
+            return UIColor(red: Self.leadGoldComponents.red, green: Self.leadGoldComponents.green, blue: Self.leadGoldComponents.blue, alpha: 1)
         }
     }
 }
@@ -206,13 +223,15 @@ extension MenuIcon {
     /// 系统图标的符号字号（pt），与菜单正文一致
     private static let menuSymbolPointSize: CGFloat = 13
 
-    /// 映射成 AppKit 图片：品牌资源保留原色，系统图标作为模板图；尺寸统一，避免各图标原始尺寸不一
+    /// 映射成 AppKit 图片：品牌资源保留原色，系统图标作为模板图（带语义着色时固定原色）；尺寸统一，避免各图标原始尺寸不一
     var nsImage: NSImage? {
         switch self {
-        case .systemImage(let name):
+        case .systemImage(let name, let tint):
+            let base = NSImage.SymbolConfiguration(pointSize: Self.menuSymbolPointSize, weight: .regular)
+            let config = tint.map { NSImage.SymbolConfiguration(paletteColors: [$0.nsColor]).applying(base) } ?? base
             let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: Self.menuSymbolPointSize, weight: .regular))
-            image?.isTemplate = true
+                .withSymbolConfiguration(config)
+            image?.isTemplate = tint == nil
             return image
         case .assetImage(let name):
             guard let source = NSImage(named: name), source.size.width > 0, source.size.height > 0 else { return nil }
@@ -222,6 +241,16 @@ extension MenuIcon {
             image.size = NSSize(width: source.size.width * scale, height: source.size.height * scale)
             image.isTemplate = false
             return image
+        }
+    }
+}
+
+extension MenuIconTint {
+    /// 着色对应的 AppKit 颜色
+    var nsColor: NSColor {
+        switch self {
+        case .leadGold:
+            return NSColor(srgbRed: Self.leadGoldComponents.red, green: Self.leadGoldComponents.green, blue: Self.leadGoldComponents.blue, alpha: 1)
         }
     }
 }
