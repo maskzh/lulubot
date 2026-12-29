@@ -125,9 +125,12 @@ public final class ArtifactWebCoverSnapshotter {
         #elseif os(iOS)
         webView.overrideUserInterfaceStyle = .light
         webView.underPageBackgroundColor = .white
+        // 关闭安全区自动内边距，保证网页从 (0, 0) 完整铺满 720×720 视口，不出现顶部白条
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
         let container = UIView(frame: frame)
         container.alpha = Self.hostAlpha
         container.isUserInteractionEnabled = false
+        container.insetsLayoutMarginsFromSafeArea = false
         webView.frame = container.bounds
         container.addSubview(webView)
         let hostWindow = Self.findHostWindow()

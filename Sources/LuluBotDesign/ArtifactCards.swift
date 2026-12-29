@@ -166,6 +166,9 @@ public struct ArtifactWebCover: View {
         if meta.currentVersion > 0 { return meta.currentVersion }
         return meta.versions.last?.version ?? 1
     }
+    private var hasCover: Bool {
+        meta.versionInfo(version)?.hasCover ?? false
+    }
     private var coverURL: URL? {
         entry.connection.session.resolveArtifactCoverHTTPURL(for: meta, version: version)
     }
@@ -208,7 +211,7 @@ public struct ArtifactWebCover: View {
                     badge("v\(meta.currentVersion)")
                 }
             }
-            .task(id: "\(entry.serverId)|\(meta.id)|\(version)") {
+            .task(id: "\(entry.serverId)|\(meta.id)|\(version)|\(hasCover)") {
                 await load()
             }
     }
@@ -239,14 +242,14 @@ public struct ArtifactWebCover: View {
             guard !Task.isCancelled else { return }
             if let decoded {
                 image = decoded
-                if !(meta.versionInfo(version)?.hasCover ?? false), let data = try? Data(contentsOf: localURL) {
+                if !hasCover, let data = try? Data(contentsOf: localURL) {
                     entry.connection.session.uploadArtifactCoverIfNeeded(id: meta.id, version: version, data: data)
                 }
                 return
             }
         }
         // 2. 服务端已有封面：直接下载到同一本地缓存路径并解码（0 次 WKWebView）
-        if meta.versionInfo(version)?.hasCover ?? false,
+        if hasCover,
            let downloaded = await ArtifactMediaCache.localURL(for: coverURL, serverId: entry.serverId) {
             let decoded = await PreviewImageCache.shared.loadImage(
                 for: downloaded,
@@ -273,11 +276,13 @@ public struct ArtifactWebCover: View {
             if !Task.isCancelled { didFail = true }
             return
         }
-        guard !Task.isCancelled else { return }
+        // 即使视图已滚出屏幕被取消，也先落盘并静默回传，避免刚截好的封面被丢弃后重复截图
         guard let savedURL = try? ArtifactMediaCache.saveLocalData(jpeg, for: coverURL, serverId: entry.serverId) else {
-            didFail = true
+            if !Task.isCancelled { didFail = true }
             return
         }
+        entry.connection.session.uploadArtifactCoverIfNeeded(id: meta.id, version: version, data: jpeg)
+        guard !Task.isCancelled else { return }
         let decoded = await PreviewImageCache.shared.loadImage(
             for: savedURL,
             maxPixelSize: Self.maxPixelSize,
@@ -289,7 +294,6 @@ public struct ArtifactWebCover: View {
         } else {
             didFail = true
         }
-        entry.connection.session.uploadArtifactCoverIfNeeded(id: meta.id, version: version, data: jpeg)
     }
 }
 
