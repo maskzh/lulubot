@@ -47,6 +47,8 @@ public enum AppShortcutAction: Equatable, Sendable {
     case stopRunningTask
     /// 切换主窗口一级入口（0 对话 / 1 项目 / 2 制品）
     case selectMainSection(Int)
+    /// 切换项目独立窗口指定序号的会话（⌘1–9）
+    case selectProjectThreadIndex(Int)
     case selectPreviousBot
     case selectNextBot
     case selectSettingsTab(Int)
@@ -308,6 +310,8 @@ public enum KeyboardShortcutMatcher {
             switch scope {
             case .mainChat where (1...3).contains(digit):
                 return .selectMainSection(digit - 1)
+            case .standaloneProject:
+                return .selectProjectThreadIndex(digit - 1)
             case .settings where (1...3).contains(digit):
                 return .selectSettingsTab(digit - 1)
             default:
@@ -345,6 +349,7 @@ public enum KeyboardShortcutMatcher {
                     ShortcutReferenceItem(id: "global-open", title: L("打开 / 隐藏主窗口", "Toggle Main Window"), shortcuts: [quickEntryDisplay]),
                     ShortcutReferenceItem(id: "switch-section", title: L("切换入口：对话 / 项目 / 制品", "Switch Section: Chats / Projects / Artifacts"), shortcuts: ["⌘1", "⌘2", "⌘3"]),
                     ShortcutReferenceItem(id: "switch-bot", title: L("切换对话（主窗口）", "Switch Chat (Main Window)"), shortcuts: ["⌃Tab", "⌃⇧Tab"]),
+                    ShortcutReferenceItem(id: "switch-project-thread", title: L("切换会话（项目窗口）", "Switch Session (Project Window)"), shortcuts: ["⌘1–9"]),
                     ShortcutReferenceItem(id: "search", title: L("全局搜索（聚焦侧栏搜索框）", "Search (Focus Sidebar Search)"), shortcuts: ["⌘F"]),
                     ShortcutReferenceItem(id: "more", title: L("展开「更多」菜单", "Open More Menu"), shortcuts: ["⌘K"]),
                     ShortcutReferenceItem(id: "shortcuts", title: L("快捷键一览", "Keyboard Shortcuts"), shortcuts: ["⌘/"]),

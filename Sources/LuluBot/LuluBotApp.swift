@@ -773,6 +773,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard sections.indices.contains(index) else { return false }
             appState.selectSection(sections[index])
             return true
+        case .selectProjectThreadIndex(let index):
+            guard let projectWindowState,
+                  let connection = appState.pool.connection(for: projectWindowState.projectRef.serverId) else { return false }
+            let rows = connection.session.mirror.projectWindowRows(projectId: projectWindowState.projectRef.projectId)
+            guard rows.indices.contains(index) else { return false }
+            appState.selectProjectWindowThread(rows[index].id, in: projectWindowState, on: connection)
+            return true
         case .selectPreviousBot:
             if let projectWindowState { return cycleSelectedProjectThread(projectWindowState, delta: -1) }
             return cycleSelectedBot(delta: -1)

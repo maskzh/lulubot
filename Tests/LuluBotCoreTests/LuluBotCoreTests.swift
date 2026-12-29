@@ -322,6 +322,9 @@ struct LuluBotCoreTests {
         // 当前 Bot 分组同时列出开启新话题（⌥⌘N）与新建会话（⌘N）
         #expect(botItems.first { $0.id == "new-topic" }?.shortcuts == ["⌥⌘N"])
         #expect(botItems.first { $0.id == "new-thread" }?.shortcuts == ["⌘N"])
+        // 窗口与全局分组包含项目独立窗口 ⌘1–9 切换会话
+        let windowItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first { $0.id == "window" }?.items ?? []
+        #expect(windowItems.first { $0.id == "switch-project-thread" }?.shortcuts == ["⌘1–9"])
         // 未安装 Rex：不出现 Rex 入口，终端入口同样只标注 ⌥⌘T
         let noRexItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space", rexInstalled: false)
             .first { $0.id == "bot-actions" }?.items ?? []

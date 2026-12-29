@@ -17,6 +17,9 @@ struct ProjectWindowShortcutTests {
         static let ansiK: UInt16 = 40
         static let tab: UInt16 = 48
         static let ansiF: UInt16 = 3
+        static let ansi1: UInt16 = 18
+        static let ansi4: UInt16 = 21
+        static let ansi9: UInt16 = 25
     }
 
     @Test("项目独立窗口支持置顶、回到主窗口、新建会话、终端与循环切换会话")
@@ -36,5 +39,16 @@ struct ProjectWindowShortcutTests {
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiW, characters: "w", modifiers: .command, scope: scope) == .closeWindow)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiF, characters: "f", modifiers: .command, scope: scope) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiR, characters: "r", modifiers: [.command, .option], scope: scope) == nil)
+    }
+
+    @Test("项目独立窗口支持 ⌘1–9 按序号切换会话")
+    func projectWindowThreadIndexShortcuts() {
+        let scope = AppShortcutScope.standaloneProject
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansi1, characters: "1", modifiers: .command, scope: scope) == .selectProjectThreadIndex(0))
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansi4, characters: "4", modifiers: .command, scope: scope) == .selectProjectThreadIndex(3))
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansi9, characters: "9", modifiers: .command, scope: scope) == .selectProjectThreadIndex(8))
+        // 独立 Bot 窗口不支持序号切换；主窗口仅 ⌘1–3 切换一级入口，⌘4 不响应
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansi1, characters: "1", modifiers: .command, scope: .standaloneBot) == nil)
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansi4, characters: "4", modifiers: .command, scope: .mainChat) == nil)
     }
 }
