@@ -33,6 +33,7 @@ const (
 	BoardEntryKindRead               = "read"             // BoardEntryKindRead 历史已读水位条目类型（仅历史兼容，不再写入）。
 	BoardEntryKindWake               = "wake"             // BoardEntryKindWake 自动唤醒扣次条目类型。
 	BoardEntryKindSystem             = "system"           // BoardEntryKindSystem 引擎写入的系统状态/熔断条目类型。
+	subagentDeliverableDirName       = "subagents"        // subagentDeliverableDirName 异步子代理交付文件所在子目录名（位于看板目录下）。
 	subagentDeliverableFilePrefix    = "subagent-"        // subagentDeliverableFilePrefix 异步子代理可选交付文件名前缀。
 	subagentDeliverableFileSuffix    = ".md"              // subagentDeliverableFileSuffix 异步子代理可选交付文件名后缀。
 )
@@ -236,6 +237,7 @@ type Store interface {
 	BoardFilePath(rootTaskID string) string
 	BoardExists(rootTaskID string) bool
 	EnsureBoardDir(rootTaskID string) error
+	EnsureSubagentDeliverableDir(rootTaskID string) error
 	SubagentDeliverablePath(rootTaskID, subagentID string) string
 	AppendBoardEntry(rootTaskID string, entry BoardEntry) (BoardEntry, bool, error)
 	AppendSubagentBoardReport(rootTaskID string, entry BoardEntry, mutate func(*BoardState) bool) (bool, bool, error)

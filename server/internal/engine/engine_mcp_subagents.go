@@ -77,6 +77,9 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller mcp.Caller,
 		if err := b.eng.store.EnsureBoardDir(asyncBoardRoot); err != nil {
 			return "", mcp.ToolError{Message: fmt.Sprintf("创建协作板目录失败：%v", err)}
 		}
+		if err := b.eng.store.EnsureSubagentDeliverableDir(asyncBoardRoot); err != nil {
+			return "", mcp.ToolError{Message: fmt.Sprintf("创建交付文件目录失败：%v", err)}
+		}
 		// 先持久化登记执行意图再启动终端，写盘失败则不得启动终端
 		launchID, err = b.eng.registerAsyncSubagentWatch(caller.Bot, caller.ThreadID, caller.TerminalName, termName, agent.ID, resolvedCWD, asyncBoardRoot, asyncParentID, deliverablePath)
 		if err != nil {

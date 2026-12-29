@@ -588,7 +588,7 @@ func finishLeadTasks(t *testing.T, h *testHarness, c *unixRPCClient, leadID, tex
 
 // deliverablePath 返回测试中异步子代理可选交付文件的预期路径。
 func deliverablePath(h *testHarness, rootID, subID string) string {
-	return filepath.Join(h.root, "bots", store.BotsSharedDirName, rootID, "subagent-"+subID+".md")
+	return filepath.Join(h.root, "bots", store.BotsSharedDirName, rootID, "subagents", "subagent-"+subID+".md")
 }
 
 func TestAsyncTailTrim(t *testing.T) {

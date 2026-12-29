@@ -55,7 +55,7 @@ func (s *SQLStore) SubagentDeliverablePath(rootTaskID, subagentID string) string
 	if ValidateBoardRootTaskID(rootTaskID) != nil || !isSafeBoardName(subagentID) {
 		return ""
 	}
-	return filepath.Join(s.boardDirSQL(rootTaskID), subagentDeliverableFilePrefix+subagentID+subagentDeliverableFileSuffix)
+	return filepath.Join(s.boardDirSQL(rootTaskID), subagentDeliverableDirName, subagentDeliverableFilePrefix+subagentID+subagentDeliverableFileSuffix)
 }
 
 func (s *SQLStore) EnsureBoardDir(rootTaskID string) error {
@@ -63,6 +63,13 @@ func (s *SQLStore) EnsureBoardDir(rootTaskID string) error {
 		return err
 	}
 	return os.MkdirAll(s.boardDirSQL(rootTaskID), storeDirPerm)
+}
+
+func (s *SQLStore) EnsureSubagentDeliverableDir(rootTaskID string) error {
+	if err := ValidateBoardRootTaskID(rootTaskID); err != nil {
+		return err
+	}
+	return os.MkdirAll(filepath.Join(s.boardDirSQL(rootTaskID), subagentDeliverableDirName), storeDirPerm)
 }
 func emptyBoardStateSQL(boardKey string) BoardState {
 	st := BoardState{RootTaskID: boardKey}
