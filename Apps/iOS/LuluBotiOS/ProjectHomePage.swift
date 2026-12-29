@@ -124,10 +124,7 @@ struct ProjectNewThreadToolbarBridge: UIViewControllerRepresentable {
             guard let parent else { return }
             let navItem = parent.navigationItem
             let items = makeNewThreadItem().map { [$0] } ?? []
-            let current = navItem.rightBarButtonItems ?? []
-            if current.count != items.count || zip(current, items).contains(where: { $0 !== $1 }) {
-                navItem.rightBarButtonItems = items.isEmpty ? nil : items
-            }
+            navItem.setRightBarButtonItemsIfChanged(items)
         }
 
         /// 单成员直接动作与多成员菜单两种形态按需重建
@@ -152,7 +149,7 @@ struct ProjectNewThreadToolbarBridge: UIViewControllerRepresentable {
                 } else {
                     item = UIBarButtonItem(
                         image: UIImage(systemName: "plus"),
-                        menu: deferredMenu { [weak self] in
+                        menu: makeDeferredToolbarMenu { [weak self] in
                             guard let self else { return MenuModel(elements: []) }
                             return ProjectNewThreadMenu.model(members: self.members, remoteFiles: self.remoteFiles) { bot in
                                 self.onNewThread(bot)
@@ -164,24 +161,8 @@ struct ProjectNewThreadToolbarBridge: UIViewControllerRepresentable {
                 item.sharesBackground = false
                 newThreadItem = item
             }
-            newThreadItem?.accessibilityLabel = L("新建会话", "New Session")
+            newThreadItem?.setAccessibilityLabelIfChanged(L("新建会话", "New Session"))
             return newThreadItem
-        }
-
-        /// 菜单每次展开前才构建，拿到最新成员列表
-        private func deferredMenu(_ model: @escaping @MainActor () -> MenuModel) -> UIMenu {
-            UIMenu(children: [
-                UIDeferredMenuElement.uncached { completion in
-                    let build: @MainActor () -> [UIMenuElement] = {
-                        NativeMenuBuilder.uiMenu(model()).children
-                    }
-                    if Foundation.Thread.isMainThread {
-                        MainActor.assumeIsolated { completion(build()) }
-                    } else {
-                        DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }
-                    }
-                }
-            ])
         }
     }
 }

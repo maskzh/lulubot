@@ -48,6 +48,15 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
     final class Controller: UIViewController {
         /// 顶栏筛选按钮图标
         private static let filterSymbolName = "line.3.horizontal.decrease"
+        /// 筛选按钮处于激活筛选时的品牌着色
+        private static let filterActiveTintColor = UIColor(BrandTheme.accent)
+
+        /// 服务器状态图标当前已渲染的输入（图标、连接状态、深浅色外观）
+        private struct StatusIconState: Equatable {
+            let icon: ServerIcon
+            let status: ServerConnectionStatus
+            let style: UIUserInterfaceStyle
+        }
 
         private var serverIcon: ServerIcon = .cloud
         private var status: ServerConnectionStatus = .connecting
@@ -62,8 +71,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var filterMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var showsServerStatus = true
         private var statusItem: UIBarButtonItem?
-        private var lastShownStatus: ServerConnectionStatus?
-        private var lastShownIcon: ServerIcon?
+        private var renderedStatusIcon: StatusIconState?
         private var createItem: UIBarButtonItem?
         /// 「+」按钮当前形态：true 为直接动作，false 为菜单，nil 为尚未创建
         private var lastCreateIsAction: Bool?
@@ -77,19 +85,27 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         override func viewDidLoad() {
             super.viewDidLoad()
             registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Controller, _) in
-                self.refreshStatusIcon()
+                self.refreshStatusIconIfNeeded()
             }
         }
 
         /// 按当前外观渲染服务器按钮图标
-        private func statusImage() -> UIImage {
-            ServerStatusBarIcon.image(icon: serverIcon, status: status, style: traitCollection.userInterfaceStyle)
+        private func statusImage(style: UIUserInterfaceStyle) -> UIImage {
+            ServerStatusBarIcon.image(icon: serverIcon, status: status, style: style)
         }
 
-        /// 深浅色切换后按当前外观重绘服务器图标
-        private func refreshStatusIcon() {
-            guard statusItem != nil else { return }
-            statusItem?.image = statusImage()
+        /// 当前应渲染的服务器状态图标输入
+        private func currentStatusIconState() -> StatusIconState {
+            StatusIconState(icon: serverIcon, status: status, style: traitCollection.userInterfaceStyle)
+        }
+
+        /// 仅在图标、连接状态或深浅色外观真正变化时重绘服务器按钮图标
+        private func refreshStatusIconIfNeeded() {
+            guard let statusItem else { return }
+            let next = currentStatusIconState()
+            guard renderedStatusIcon != next else { return }
+            renderedStatusIcon = next
+            statusItem.image = statusImage(style: next.style)
         }
 
         override func viewWillAppear(_ animated: Bool) {
@@ -132,30 +148,27 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             let navItem = parent.navigationItem
             // rightBarButtonItems 第一个最靠右：视觉顺序为「+」、服务器、筛选，服务器 / 筛选相邻同组
             let rightItems = [makeFilterItem(), showsServerStatus ? makeStatusItem() : nil, makeCreateItem()].compactMap { $0 }
-            let currentRight = navItem.rightBarButtonItems ?? []
-            if currentRight.count != rightItems.count || zip(currentRight, rightItems).contains(where: { $0 !== $1 }) {
-                navItem.rightBarButtonItems = rightItems.isEmpty ? nil : rightItems
-            }
+            navItem.setRightBarButtonItemsIfChanged(rightItems)
         }
 
         /// 连接状态按钮（顶栏右侧「服务器 + 筛选」按钮组的左位）：标准 UIBarButtonItem，图标与角标渲染成图片
         private func makeStatusItem() -> UIBarButtonItem {
-            if statusItem == nil {
-                let item = UIBarButtonItem(
-                    image: statusImage(),
+            let item: UIBarButtonItem
+            if let existing = statusItem {
+                item = existing
+                refreshStatusIconIfNeeded()
+            } else {
+                let state = currentStatusIconState()
+                item = UIBarButtonItem(
+                    image: statusImage(style: state.style),
                     primaryAction: UIAction { [weak self] _ in self?.onOpenSettings() }
                 )
                 statusItem = item
-                lastShownStatus = status
-                lastShownIcon = serverIcon
-            } else if lastShownStatus != status || lastShownIcon != serverIcon {
-                lastShownStatus = status
-                lastShownIcon = serverIcon
-                statusItem?.image = statusImage()
+                renderedStatusIcon = state
             }
-            statusItem?.accessibilityLabel = "\(serverIcon.label)，\(status.title)"
-            statusItem?.accessibilityHint = L("打开服务端", "Open Servers")
-            return statusItem ?? UIBarButtonItem()
+            item.setAccessibilityLabelIfChanged("\(serverIcon.label)，\(status.title)")
+            item.setAccessibilityHintIfChanged(L("打开服务端", "Open Servers"))
+            return item
         }
 
         /// 「+」独立按钮（顶栏右侧，位于「服务器 + 筛选」按钮组左侧）：直接动作与菜单两种形态按需重建
@@ -177,15 +190,15 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
                 } else {
                     item = UIBarButtonItem(
                         image: UIImage(systemName: "plus"),
-                        menu: deferredMenu { [weak self] in self?.createMenu() ?? MenuModel(elements: []) }
+                        menu: makeDeferredToolbarMenu { [weak self] in self?.createMenu() ?? MenuModel(elements: []) }
                     )
                 }
                 // 不与右侧按钮组共享玻璃背景，保持独立圆形按钮
                 item.sharesBackground = false
                 createItem = item
             }
-            createItem?.accessibilityLabel = createAccessibilityLabel
-            createItem?.isEnabled = canCreate
+            createItem?.setAccessibilityLabelIfChanged(createAccessibilityLabel)
+            createItem?.setEnabledIfChanged(canCreate)
             return createItem
         }
 
@@ -198,30 +211,16 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             if filterItem == nil {
                 let item = UIBarButtonItem(
                     image: UIImage(systemName: Self.filterSymbolName),
-                    menu: deferredMenu { [weak self] in self?.filterMenu() ?? MenuModel(elements: []) }
+                    menu: makeDeferredToolbarMenu { [weak self] in self?.filterMenu() ?? MenuModel(elements: []) }
                 )
-                item.accessibilityLabel = L("筛选", "Filter")
+                item.setAccessibilityLabelIfChanged(L("筛选", "Filter"))
                 filterItem = item
             }
-            filterItem?.isSelected = isFilterActive
-            filterItem?.tintColor = isFilterActive ? UIColor(BrandTheme.accent) : nil
+            filterItem?.setSelectedIfChanged(
+                isFilterActive,
+                tint: isFilterActive ? Self.filterActiveTintColor : nil
+            )
             return filterItem
-        }
-
-        /// 菜单每次展开前才构建，拿到 SwiftUI 侧最新状态
-        private func deferredMenu(_ model: @escaping @MainActor () -> MenuModel) -> UIMenu {
-            UIMenu(children: [
-                UIDeferredMenuElement.uncached { completion in
-                    let build: @MainActor () -> [UIMenuElement] = {
-                        NativeMenuBuilder.uiMenu(model()).children
-                    }
-                    if Foundation.Thread.isMainThread {
-                        MainActor.assumeIsolated { completion(build()) }
-                    } else {
-                        DispatchQueue.main.async { MainActor.assumeIsolated { completion(build()) } }
-                    }
-                }
-            ])
         }
     }
 }
