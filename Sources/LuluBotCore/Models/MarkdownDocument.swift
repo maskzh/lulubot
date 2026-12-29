@@ -44,6 +44,8 @@ public enum MarkdownSegment: Equatable, Sendable {
 public enum MarkdownDocument {
     /// Markdown 文件分片预览时的单块 UTF-8 字节预算上限（控制单次 CoreText 排版耗时在毫秒级，避免长文档卡死主线程）
     public static let defaultPreviewChunkUTF8Bytes = 4 * 1024
+    /// 聊天长回复后台预编译分片的单块 UTF-8 字节软预算（约 1.5 KiB，控制单段原生 Markdown 排版耗时，避免长回复滚动掉帧）
+    public static let defaultReplyChunkUTF8Bytes = 1536
 
     public static func parse(_ markdown: String, homeDirectory: String? = nil) -> [MarkdownBlock] {
         guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
@@ -99,6 +101,65 @@ public enum MarkdownDocument {
         homeDirectory: String? = nil,
         maxChunkUTF8Bytes: Int = defaultPreviewChunkUTF8Bytes
     ) -> [MarkdownSegment] {
+        chunkedSegments(
+            markdown,
+            homeDirectory: homeDirectory,
+            maxChunkUTF8Bytes: maxChunkUTF8Bytes,
+            isolatesTablesAndCodeBlocks: false
+        )
+    }
+
+    /// 聊天回复正文的后台预编译分片：短文零解析整段返回；长文按顶层块边界切分（超长列表按列表项、表格与围栏代码块强制独立成片），
+    /// 控制单段排版与单帧绘制耗时；含引用式链接定义的文档仅拆分独占图片，避免跨片引用失效。
+    public static func replySegments(
+        _ markdown: String,
+        homeDirectory: String? = nil,
+        maxChunkUTF8Bytes: Int = defaultReplyChunkUTF8Bytes
+    ) -> [MarkdownSegment] {
+        guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let budget = max(1, maxChunkUTF8Bytes)
+        // 短文快速路径：不含图片语法且整篇不超过预算时直接整段返回，零解析开销且原行为完全一致
+        if markdown.utf8.count <= budget, !markdown.contains("![") {
+            return [.markdown(markdown)]
+        }
+        // 引用式链接定义会因正文分片而切断跨片引用，此时只拆分独占图片
+        if hasReferenceLinkDefinition(markdown) {
+            return segments(markdown, homeDirectory: homeDirectory)
+        }
+        let chunks = chunkedSegments(
+            markdown,
+            homeDirectory: homeDirectory,
+            maxChunkUTF8Bytes: budget,
+            isolatesTablesAndCodeBlocks: true
+        )
+        // 含图片语法但整篇在预算内且无独占图片时保持原文整段（与分片前行为一致）
+        if markdown.utf8.count <= budget, chunks.count == 1, case .markdown = chunks[0] {
+            return [.markdown(markdown)]
+        }
+        return chunks
+    }
+
+    /// 源码是否含引用式链接定义（独立行形如 `[label]: destination`）
+    private static func hasReferenceLinkDefinition(_ markdown: String) -> Bool {
+        markdown.split(separator: "\n", omittingEmptySubsequences: false).contains { line in
+            var rest = line.drop(while: { $0 == " " || $0 == "\t" })
+            guard rest.first == "[" else { return false }
+            rest = rest.dropFirst()
+            guard let close = rest.firstIndex(of: "]") else { return false }
+            let suffix = rest[rest.index(after: close)...]
+            guard suffix.first == ":" else { return false }
+            let destination = String(suffix.dropFirst()).trimmingCharacters(in: .whitespaces)
+            return !destination.isEmpty
+        }
+    }
+
+    /// 预览与回复共用的分片底层：按顶层块边界、超长列表的列表项边界与独占图片切分，可选将表格与围栏代码块强制独立成片
+    private static func chunkedSegments(
+        _ markdown: String,
+        homeDirectory: String?,
+        maxChunkUTF8Bytes: Int,
+        isolatesTablesAndCodeBlocks: Bool
+    ) -> [MarkdownSegment] {
         guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let budget = max(1, maxChunkUTF8Bytes)
         let document = Document(parsing: markdown, options: .disableSmartOpts)
@@ -119,11 +180,14 @@ public enum MarkdownDocument {
 
         enum Unit {
             case text(start: Int, end: Int)
+            /// 表格 / 围栏代码块：整篇超预算时独立成片，不腰斩也不与相邻段落混在同一大块
+            case isolated(start: Int, end: Int)
             case image(alt: String, url: URL)
         }
 
         let topBlocks = Array(document.blockChildren)
         let blockStarts: [Int?] = topBlocks.map { $0.range.map { offset($0.lowerBound) } }
+        let isolateBlocks = isolatesTablesAndCodeBlocks && utf8.count > budget
         var units: [Unit] = []
 
         for (index, child) in topBlocks.enumerated() {
@@ -141,6 +205,11 @@ public enum MarkdownDocument {
                 }
             }
             guard blockStart < blockEnd else { continue }
+
+            if isolateBlocks, child is Table || child is CodeBlock {
+                units.append(.isolated(start: blockStart, end: blockEnd))
+                continue
+            }
 
             // 超长连续列表按顶层 ListItem 边界展开，保留原始前缀（- / 1. / 2.），防止单块几十上百 KB 拖慢 CoreText
             if (blockEnd - blockStart) > budget {
@@ -189,6 +258,11 @@ public enum MarkdownDocument {
             case .image(let alt, let url):
                 flushChunk()
                 result.append(.image(alt: alt, url: url))
+            case .isolated(let start, let end):
+                flushChunk()
+                if let text = sliceText(from: start, to: end) {
+                    result.append(.markdown(text))
+                }
             case .text(let start, let end):
                 if let currentStart = chunkStart {
                     // 若前后文本不连续（中间有跳过块）或合并后超过预算，先落盘当前分片

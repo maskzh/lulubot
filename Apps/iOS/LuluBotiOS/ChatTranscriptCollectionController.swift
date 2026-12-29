@@ -353,24 +353,43 @@ final class ChatTranscriptCollectionController: UIViewController {
         flashRow(resolvedId)
     }
 
-    /// 在定位目标行上叠加短暂的品牌色高亮并淡出
+    /// 在定位目标行上叠加短暂的品牌色高亮并淡出：长回复分片后覆盖同一回复（同 replyId）当前可见的全部续块
     private func flashRow(_ rowId: String) {
-        guard let indexPath = dataSource.indexPath(for: .row(rowId)) else { return }
+        guard dataSource.indexPath(for: .row(rowId)) != nil else { return }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.jumpFlashDelay)
-            guard let self, let cell = self.collectionView.cellForItem(at: indexPath) else { return }
-            // 正文行只高亮正文块容器（含行上下外补），不把列表首尾留白包进高亮
-            let targetView = Self.markdownBlockView(in: cell) ?? cell.contentView
-            let overlay = UIView(frame: targetView.convert(targetView.bounds, to: cell.contentView))
-            overlay.isUserInteractionEnabled = false
-            overlay.backgroundColor = UIColor(BrandTheme.accent).withAlphaComponent(Self.jumpFlashOpacity)
-            overlay.layer.cornerRadius = DS.Radius.lg
-            cell.contentView.addSubview(overlay)
-            UIView.animate(withDuration: Self.jumpFlashDuration, delay: 0, options: [.curveEaseOut]) {
-                overlay.alpha = 0
-            } completion: { _ in
-                overlay.removeFromSuperview()
+            guard let self else { return }
+            // 延迟期间列表可能刷新，按 rowId 重新解析当前行与所属回复
+            guard let targetIndexPath = self.dataSource.indexPath(for: .row(rowId)),
+                  let targetItem = self.dataSource.itemIdentifier(for: targetIndexPath),
+                  case .row(let currentRowId) = targetItem else { return }
+            let replyId = self.rowSnapshots[currentRowId]?.row.kind.replyId
+            let targetIndexPaths = self.collectionView.indexPathsForVisibleItems.sorted().filter { indexPath in
+                guard let item = self.dataSource.itemIdentifier(for: indexPath), case .row(let id) = item else { return false }
+                if let replyId {
+                    return self.rowSnapshots[id]?.row.kind.replyId == replyId
+                }
+                return id == currentRowId
             }
+            for indexPath in targetIndexPaths {
+                guard let cell = self.collectionView.cellForItem(at: indexPath) else { continue }
+                self.addFlashOverlay(to: cell)
+            }
+        }
+    }
+
+    /// 给单个单元格叠加短暂品牌色高亮：正文行只框正文块容器（含行上下外补），不把列表首尾留白包进高亮
+    private func addFlashOverlay(to cell: UICollectionViewCell) {
+        let targetView = Self.markdownBlockView(in: cell) ?? cell.contentView
+        let overlay = UIView(frame: targetView.convert(targetView.bounds, to: cell.contentView))
+        overlay.isUserInteractionEnabled = false
+        overlay.backgroundColor = UIColor(BrandTheme.accent).withAlphaComponent(Self.jumpFlashOpacity)
+        overlay.layer.cornerRadius = DS.Radius.lg
+        cell.contentView.addSubview(overlay)
+        UIView.animate(withDuration: Self.jumpFlashDuration, delay: 0, options: [.curveEaseOut]) {
+            overlay.alpha = 0
+        } completion: { _ in
+            overlay.removeFromSuperview()
         }
     }
 
@@ -943,24 +962,31 @@ final class ChatTranscriptCollectionController: UIViewController {
             swipeQuoteController.cancelActiveSwipe()
         }
         let wasPinnedToBottom = scrollDriver.isPinnedToBottom
-        let previousIds = Set(dataSource.snapshot().itemIdentifiers)
+        // 列表顺序、行载荷与尾行均无变化时跳过 snapshot apply 与无谓的标识集合构建
+        let needsSnapshotApply = nextItems != items
+            || !itemsToReconfigure.isEmpty
+            || tailItemsChanged
+            || forceReconfigureAll
         rowSnapshots = nextSnapshots
         items = nextItems
-        if forceReconfigureAll { rowHeights.invalidateAll() } else { rowHeights.invalidate(itemsToReconfigure) }
-        // 翻看历史时内容变化（加载更早、上方的行变高）保持视口内容不动
-        let anchor = wasPinnedToBottom || isInitialLoad ? nil : visibleAnchor()
+        if needsSnapshotApply {
+            let previousIds = Set(dataSource.snapshot().itemIdentifiers)
+            if forceReconfigureAll { rowHeights.invalidateAll() } else { rowHeights.invalidate(itemsToReconfigure) }
+            // 翻看历史时内容变化（加载更早、上方的行变高）保持视口内容不动
+            let anchor = wasPinnedToBottom || isInitialLoad ? nil : visibleAnchor()
 
-        var snapshot = NSDiffableDataSourceSnapshot<Section, ListItem>()
-        snapshot.appendSections([.main])
-        snapshot.appendItems(nextItems, toSection: .main)
-        let validReconfigure = itemsToReconfigure.filter { previousIds.contains($0) }
-        if !validReconfigure.isEmpty {
-            snapshot.reconfigureItems(validReconfigure)
+            var snapshot = NSDiffableDataSourceSnapshot<Section, ListItem>()
+            snapshot.appendSections([.main])
+            snapshot.appendItems(nextItems, toSection: .main)
+            let validReconfigure = itemsToReconfigure.filter { previousIds.contains($0) }
+            if !validReconfigure.isEmpty {
+                snapshot.reconfigureItems(validReconfigure)
+            }
+            dataSource.apply(snapshot, animatingDifferences: false)
+            // 就地重配的行不会触发布局重算，行高要显式刷新
+            if !validReconfigure.isEmpty { collectionView.collectionViewLayout.invalidateLayout() }
+            if let anchor { restore(anchor) }
         }
-        dataSource.apply(snapshot, animatingDifferences: false)
-        // 就地重配的行不会触发布局重算，行高要显式刷新
-        if !validReconfigure.isEmpty { collectionView.collectionViewLayout.invalidateLayout() }
-        if let anchor { restore(anchor) }
 
         let newContextResetRowId = rows.last {
             if case .reset = $0.kind { return true }

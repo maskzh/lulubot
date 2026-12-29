@@ -28,13 +28,16 @@ public struct TranscriptBlock: Equatable, Sendable {
     public let speaker: String?
     /// 带 task_id 的 post 过程说明（之后仍在思考属于同一发言人连续）
     public let isPost: Bool
+    /// 回复正文的 Markdown 分片：相邻分片按原生 Markdown 段落间距衔接，视觉零接缝
+    public let isMarkdownChunk: Bool
 
-    public init(role: Role, entryId: String? = nil, taskId: String? = nil, speaker: String? = nil, isPost: Bool = false) {
+    public init(role: Role, entryId: String? = nil, taskId: String? = nil, speaker: String? = nil, isPost: Bool = false, isMarkdownChunk: Bool = false) {
         self.role = role
         self.entryId = entryId
         self.taskId = taskId
         self.speaker = speaker
         self.isPost = isPost
+        self.isMarkdownChunk = isMarkdownChunk
     }
 
     /// 用户发言人标识
@@ -47,7 +50,12 @@ public struct TranscriptBlock: Equatable, Sendable {
     public static let subagents = TranscriptBlock(role: .working, entryId: botTailEntryId)
 
     func with(role: Role) -> TranscriptBlock {
-        TranscriptBlock(role: role, entryId: entryId, taskId: taskId, speaker: speaker, isPost: isPost)
+        TranscriptBlock(role: role, entryId: entryId, taskId: taskId, speaker: speaker, isPost: isPost, isMarkdownChunk: isMarkdownChunk)
+    }
+
+    /// 标记为回复正文的 Markdown 分片
+    func withMarkdownChunk() -> TranscriptBlock {
+        TranscriptBlock(role: role, entryId: entryId, taskId: taskId, speaker: speaker, isPost: isPost, isMarkdownChunk: true)
     }
 }
 
@@ -85,6 +93,10 @@ public enum TranscriptSpacing {
 
     private static func tier(_ a: TranscriptBlock, _ b: TranscriptBlock) -> CGFloat {
         if a.role == .divider || b.role == .divider { return Gap.divider }
+        // 同一条回复被切成的相邻 Markdown 续块：间距与原生 Markdown 内部段落间距严格一致，视觉零接缝
+        if a.isMarkdownChunk, b.isMarkdownChunk, let entry = a.entryId, entry == b.entryId {
+            return MarkdownView.blockSpacing
+        }
         if let entry = a.entryId, entry == b.entryId { return Gap.block }
         let sameTask = a.taskId != nil && a.taskId == b.taskId
         switch (a.role, b.role) {

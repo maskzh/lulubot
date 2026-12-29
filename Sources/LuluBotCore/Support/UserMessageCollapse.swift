@@ -19,10 +19,10 @@ public enum UserMessageCollapse {
     public static let defaultMaxHeight: CGFloat = 180
     /// 触发折叠的额外高度容差（自然高度超出 maxHeight + tolerance 才折叠，避免仅多出约一行时强行折叠）
     public static let defaultOverflowTolerance: CGFloat = 24
-    /// 超长消息在折叠态下参与排版的最大字符数（防止粘贴数万字日志卡顿主线程）
-    public static let defaultPreviewMaxCharacters = 1200
-    /// 超长消息在折叠态下参与排版的最大显式行数（保证填满折叠视口且控制排版开销）
-    public static let defaultPreviewMaxLines = 14
+    /// 超长消息在折叠态下参与排版的最大字符数（约 7 行 14pt 正文，与 180pt 折叠视口匹配并避免粘贴数万字日志卡顿主线程）
+    public static let defaultPreviewMaxCharacters = 400
+    /// 超长消息在折叠态下参与排版的最大显式行数（约 10 行，填满 180pt 折叠视口且控制排版开销）
+    public static let defaultPreviewMaxLines = 10
     /// 预览预算中单个内联 `@` 胶囊折算的等效字符数
     public static let tokenCharacterWeight = 12
 

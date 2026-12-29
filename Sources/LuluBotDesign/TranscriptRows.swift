@@ -20,6 +20,8 @@ public struct PreparedTranscriptItem: Identifiable, Equatable {
     public let userAttributedTexts: [String: AttributedString]
     /// 本条回复引用到的制品元数据快照（按 artifactId 索引，来自所属服务器镜像）
     public let artifactMetas: [String: ArtifactMeta]
+    /// 后台预编译好的回复正文分片（Markdown 段落 / 独占图片），主线程渲染热路径零 Document 解析
+    public let replySegments: [MarkdownSegment]
     /// 是否已完成全部后台预编译（未完成的占位项不可在后续刷新中被直接复用）
     public let isFullyPrepared: Bool
 
@@ -34,6 +36,7 @@ public struct PreparedTranscriptItem: Identifiable, Equatable {
         fileSubtitles: [String: String],
         userAttributedTexts: [String: AttributedString],
         artifactMetas: [String: ArtifactMeta] = [:],
+        replySegments: [MarkdownSegment] = [],
         isFullyPrepared: Bool
     ) {
         self.timelineItem = timelineItem
@@ -44,6 +47,7 @@ public struct PreparedTranscriptItem: Identifiable, Equatable {
         self.fileSubtitles = fileSubtitles
         self.userAttributedTexts = userAttributedTexts
         self.artifactMetas = artifactMetas
+        self.replySegments = replySegments
         self.isFullyPrepared = isFullyPrepared
     }
 }
@@ -286,18 +290,25 @@ public enum TranscriptRowBuilder {
                         ))
                     }
 
-                    // 正文按分段出行：首行 ID 固定为 -b0，预编译前的整段占位与回填后原地更新，不整批换行（换行会让钉底的滚动位置停在空白处）
+                    // 正文按预编译分片出行：首行 ID 固定为 -b0，占位与回填后原地更新，不整批换行（换行会让钉底的滚动位置停在空白处）
                     for (idx, segment) in replySegments(
                         text: reply.text,
                         blocks: item.markdownBlocks,
                         homeDirectory: homeDirectory,
-                        artifactMetas: item.artifactMetas
+                        artifactMetas: item.artifactMetas,
+                        preparedSegments: item.replySegments
                     ).enumerated() {
-                        let kind: TranscriptDisplayRow.Kind = switch segment {
-                        case .markdown(let markdown): .replyMarkdown(replyId: item.id, markdown: markdown)
-                        case .image(let alt, let url): .replyBlock(replyId: item.id, block: .image(alt: alt, url: url), imagePixelSizes: item.imagePixelSizes)
+                        let rowBlock: TranscriptBlock
+                        let kind: TranscriptDisplayRow.Kind
+                        switch segment {
+                        case .markdown(let markdown):
+                            kind = .replyMarkdown(replyId: item.id, markdown: markdown)
+                            rowBlock = block.withMarkdownChunk()
+                        case .image(let alt, let url):
+                            kind = .replyBlock(replyId: item.id, block: .image(alt: alt, url: url), imagePixelSizes: item.imagePixelSizes)
+                            rowBlock = block
                         }
-                        rows.append(TranscriptDisplayRow(id: "\(item.id)-b\(idx)", kind: kind, block: block))
+                        rows.append(TranscriptDisplayRow(id: "\(item.id)-b\(idx)", kind: kind, block: rowBlock))
                     }
 
                     if !item.attachments.isEmpty {
@@ -403,18 +414,28 @@ public enum TranscriptRowBuilder {
 }
 
 extension TranscriptRowBuilder {
-    /// 回复正文分段：顶层没有独占一段的图片时整段原文一行（不再解析）；有图片时按原文切开（少见，按需解析）。
+    /// 回复正文分段：优先使用后台预编译好的 `preparedSegments`（零主线程解析）；
+    /// 冷缓存占位时短文保持整段原文，超长回复返回空等待后台回填，不在主线程整篇解析测绘。
     /// 仅图片类制品保留为内联图片段，视频 / 网页 / 未知类型制品转由卡片呈现。
     static func replySegments(
         text: String,
         blocks: [MarkdownBlock],
         homeDirectory: String? = nil,
-        artifactMetas: [String: ArtifactMeta] = [:]
+        artifactMetas: [String: ArtifactMeta] = [:],
+        preparedSegments: [MarkdownSegment] = []
     ) -> [MarkdownSegment] {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        let hasStandaloneImage = blocks.contains { if case .image = $0 { true } else { false } }
-        guard hasStandaloneImage else { return [.markdown(text)] }
-        return MarkdownDocument.segments(text, homeDirectory: homeDirectory).filter { segment in
+        let segments: [MarkdownSegment]
+        if !preparedSegments.isEmpty {
+            segments = preparedSegments
+        } else if text.utf8.count > MarkdownDocument.defaultReplyChunkUTF8Bytes {
+            return []
+        } else {
+            let hasStandaloneImage = blocks.contains { if case .image = $0 { true } else { false } }
+            guard hasStandaloneImage else { return [.markdown(text)] }
+            segments = MarkdownDocument.segments(text, homeDirectory: homeDirectory)
+        }
+        return segments.filter { segment in
             guard case .image(_, let url) = segment,
                   let ref = ArtifactReference.parse(url),
                   let meta = artifactMetas[ref.id] else { return true }

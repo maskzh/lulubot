@@ -6,6 +6,12 @@ import Testing
 @Suite("UserMessageCollapse 长用户消息折叠与预览截断")
 struct UserMessageCollapseTests {
 
+    @Test("默认预览预算收紧为 400 字 / 10 行，匹配 180pt 折叠视口")
+    func defaultPreviewBudgetMatchesFoldViewport() {
+        #expect(UserMessageCollapse.defaultPreviewMaxCharacters == 400)
+        #expect(UserMessageCollapse.defaultPreviewMaxLines == 10)
+    }
+
     @Test("短文本不触发预览截断也不触发折叠")
     func shortTextDoesNotCollapse() {
         let segments: [MessageSegment] = [.text("你好，帮我看看这个问题")]

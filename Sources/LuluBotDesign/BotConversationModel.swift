@@ -26,6 +26,27 @@ private enum ReplyAttachmentCache {
     }
 }
 
+/// 缓存回复正文的后台分片结果（由后台预编译管线填充，列表热路径零 Document 解析）
+@MainActor
+private enum ReplySegmentCache {
+    private struct CacheKey: Hashable {
+        let markdown: String
+        let homeDirectory: String?
+    }
+
+    /// 最多缓存的回复分片数（与 MarkdownCache 一致）
+    private static let capacity = 512
+    private static var storage = BoundedCache<CacheKey, [MarkdownSegment]>(capacity: capacity)
+
+    static func cachedSegments(for markdown: String, homeDirectory: String?) -> [MarkdownSegment]? {
+        storage[CacheKey(markdown: markdown, homeDirectory: homeDirectory)]
+    }
+
+    static func store(_ segments: [MarkdownSegment], for markdown: String, homeDirectory: String?) {
+        storage[CacheKey(markdown: markdown, homeDirectory: homeDirectory)] = segments
+    }
+}
+
 /// 缓存用户消息文本段的实体标注结果（由后台预编译管线填充，视图热路径零正则与 NSDataDetector）
 @MainActor
 private enum UserTextEntityCache {
@@ -364,7 +385,8 @@ public final class BotConversationModel {
             case .reply(_, let reply, _, _):
                 let cachedBlocks = MarkdownCache.cachedBlocks(for: reply.text, homeDirectory: homeDirectory)
                 let cachedAttachments = ReplyAttachmentCache.cachedAttachments(for: reply.text, homeDirectory: homeDirectory)
-                if let blocks = cachedBlocks, let attachments = cachedAttachments {
+                let cachedSegments = ReplySegmentCache.cachedSegments(for: reply.text, homeDirectory: homeDirectory)
+                if let blocks = cachedBlocks, let attachments = cachedAttachments, let segments = cachedSegments {
                     let (pixelSizes, subtitles, missingImages, missingSubtitles) = collectCachedMedia(
                         blocks: blocks,
                         attachments: attachments,
@@ -380,6 +402,7 @@ public final class BotConversationModel {
                         fileSubtitles: subtitles,
                         userAttributedTexts: [:],
                         artifactMetas: itemArtifactMetas,
+                        replySegments: segments,
                         isFullyPrepared: !needsMediaJob
                     ))
                     if needsMediaJob {
@@ -391,7 +414,16 @@ public final class BotConversationModel {
                         ))
                     }
                 } else {
-                    // 冷缓存：先放占位空块（绝不在主线程同步解析或做 fileExists），由后台高优任务毫秒级回填
+                    // 冷缓存：先放占位空块（绝不在主线程同步解析或做 fileExists），由后台高优任务毫秒级回填；
+                    // 短文保持整段占位，超长回复等待后台一次回填完整分片，避免占位阶段主线程整篇测绘
+                    let placeholderSegments: [MarkdownSegment]
+                    if let cachedSegments {
+                        placeholderSegments = cachedSegments
+                    } else if reply.text.utf8.count <= MarkdownDocument.defaultReplyChunkUTF8Bytes {
+                        placeholderSegments = [.markdown(reply.text)]
+                    } else {
+                        placeholderSegments = []
+                    }
                     immediateItems.append(PreparedTranscriptItem(
                         timelineItem: item,
                         markdownBlocks: cachedBlocks ?? [],
@@ -401,6 +433,7 @@ public final class BotConversationModel {
                         fileSubtitles: [:],
                         userAttributedTexts: [:],
                         artifactMetas: itemArtifactMetas,
+                        replySegments: placeholderSegments,
                         isFullyPrepared: false
                     ))
                     pendingJobs.append(.fullReply(itemId: item.id, markdown: reply.text, artifactMetas: itemArtifactMetas))
@@ -561,6 +594,9 @@ public final class BotConversationModel {
                 if let attachments = res.attachments {
                     ReplyAttachmentCache.store(attachments, for: markdown, homeDirectory: homeDirectory)
                 }
+                if let replySegments = res.replySegments {
+                    ReplySegmentCache.store(replySegments, for: markdown, homeDirectory: homeDirectory)
+                }
             }
             for (path, size) in res.imagePixelSizes where !path.contains("://") {
                 MediaMetadataCache.shared.storeImageSize(size, forPath: path)
@@ -597,6 +633,7 @@ public final class BotConversationModel {
                 fileSubtitles: mergedSubtitles,
                 userAttributedTexts: mergedUserTexts,
                 artifactMetas: item.artifactMetas,
+                replySegments: res.replySegments ?? item.replySegments,
                 isFullyPrepared: true
             )
             if nextItem != item {
@@ -639,10 +676,21 @@ public final class BotConversationModel {
 
     /// 提取用户气泡实际会渲染的文本段（与 `TranscriptInlineTextView` 的分段口径一致，按段查链接标注）
     private static func extractUserTextFragments(prompt: String, segments: [MessageSegment]?) -> [String] {
+        let resolved: [MessageSegment]
         if let segments, segments.hasContent {
-            return TranscriptInlineTextView.Configuration.textFragments(segments)
+            resolved = segments
+        } else if prompt.isEmpty {
+            return []
+        } else {
+            resolved = [.text(prompt)]
         }
-        return prompt.isEmpty ? [] : [prompt]
+        var fragments = TranscriptInlineTextView.Configuration.textFragments(resolved)
+        // 折叠态会截短文本段：把预览段一并纳入标注，确保折叠态与展开态都能命中链接下划线样式
+        let plan = UserMessageCollapse.makePlan(for: resolved)
+        if plan.isTruncatedForPreview {
+            fragments += TranscriptInlineTextView.Configuration.textFragments(plan.collapsedSegments)
+        }
+        return fragments
     }
 
     /// 从内存缓存拆分已命中与待后台预编译的用户文本片段
@@ -688,6 +736,7 @@ public final class BotConversationModel {
         let markdown: String?
         let blocks: [MarkdownBlock]?
         let attachments: [MediaReference]?
+        let replySegments: [MarkdownSegment]?
         let imagePixelSizes: [String: CGSize]
         let reachabilityUpdates: [String: Bool]
         let fileSubtitles: [String: String]
@@ -705,6 +754,7 @@ public final class BotConversationModel {
             switch job {
             case .fullReply(let itemId, let markdown, let artifactMetas):
                 let blocks = MarkdownCache.parseAndStyle(markdown, codePointSize: codePointSize, homeDirectory: homeDirectory)
+                let replySegments = MarkdownDocument.replySegments(markdown, homeDirectory: homeDirectory)
                 let inlineURLs = ImagePixelSize.localImageURLs(in: blocks)
                 let inlineSet = Set(inlineURLs.map(\.standardizedFileURL))
                 let attachments = MediaReferenceExtractor.extract(
@@ -729,6 +779,7 @@ public final class BotConversationModel {
                     markdown: markdown,
                     blocks: blocks,
                     attachments: attachments,
+                    replySegments: replySegments,
                     imagePixelSizes: pixelSizes,
                     reachabilityUpdates: [:],
                     fileSubtitles: subtitles,
@@ -751,6 +802,7 @@ public final class BotConversationModel {
                     markdown: markdown,
                     blocks: nil,
                     attachments: nil,
+                    replySegments: nil,
                     imagePixelSizes: pixelSizes,
                     reachabilityUpdates: [:],
                     fileSubtitles: subtitles,
@@ -771,6 +823,7 @@ public final class BotConversationModel {
                     markdown: nil,
                     blocks: nil,
                     attachments: nil,
+                    replySegments: nil,
                     imagePixelSizes: [:],
                     reachabilityUpdates: updates,
                     fileSubtitles: [:],

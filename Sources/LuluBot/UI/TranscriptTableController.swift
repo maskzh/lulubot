@@ -37,6 +37,12 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         let chatFontSize: ChatFontSize
     }
 
+    /// 尾行的相邻关系：决定它的顶部留白与是否加列表底部留白
+    private struct TailLayout: Equatable {
+        let previous: TranscriptBlock?
+        let isLast: Bool
+    }
+
     /// 用户展开 / 收起时行高变化的动画时长（与 `DS.Motion.standard` 一致）
     private static let rowResizeDuration: TimeInterval = 0.22
 
@@ -65,13 +71,23 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
     private var expandedRowIds: Set<String> = []
     /// 下一次刷新由用户展开 / 收起触发，行高变化带动画（流式增长等其他刷新不带）
     private var animatesNextUpdate = false
-    private var tailSignature: [AnyHashable] = []
+    /// 尾行渲染输入的上一次快照（思考起始时间、子代理完整状态）与相邻关系
+    private var lastThinkingStart: Date?
+    private var lastSubagents: [SubagentTerminalInfo] = []
+    private var lastTailLayouts: [ListItem: TailLayout] = [:]
+    /// 上一次「加载更早」的数量与忙碌状态
+    private var lastLoadEarlierCount = 0
+    private var lastLoadEarlierLoading = false
     private var lastUserKey: String?
     /// 上一次应用的展示行，用于识别冷缓存回填等正文内容变化（尾部条件行变化不计入）
     private var lastDisplayRows: [TranscriptDisplayRow] = []
     private var lastPendingCount: Int
     private var lastArrivedReplyId: String?
     private var hasScheduledSync = false
+    /// 是否正在观察模型变化；脱离窗口时停止，挂载时恢复
+    private var isObserving = false
+    /// 观察代次：脱离后旧观察回调与待执行刷新校验代次直接忽略，避免重复订阅
+    private var observationGeneration: UInt64 = 0
     /// 尚未挂载到共享滚动视图时暂存的跳转目标
     private var pendingJumpTarget: TranscriptJumpTarget?
     /// 回拉更早历史后定位目标消息的异步任务
@@ -119,7 +135,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             scrollDriver.handleLayout(wasPinnedToBottom: wasPinned)
         }
         apply(isInitialLoad: true)
-        observeNextChange()
+        startObserving()
         NotificationCenter.default.addObserver(self, selector: #selector(loadAllTurns), name: .debugLoadAllTurns, object: nil)
     }
 
@@ -130,6 +146,8 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         scrollView.documentView = tableView
         scrollDriver.attach(scrollView)
         widthDidChange()
+        // 脱离期间可能错过更新：挂载时先同步一次，再恢复离开时的视口锚点
+        apply(isInitialLoad: false)
         // 换上文档视图时滚动位置已被复位：首次贴底；切回时贴底的回到底部，翻看历史的按离开时的行重新定位（离开期间宽度或内容可能已变）
         if let savedAnchor, scrollDriver.hasAppeared {
             restore(savedAnchor)
@@ -144,12 +162,14 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             pendingJumpTarget = nil
             jump(to: target)
         }
+        startObserving()
     }
 
     func detach() {
         savedAnchor = scrollDriver.isPinnedToBottom ? nil : visibleAnchor()
         jumpTask?.cancel()
         jumpTask = nil
+        stopObserving()
         scrollDriver.detach()
         scrollView = nil
     }
@@ -201,7 +221,21 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
 
     // MARK: - 观察与合流刷新
 
+    private func startObserving() {
+        guard !isObserving else { return }
+        isObserving = true
+        observeNextChange()
+    }
+
+    private func stopObserving() {
+        isObserving = false
+        observationGeneration &+= 1
+        hasScheduledSync = false
+    }
+
     private func observeNextChange() {
+        guard isObserving else { return }
+        let generation = observationGeneration
         withObservationTracking {
             _ = model.hiddenCount
             _ = model.hasEarlierMessages
@@ -222,15 +256,19 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             _ = state.unreadCount(for: ref)
             _ = scrollDriver.scrollAwayState.isAway
         } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.scheduleSync() }
+            Task { @MainActor [weak self] in
+                guard let self, self.isObserving, self.observationGeneration == generation else { return }
+                self.scheduleSync()
+            }
         }
     }
 
     private func scheduleSync() {
-        guard !hasScheduledSync else { return }
+        guard isObserving, !hasScheduledSync else { return }
         hasScheduledSync = true
+        let generation = observationGeneration
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.isObserving, self.observationGeneration == generation else { return }
             self.hasScheduledSync = false
             self.apply(isInitialLoad: false)
             self.markReadIfEligible()
@@ -284,18 +322,12 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             nextItems.append(.row(row.id))
         }
 
-        var nextTailSignature: [AnyHashable] = []
         let subagents = mirror.subagents(forThread: conversationId)
-        if let thinkingStart = model.thinkingStartDate {
-            nextItems.append(.tailThinking)
-            nextTailSignature.append(thinkingStart)
-        }
-        if !subagents.isEmpty {
-            nextItems.append(.tailSubagents)
-            nextTailSignature.append(subagents.map(\.name))
-        }
+        let thinkingStart = model.thinkingStartDate
+        if thinkingStart != nil { nextItems.append(.tailThinking) }
+        if !subagents.isEmpty { nextItems.append(.tailSubagents) }
         let hasPendingBlocking = !mirror.pendingBlockingSurfaces(forThread: conversationId).isEmpty
-        let isThinking = target != nil && model.thinkingStartDate != nil
+        let isThinking = target != nil && thinkingStart != nil
         if rows.isEmpty, hiddenCount == 0, !isThinking, !hasPendingBlocking {
             nextItems = [.empty]
         }
@@ -308,17 +340,44 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
                 nextSnapshots[lastId]?.followingWorkingBlock = next
             }
         }
+        var nextTailLayouts: [ListItem: TailLayout] = [:]
+        for (index, item) in nextItems.enumerated() {
+            switch item {
+            case .tailThinking, .tailSubagents:
+                nextTailLayouts[item] = TailLayout(
+                    previous: index > 0 ? block(for: nextItems[index - 1], in: nextSnapshots) : nil,
+                    isLast: index == nextItems.count - 1
+                )
+            case .loadEarlier, .row, .empty:
+                break
+            }
+        }
 
         let wasPinned = scrollDriver.isPinnedToBottom
-        let tailChanged = nextTailSignature != tailSignature
-        tailSignature = nextTailSignature
+        let thinkingChanged = thinkingStart != lastThinkingStart
+        let subagentsChanged = subagents != lastSubagents
+        let tailChanged = thinkingChanged || subagentsChanged
+        lastThinkingStart = thinkingStart
+        lastSubagents = subagents
 
-        // 载荷变了的行：丢掉旧行高、重配单元格
+        // 载荷变了的行：丢掉旧行高、重配单元格；「加载更早」与尾行只在输入或相邻关系实际变化时重配
         var changedItems = Set<ListItem>()
         for (id, snap) in nextSnapshots where snapshots[id] != snap {
             changedItems.insert(.row(id))
         }
-        changedItems.formUnion([.loadEarlier, .tailThinking, .tailSubagents])
+        let isLoadingEarlier = model.isLoadingEarlier
+        if model.hasEarlierMessages, lastLoadEarlierCount != hiddenCount || lastLoadEarlierLoading != isLoadingEarlier {
+            changedItems.insert(.loadEarlier)
+        }
+        lastLoadEarlierCount = hiddenCount
+        lastLoadEarlierLoading = isLoadingEarlier
+        if thinkingStart != nil, thinkingChanged || lastTailLayouts[.tailThinking] != nextTailLayouts[.tailThinking] {
+            changedItems.insert(.tailThinking)
+        }
+        if !subagents.isEmpty, subagentsChanged || lastTailLayouts[.tailSubagents] != nextTailLayouts[.tailSubagents] {
+            changedItems.insert(.tailSubagents)
+        }
+        lastTailLayouts = nextTailLayouts
         for item in changedItems { heights[item] = nil }
         snapshots = nextSnapshots
 
@@ -326,8 +385,10 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
         let isUserToggle = animatesNextUpdate
         let anchor = wasPinned && !isUserToggle ? nil : visibleAnchor()
         if nextItems == items {
-            let indexes = IndexSet(items.indices.filter { changedItems.contains(items[$0]) })
-            if !indexes.isEmpty { reconfigure(indexes, animated: animatesNextUpdate) }
+            if !changedItems.isEmpty {
+                let indexes = IndexSet(items.indices.filter { changedItems.contains(items[$0]) })
+                if !indexes.isEmpty { reconfigure(indexes, animated: animatesNextUpdate) }
+            }
         } else {
             items = nextItems
             tableView.reloadData()
