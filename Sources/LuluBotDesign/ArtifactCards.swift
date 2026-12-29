@@ -203,17 +203,19 @@ public struct ArtifactWebCover: View {
             }
             .background(DS.Surface.artifactCoverFill)
             .clipped()
-            .overlay(alignment: .topLeading) {
-                badge(presentation.kindLabel)
-            }
-            .overlay(alignment: .topTrailing) {
-                if meta.versions.count > 1 {
-                    badge("v\(meta.currentVersion)")
-                }
+            .overlay(alignment: .bottomLeading) {
+                badge(coverBadgeText)
             }
             .task(id: "\(entry.serverId)|\(meta.id)|\(version)|\(hasCover)") {
                 await load()
             }
+    }
+
+    private var coverBadgeText: String {
+        if meta.versions.count > 1 {
+            return "\(presentation.kindLabel) · v\(meta.currentVersion)"
+        }
+        return presentation.kindLabel
     }
 
     private func badge(_ text: String) -> some View {
