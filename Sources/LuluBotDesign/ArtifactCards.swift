@@ -1,5 +1,6 @@
 import LuluBotClient
 import LuluBotCore
+import Observation
 import SwiftUI
 
 /// 制品卡片（Mac 与 iOS 共用）：正方形圆角封面 + 标题（最多 2 行）+ 时间副标题
@@ -146,15 +147,120 @@ public struct ArtifactCard: View {
 
 }
 
-/// 网页制品真实封面：本地磁盘缓存 → 服务端共享封面 → 离屏快照三级路径，首帧同步读内存缓存避免闪烁
+/// 制品封面加载模型（图片与网页封面共用）：
+/// 首帧同步读取内存缓存、加载中保留已有图片、仅慢加载延迟显示进度指示，避免 loading 态秒切闪动
+@MainActor
+@Observable
+public final class ArtifactCoverModel {
+    /// 封面解码最大长边像素（图片与网页封面共用同一档位）
+    public static let maxPixelSize = 600
+    /// 加载耗时超过该阈值才显示进度指示，避免磁盘缓存快路径闪现 loading 态
+    public static let progressDelay: Duration = .milliseconds(150)
+
+    /// 最近一次加载得到的位图
+    public private(set) var image: CGImage?
+    /// 加载失败标记（失败时显示占位图标）
+    public private(set) var didFail = false
+    /// 是否显示进度指示（慢加载才会置为 true）
+    public private(set) var showsProgress = false
+    /// 加载代次：任务切换后丢弃过期结果，避免旧任务覆盖新图
+    private var generation = 0
+
+    public init(localURL: URL? = nil) {
+        image = Self.cachedImage(for: localURL)
+    }
+
+    /// 同步读取已解码的内存缓存（纯内存查找，零磁盘 I/O）
+    public static func cachedImage(for localURL: URL?) -> CGImage? {
+        guard let localURL else { return nil }
+        return PreviewImageCache.shared.cachedImage(for: localURL, maxPixelSize: maxPixelSize)
+    }
+
+    /// 执行一次加载：已有图片时不清空显示，慢加载才显示进度指示，完成后更新图片或失败态
+    public func load(localURL: URL?, loader: @escaping @MainActor () async -> CGImage?) async {
+        generation += 1
+        let token = generation
+        didFail = false
+        showsProgress = false
+        if image == nil {
+            image = Self.cachedImage(for: localURL)
+        }
+        let indicator: Task<Void, Never>? = image == nil ? Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.progressDelay)
+            guard !Task.isCancelled, let self, self.generation == token, self.image == nil else { return }
+            self.showsProgress = true
+        } : nil
+        let decoded = await loader()
+        indicator?.cancel()
+        guard generation == token else { return }
+        showsProgress = false
+        guard !Task.isCancelled else { return }
+        if let decoded {
+            image = decoded
+        } else if image == nil {
+            didFail = true
+        }
+    }
+}
+
+/// 制品封面通用视图（Mac 与 iOS 共用）：统一正方形裁切、占位图标、角标与首帧缓存读取
+private struct ArtifactCoverContent<Badge: View>: View {
+    let taskID: String
+    let localURL: URL?
+    let failureSymbol: String
+    let badge: Badge
+    let loader: @MainActor () async -> CGImage?
+
+    @State private var model = ArtifactCoverModel()
+
+    init(
+        taskID: String,
+        localURL: URL?,
+        failureSymbol: String,
+        @ViewBuilder badge: () -> Badge,
+        loader: @escaping @MainActor () async -> CGImage?
+    ) {
+        self.taskID = taskID
+        self.localURL = localURL
+        self.failureSymbol = failureSymbol
+        self.badge = badge()
+        self.loader = loader
+    }
+
+    var body: some View {
+        let displayed = model.image ?? ArtifactCoverModel.cachedImage(for: localURL)
+        Color.clear
+            .overlay {
+                ZStack {
+                    if let displayed {
+                        Image(decorative: displayed, scale: 1)
+                            .resizable()
+                            .scaledToFill()
+                    } else if model.didFail {
+                        Image(systemName: failureSymbol)
+                            .font(.title2)
+                            .foregroundStyle(.tertiary)
+                    } else if model.showsProgress {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.secondary)
+                    }
+                }
+            }
+            .background(DS.Surface.artifactCoverFill)
+            .clipped()
+            .overlay(alignment: .bottomLeading) {
+                badge
+            }
+            .task(id: taskID) {
+                await model.load(localURL: localURL, loader: loader)
+            }
+    }
+}
+
+/// 网页制品真实封面：本地磁盘缓存 → 服务端共享封面 → 离屏快照三级路径
 public struct ArtifactWebCover: View {
-    /// 封面解码最大长边像素（与 ArtifactImageCover 一致）
-    private static let maxPixelSize = 600
-
     public let entry: ArtifactEntry<ConversationModels>
-
-    @State private var image: CGImage?
-    @State private var didFail = false
 
     public init(entry: ArtifactEntry<ConversationModels>) {
         self.entry = entry
@@ -176,39 +282,15 @@ public struct ArtifactWebCover: View {
         guard let coverURL else { return nil }
         return ArtifactMediaCache.cachedLocalURL(for: coverURL, serverId: entry.serverId)
     }
-    private var cachedImage: CGImage? {
-        guard let localURL else { return nil }
-        return PreviewImageCache.shared.cachedImage(for: localURL, maxPixelSize: Self.maxPixelSize)
-    }
 
     public var body: some View {
-        let displayed = image ?? cachedImage
-        Color.clear
-            .overlay {
-                ZStack {
-                    if let displayed {
-                        Image(decorative: displayed, scale: 1)
-                            .resizable()
-                            .scaledToFill()
-                    } else if didFail {
-                        Image(systemName: "safari")
-                            .font(.title2)
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.secondary)
-                    }
-                }
-            }
-            .background(DS.Surface.artifactCoverFill)
-            .clipped()
-            .overlay(alignment: .bottomLeading) {
-                badge(coverBadgeText)
-            }
-            .task(id: "\(entry.serverId)|\(meta.id)|\(version)|\(hasCover)") {
-                await load()
-            }
+        ArtifactCoverContent(
+            taskID: "\(entry.serverId)|\(meta.id)|\(version)|\(hasCover)",
+            localURL: localURL,
+            failureSymbol: "safari",
+            badge: { coverBadge },
+            loader: { await load(coverURL: coverURL, localURL: localURL) }
+        )
     }
 
     private var coverBadgeText: String {
@@ -218,8 +300,8 @@ public struct ArtifactWebCover: View {
         return presentation.kindLabel
     }
 
-    private func badge(_ text: String) -> some View {
-        Text(text)
+    private var coverBadge: some View {
+        Text(coverBadgeText)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, DS.Spacing.sm)
@@ -228,26 +310,21 @@ public struct ArtifactWebCover: View {
             .padding(DS.Spacing.md)
     }
 
-    private func load() async {
-        guard let coverURL, let localURL else {
-            didFail = true
-            return
-        }
-        didFail = false
+    private func load(coverURL: URL?, localURL: URL?) async -> CGImage? {
+        guard let coverURL, let localURL else { return nil }
         // 1. 本地磁盘缓存命中：直接解码，绝不重复启动 WKWebView；服务端尚未记录封面时静默回传
         if FileManager.default.fileExists(atPath: localURL.path) {
             let decoded = await PreviewImageCache.shared.loadImage(
                 for: localURL,
-                maxPixelSize: Self.maxPixelSize,
+                maxPixelSize: ArtifactCoverModel.maxPixelSize,
                 priority: .utility
             )
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return nil }
             if let decoded {
-                image = decoded
                 if !hasCover, let data = try? Data(contentsOf: localURL) {
                     entry.connection.session.uploadArtifactCoverIfNeeded(id: meta.id, version: version, data: data)
                 }
-                return
+                return decoded
             }
         }
         // 2. 服务端已有封面：直接下载到同一本地缓存路径并解码（0 次 WKWebView）
@@ -255,47 +332,35 @@ public struct ArtifactWebCover: View {
            let downloaded = await ArtifactMediaCache.localURL(for: coverURL, serverId: entry.serverId) {
             let decoded = await PreviewImageCache.shared.loadImage(
                 for: downloaded,
-                maxPixelSize: Self.maxPixelSize,
+                maxPixelSize: ArtifactCoverModel.maxPixelSize,
                 priority: .utility
             )
-            guard !Task.isCancelled else { return }
-            if let decoded {
-                image = decoded
-                return
-            }
+            guard !Task.isCancelled else { return nil }
+            if let decoded { return decoded }
         }
         // 3. 均未命中：离屏快照一次，写入本地磁盘缓存并后台静默回传服务端
         guard let webURL = entry.connection.session.resolveArtifactHTTPURL(for: meta.webReference(version: version)) else {
-            didFail = true
-            return
+            return nil
         }
         guard let jpeg = await ArtifactWebCoverSnapshotter.shared.snapshot(
             url: webURL,
             serverId: entry.serverId,
             artifactId: meta.id,
             version: version
-        ) else {
-            if !Task.isCancelled { didFail = true }
-            return
-        }
+        ) else { return nil }
         // 即使视图已滚出屏幕被取消，也先落盘并静默回传，避免刚截好的封面被丢弃后重复截图
         guard let savedURL = try? ArtifactMediaCache.saveLocalData(jpeg, for: coverURL, serverId: entry.serverId) else {
-            if !Task.isCancelled { didFail = true }
-            return
+            return nil
         }
         entry.connection.session.uploadArtifactCoverIfNeeded(id: meta.id, version: version, data: jpeg)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return nil }
         let decoded = await PreviewImageCache.shared.loadImage(
             for: savedURL,
-            maxPixelSize: Self.maxPixelSize,
+            maxPixelSize: ArtifactCoverModel.maxPixelSize,
             priority: .utility
         )
-        guard !Task.isCancelled else { return }
-        if let decoded {
-            image = decoded
-        } else {
-            didFail = true
-        }
+        guard !Task.isCancelled else { return nil }
+        return decoded
     }
 }
 
@@ -321,9 +386,6 @@ public struct ArtifactSkeletonCard: View {
 
 /// 制品图片封面：按需下载可见卡片图片并后台降采样解码，加载中/失败显示占位而非坏图
 public struct ArtifactImageCover: View {
-    /// 封面降采样最大长边像素
-    private static let maxPixelSize = 600
-
     public let remoteURL: URL
     /// 所属服务器的稳定 ID，用于按服务隔离缓存
     public let serverId: String
@@ -333,54 +395,27 @@ public struct ArtifactImageCover: View {
         self.serverId = serverId
     }
 
-    @State private var image: CGImage?
-    @State private var didFail = false
-
-    public var body: some View {
-        // 用 Color.clear 承接网格给定的正方形尺寸，overlay 内容严格裁切在格子内，避免 scaledToFill 溢出遮挡相邻卡片
-        Color.clear
-            .overlay {
-                ZStack {
-                    if let image {
-                        Image(decorative: image, scale: 1)
-                            .resizable()
-                            .scaledToFill()
-                    } else if didFail {
-                        Image(systemName: "photo")
-                            .font(.title2)
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.secondary)
-                    }
-                }
-            }
-            .background(DS.Surface.artifactCoverFill)
-            .clipped()
-            .task(id: "\(serverId)|\(remoteURL.absoluteString)") {
-                await load()
-            }
+    private var localURL: URL? {
+        if remoteURL.isFileURL { return remoteURL }
+        guard remoteURL.scheme == "http" || remoteURL.scheme == "https" else { return nil }
+        return ArtifactMediaCache.cachedLocalURL(for: remoteURL, serverId: serverId)
     }
 
-    private func load() async {
-        didFail = false
-        image = nil
-        guard let localURL = await ArtifactMediaCache.localURL(for: remoteURL, serverId: serverId) else {
-            didFail = true
-            return
-        }
-        guard !Task.isCancelled else { return }
-        let decoded = await PreviewImageCache.shared.loadImage(
-            for: localURL,
-            maxPixelSize: Self.maxPixelSize,
-            priority: .utility
-        )
-        if Task.isCancelled { return }
-        if let decoded {
-            image = decoded
-        } else {
-            didFail = true
+    public var body: some View {
+        ArtifactCoverContent(
+            taskID: "\(serverId)|\(remoteURL.absoluteString)",
+            localURL: localURL,
+            failureSymbol: "photo",
+            badge: { EmptyView() }
+        ) {
+            guard let localURL = await ArtifactMediaCache.localURL(for: remoteURL, serverId: serverId) else {
+                return nil
+            }
+            return await PreviewImageCache.shared.loadImage(
+                for: localURL,
+                maxPixelSize: ArtifactCoverModel.maxPixelSize,
+                priority: .utility
+            )
         }
     }
 }

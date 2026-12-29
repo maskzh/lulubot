@@ -107,8 +107,16 @@ public enum ArtifactPresentation: Equatable, Sendable {
 public final class ArtifactModel<Models: ServerConversationModels> {
     /// 所属连接池（提供多服务器连接与快照）
     public let pool: ServerConnectionPool<Models>
-    /// 仅展示指定服务器的制品；nil 表示汇总全部服务器（与全局服务器筛选共享）
-    public var selectedServerId: String?
+    /// 仅展示指定服务器的制品；nil 表示汇总全部服务器（与全局服务器筛选共享）；相等写入不触发观察通知
+    public var selectedServerId: String? {
+        get { storedSelectedServerId }
+        set {
+            guard storedSelectedServerId != newValue else { return }
+            storedSelectedServerId = newValue
+        }
+    }
+    /// 服务器筛选的实际存储（由 selectedServerId 去重写入）
+    private var storedSelectedServerId: String?
     /// 搜索框实时输入
     public var searchText = ""
     /// 当前选中的类型筛选
@@ -116,7 +124,7 @@ public final class ArtifactModel<Models: ServerConversationModels> {
 
     public init(pool: ServerConnectionPool<Models>, selectedServerId: String? = nil) {
         self.pool = pool
-        self.selectedServerId = selectedServerId
+        storedSelectedServerId = selectedServerId
     }
 
     /// 当前全部服务器连接

@@ -11,6 +11,8 @@ struct ArtifactsMacView: View {
     private static let cardMinWidth: CGFloat = 190
     /// 加载中骨架卡片数量
     private static let skeletonCount = 6
+    /// 滚动区顶部留白：让出标题栏原生拖动区域，同时保持第一行卡片不贴顶（与聊天页顶部渐隐区同高）
+    private static let scrollTopInset: CGFloat = WindowLayout.topFadeHeight
 
     @Bindable var state: AppState
 
@@ -33,11 +35,14 @@ struct ArtifactsMacView: View {
                     contentGrid(entries)
                 }
             }
+            .padding(.top, Self.scrollTopInset)
             if !model.isWaitingForSnapshot && entries.isEmpty {
                 emptyState
             }
         }
-        .background(DS.Surface.pageBackground)
+        .background {
+            DS.Surface.pageBackground.allowsHitTesting(false)
+        }
         .onChange(of: state.homeFilter.selectedServerId, initial: true) { _, _ in
             state.syncArtifactServerFilter()
         }
@@ -96,7 +101,6 @@ struct ArtifactsMacView: View {
             }
         }
         .padding(.horizontal, DS.Spacing.xxl)
-        .padding(.top, DS.Spacing.xl)
         .padding(.bottom, DS.Spacing.xxxl)
     }
 
@@ -107,7 +111,6 @@ struct ArtifactsMacView: View {
             }
         }
         .padding(.horizontal, DS.Spacing.xxl)
-        .padding(.top, DS.Spacing.xl)
         .padding(.bottom, DS.Spacing.xxxl)
         .redacted(reason: .placeholder)
         .allowsHitTesting(false)

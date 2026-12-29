@@ -18,7 +18,7 @@ final class MainContentController: NSViewController {
     init(state: AppState, context: ChatWindowContext, actions: ChatWindowActions) {
         self.state = state
         conversation = ConversationPaneController(state: state, context: context, actions: actions)
-        artifacts = ArtifactsPaneController(state: state, context: context, actions: actions)
+        artifacts = ArtifactsPaneController(state: state)
         projectsEmpty = ProjectsEmptyPaneController(state: state)
         super.init(nibName: nil, bundle: nil)
     }
@@ -126,22 +126,18 @@ final class ProjectsEmptyPaneController: NSViewController {
     }
 }
 
-/// 制品页目的地：自带制品顶栏 + 制品卡片网格
+/// 制品页目的地：只保留制品卡片网格，首次进入构建后保活内容与滚动位置，离开仅隐藏
 @MainActor
 final class ArtifactsPaneController: NSViewController {
     private let state: AppState
-    private let topBarHost: NSHostingView<ArtifactsTopBar>
     private let contentHost: NSHostingView<AnyView>
-    /// 制品页内容是否已构建（离开时清空，再次进入重建）
+    /// 制品页内容是否已构建（首次展示构建，之后保活，避免切回时重建导致封面重新加载闪动）
     private var isBuilt = false
 
-    init(state: AppState, context: ChatWindowContext, actions: ChatWindowActions) {
+    init(state: AppState) {
         self.state = state
-        topBarHost = NSHostingView(rootView: ArtifactsTopBar(state: state, context: context, actions: actions))
         contentHost = NSHostingView(rootView: AnyView(EmptyView()))
         super.init(nibName: nil, bundle: nil)
-        topBarHost.sizingOptions = []
-        topBarHost.safeAreaRegions = []
         contentHost.sizingOptions = []
         contentHost.safeAreaRegions = []
     }
@@ -154,18 +150,12 @@ final class ArtifactsPaneController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        topBarHost.translatesAutoresizingMaskIntoConstraints = false
         contentHost.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(topBarHost)
         view.addSubview(contentHost)
         NSLayoutConstraint.activate([
-            topBarHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topBarHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topBarHost.topAnchor.constraint(equalTo: view.topAnchor),
-            topBarHost.heightAnchor.constraint(equalToConstant: ChatTopBarMetrics.height),
             contentHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             contentHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            contentHost.topAnchor.constraint(equalTo: topBarHost.bottomAnchor),
+            contentHost.topAnchor.constraint(equalTo: view.topAnchor),
             contentHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
     }
@@ -180,8 +170,6 @@ final class ArtifactsPaneController: NSViewController {
 
     func hide() {
         view.isHidden = true
-        isBuilt = false
-        contentHost.rootView = AnyView(EmptyView())
     }
 }
 
