@@ -354,8 +354,8 @@ func TestSubagentStopRaceScan(t *testing.T) {
 	<-scanDone
 	time.Sleep(80 * time.Millisecond)
 
-	if boardHasExitEntry(t, h, rootID) {
-		t.Fatalf("主动停止与后台扫描并发时不应写入自然退出报告")
+	if entry, ok := findSubagentExitEntry(t, h, rootID, "sub-stoprace"); !ok || !strings.Contains(entry.Text, "已停止（主动）") {
+		t.Fatalf("主动停止应写入标明已停止（主动）的终态看板记录: %+v", entry)
 	}
 	if msgs := botMessages(h, runner, lead.ID); len(msgs) != 0 {
 		t.Fatalf("主动停止后不应向父 Bot 发送退出唤醒，实际 %d 条", len(msgs))
@@ -363,5 +363,69 @@ func TestSubagentStopRaceScan(t *testing.T) {
 	st, _ := h.store.LoadBoardState(rootID)
 	if w, ok := st.Subagents["sub-stoprace"]; !ok || !w.Completed {
 		t.Fatalf("主动停止成功后应注销 watch: %+v", st.Subagents)
+	}
+}
+
+// findSubagentExitEntry 查找指定子代理的终态看板记录。
+func findSubagentExitEntry(t *testing.T, h *testHarness, rootID, subID string) (store.BoardEntry, bool) {
+	t.Helper()
+	entries, err := h.store.LoadBoardEntries(rootID)
+	if err != nil {
+		t.Fatalf("读取板条目失败: %v", err)
+	}
+	for _, e := range entries {
+		if e.DedupKey == "subagent-exit:"+subID {
+			return e, true
+		}
+	}
+	return store.BoardEntry{}, false
+}
+
+// TestManualStopTerminalEntry 手动停止异步子代理应补写一条终态看板记录，重复停止不重复写且不得触发唤醒。
+func TestManualStopTerminalEntry(t *testing.T) {
+	h, runner := newSubagentHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead, rootID, subID := startAsyncSub(t, h, c, runner, "手动停止补写终态", "运行中任务", "manual-stop")
+	finishLeadTasks(t, h, c, lead.ID, "已启动")
+
+	tasksBefore := len(h.store.LoadTasks())
+	stopArgs, _ := json.Marshal(map[string]any{"id": subID})
+	if r := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_stop", "arguments": string(stopArgs)}); r.Kind != protocol.ReplyKindText || r.Text == nil || !strings.Contains(*r.Text, "已停止并清理") {
+		t.Fatalf("手动停止应成功: %+v", r)
+	}
+	// 重复停止不应重复写终态记录
+	_ = c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "subagent_stop", "arguments": string(stopArgs)})
+	time.Sleep(60 * time.Millisecond)
+
+	entries, err := h.store.LoadBoardEntries(rootID)
+	if err != nil {
+		t.Fatalf("读取板条目失败: %v", err)
+	}
+	exitCount := 0
+	for _, e := range entries {
+		if e.Kind == store.BoardEntryKindWake {
+			t.Fatalf("手动停止不应写入 wake 条目: %+v", e)
+		}
+		if e.DedupKey == "subagent-exit:"+subID {
+			exitCount++
+			if e.Kind != store.BoardEntryKindSubagent || e.TaskID != subID || e.FromName != "Subagent/"+subID ||
+				e.TargetBotID != lead.ID || !strings.Contains(e.Text, "已停止（主动）") {
+				t.Fatalf("终态看板记录字段或内容不符: %+v", e)
+			}
+		}
+	}
+	if exitCount != 1 {
+		t.Fatalf("手动停止应写入且仅写入一条 subagent-exit 终态记录，实际 %d", exitCount)
+	}
+	if got := len(h.store.LoadTasks()); got != tasksBefore {
+		t.Fatalf("手动停止不应创建唤醒任务，任务数 %d -> %d", tasksBefore, got)
+	}
+	for _, tk := range h.store.LoadTasks() {
+		if tk.IsSubagentWake() {
+			t.Fatalf("手动停止不应创建子代理唤醒任务: %+v", tk)
+		}
+	}
+	if msgs := botMessages(h, runner, lead.ID); len(msgs) != 1 {
+		t.Fatalf("手动停止不应向父 Bot 发送唤醒消息: got %d", len(msgs))
 	}
 }

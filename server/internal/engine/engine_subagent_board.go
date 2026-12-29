@@ -402,6 +402,7 @@ func (e *Engine) unregisterAsyncSubagentWatch(subagentID, rootID, launchID strin
 	if strings.TrimSpace(rootID) == "" {
 		return nil
 	}
+	var stopped store.SubagentWatch
 	_, updated, err := e.store.UpdateBoardState(rootID, func(state *store.BoardState) bool {
 		w, exists := state.Subagents[subagentID]
 		if !exists || w.Completed {
@@ -414,6 +415,7 @@ func (e *Engine) unregisterAsyncSubagentWatch(subagentID, rootID, launchID strin
 		w.Starting = false
 		w.Stopping = false
 		state.Subagents[subagentID] = w
+		stopped = w
 		return true
 	})
 	if err != nil {
@@ -430,7 +432,30 @@ func (e *Engine) unregisterAsyncSubagentWatch(subagentID, rootID, launchID strin
 		}
 		return fmt.Errorf("子代理 %s 启动标识已变化，未注销当前登记", subagentID)
 	}
+	if appendErr := e.appendSubagentManualStopEntry(rootID, stopped); appendErr != nil {
+		log.Printf("[subagent] 手动停止子代理 %s 补写终态看板记录失败：%v", subagentID, appendErr)
+	}
 	return nil
+}
+
+// appendSubagentManualStopEntry 手动停止成功后向共享板补写终态记录；只写看板，不创建唤醒任务。
+func (e *Engine) appendSubagentManualStopEntry(rootID string, watch store.SubagentWatch) error {
+	info := protocol.SubagentTerminalInfo{Name: watch.SubagentID, AgentID: watch.AgentID, CWD: watch.CWD}
+	entry := store.BoardEntry{
+		Timestamp:    protocol.NewTimestamp(e.clock().UTC()),
+		Kind:         store.BoardEntryKindSubagent,
+		TaskID:       watch.SubagentID,
+		ParentTaskID: watch.ParentTaskID,
+		FromName:     subagentBoardSenderPrefix + watch.SubagentID,
+		TargetBotID:  watch.OwnerBotID,
+		TargetName:   e.botNameByID(watch.OwnerBotID),
+		Text:         formatSubagentBoardReport(info, "已停止（主动）", "", ""),
+		DedupKey:     "subagent-exit:" + watch.SubagentID,
+	}
+	return e.withTx(func(s *txSession) error {
+		_, _, err := e.appendBoardEntryTx(s, rootID, entry)
+		return err
+	})
 }
 
 // reconcileWatchedSubagents 对比当前存活子代理快照与持久化的异步追踪表，在完成本轮、阻塞或意外退出时写入共享板并唤醒父 Bot。
