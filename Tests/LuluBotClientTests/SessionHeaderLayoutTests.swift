@@ -188,8 +188,8 @@ struct SessionHeaderLayoutTests {
         let longHeader = try #require(longFrames["header"])
         let longLeading = try #require(longFrames["leading"])
         let longTrailing = try #require(longFrames["trailing"])
-        // SwiftUI 会把少量余量（约 7.5pt）分给弹性侧槽，标题仍占据按钮间剩余宽度的 97% 以上
-        #expect(longHeader.width >= expectedLongWidth - 8 && longHeader.width <= expectedLongWidth + 0.5, "长标题应吃满按钮间剩余宽度：\(longHeader.width) vs \(expectedLongWidth)")
+        // 中文截断按全角字宽步进（单字约 13pt），允许最多留出一个汉字宽度的尾部余量
+        #expect(longHeader.width >= expectedLongWidth - DS.FontSize.base && longHeader.width <= expectedLongWidth + 0.5, "长标题应吃满按钮间剩余宽度：\(longHeader.width) vs \(expectedLongWidth)")
         #expect(longHeader.minX >= longLeading.maxX - 0.5, "长标题不应与左侧按钮重叠")
         #expect(longHeader.maxX <= longTrailing.minX + 0.5, "长标题不应与右侧按钮重叠")
         #expect(longTrailing.width >= trailingWidth - 0.5, "右侧按钮组不应被压窄")

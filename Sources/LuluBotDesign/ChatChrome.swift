@@ -146,7 +146,7 @@ public struct BotSessionHeader: View {
     private static let subtitleSpacing: CGFloat = DS.Spacing.xs
 
     public var body: some View {
-        HStack(spacing: DS.Spacing.md) {
+        HStack(spacing: DS.Spacing.sm) {
             BotAvatar(bot: bot, size: Self.avatarSize, status: status.state)
             VStack(alignment: .leading, spacing: Self.twoLineSpacing) {
                 if let threadTitle, !threadTitle.isEmpty {
