@@ -129,8 +129,10 @@ public enum DS {
         public static let md: CGFloat = pt(24)
         /// 对话内大号头像
         public static let lg: CGFloat = pt(28)
-        /// iOS 会话列表与快捷方式（iOS 44pt，对齐系统「信息」列表）
+        /// 项目会话行、搜索/归档列表与快捷方式（Mac 36pt / iOS 44pt）
         public static let xl: CGFloat = pt(36)
+        /// 首页 / 侧栏 Bot 对话列表大头像（Mac 39pt / iOS 48pt，双端与标题严格保持 3.00× 比例）
+        public static let chatList: CGFloat = pt(39)
         /// Mac Bot 详情页 Sheet 头部头像（Mac 48pt / iOS 59pt）
         public static let sheet: CGFloat = pt(48)
         /// 空对话页居中大头像（Mac 56pt / iOS 69pt）

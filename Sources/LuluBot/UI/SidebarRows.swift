@@ -48,7 +48,7 @@ struct SidebarConversationRow: View, Equatable {
 
     private var rowContent: some View {
         HStack(alignment: .center, spacing: DS.Spacing.lg) {
-            BotAvatar(bot: data.bot, size: SidebarMetrics.avatarSize, status: data.badgeState)
+            BotAvatar(bot: data.bot, size: SidebarMetrics.chatListAvatarSize, status: data.badgeState)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     HStack(alignment: .center, spacing: DS.Spacing.xs) {

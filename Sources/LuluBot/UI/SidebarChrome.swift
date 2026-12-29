@@ -20,8 +20,10 @@ enum SidebarMetrics {
     static let rowCornerRadius: CGFloat = DS.Radius.lg
     /// 侧栏列表相邻行间距：让选中块与悬停块之间留出呼吸间隙，不紧贴
     static let rowSpacing: CGFloat = DS.Spacing.xs
-    /// 列表行头像 / 项目图标边长（与 iOS 列表大头像比例对齐）
+    /// 侧栏搜索项目 / 制品列表行图标边长（`DS.Avatar.xl` = Mac 36pt）
     static let avatarSize: CGFloat = DS.Avatar.xl
+    /// 侧栏 Bot 对话列表行头像边长（`DS.Avatar.chatList` = Mac 39pt，与 iOS 首页 48pt 严格保持 3.00× 等比）
+    static let chatListAvatarSize: CGFloat = DS.Avatar.chatList
     /// 行内 Agent 品牌小图标边长
     static let agentIconSize: CGFloat = DS.FontSize.md
     /// 侧栏底部工具按钮热区边长
