@@ -154,10 +154,23 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             syncReadState()
             mentionOverlayController.setVisibleOnScreen(true)
             triggerDebugThreadsIfNeeded()
+            triggerDebugDetailIfNeeded()
         }
-        if Self.debugShowsDetail, !hasTriggeredDebugDetail {
-            hasTriggeredDebugDetail = true
-            onOpenDetail()
+    }
+
+    /// 打开 Bot 详情 Sheet：`.pageSheet` 不触发聊天页 viewWillDisappear，先收起键盘并取消未结束的录音
+    private func openDetail() {
+        voice.cancel()
+        view.endEditing(true)
+        onOpenDetail()
+    }
+
+    /// 调试构建：按环境变量在推入转场完成后自动弹出 Bot 详情 Sheet（截图验收用）
+    private func triggerDebugDetailIfNeeded() {
+        guard !hasTriggeredDebugDetail, Self.debugShowsDetail else { return }
+        hasTriggeredDebugDetail = true
+        DispatchQueue.main.async { [weak self] in
+            self?.openDetail()
         }
     }
 
@@ -268,7 +281,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
 
     /// 顶栏标题短按：与单聊一致打开 Bot 详情
     @objc private func handleTitleTap() {
-        onOpenDetail()
+        openDetail()
     }
 
     /// 顶栏标题长按：仅私聊话题弹出话题列表，并给出轻触感反馈
@@ -420,7 +433,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 mirror: mirror,
                 conversationId: conversationId,
                 maxWidth: maxWidth,
-                onOpenDetail: { [weak self] in self?.onOpenDetail() },
+                onOpenDetail: { [weak self] in self?.openDetail() },
                 onOpenThreads: onOpenThreads
             )
             .dynamicTypeSize(dynamicTypeSize)

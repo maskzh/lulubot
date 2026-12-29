@@ -39,7 +39,7 @@ final class MobileState {
     /// 当前暂存深链是否正在拉取项目已关闭会话
     @ObservationIgnored private var pendingDeepLinkClosedLookupInFlight = false
 
-    /// 导航栈里最上层的聊天页所属会话（含其上推入的会话详情页），用于只显示该会话的提示；
+    /// 导航栈里最上层的聊天页所属会话（含以其为底弹出的详情 Sheet），用于只显示该会话的提示；
     /// 同时记下最近打开的会话，分享内容优先落到这里
     var visibleConversation: ConversationRef? {
         didSet {

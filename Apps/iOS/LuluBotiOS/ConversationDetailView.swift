@@ -39,6 +39,25 @@ struct ConversationDetailView: View {
         }
         .navigationTitle(L("详细信息", "Details"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let bot = mirror.target(for: conversationId)?.bot, !bot.isLead {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        dismissKeyboard(for: bot)
+                        isConfirmingMakeLead = true
+                    } label: {
+                        Image(systemName: "star")
+                            .foregroundStyle(Color.primary)
+                    }
+                    .tint(.primary)
+                    .accessibilityLabel(L("设为总管", "Set as Lead"))
+                    .help(L("设为总管", "Set as Lead"))
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .close) { dismiss() }
+            }
+        }
     }
 
     // MARK: - Bot
@@ -219,22 +238,6 @@ struct ConversationDetailView: View {
                 dismissKeyboard(for: bot)
             }
         )
-        .toolbar {
-            if !bot.isLead {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        dismissKeyboard(for: bot)
-                        isConfirmingMakeLead = true
-                    } label: {
-                        Image(systemName: "star")
-                            .foregroundStyle(Color.primary)
-                    }
-                    .tint(.primary)
-                    .accessibilityLabel(L("设为总管", "Set as Lead"))
-                    .help(L("设为总管", "Set as Lead"))
-                }
-            }
-        }
         .task(id: [bot.id, bot.agentId]) {
             if mirror.agent(for: bot)?.integration.supportsUsageRefresh == true {
                 session.perform(.refreshBotUsage(botId: bot.id))

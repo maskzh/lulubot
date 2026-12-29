@@ -304,7 +304,7 @@ final class ConversationStackContainerController: UIViewController {
         tabEntries.map(\.navigationController)
     }
 
-    /// 当前选中 Tab 的导航栈：推入聊天页 / 详情页都落在当前 Tab 的栈内
+    /// 当前选中 Tab 的导航栈：推入聊天页与弹出详情 Sheet 都落在当前 Tab 的导航控制器上
     private var activeNavigationController: UINavigationController {
         if let selected = homeTabs.selectedTab,
            let entry = tabEntries.first(where: { $0.tab === selected }) {
@@ -395,6 +395,24 @@ final class ConversationStackContainerController: UIViewController {
                 }
                 nav.popToRootViewController(animated: false)
             }
+        }
+
+        // 已删除 Bot / 会话的栈内聊天页先收模态页再退栈：保留其下页面（单聊回列表、项目会话回项目主页）
+        for nav in allNavigationControllers {
+            let staleChats = nav.viewControllers.compactMap { $0 as? ChatViewController }.filter { chat in
+                guard let connection = state.pool.connection(for: chat.serverId),
+                      connection.session.mirror.hasLoadedSnapshot else { return false }
+                return connection.session.mirror.target(for: chat.conversationId) == nil
+            }
+            guard !staleChats.isEmpty else { continue }
+            if let presented = nav.presentedViewController, !presented.isBeingDismissed {
+                nav.dismiss(animated: false)
+            }
+            let remaining = nav.viewControllers.filter { vc in
+                !staleChats.contains { $0 === vc }
+            }
+            nav.setViewControllers(remaining, animated: view.window != nil)
+            syncVisibleConversation()
         }
 
         pruneStaleCachedControllers()
@@ -657,20 +675,23 @@ final class ConversationStackContainerController: UIViewController {
         return ConversationRef(serverId: connection.id, conversationId: ref.conversationId)
     }
 
-    /// 推入会话详情页（点击顶栏头像胶囊）
-    private func pushDetail(for ref: ConversationRef) {
+    /// 弹出会话详情 Sheet（点击顶栏头像胶囊，挂在当前导航控制器上，已有模态页时不重复弹出）
+    private func presentDetail(for ref: ConversationRef) {
         guard let connection = state.pool.connection(for: ref) else { return }
-        let detail = ConversationDetailView(
-            session: connection.session,
-            serverName: state.serverTitle(for: connection.id),
-            conversationId: ref.conversationId
-        )
-            .dynamicTypeSize(dynamicTypeSize)
-            .environment(\.remoteFiles, connection.session.remoteFiles)
+        let nav = activeNavigationController
+        guard nav.presentedViewController == nil else { return }
+        let detail = NavigationStack {
+            ConversationDetailView(
+                session: connection.session,
+                serverName: state.serverTitle(for: connection.id),
+                conversationId: ref.conversationId
+            )
+        }
+        .dynamicTypeSize(dynamicTypeSize)
+        .environment(\.remoteFiles, connection.session.remoteFiles)
         let vc = UIHostingController(rootView: AnyView(detail))
-        vc.navigationItem.largeTitleDisplayMode = .never
-        vc.hidesBottomBarWhenPushed = true
-        activeNavigationController.pushViewController(vc, animated: true)
+        vc.modalPresentationStyle = .pageSheet
+        nav.present(vc, animated: true)
     }
 
     /// 搜索结果里的制品按 kind 统一分派预览
@@ -765,7 +786,7 @@ final class ConversationStackContainerController: UIViewController {
             serverId: connection.id,
             conversationId: ref.conversationId,
             dynamicTypeSize: dynamicTypeSize,
-            onOpenDetail: { [weak self] in self?.pushDetail(for: ref) },
+            onOpenDetail: { [weak self] in self?.presentDetail(for: ref) },
             onSelectThread: { [weak self] threadId in
                 self?.replaceTopConversation(
                     with: ConversationRef(serverId: connection.id, conversationId: threadId)
