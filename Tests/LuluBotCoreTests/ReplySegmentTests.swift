@@ -193,4 +193,64 @@ struct ReplySegmentTests {
             #expect(chunk.hasPrefix("  \(index + 1))"))
         }
     }
+
+    @Test("跨行引用定义带标题时保守停分")
+    func referenceDefinitionWithCrossLineTitleDisablesChunking() {
+        let intro = "请看 [文档][doc] 的说明：" + String(repeating: "正文", count: 200)
+        let outro = "补充：" + String(repeating: "细节", count: 100)
+        let markdown = "\(intro)\n\n\(outro)\n\n[doc]:\n  https://example.org \"Title\""
+        #expect(MarkdownDocument.replySegments(markdown, maxChunkUTF8Bytes: 200) == [.markdown(markdown)])
+    }
+
+    @Test("全 1. 的 10 项长列表含缩进代码块与子列表：第 10 项续行补齐缩进且分片前后 AST 等价")
+    func orderedListTenItemsPreservesContinuationIndentation() {
+        let items = (1...10).map { idx in
+            "1. 第 \(idx) 项：" + String(repeating: "说明", count: 8)
+                + "\n\n       代码块 \(idx)"
+                + "\n\n   1. 子项 \(idx)-A"
+                + "\n   1. 子项 \(idx)-B"
+        }
+        let markdown = items.joined(separator: "\n")
+
+        func shape(_ blocks: [MarkdownBlock]) -> [String] {
+            blocks.map { block in
+                switch block {
+                case .paragraph(let text): return "p:\(String(text.characters))"
+                case .heading(let level, let text): return "h\(level):\(String(text.characters))"
+                case .codeBlock(let language, let code): return "code:\(language ?? ""):\(code)"
+                case .blockQuote(let children): return "quote:\(shape(children))"
+                case .list(let ordered, let start, let listItems):
+                    return "list:\(ordered):\(start):\(listItems.map { shape($0.blocks) })"
+                case .table: return "table"
+                case .image(let alt, let url): return "img:\(alt):\(url)"
+                case .thematicBreak: return "hr"
+                }
+            }
+        }
+
+        guard case .list(true, let originalStart, let originalItems) = MarkdownDocument.parse(markdown).first else {
+            Issue.record("原始列表应解析为单个顶层有序列表")
+            return
+        }
+        #expect(originalStart == 1)
+        #expect(originalItems.count == 10)
+        let originalShapes = originalItems.map { shape($0.blocks) }
+        #expect(originalShapes.allSatisfy { shapes in
+            shapes.contains { $0.hasPrefix("code:") } && shapes.contains { $0.hasPrefix("list:") }
+        })
+
+        let segments = MarkdownDocument.replySegments(markdown, maxChunkUTF8Bytes: 80)
+        #expect(segments.count == 10)
+        for (index, segment) in segments.enumerated() {
+            guard case .markdown(let chunk) = segment,
+                  case .list(true, let chunkStart, let chunkItems) = MarkdownDocument.parse(chunk).first,
+                  let item = chunkItems.first else {
+                Issue.record("分片 \(index) 应解析为有序列表项")
+                continue
+            }
+            #expect(chunkStart == index + 1)
+            #expect(chunkItems.count == 1)
+            #expect(shape(item.blocks) == originalShapes[index])
+        }
+    }
 }

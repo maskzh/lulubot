@@ -258,4 +258,24 @@ struct MarkdownPlainPreviewTests {
         #expect(elapsed < .seconds(1))
     }
 
+
+    @Test("冷缓存长回复占位为零 AST 前缀提取：折叠空白、不解析 Markdown、受扫描与输出上限约束")
+    func replyPlaceholderIsLightweightPrefix() {
+        let markdown = "# 标题\n\n**粗体**   正文" + String(repeating: "长文本", count: 300)
+        let placeholder = MarkdownDocument.replyPlaceholder(markdown)
+        #expect(placeholder.hasPrefix("# 标题 **粗体** 正文"))
+        #expect(!placeholder.contains("\n"))
+        #expect(placeholder.count == MarkdownDocument.defaultReplyPlaceholderCharacters)
+        // 最多只扫描前 400 字符
+        let sparse = String(repeating: " ", count: 399) + "X" + String(repeating: "长", count: 1000)
+        #expect(MarkdownDocument.replyPlaceholder(sparse) == "X")
+        // 连续空白折叠为单空格
+        #expect(MarkdownDocument.replyPlaceholder("  第一段\t\t第二段\n\n\n第三段  ", limit: 200) == "第一段 第二段 第三段")
+        #expect(MarkdownDocument.replyPlaceholder("   \n\t  ") == "")
+        // 20 条长回复总耗时远低于旧的主线程 AST 解析（回归主线程零解析约定）
+        let heavy = String(repeating: "长文本\n", count: 1000)
+        let start = ContinuousClock.now
+        for _ in 0..<20 { _ = MarkdownDocument.replyPlaceholder(heavy) }
+        #expect(ContinuousClock.now - start < .milliseconds(5))
+    }
 }

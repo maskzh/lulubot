@@ -10,11 +10,33 @@ extension MarkdownDocument {
     public static let maxPlainPreviewScanCharacters = 4096
     /// 冷缓存超长回复单行占位文本的字符上限（仅作 `-b0` 极轻占位，避免主线程整篇排版）
     public static let defaultReplyPlaceholderCharacters = 200
+    /// 冷缓存超长回复占位提取时最多扫描的源字符数（零 AST 零正则的极轻前缀提取）
+    private static let replyPlaceholderScanCharacters = 400
 
-    /// 冷缓存超长回复的极轻单行占位文本：优先纯文本预览，异常为空时退回安全前缀
+    /// 冷缓存超长回复的极轻单行占位文本：只扫描前 400 字符并折叠连续空白，达到上限即停，不解析 Markdown
     public static func replyPlaceholder(_ markdown: String, limit: Int = defaultReplyPlaceholderCharacters) -> String {
-        let preview = plainPreview(markdown, limit: limit)
-        return preview.isEmpty ? String(markdown.prefix(limit)) : preview
+        guard limit > 0, !markdown.isEmpty else { return "" }
+        var result = ""
+        var count = 0
+        var pendingSpace = false
+        var scanned = 0
+        for char in markdown {
+            guard scanned < Self.replyPlaceholderScanCharacters, count < limit else { break }
+            scanned += 1
+            if char.isWhitespace {
+                if count > 0 { pendingSpace = true }
+                continue
+            }
+            if pendingSpace {
+                pendingSpace = false
+                guard count + 2 <= limit else { break }
+                result.append(" ")
+                count += 1
+            }
+            result.append(char)
+            count += 1
+        }
+        return result
     }
 
     /// 纯文本预览：用 cmark-gfm 轻量遍历提取文本，折叠连续空白为单空格，达到 `limit` 字符即早停

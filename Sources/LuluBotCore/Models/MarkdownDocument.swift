@@ -139,30 +139,19 @@ public enum MarkdownDocument {
         return chunks
     }
 
-    /// 源码是否含引用式链接定义（`[label]: destination`，兼容 CRLF 与目的地换到下一非空行）
+    /// 源码是否含引用式链接定义（`[label]:` 行，兼容 CRLF、空目的地与跨行标题，保守停分）
     private static func hasReferenceLinkDefinition(_ markdown: String) -> Bool {
-        let lines = markdown.split(whereSeparator: \.isNewline)
-        for (index, line) in lines.enumerated() {
+        markdown.split(whereSeparator: \.isNewline).contains { line in
             // CommonMark 引用定义最多缩进 3 个空格；4 空格是缩进代码块，不能误判为引用定义
             let leadingSpaces = line.prefix(while: { $0 == " " }).count
-            guard leadingSpaces <= 3 else { continue }
+            guard leadingSpaces <= 3 else { return false }
             var rest = line.dropFirst(leadingSpaces)
-            guard rest.first == "[" else { continue }
+            guard rest.first == "[" else { return false }
             rest = rest.dropFirst()
-            guard let close = rest.firstIndex(of: "]") else { continue }
+            guard let close = rest.firstIndex(of: "]") else { return false }
             let suffix = rest[rest.index(after: close)...]
-            guard suffix.first == ":" else { continue }
-            let destination = String(suffix.dropFirst()).trimmingCharacters(in: .whitespaces)
-            if !destination.isEmpty { return true }
-            // 同行仅空白：下一非空行是单个不含空白的合法目的地且不以 `[` 开头时同样视为引用定义
-            if let next = lines[(index + 1)...].first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
-                let candidate = String(next).trimmingCharacters(in: .whitespaces)
-                if !candidate.hasPrefix("["), !candidate.contains(where: \.isWhitespace) {
-                    return true
-                }
-            }
+            return suffix.first == ":"
         }
-        return false
     }
 
     /// 预览与回复共用的分片底层：按顶层块边界、超长列表的列表项边界与独占图片切分，可选将表格与围栏代码块强制独立成片
@@ -297,18 +286,26 @@ public enum MarkdownDocument {
         var chunkStart: Int?
         var chunkEnd = 0
         var chunkOrderNumber: Int?
+        /// 分片首个单元为有序列表项时的项末字节偏移（用于仅调整该项续行缩进）
+        var chunkOrderItemEnd = 0
 
         func flushChunk() {
             guard let start = chunkStart else { return }
             if var text = sliceText(from: start, to: chunkEnd) {
                 if let chunkOrderNumber {
-                    text = replacingOrderedListNumber(in: text, with: chunkOrderNumber)
+                    let firstItemLines: Int? = if chunkOrderItemEnd < chunkEnd {
+                        (start..<chunkOrderItemEnd).reduce(0) { $0 + (utf8[$1] == UInt8(ascii: "\n") ? 1 : 0) }
+                    } else {
+                        nil
+                    }
+                    text = renumberOrderedChunk(text, number: chunkOrderNumber, firstItemLineCount: firstItemLines)
                 }
                 result.append(.markdown(text))
             }
             chunkStart = nil
             chunkEnd = 0
             chunkOrderNumber = nil
+            chunkOrderItemEnd = 0
         }
 
         for unit in units {
@@ -329,6 +326,7 @@ public enum MarkdownDocument {
                         chunkStart = start
                         chunkEnd = end
                         chunkOrderNumber = orderedNumber
+                        chunkOrderItemEnd = end
                     } else {
                         chunkEnd = end
                     }
@@ -336,6 +334,7 @@ public enum MarkdownDocument {
                     chunkStart = start
                     chunkEnd = end
                     chunkOrderNumber = orderedNumber
+                    chunkOrderItemEnd = end
                 }
             }
         }
@@ -343,18 +342,35 @@ public enum MarkdownDocument {
         return result
     }
 
-    /// 将分片首行的有序列表数字前缀替换为真实序号，保留原缩进与 `.` / `)` 分隔符
-    private static func replacingOrderedListNumber(in text: String, with number: Int) -> String {
-        var index = text.startIndex
-        while index < text.endIndex, text[index] == " " || text[index] == "\t" {
-            index = text.index(after: index)
+    /// 将分片首行的有序列表数字前缀替换为真实序号；标记变宽时同步为首项非空续行补等量空格，保留缩进与 `.` / `)` 分隔符
+    private static func renumberOrderedChunk(_ text: String, number: Int, firstItemLineCount: Int?) -> String {
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
+        guard !lines.isEmpty else { return text }
+        let firstLine = lines[0]
+        var index = firstLine.startIndex
+        while index < firstLine.endIndex, firstLine[index] == " " || firstLine[index] == "\t" {
+            index = firstLine.index(after: index)
         }
         let numberStart = index
-        while index < text.endIndex, text[index].isNumber {
-            index = text.index(after: index)
+        while index < firstLine.endIndex, firstLine[index].isNumber {
+            index = firstLine.index(after: index)
         }
-        guard index > numberStart, index < text.endIndex, text[index] == "." || text[index] == ")" else { return text }
-        return String(text[..<numberStart]) + String(number) + String(text[index...])
+        guard index > numberStart, index < firstLine.endIndex, firstLine[index] == "." || firstLine[index] == ")" else {
+            return text
+        }
+        let originalWidth = firstLine.distance(from: numberStart, to: index)
+        let replacementNumber = String(number)
+        lines[0] = Substring(String(firstLine[..<numberStart]) + replacementNumber + String(firstLine[index...]))
+        let delta = replacementNumber.count - originalWidth
+        if delta > 0 {
+            let limit = min(firstItemLineCount ?? lines.count, lines.count)
+            if limit > 1 {
+                for lineIndex in 1..<limit where !lines[lineIndex].allSatisfy(\.isWhitespace) {
+                    lines[lineIndex] = Substring(String(repeating: " ", count: delta) + String(lines[lineIndex]))
+                }
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     private static func block(_ markup: any BlockMarkup, homeDirectory: String?) -> MarkdownBlock? {
