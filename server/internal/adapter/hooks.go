@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/maskzh/lulubot/server/internal/memory"
+	"github.com/maskzh/lulubot/server/internal/protocol"
 	"github.com/maskzh/lulubot/server/internal/util"
 )
 
@@ -29,8 +30,10 @@ const (
 	AgyHookName = "lulubot-progress"
 	// HookTimeoutSeconds 单个钩子执行的兜底超时秒数。
 	HookTimeoutSeconds = 5
-	// MemoryRecallLimit 会话启动召回本 Bot 与共享记忆各自的最大条数。
+	// MemoryRecallLimit 会话启动召回本 Bot 记忆与共享记忆各自的最大条数。
 	MemoryRecallLimit = 10
+	// ProjectMemoryRecallLimit 会话启动冷召回项目记忆的最大条数。
+	ProjectMemoryRecallLimit = 50
 	// SessionKeyEnvName 启动 Agent 时注入当前会话终端名的环境变量名。
 	SessionKeyEnvName = "LULUBOT_SESSION_KEY"
 	// ThreadKindEnvName 启动 Agent 时注入当前会话种类的环境变量名（供记忆召回脚本识别定时任务会话）。
@@ -139,12 +142,16 @@ func WriteMemoryBootScript(namespaces []string, memoryBin string, loc memory.Loc
 		seen[ns] = struct{}{}
 		ordered = append(ordered, ns)
 	}
-	quoted := make([]string, len(ordered))
-	for i, ns := range ordered {
-		quoted[i] = shellQuoted(ns)
+	recallCalls := make([]string, 0, len(ordered))
+	for _, ns := range ordered {
+		limit := MemoryRecallLimit
+		if strings.HasPrefix(ns, protocol.ProjectMemoryNamespacePrefix) {
+			limit = ProjectMemoryRecallLimit
+		}
+		recallCalls = append(recallCalls, fmt.Sprintf("append_recall %s %d", shellQuoted(ns), limit))
 	}
-	recallTail := fmt.Sprintf(`for ns in %s; do
-  part=$(recall "$ns" %d)
+	recallTail := fmt.Sprintf(`append_recall() {
+  part=$(recall "$1" "$2")
   if [ -n "$part" ]; then
     if [ -n "$combined" ]; then
       combined="$combined
@@ -153,9 +160,10 @@ $part"
       combined="$part"
     fi
   fi
-done
+}
+%s
 emit "$combined"
-`, strings.Join(quoted, " "), MemoryRecallLimit)
+`, strings.Join(recallCalls, "\n"))
 	script := fmt.Sprintf(`#!/bin/sh
 # Lulu Bot 自动生成：会话开始时召回本 Bot 与项目的记忆。请勿手动修改，Lulu Bot 启动时会重新生成。
 # 任何异常（如 Lulu Bot 已移动或卸载、记忆库缺失）都静默空输出，不影响会话启动。
