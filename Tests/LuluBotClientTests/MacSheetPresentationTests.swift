@@ -3,6 +3,7 @@ import AppKit
 import Combine
 import SwiftUI
 import Testing
+@testable import LuluBot
 @testable import LuluBotDesign
 
 @MainActor
@@ -305,6 +306,32 @@ struct MacSheetPresentationTests {
         model.isPresented = false
         let closed = await waitUntil { parent.attachedSheet == nil }
         #expect(closed)
+    }
+
+    @MainActor
+    @Test("LuluBotApplication 拦截 requestUserAttention，避免非激活态 Sheet 触发程序坞跳动")
+    func applicationSuppressesUserAttentionRequest() throws {
+        let selector = #selector(NSApplication.requestUserAttention(_:))
+        let subclassMethod = try #require(class_getInstanceMethod(LuluBotApplication.self, selector))
+        let baseMethod = try #require(class_getInstanceMethod(NSApplication.self, selector))
+        #expect(method_getImplementation(subclassMethod) != method_getImplementation(baseMethod))
+        // swift test 进程内 NSApplication 单例无法重建，直接用覆写后的 IMP 调用已有单例（覆写实现不访问实例状态）
+        typealias RequestUserAttentionIMP = @convention(c) (AnyObject, Selector, UInt) -> Int
+        let imp = unsafeBitCast(method_getImplementation(subclassMethod), to: RequestUserAttentionIMP.self)
+        let app = NSApplication.shared
+        #expect(imp(app, selector, NSApplication.RequestUserAttentionType.criticalRequest.rawValue) == 0)
+        #expect(imp(app, selector, NSApplication.RequestUserAttentionType.informationalRequest.rawValue) == 0)
+    }
+
+    @Test("AppBundle Info.plist 的 NSPrincipalClass 指向 LuluBotApplication")
+    func infoPlistPrincipalClass() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let data = try Data(contentsOf: repoRoot.appendingPathComponent("AppBundle/Info.plist"))
+        let plist = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        #expect(plist["NSPrincipalClass"] as? String == "LuluBotApplication")
     }
 }
 #endif

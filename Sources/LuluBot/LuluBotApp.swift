@@ -5,6 +5,15 @@ import LuluBotDesign
 import QuickLookUI
 import SwiftUI
 
+/// 自定义 NSApplication：AppKit 在非激活态窗口（如 `.nonactivatingPanel` 独立窗口）呈现 Sheet 时会自动请求用户注意导致程序坞跳动，这里统一拦截；
+/// 提醒仅走系统通知、Dock 角标与菜单栏图标。
+@objc(LuluBotApplication)
+final class LuluBotApplication: NSApplication {
+    override func requestUserAttention(_ requestType: NSApplication.RequestUserAttentionType) -> Int {
+        0
+    }
+}
+
 /// LuluBot 应用入口：菜单栏 + 浮动聊天主面板 + 复用 ManagedWindow 承载的应用设置与 Bot 详情
 @main
 struct LuluBotApp: App {
@@ -13,6 +22,8 @@ struct LuluBotApp: App {
     init() {
         // 进程启动时立即清理宿主 Agent / Herdr 注入的环境变量，避免传导给下游进程
         ProcessEnvironmentSanitizer.sanitizeCurrentProcess()
+        // 非 .app 包启动（如 swift run）没有 Info.plist 的 NSPrincipalClass，提前实例化保证 NSApp 是 LuluBotApplication
+        _ = LuluBotApplication.shared
     }
 
     var body: some Scene {
