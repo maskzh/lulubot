@@ -3,6 +3,19 @@ import LuluBotCore
 import LuluBotKit
 import Observation
 
+/// 会话列表摘要索引项：写入任务时派生，列表行直接读取避免读取时重算
+public struct ConversationSummary: Equatable, Sendable {
+    /// 最近一条可展示消息的纯文本预览（全为内部子代理唤醒且无正式回复时为 nil，调用方回退到默认文案）
+    public let previewText: String?
+    /// 最近一次动静时间（最后一条任务的回复时间，未回复时取发出时间）
+    public let lastActivityAt: Date?
+
+    public init(previewText: String?, lastActivityAt: Date?) {
+        self.previewText = previewText
+        self.lastActivityAt = lastActivityAt
+    }
+}
+
 /// 引擎状态镜像：只由 server 推来的快照与事件写入，Mac 与 iOS 共用；平台副作用（预编译、通知等）由持有方在事件写入后处理
 @MainActor
 @Observable
@@ -18,6 +31,8 @@ public final class EngineMirror {
     public private(set) var installedAgentIds: Set<String>?
     /// 全部开放话题（快照按 Bot、默认话题优先、最近活跃排序）
     public private(set) var threads: [BotThread] = []
+    /// 按 Bot ID 分组的私聊开放话题索引（写入话题时派生，值等跳过写入）
+    public private(set) var threadsByBot: [String: [BotThread]] = [:]
     /// 项目列表（快照与在线事件统一整表替换）
     public private(set) var projects: [Project] = []
     /// 各项目按需分页加载的已关闭话题（projectId → 已加载列表）
@@ -76,6 +91,10 @@ public final class EngineMirror {
     public internal(set) var hasLoadedSnapshot = false
     /// 按话题 ID 索引的最近任务，旧的在前
     public private(set) var tasksByConversation: [String: [DispatchTask]] = [:]
+    /// 按话题 ID 索引的会话摘要（写入任务时派生，增量事件只重算受影响会话）
+    public private(set) var conversationSummaries: [String: ConversationSummary] = [:]
+    /// `.taskSteps` 旁路步骤存储（taskId → 最新步骤），不写入观察属性以免触发列表订阅失效
+    @ObservationIgnored private var stepOverrides: [String: [TaskStep]] = [:]
     /// 按话题 ID 索引的未读消息数（仅在值真正变化时写入，避免无关刷新触发侧栏/列表重绘）
     public private(set) var unreadCountByConversation: [String: Int] = [:]
     /// 所有话题的未读总数（供 MenuBar 与 Dock / App 角标订阅）
@@ -98,7 +117,7 @@ public final class EngineMirror {
     @ObservationIgnored private var mentionCatalogCache: (key: MentionCatalogCacheKey, items: [MentionItem])?
 
     /// 工具文案最短展示时长到期时递增，驱动思考态刷新回「思考中」
-    public private(set) var activityDisplayTick = 0
+    public internal(set) var activityDisplayTick = 0
 
     public init() {}
 
@@ -110,7 +129,7 @@ public final class EngineMirror {
     /// 当前数据导出为快照（存本地缓存用，载入时与 server 快照走同一路径）
     public func snapshot() -> EngineSnapshot {
         EngineSnapshot(
-            bots: bots, agents: agents, threads: threads, tasks: tasks,
+            bots: bots, agents: agents, threads: threads, tasks: tasksWithSteps,
             surfaces: surfaces, schedules: schedules, threadStatuses: threadStatuses,
             sessionTitles: sessionTitles, threadActivities: threadActivities,
             subagentsByThread: subagentsByThread,
@@ -148,6 +167,7 @@ public final class EngineMirror {
             removeClosedThreads(ids: Set(delta.upserted.filter(\.isOpen).map(\.id)))
             guard threads != next else { return false }
             threads = next
+            updateThreadsByBot(from: next)
             recomputeUnreadCounts()
         case .threadsSnapshot(let next):
             let open = next.filter(\.isOpen)
@@ -158,6 +178,7 @@ public final class EngineMirror {
             }
             guard threads != open else { return false }
             threads = open
+            updateThreadsByBot(from: open)
             recomputeUnreadCounts()
         case .projects(let nextProjects):
             guard projects != nextProjects else { return false }
@@ -166,19 +187,35 @@ public final class EngineMirror {
         case .tasks(let next):
             guard tasks != next else { return false }
             tasks = next
-            tasksByConversation = Self.index(next)
+            let indexed = Self.index(next)
+            tasksByConversation = indexed
+            stepOverrides.removeAll(keepingCapacity: true)
+            rebuildConversationSummaries(from: indexed)
             updateEarliestPendingByThread(from: next)
             recomputeUnreadCounts()
         case .tasksChanged(let delta):
+            let removed = Set(delta.removedIds)
+            var affected = Set(delta.upserted.map(\.conversationId))
+            if !removed.isEmpty {
+                for task in tasks where removed.contains(task.id) {
+                    affected.insert(task.conversationId)
+                }
+            }
             let next = delta.applied(to: tasks)
             guard tasks != next else { return false }
             tasks = next
             tasksByConversation = Self.index(next)
+            for task in delta.upserted { stepOverrides.removeValue(forKey: task.id) }
+            for id in delta.removedIds { stepOverrides.removeValue(forKey: id) }
+            updateConversationSummaries(for: affected)
             updateEarliestPendingByThread(from: next)
             recomputeUnreadCounts()
         case .taskSteps(let updated):
-            guard tasks.mergeSteps(from: updated) else { return false }
-            tasksByConversation[updated.conversationId]?.mergeSteps(from: updated)
+            guard let index = tasks.firstIndex(where: { $0.id == updated.id }) else { return false }
+            let original = tasks[index]
+            let currentSteps = stepOverrides[original.id] ?? original.steps
+            guard currentSteps != updated.steps else { return false }
+            stepOverrides[original.id] = updated.steps
         case .surfaces(let next):
             guard surfaces != next else { return false }
             surfaces = next
@@ -239,9 +276,11 @@ public final class EngineMirror {
 
     // MARK: - 查询
 
-    /// 会话的最近任务（旧的在前）
+    /// 会话的最近任务（旧的在前，已合并旁路步骤）
     public func tasks(for conversationId: String) -> [DispatchTask] {
-        tasksByConversation[conversationId] ?? []
+        let base = tasksByConversation[conversationId] ?? []
+        guard !stepOverrides.isEmpty else { return base }
+        return Self.mergingStepOverrides(base, overrides: stepOverrides)
     }
 
     /// 指定话题的交互卡片
@@ -406,7 +445,6 @@ public final class EngineMirror {
         var activity: BotActivity?
         if (hasPendingTasks || reported.state == .working), reported.state != .offline, reported.state != .blocked,
            let fresh = freshActivity(for: thread.id, earliestPendingAt: earliestPendingAt) {
-            _ = activityDisplayTick
             activity = fresh
         }
         return reported.resolving(
@@ -581,6 +619,77 @@ public final class EngineMirror {
         }
     }
 
+    /// 合并旁路步骤到任务数组（按需复制任务，不修改原数组）
+    private static func mergingStepOverrides(_ tasks: [DispatchTask], overrides: [String: [TaskStep]]) -> [DispatchTask] {
+        var merged = tasks
+        var changed = false
+        for index in merged.indices {
+            guard let steps = overrides[merged[index].id], merged[index].steps != steps else { continue }
+            merged[index].steps = steps
+            changed = true
+        }
+        return changed ? merged : tasks
+    }
+
+    /// 合并旁路步骤后的全量任务（供快照缓存导出）
+    private var tasksWithSteps: [DispatchTask] {
+        guard !stepOverrides.isEmpty else { return tasks }
+        return Self.mergingStepOverrides(tasks, overrides: stepOverrides)
+    }
+
+    /// 重算按 Bot 分组的私聊开放话题索引，值未变化时不写入
+    private func updateThreadsByBot(from list: [BotThread]) {
+        let next = Self.indexThreadsByBot(list)
+        if threadsByBot != next { threadsByBot = next }
+    }
+
+    /// 按 botId 汇总开放、非项目、非系统后台的私聊话题
+    static func indexThreadsByBot(_ threads: [BotThread]) -> [String: [BotThread]] {
+        var grouped: [String: [BotThread]] = [:]
+        for thread in threads where thread.isOpen && thread.projectId == nil && !thread.isSystemBackground {
+            grouped[thread.botId, default: []].append(thread)
+        }
+        return grouped
+    }
+
+    /// 重算指定会话的摘要（无任务则移除），值相等时不写入
+    private func updateConversationSummaries(for conversationIds: Set<String>) {
+        guard !conversationIds.isEmpty else { return }
+        var next = conversationSummaries
+        var changed = false
+        for id in conversationIds {
+            let list = tasksByConversation[id] ?? []
+            if list.isEmpty {
+                if next.removeValue(forKey: id) != nil { changed = true }
+            } else {
+                let summary = Self.makeConversationSummary(from: list)
+                if next[id] != summary {
+                    next[id] = summary
+                    changed = true
+                }
+            }
+        }
+        if changed { conversationSummaries = next }
+    }
+
+    /// 全量任务事件时整表重建会话摘要，值相等时不写入
+    private func rebuildConversationSummaries(from indexed: [String: [DispatchTask]]) {
+        var next: [String: ConversationSummary] = [:]
+        next.reserveCapacity(indexed.count)
+        for (id, list) in indexed where !list.isEmpty {
+            next[id] = Self.makeConversationSummary(from: list)
+        }
+        if conversationSummaries != next { conversationSummaries = next }
+    }
+
+    /// 由会话任务窗口（旧的在前）派生列表摘要
+    static func makeConversationSummary(from tasks: [DispatchTask]) -> ConversationSummary {
+        ConversationSummary(
+            previewText: ConversationPreview.previewText(for: tasks),
+            lastActivityAt: tasks.last.map { $0.reply?.createdAt ?? $0.createdAt }
+        )
+    }
+
     /// 按会话分组，每组保留最近若干条并按时间正序
     static func index(_ tasks: [DispatchTask]) -> [String: [DispatchTask]] {
         var grouped: [String: [DispatchTask]] = [:]
@@ -746,7 +855,7 @@ extension EngineMirror {
 
     /// 该 Bot 的私聊开放话题（项目话题与系统后台话题不进入私聊未读、忙闲、排序与切换列表）
     public func threads(for botId: String) -> [BotThread] {
-        threads.filter { $0.botId == botId && $0.isOpen && $0.projectId == nil && !$0.isSystemBackground }
+        threadsByBot[botId] ?? []
     }
 
     /// 话题切换入口只服务私聊：项目话题与系统后台话题一律不提供（项目话题统一在项目主页管理）
@@ -1030,15 +1139,15 @@ extension EngineMirror {
         return bots.first(where: { $0.id == botId })?.isPinned ?? false
     }
 
-    /// 话题最近一次动静时间（最后一条任务的回复时间，未回复时取发出时间）
+    /// 话题最近一次动静时间（直接查写入时派生的摘要索引）
     public func lastActivity(for conversationId: String) -> Date? {
-        tasks(for: conversationId).last.map { $0.reply?.createdAt ?? $0.createdAt }
+        conversationSummaries[conversationId]?.lastActivityAt
     }
 
-    /// Bot 任一话题最近一次动静时间（侧栏 Bot 排序用）
+    /// Bot 任一话题最近一次动静时间（侧栏 Bot 排序用，直接查摘要索引）
     public func lastActivity(forBot bot: Bot) -> Date? {
         let ids = [bot.id] + threads(for: bot.id).map(\.id)
-        return ids.compactMap { lastActivity(for: $0) }.max()
+        return ids.compactMap { conversationSummaries[$0]?.lastActivityAt }.max()
     }
 
     /// 跨端统一的会话排序规则（单服与多服混排共用）：置顶优先，组内按最近更新时间倒序，无消息或同时间保持原顺序
@@ -1047,11 +1156,12 @@ extension EngineMirror {
         isPinned: (Item) -> Bool,
         lastActivity: (Item) -> Date?
     ) -> [Item] {
-        items.enumerated().sorted { lhs, rhs in
-            let lPinned = isPinned(lhs.element)
-            let rPinned = isPinned(rhs.element)
-            if lPinned != rPinned { return lPinned }
-            switch (lastActivity(lhs.element), lastActivity(rhs.element)) {
+        let entries: [(item: Item, index: Int, pinned: Bool, lastActivity: Date?)] = items.enumerated().map { index, item in
+            (item: item, index: index, pinned: isPinned(item), lastActivity: lastActivity(item))
+        }
+        return entries.sorted { lhs, rhs in
+            if lhs.pinned != rhs.pinned { return lhs.pinned }
+            switch (lhs.lastActivity, rhs.lastActivity) {
             case let (l?, r?) where l != r:
                 return l > r
             case (_?, nil):
@@ -1059,9 +1169,9 @@ extension EngineMirror {
             case (nil, _?):
                 return false
             default:
-                return lhs.offset < rhs.offset
+                return lhs.index < rhs.index
             }
-        }.map(\.element)
+        }.map(\.item)
     }
 
     /// 按「置顶优先 + 最近更新时间倒序」排列的会话 id

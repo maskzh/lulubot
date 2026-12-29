@@ -317,6 +317,8 @@ extension EngineMirror {
             statusText = blockedSummary
         } else if status.state == .working || status.state == .running || earliestPendingByThread[thread.id] != nil {
             level = .working
+            // 仅真正展示思考态动作文案的路径订阅工具动作最短展示到期刷新
+            _ = activityDisplayTick
             statusText = Self.singleLine(status.thinkingLabel(agentName: bot.flatMap(agent(for:))?.name))
         } else if let workingSummary = subagentWorkingSummary(forThread: thread.id) {
             level = .working

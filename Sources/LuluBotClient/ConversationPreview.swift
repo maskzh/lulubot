@@ -2,8 +2,8 @@ import LuluBotCore
 
 /// 会话列表最新消息预览：跳过隐藏的内部子代理唤醒提示，优先展示父 Bot 正式回复
 public enum ConversationPreview {
-    /// 返回最近一条可展示的会话预览文本；全为内部唤醒且无正式回复时返回 fallback
-    public static func text(for tasks: [DispatchTask], fallback: String = "") -> String {
+    /// 返回最近一条可展示的会话预览文本；全为内部唤醒且无正式回复时返回 nil
+    public static func previewText(for tasks: [DispatchTask]) -> String? {
         for task in tasks.reversed() {
             if let replyText = task.reply?.text ?? task.postReplies.last?.text {
                 return MarkdownDocument.plainPreview(replyText)
@@ -12,7 +12,12 @@ public enum ConversationPreview {
             if task.isSubagentWake { continue }
             return task.userFacingPrompt
         }
-        return fallback
+        return nil
+    }
+
+    /// 返回最近一条可展示的会话预览文本；全为内部唤醒且无正式回复时返回 fallback
+    public static func text(for tasks: [DispatchTask], fallback: String = "") -> String {
+        previewText(for: tasks) ?? fallback
     }
 
     /// 按对话目标（Bot 的某条话题）生成列表摘要文案
@@ -57,11 +62,13 @@ public enum ConversationPreview {
             return blocked
         }
         if status.state == .working && mirror.earliestPendingByThread[threadId] != nil {
+            // 仅真正展示思考态动作文案的路径订阅工具动作最短展示到期刷新
+            _ = mirror.activityDisplayTick
             return status.thinkingLabel(agentName: mirror.agent(for: bot)?.name)
         }
         if let working = mirror.subagentWorkingSummary(forThread: threadId) {
             return working
         }
-        return text(for: mirror.tasks(for: threadId), fallback: fallback)
+        return mirror.conversationSummaries[threadId]?.previewText ?? fallback
     }
 }

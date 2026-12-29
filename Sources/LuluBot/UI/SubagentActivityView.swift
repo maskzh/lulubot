@@ -17,6 +17,8 @@ struct AssistantThinkingView: View {
 
     var body: some View {
         let mirror = connection.session.mirror
+        // 订阅工具动作最短展示到期刷新，收口在展示思考态文案的叶子视图
+        let _ = mirror.activityDisplayTick
         let status = mirror.status(ofThread: threadId)
         let isWaitingForUser = mirror.isWaitingForUser(threadId: threadId)
         let label = status.thinkingLabel(agentName: mirror.agent(for: bot)?.name, isWaitingForUser: isWaitingForUser)
