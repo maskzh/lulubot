@@ -188,6 +188,8 @@ public enum EngineRequest: Sendable {
     case testBarkPush(url: String? = nil, encryptionKey: String? = nil)
     /// 删除指定制品
     case deleteArtifact(id: String)
+    /// 保存网页制品指定版本的封面 JPEG（静默上传，先写先赢）
+    case saveArtifactCover(id: String, version: Int, data: Data)
 }
 
 /// lulubot-server 对请求的应答

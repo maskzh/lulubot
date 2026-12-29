@@ -36,6 +36,20 @@ public enum ArtifactMediaCache {
         }
     }
 
+    /// 同步返回与远程下载完全一致的本地缓存路径（不触发网络与目录创建）
+    public static func cachedLocalURL(for remoteURL: URL, serverId: String) -> URL {
+        cacheFileURL(for: remoteURL, serverId: serverId)
+    }
+
+    /// 把本地生成的数据原子写入磁盘缓存，返回与远程下载共用的缓存文件位置
+    @discardableResult
+    public static func saveLocalData(_ data: Data, for remoteURL: URL, serverId: String) throws -> URL {
+        let destination = cacheFileURL(for: remoteURL, serverId: serverId)
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: destination, options: .atomic)
+        return destination
+    }
+
     /// 按稳定 serverId 分区后再按 URL 路径推导缓存文件位置，保留扩展名供 ImageIO / Quick Look 识别格式
     static func cacheFileURL(for remoteURL: URL, serverId: String) -> URL {
         let components = remoteURL.pathComponents

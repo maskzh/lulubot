@@ -24,6 +24,26 @@ extension EngineSession {
         )
     }
 
+    /// 解析指定网页制品版本的封面 HTTP 地址（`/artifacts/<id>/.covers/v<N>.jpg`）
+    public func resolveArtifactCoverHTTPURL(for meta: ArtifactMeta, version: Int? = nil) -> URL? {
+        resolveArtifactHTTPURL(for: meta.coverReference(version: version))
+    }
+
+    /// 解析指定网页制品版本的封面 HTTP 地址（按 ID 与版本）
+    public func resolveArtifactCoverHTTPURL(id: String, version: Int) -> URL? {
+        resolveArtifactHTTPURL(for: ArtifactReference(id: id, assetPath: ArtifactReference.coverAssetPath(version: version)))
+    }
+
+    /// 静默回传本地生成的网页封面：同一 `(id, version)` 本连接只发一次，失败吞错不弹 toast（兼容旧版服务端）
+    public func uploadArtifactCoverIfNeeded(id: String, version: Int, data: Data) {
+        guard version > 0, !data.isEmpty else { return }
+        let key = "\(id)#\(version)"
+        guard artifactCoverUploadKeys.insert(key).inserted else { return }
+        Task { [weak self] in
+            _ = try? await self?.request(.saveArtifactCover(id: id, version: version, data: data))
+        }
+    }
+
     /// 纯映射函数（便于单测覆盖本地 / 远程 / 内置 Tailscale 隧道三种路径）
     public static func resolveArtifactURL(
         endpoint: EngineEndpoint,

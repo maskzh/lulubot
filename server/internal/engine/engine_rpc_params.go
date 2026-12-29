@@ -160,3 +160,9 @@ type testBarkPushParams struct {
 	URL           *string `json:"url,omitempty"`
 	EncryptionKey *string `json:"encryptionKey,omitempty"`
 }
+
+type saveArtifactCoverParams struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	Data    []byte `json:"data"`
+}

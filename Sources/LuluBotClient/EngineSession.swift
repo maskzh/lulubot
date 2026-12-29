@@ -54,6 +54,8 @@ public final class EngineSession {
     @ObservationIgnored private var desiredPresence: ClientPresencePayload?
     /// 当前连接已成功/已发出的存在感状态（用于去重，断连时清空）
     @ObservationIgnored private var lastReportedPresence: ClientPresencePayload?
+    /// 已静默上报或正在上报的制品封面键（`id#version`），避免重复发包
+    @ObservationIgnored var artifactCoverUploadKeys: Set<String> = []
 
     /// 事件写入镜像后回调（changed：镜像是否变化；通知、提示类事件恒为 false）；快照按事件拆开逐个回调
     @ObservationIgnored public var onEvent: ((EngineEvent, _ changed: Bool) -> Void)?

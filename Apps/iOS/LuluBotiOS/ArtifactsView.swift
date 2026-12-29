@@ -9,8 +9,8 @@ import UIKit
 struct ArtifactsView: View {
     /// 双列卡片网格列定义
     private static let columns = [
-        GridItem(.flexible(), spacing: DS.Spacing.lg),
-        GridItem(.flexible(), spacing: DS.Spacing.lg),
+        GridItem(.flexible(), spacing: DS.Spacing.lg, alignment: .top),
+        GridItem(.flexible(), spacing: DS.Spacing.lg, alignment: .top),
     ]
     /// 加载中骨架卡片数量
     private static let skeletonCount = 6

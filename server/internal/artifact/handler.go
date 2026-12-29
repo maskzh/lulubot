@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,6 +28,10 @@ const (
 	headerConnectionClose = "close"
 	// contentTypeTextPlain 文本错误响应的内容类型。
 	contentTypeTextPlain = "text/plain; charset=utf-8"
+	// artifactCoverSegmentName 封面只读路由的路径段名。
+	artifactCoverSegmentName = ".covers"
+	// contentTypeImageJPEG 封面响应的内容类型。
+	contentTypeImageJPEG = "image/jpeg"
 )
 
 // Handler 同端口托管 /artifacts/<id>[/v<N>][/<path>] 制品：
@@ -80,6 +85,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	remaining := segments[1:]
+	if len(remaining) > 0 && remaining[0] == artifactCoverSegmentName {
+		h.serveCover(w, r, id, remaining, isHead)
+		return
+	}
 	var version *int
 	if len(remaining) > 0 && strings.HasPrefix(remaining[0], "v") && len(remaining[0]) > 1 {
 		if parsed, err := parsePositiveVersion(remaining[0][1:]); err == nil {
@@ -135,6 +144,58 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setFileHeaders(w, meta.Kind, mimeType)
 	// ServeContent 负责 Range / 206 / 416 / HEAD 与流式输出，避免整文件读入内存
 	http.ServeContent(w, r, info.Name(), time.Time{}, file)
+}
+
+// serveCover 只读返回 `/artifacts/<id>/.covers/v<N>.jpg` 网页封面（不加网页沙箱 CSP）。
+func (h *Handler) serveCover(w http.ResponseWriter, r *http.Request, id string, remaining []string, isHead bool) {
+	if len(remaining) != 2 {
+		writeText(w, "Forbidden path", http.StatusBadRequest, isHead)
+		return
+	}
+	version, ok := parseCoverFileName(remaining[1])
+	if !ok {
+		writeText(w, "Invalid cover version", http.StatusBadRequest, isHead)
+		return
+	}
+	filePath, err := h.store.ResolveCover(id, version)
+	if err != nil {
+		if errors.Is(err, store.ErrInvalidArtifactID) || errors.Is(err, store.ErrInvalidArtifactPath) || errors.Is(err, store.ErrInvalidArtifactCover) {
+			writeText(w, err.Error(), http.StatusBadRequest, isHead)
+			return
+		}
+		writeText(w, err.Error(), http.StatusNotFound, isHead)
+		return
+	}
+	file, err := os.Open(filePath)
+	if err != nil {
+		writeText(w, "Not Found", http.StatusNotFound, isHead)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.IsDir() {
+		writeText(w, "Not Found", http.StatusNotFound, isHead)
+		return
+	}
+	hdr := w.Header()
+	hdr.Set("Content-Type", contentTypeImageJPEG)
+	hdr.Set("X-Content-Type-Options", headerNoSniff)
+	hdr.Set("Referrer-Policy", headerNoReferrer)
+	hdr.Set("Cache-Control", headerNoStore)
+	hdr.Set("Connection", headerConnectionClose)
+	http.ServeContent(w, r, info.Name(), time.Time{}, file)
+}
+
+// parseCoverFileName 严格匹配 `v<正整数>.jpg`，返回对应版本号。
+func parseCoverFileName(name string) (int, bool) {
+	if !strings.HasPrefix(name, "v") || !strings.HasSuffix(name, ".jpg") {
+		return 0, false
+	}
+	version, err := parsePositiveVersion(strings.TrimSuffix(strings.TrimPrefix(name, "v"), ".jpg"))
+	if err != nil {
+		return 0, false
+	}
+	return version, name == fmt.Sprintf("v%d.jpg", version)
 }
 
 func setFileHeaders(w http.ResponseWriter, kind, mimeType string) {

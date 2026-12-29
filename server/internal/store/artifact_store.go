@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,6 +27,9 @@ const (
 	ArtifactMaxMediaBytes     = 200 << 20         // ArtifactMaxMediaBytes 单次创建媒体（或扩展类型）内容允许的最大总字节数（200 MiB）。
 	ArtifactMaxFileCount      = 200               // ArtifactMaxFileCount 单次发布允许的最大文件数量。
 	ArtifactMaxReadTextBytes  = 64 * 1024         // ArtifactMaxReadTextBytes 读取内容文本时的默认字节上限（64 KiB）。
+	ArtifactMaxCoverBytes     = 2 << 20           // ArtifactMaxCoverBytes 单个版本封面 JPEG 允许的最大字节数（2 MiB）。
+	artifactCoversDirName     = "covers"          // artifactCoversDirName 版本封面存放子目录名（独立于 v<N>/，不参与文件列表与统计）。
+	artifactCoverFilePattern  = "v%d.jpg"         // artifactCoverFilePattern 版本封面文件名格式。
 	ArtifactsDirName          = "artifacts"       // ArtifactsDirName 统一制品库子目录名。
 	artifactRandomSuffixBytes = 3                 // artifactRandomSuffixBytes 自动生成 ID 时附带的随机字节数（3 字节 = 6 位十六进制）。
 	mediaIDTimeFormat         = "20060102-150405" // mediaIDTimeFormat 媒体内容 ID 使用的时间段格式。
@@ -42,10 +46,12 @@ var (
 	ErrArtifactVersionNotFound  = errors.New("制品版本不存在")                 // ErrArtifactVersionNotFound 目标内容的指定版本不存在。
 	ErrArtifactLimitExceeded    = errors.New("制品超过大小或文件数上限")            // ErrArtifactLimitExceeded 发布文件数量或总体积超过限额。
 	ErrArtifactExists           = errors.New("制品已存在")                   // ErrArtifactExists 指定 ID 的内容已存在且未要求追加新版本。
+	ErrInvalidArtifactCover     = errors.New("制品封面不合法")                 // ErrInvalidArtifactCover 封面数据为空、非 JPEG 或版本参数不合法。
 )
 
 type ArtifactStore struct {
 	artifactDir string
+	coverMu     sync.Mutex
 }
 
 func NewArtifactStore(rootDir string) *ArtifactStore {
@@ -678,6 +684,96 @@ func artifactEntryInfo(meta protocol.ArtifactMeta, version int) (string, string)
 	}
 	return "", ""
 }
+
+// SaveCover 保存指定网页制品版本的封面 JPEG：先写先赢，已存在则返回 (false, nil)。
+func (c *ArtifactStore) SaveCover(id string, version int, data []byte) (bool, error) {
+	if !IsValidArtifactID(id) {
+		return false, fmt.Errorf("%w：%s", ErrInvalidArtifactID, id)
+	}
+	if version <= 0 {
+		return false, fmt.Errorf("%w：版本号必须大于 0", ErrInvalidArtifactCover)
+	}
+	if len(data) == 0 {
+		return false, fmt.Errorf("%w：封面数据为空", ErrInvalidArtifactCover)
+	}
+	if len(data) > ArtifactMaxCoverBytes {
+		return false, fmt.Errorf("%w：封面超过 %d 字节", ErrArtifactLimitExceeded, ArtifactMaxCoverBytes)
+	}
+	if len(data) < 3 || data[0] != 0xFF || data[1] != 0xD8 || data[2] != 0xFF {
+		return false, fmt.Errorf("%w：不是 JPEG 数据", ErrInvalidArtifactCover)
+	}
+	c.coverMu.Lock()
+	defer c.coverMu.Unlock()
+
+	meta, err := c.LoadMeta(id)
+	if err != nil {
+		return false, err
+	}
+	if meta.Kind != protocol.ArtifactKindWeb {
+		return false, fmt.Errorf("%w：%s 不是网页制品", ErrInvalidArtifactKind, id)
+	}
+	versionIndex := -1
+	for i, item := range meta.Versions {
+		if item.Version == version {
+			versionIndex = i
+			break
+		}
+	}
+	if versionIndex < 0 {
+		return false, fmt.Errorf("%w：%s v%d", ErrArtifactVersionNotFound, id, version)
+	}
+	root, err := c.existingRoot()
+	if err != nil {
+		return false, err
+	}
+	coversDir := filepath.Join(root, id, artifactCoversDirName)
+	if err := validateDirUnderRoot(root, coversDir, true); err != nil {
+		return false, err
+	}
+	coverPath := filepath.Join(coversDir, fmt.Sprintf(artifactCoverFilePattern, version))
+	if info, statErr := os.Lstat(coverPath); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return false, fmt.Errorf("%w：%s", ErrInvalidArtifactPath, coverPath)
+		}
+		if meta.Versions[versionIndex].HasCover {
+			return false, nil
+		}
+	} else if !os.IsNotExist(statErr) {
+		return false, statErr
+	}
+	if err := util.WriteFileAtomic(coverPath, data, storeFilePerm); err != nil {
+		return false, err
+	}
+	meta.Versions[versionIndex].HasCover = true
+	metaPath := filepath.Join(root, id, ArtifactMetaFileName)
+	if err := writeJSONAtomic(metaPath, meta, false); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ResolveCover 解析指定版本的封面文件路径，路径逐层校验不越界且不是软链。
+func (c *ArtifactStore) ResolveCover(id string, version int) (string, error) {
+	if !IsValidArtifactID(id) {
+		return "", fmt.Errorf("%w：%s", ErrInvalidArtifactID, id)
+	}
+	if version <= 0 {
+		return "", fmt.Errorf("%w：版本号必须大于 0", ErrInvalidArtifactCover)
+	}
+	root, err := c.existingRoot()
+	if err != nil {
+		return "", err
+	}
+	coverPath := filepath.Join(root, id, artifactCoversDirName, fmt.Sprintf(artifactCoverFilePattern, version))
+	if err := validateRegularFileUnderRoot(root, coverPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("%w：%s v%d 封面", ErrArtifactNotFound, id, version)
+		}
+		return "", err
+	}
+	return coverPath, nil
+}
+
 func (c *ArtifactStore) ReadFileText(id string, version *int, relativePath string, maxBytes int) (string, bool, error) {
 	if maxBytes <= 0 {
 		maxBytes = ArtifactMaxReadTextBytes

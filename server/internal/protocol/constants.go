@@ -221,6 +221,8 @@ const (
 	MethodTestBarkPush = "testBarkPush"
 	// MethodDeleteArtifact 删除指定制品方法。
 	MethodDeleteArtifact = "deleteArtifact"
+	// MethodSaveArtifactCover 保存网页制品封面快照方法。
+	MethodSaveArtifactCover = "saveArtifactCover"
 	// MethodCreateProject 新建项目方法。
 	MethodCreateProject = "createProject"
 	// MethodUpdateProject 更新项目属性方法。

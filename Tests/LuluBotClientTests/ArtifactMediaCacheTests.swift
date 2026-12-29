@@ -1,5 +1,7 @@
 import Foundation
 import Testing
+import LuluBotCore
+import LuluBotKit
 @testable import LuluBotClient
 
 @MainActor
@@ -18,6 +20,35 @@ struct ArtifactMediaCacheTests {
         #expect(localA.path.contains("/artifacts/local/"))
         #expect(remote.path.contains("/artifacts/remote_7788/"))
         #expect(localA.lastPathComponent == "content.png")
+    }
+
+    @Test("网页封面本地写入与远程下载共用同一缓存路径，端口变化仍命中同一本地文件")
+    func coverLocalAndRemoteShareCachePath() async throws {
+        let meta = ArtifactMeta(
+            id: "web-cover-1",
+            kind: ArtifactKind.web,
+            title: "网页封面",
+            currentVersion: 1,
+            versions: [ArtifactVersion(version: 1, fileCount: 1, totalBytes: 10)]
+        )
+        let ref = meta.coverReference()
+        #expect(ref.httpPath == "/artifacts/web-cover-1/.covers/v1.jpg")
+        let localURL = try #require(EngineSession.resolveArtifactURL(endpoint: .unix(path: "/tmp/s.sock"), reference: ref, tunnel: nil))
+        let remoteURL = try #require(EngineSession.resolveArtifactURL(endpoint: .webSocket(host: "10.0.0.2", port: 8899), reference: ref, tunnel: nil))
+        #expect(localURL.path == "/artifacts/web-cover-1/.covers/v1.jpg")
+        #expect(remoteURL.path == "/artifacts/web-cover-1/.covers/v1.jpg")
+
+        let localCache = ArtifactMediaCache.cachedLocalURL(for: localURL, serverId: "cover-test")
+        let remoteCache = ArtifactMediaCache.cachedLocalURL(for: remoteURL, serverId: "cover-test")
+        #expect(localCache == remoteCache)
+        defer { try? FileManager.default.removeItem(at: localCache) }
+
+        let saved = try ArtifactMediaCache.saveLocalData(Data([0xFF, 0xD8, 0xFF, 0xE0]), for: localURL, serverId: "cover-test")
+        #expect(saved == localCache)
+        #expect(FileManager.default.fileExists(atPath: localCache.path))
+        // 本地生成落盘后，远程下载入口直接命中同一文件，不触发网络
+        let hit = await ArtifactMediaCache.localURL(for: remoteURL, serverId: "cover-test")
+        #expect(hit == localCache)
     }
 
     @Test("内联缩略图写入后可按默认尺寸键命中，且不同 serverId 的同 URL 不串缓存")

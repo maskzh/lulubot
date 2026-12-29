@@ -736,6 +736,24 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		}
 		e.broadcastArtifacts()
 		return replyPtr(protocol.OKReply()), transport.StopReasonNone
+
+	case protocol.MethodSaveArtifactCover:
+		var params saveArtifactCoverParams
+		if err := frame.DecodeParams(&params); err != nil || params.ID == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "saveArtifactCover 缺少有效 id")), transport.StopReasonNone
+		}
+		artifactStore := e.store.ArtifactStore()
+		if artifactStore == nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, "制品存储未初始化")), transport.StopReasonNone
+		}
+		saved, err := artifactStore.SaveCover(params.ID, params.Version, params.Data)
+		if err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		if saved {
+			e.broadcastArtifacts()
+		}
+		return replyPtr(protocol.OKReply()), transport.StopReasonNone
 	}
 
 	return replyPtr(protocol.ErrorReply(protocol.ErrCodeUnknownMethod, fmt.Sprintf("unknown method: %s", frame.Method))), transport.StopReasonNone

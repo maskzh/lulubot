@@ -1,8 +1,10 @@
 package artifact
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -196,5 +198,79 @@ func assertSandboxHeaders(t *testing.T, rec *httptest.ResponseRecorder) {
 	}
 	if !strings.Contains(rec.Header().Get("Content-Type"), "text/html") && rec.Code == http.StatusOK && rec.Body.Len() > 0 {
 		t.Fatalf("HTML 响应 Content-Type 不符: %q", rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestArtifactHandlerCoverReadOnlyRoute(t *testing.T) {
+	cs := store.NewArtifactStore(t.TempDir())
+	html := "<h1>cover</h1>"
+	if _, err := cs.PublishArtifact(store.ArtifactPublishParams{ID: "calc", Title: "Calc", HTML: &html}); err != nil {
+		t.Fatalf("发布网页失败: %v", err)
+	}
+	cover := []byte{0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9}
+	if saved, err := cs.SaveCover("calc", 1, cover); err != nil || !saved {
+		t.Fatalf("保存封面失败: saved=%v err=%v", saved, err)
+	}
+	h := NewHandler(cs)
+
+	// GET 流式返回 JPEG，不带沙箱 CSP，保留 nosniff 与 Referrer-Policy
+	req := httptest.NewRequest(http.MethodGet, "/artifacts/calc/.covers/v1.jpg", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), cover) {
+		t.Fatalf("GET 封面异常: code=%d body=%v", rec.Code, rec.Body.Bytes())
+	}
+	if rec.Header().Get("Content-Type") != "image/jpeg" || rec.Header().Get("X-Content-Type-Options") != headerNoSniff ||
+		rec.Header().Get("Referrer-Policy") != headerNoReferrer || rec.Header().Get("Content-Security-Policy") != "" {
+		t.Fatalf("封面响应头不符: %+v", rec.Header())
+	}
+
+	// HEAD 带 Content-Length 且无主体
+	req = httptest.NewRequest(http.MethodHead, "/artifacts/calc/.covers/v1.jpg", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.Len() != 0 || rec.Header().Get("Content-Type") != "image/jpeg" ||
+		rec.Header().Get("Content-Length") != strconv.Itoa(len(cover)) {
+		t.Fatalf("HEAD 封面异常: code=%d body=%d header=%+v", rec.Code, rec.Body.Len(), rec.Header())
+	}
+
+	// 写操作仍 405
+	req = httptest.NewRequest(http.MethodPost, "/artifacts/calc/.covers/v1.jpg", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST 封面应 405, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodPut, "/artifacts/calc/.covers/v1.jpg", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("PUT 封面应 405, got %d", rec.Code)
+	}
+
+	// 非法版本名、越界路径、缺失封面一律拒绝
+	for _, uri := range []string{
+		"/artifacts/calc/.covers/v0.jpg",
+		"/artifacts/calc/.covers/v-1.jpg",
+		"/artifacts/calc/.covers/v01.jpg",
+		"/artifacts/calc/.covers/v1.png",
+		"/artifacts/calc/.covers/v1.jpg/extra",
+		"/artifacts/calc/.covers/../meta.json",
+		"/artifacts/calc/.covers/v2.jpg",
+	} {
+		req = httptest.NewRequest(http.MethodGet, uri, nil)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusOK {
+			t.Fatalf("%s 不应返回 200: code=%d body=%q", uri, rec.Code, rec.Body.String())
+		}
+	}
+	// 编码路径穿越不能绕过
+	req = httptest.NewRequest(http.MethodGet, "/artifacts/calc/.covers/%2e%2e/meta.json", nil)
+	req.RequestURI = "/artifacts/calc/.covers/%2e%2e/meta.json"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("编码路径穿越应返回 400, got %d", rec.Code)
 	}
 }

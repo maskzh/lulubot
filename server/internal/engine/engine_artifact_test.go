@@ -192,3 +192,76 @@ func TestEngineArtifactsSnapshotEventDeleteAndPurge(t *testing.T) {
 		t.Fatal("扩展 kind 内容应随 Bot purgeData 删除")
 	}
 }
+
+func TestEngineSaveArtifactCoverBroadcastsOnlyWhenSaved(t *testing.T) {
+	h := newArtifactsTestHarness(t)
+	artifacts := h.store.ArtifactStore()
+	html := "<h1>cover</h1>"
+	webMeta, err := artifacts.PublishArtifact(artifactPublishParams("web-cover", "网页封面", &html, nil, nil))
+	if err != nil {
+		t.Fatalf("发布网页失败: %v", err)
+	}
+	coverV1 := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0xFF, 0xD9}
+	coverV2 := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x02, 0xFF, 0xD9}
+
+	wsURL := "ws://" + h.srv.WebSocketAddr() + protocol.WebSocketPath
+	sub := dialWS(t, wsURL)
+	defer sub.close()
+	sub.send(0, protocol.MethodHello, protocol.HelloParams{ProtocolVersion: protocol.Version, Build: "test", Client: protocol.ClientKindMobile})
+	if reply, _ := sub.readUntilReply(0); reply.Kind != protocol.ReplyKindHello {
+		t.Fatalf("hello 失败: %+v", reply)
+	}
+	sub.send(10, protocol.MethodSnapshot, nil)
+	if snapReply, _ := sub.readUntilReply(10); snapReply.Kind != protocol.ReplyKindSnapshot {
+		t.Fatalf("snapshot 失败: %+v", snapReply)
+	}
+
+	// 首次保存：返回 OK 且广播 artifacts 事件（hasCover=true）
+	sub.send(1, protocol.MethodSaveArtifactCover, map[string]any{"id": webMeta.ID, "version": 1, "data": coverV1})
+	reply, events := sub.readUntilReply(1)
+	if reply.Kind != protocol.ReplyKindOK || reply.Error != nil {
+		t.Fatalf("saveArtifactCover 失败: %+v", reply)
+	}
+	var sawEvent bool
+	for _, ev := range events {
+		if ev.Event == nil || ev.Event.Event != protocol.EventArtifacts {
+			continue
+		}
+		var payload protocol.ArtifactsEventData
+		if err := json.Unmarshal(ev.Event.Data, &payload); err != nil {
+			t.Fatalf("解码 artifacts 事件失败: %v", err)
+		}
+		for _, item := range payload.Artifacts {
+			if item.ID == webMeta.ID && len(item.Versions) == 1 && item.Versions[0].HasCover {
+				sawEvent = true
+			}
+		}
+	}
+	if !sawEvent {
+		t.Fatalf("首次保存封面应广播 hasCover=true 的 artifacts 事件，实际 events=%d", len(events))
+	}
+	coverPath := filepath.Join(artifacts.Dir(), webMeta.ID, "covers", "v1.jpg")
+	if disk, readErr := os.ReadFile(coverPath); readErr != nil || string(disk) != string(coverV1) {
+		t.Fatalf("封面应落盘到 covers/v1.jpg: data=%v err=%v", disk, readErr)
+	}
+
+	// 重复保存：先写先赢返回 OK，不覆盖文件且不广播
+	sub.send(2, protocol.MethodSaveArtifactCover, map[string]any{"id": webMeta.ID, "version": 1, "data": coverV2})
+	reply, events = sub.readUntilReply(2)
+	if reply.Kind != protocol.ReplyKindOK || reply.Error != nil {
+		t.Fatalf("重复 saveArtifactCover 应返回 OK: %+v", reply)
+	}
+	if len(events) != 0 {
+		t.Fatalf("未保存新封面不应广播 artifacts 事件，实际 events=%d", len(events))
+	}
+	if disk, _ := os.ReadFile(coverPath); string(disk) != string(coverV1) {
+		t.Fatal("重复保存不应覆盖已有封面")
+	}
+
+	// 非法参数（非 JPEG）返回失败错误
+	sub.send(3, protocol.MethodSaveArtifactCover, map[string]any{"id": webMeta.ID, "version": 1, "data": []byte("bad")})
+	reply, _ = sub.readUntilReply(3)
+	if reply.Error == nil {
+		t.Fatalf("非法封面应返回失败: %+v", reply)
+	}
+}

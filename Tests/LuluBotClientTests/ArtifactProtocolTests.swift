@@ -64,6 +64,62 @@ struct ArtifactProtocolTests {
         #expect(EngineProtocol.version == 16)
     }
 
+    @Test("uploadArtifactCoverIfNeeded 按 (id, version) 去重，失败吞错不弹 toast")
+    @MainActor
+    func uploadArtifactCoverDedupAndSwallowFailure() async throws {
+        let session = EngineSession(
+            client: EngineClient(endpoint: .unix(path: "/tmp/lulubot-cover-\(UUID().uuidString).sock"), kind: .mobile)
+        )
+        var requests: [EngineRequest] = []
+        session.requestInterceptor = { request in
+            requests.append(request)
+            throw EngineClient.ClientError.failure("old server")
+        }
+        let data = Data([0xFF, 0xD8, 0xFF, 0xE0])
+        session.uploadArtifactCoverIfNeeded(id: "web-1", version: 1, data: data)
+        session.uploadArtifactCoverIfNeeded(id: "web-1", version: 1, data: data)
+        session.uploadArtifactCoverIfNeeded(id: "web-1", version: 2, data: data)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(requests.count == 2)
+        guard case .saveArtifactCover(let id, let version, let payload)? = requests.first else {
+            Issue.record("应发送 saveArtifactCover")
+            return
+        }
+        #expect(id == "web-1")
+        #expect(version == 1)
+        #expect(payload == data)
+        #expect(session.toast == nil)
+    }
+
+    @Test("ArtifactVersion 缺失 hasCover 时默认 false，存在时正常解码；saveArtifactCover 线格式可往返")
+    func artifactVersionHasCoverAndSaveCoverWire() throws {
+        let legacy = Data(#"{"version":1,"createdAt":"2026-12-01T08:00:00Z","entryFile":"index.html","fileCount":1,"totalBytes":10}"#.utf8)
+        let legacyVersion = try EngineProtocol.decode(ArtifactVersion.self, from: legacy)
+        #expect(legacyVersion.hasCover == false)
+
+        let withCover = Data(#"{"version":1,"createdAt":"2026-12-01T08:00:00Z","entryFile":"index.html","fileCount":1,"totalBytes":10,"hasCover":true}"#.utf8)
+        #expect(try EngineProtocol.decode(ArtifactVersion.self, from: withCover).hasCover == true)
+
+        let coverData = Data([0xFF, 0xD8, 0xFF, 0xE0])
+        let frame = ClientFrame(id: 12, request: .saveArtifactCover(id: "web-1", version: 2, data: coverData))
+        let encoded = try EngineProtocol.encode(frame)
+        let object = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(object["method"] as? String == "saveArtifactCover")
+        let params = try #require(object["params"] as? [String: Any])
+        #expect(params["id"] as? String == "web-1")
+        #expect(params["version"] as? Int == 2)
+        #expect(params["data"] as? String == coverData.base64EncodedString())
+
+        let decoded = try EngineProtocol.decode(ClientFrame.self, from: encoded)
+        guard case .saveArtifactCover(let id, let version, let data) = decoded.request else {
+            Issue.record("应解码为 saveArtifactCover")
+            return
+        }
+        #expect(id == "web-1")
+        #expect(version == 2)
+        #expect(data == coverData)
+    }
+
     @Test("制品引用使用 /artifacts/ 前缀；parse 只认 artifact:// 与 /artifacts/")
     func artifactReferencePrefixes() throws {
         let ref = ArtifactReference(id: "calc", version: 2)

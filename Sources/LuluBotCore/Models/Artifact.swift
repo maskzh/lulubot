@@ -36,6 +36,12 @@ public struct ArtifactVersion: Codable, Equatable, Hashable, Sendable {
     public let width: Int?
     public let height: Int?
     public let durationMs: Int?
+    /// 服务端是否已保存该版本的网页封面快照
+    public let hasCover: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case version, createdAt, entryFile, fileCount, totalBytes, mimeType, width, height, durationMs, hasCover
+    }
 
     public init(
         version: Int,
@@ -46,7 +52,8 @@ public struct ArtifactVersion: Codable, Equatable, Hashable, Sendable {
         mimeType: String? = nil,
         width: Int? = nil,
         height: Int? = nil,
-        durationMs: Int? = nil
+        durationMs: Int? = nil,
+        hasCover: Bool = false
     ) {
         self.version = version
         self.createdAt = createdAt
@@ -57,6 +64,22 @@ public struct ArtifactVersion: Codable, Equatable, Hashable, Sendable {
         self.width = width
         self.height = height
         self.durationMs = durationMs
+        self.hasCover = hasCover
+    }
+
+    /// 兼容旧版服务端与旧 `meta.json`：缺少 hasCover 时按 false 处理
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        entryFile = try c.decode(String.self, forKey: .entryFile)
+        fileCount = try c.decode(Int.self, forKey: .fileCount)
+        totalBytes = try c.decode(Int.self, forKey: .totalBytes)
+        mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType)
+        width = try c.decodeIfPresent(Int.self, forKey: .width)
+        height = try c.decodeIfPresent(Int.self, forKey: .height)
+        durationMs = try c.decodeIfPresent(Int.self, forKey: .durationMs)
+        hasCover = try c.decodeIfPresent(Bool.self, forKey: .hasCover) ?? false
     }
 }
 
@@ -155,6 +178,12 @@ public struct ArtifactMeta: Codable, Equatable, Hashable, Sendable, Identifiable
         guard let info = versionInfo(target), !info.entryFile.isEmpty else { return nil }
         return ArtifactReference(id: id, version: target, assetPath: info.entryFile)
     }
+
+    /// 指定版本网页封面的 HTTP 引用（`/artifacts/<id>/.covers/v<N>.jpg`）
+    public func coverReference(version: Int? = nil) -> ArtifactReference {
+        let target = version ?? currentVersion
+        return ArtifactReference(id: id, assetPath: ArtifactReference.coverAssetPath(version: target))
+    }
 }
 
 /// 制品卡片的时间与时长格式（今天 HH:mm / 昨天 HH:mm / 同年 MM-dd HH:mm / 跨年 yyyy-MM-dd）
@@ -205,6 +234,13 @@ public struct ArtifactReference: Equatable, Hashable, Sendable, Identifiable {
     public static let scheme = "artifact"
     /// 服务端制品 HTTP 统一挂载前缀
     public static let artifactHTTPPrefix = "/artifacts/"
+    /// 网页封面所在只读子目录名
+    public static let coverDirectory = ".covers"
+
+    /// 指定版本封面的相对资源路径（`.covers/v<N>.jpg`，与本地缓存路径映射共用）
+    public static func coverAssetPath(version: Int) -> String {
+        "\(coverDirectory)/v\(version).jpg"
+    }
 
     public let id: String
     public let version: Int?

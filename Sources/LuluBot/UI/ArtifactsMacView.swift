@@ -20,7 +20,7 @@ struct ArtifactsMacView: View {
     private var model: ArtifactModel<ConversationModels> { state.artifactModel }
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: Self.cardMinWidth), spacing: DS.Spacing.lg)]
+        [GridItem(.adaptive(minimum: Self.cardMinWidth), spacing: DS.Spacing.lg, alignment: .top)]
     }
 
     var body: some View {

@@ -55,7 +55,7 @@ public struct ArtifactCard: View {
     private var cover: some View {
         switch presentation {
         case .web:
-            webCover
+            ArtifactWebCover(entry: entry)
         case .image:
             imageCover
         case .video:
@@ -66,30 +66,6 @@ public struct ArtifactCard: View {
     }
 
     // MARK: - 三类已知内容封面
-
-    /// 网页封面：品牌色占位图形 + 标题首字 + 「网页」角标（不做真实网页截图）
-    private var webCover: some View {
-        ZStack {
-            LinearGradient(
-                colors: [BrandTheme.accent.opacity(0.24), BrandTheme.accent.opacity(0.10)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            Text(firstCharacter)
-                .font(.largeTitle.weight(.bold))
-                .foregroundStyle(BrandTheme.accent.opacity(0.85))
-                .minimumScaleFactor(0.5)
-                .padding(DS.Spacing.xxl)
-        }
-        .overlay(alignment: .topLeading) {
-            badge(presentation.kindLabel, background: BrandTheme.accent, foreground: BrandTheme.onAccent)
-        }
-        .overlay(alignment: .topTrailing) {
-            if meta.versions.count > 1 {
-                badge("v\(meta.currentVersion)", background: DS.Surface.artifactBadgeFill, foreground: .primary)
-            }
-        }
-    }
 
     /// 图片封面：按需加载内容图片，未加载/失败显示占位
     @ViewBuilder
@@ -163,16 +139,158 @@ public struct ArtifactCard: View {
             .padding(DS.Spacing.md)
     }
 
-    private var firstCharacter: String {
-        let trimmed = meta.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.first.map(String.init) ?? "网"
-    }
-
     private var imageURL: URL? {
         guard let ref = meta.fileReference() else { return nil }
         return entry.connection.session.resolveArtifactHTTPURL(for: ref)
     }
 
+}
+
+/// 网页制品真实封面：本地磁盘缓存 → 服务端共享封面 → 离屏快照三级路径，首帧同步读内存缓存避免闪烁
+public struct ArtifactWebCover: View {
+    /// 封面解码最大长边像素（与 ArtifactImageCover 一致）
+    private static let maxPixelSize = 600
+
+    public let entry: ArtifactEntry<ConversationModels>
+
+    @State private var image: CGImage?
+    @State private var didFail = false
+
+    public init(entry: ArtifactEntry<ConversationModels>) {
+        self.entry = entry
+    }
+
+    private var meta: ArtifactMeta { entry.meta }
+    private var presentation: ArtifactPresentation { ArtifactPresentation(kind: meta.kind) }
+    private var version: Int {
+        if meta.currentVersion > 0 { return meta.currentVersion }
+        return meta.versions.last?.version ?? 1
+    }
+    private var coverURL: URL? {
+        entry.connection.session.resolveArtifactCoverHTTPURL(for: meta, version: version)
+    }
+    private var localURL: URL? {
+        guard let coverURL else { return nil }
+        return ArtifactMediaCache.cachedLocalURL(for: coverURL, serverId: entry.serverId)
+    }
+    private var cachedImage: CGImage? {
+        guard let localURL else { return nil }
+        return PreviewImageCache.shared.cachedImage(for: localURL, maxPixelSize: Self.maxPixelSize)
+    }
+
+    public var body: some View {
+        let displayed = image ?? cachedImage
+        Color.clear
+            .overlay {
+                ZStack {
+                    if let displayed {
+                        Image(decorative: displayed, scale: 1)
+                            .resizable()
+                            .scaledToFill()
+                    } else if didFail {
+                        Image(systemName: "safari")
+                            .font(.title2)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.secondary)
+                    }
+                }
+            }
+            .background(DS.Surface.artifactCoverFill)
+            .clipped()
+            .overlay(alignment: .topLeading) {
+                badge(presentation.kindLabel)
+            }
+            .overlay(alignment: .topTrailing) {
+                if meta.versions.count > 1 {
+                    badge("v\(meta.currentVersion)")
+                }
+            }
+            .task(id: "\(entry.serverId)|\(meta.id)|\(version)") {
+                await load()
+            }
+    }
+
+    private func badge(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, DS.Spacing.xxs)
+            .background(.black.opacity(0.55), in: Capsule())
+            .padding(DS.Spacing.md)
+    }
+
+    private func load() async {
+        guard let coverURL, let localURL else {
+            didFail = true
+            return
+        }
+        didFail = false
+        // 1. 本地磁盘缓存命中：直接解码，绝不重复启动 WKWebView；服务端尚未记录封面时静默回传
+        if FileManager.default.fileExists(atPath: localURL.path) {
+            let decoded = await PreviewImageCache.shared.loadImage(
+                for: localURL,
+                maxPixelSize: Self.maxPixelSize,
+                priority: .utility
+            )
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                image = decoded
+                if !(meta.versionInfo(version)?.hasCover ?? false), let data = try? Data(contentsOf: localURL) {
+                    entry.connection.session.uploadArtifactCoverIfNeeded(id: meta.id, version: version, data: data)
+                }
+                return
+            }
+        }
+        // 2. 服务端已有封面：直接下载到同一本地缓存路径并解码（0 次 WKWebView）
+        if meta.versionInfo(version)?.hasCover ?? false,
+           let downloaded = await ArtifactMediaCache.localURL(for: coverURL, serverId: entry.serverId) {
+            let decoded = await PreviewImageCache.shared.loadImage(
+                for: downloaded,
+                maxPixelSize: Self.maxPixelSize,
+                priority: .utility
+            )
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                image = decoded
+                return
+            }
+        }
+        // 3. 均未命中：离屏快照一次，写入本地磁盘缓存并后台静默回传服务端
+        guard let webURL = entry.connection.session.resolveArtifactHTTPURL(for: meta.webReference(version: version)) else {
+            didFail = true
+            return
+        }
+        guard let jpeg = await ArtifactWebCoverSnapshotter.shared.snapshot(
+            url: webURL,
+            serverId: entry.serverId,
+            artifactId: meta.id,
+            version: version
+        ) else {
+            if !Task.isCancelled { didFail = true }
+            return
+        }
+        guard !Task.isCancelled else { return }
+        guard let savedURL = try? ArtifactMediaCache.saveLocalData(jpeg, for: coverURL, serverId: entry.serverId) else {
+            didFail = true
+            return
+        }
+        let decoded = await PreviewImageCache.shared.loadImage(
+            for: savedURL,
+            maxPixelSize: Self.maxPixelSize,
+            priority: .utility
+        )
+        guard !Task.isCancelled else { return }
+        if let decoded {
+            image = decoded
+        } else {
+            didFail = true
+        }
+        entry.connection.session.uploadArtifactCoverIfNeeded(id: meta.id, version: version, data: jpeg)
+    }
 }
 
 /// 加载中的骨架卡片

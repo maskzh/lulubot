@@ -827,6 +827,7 @@ type ArtifactVersion struct {
 	Width      *int      `json:"width,omitempty"`
 	Height     *int      `json:"height,omitempty"`
 	DurationMs *int      `json:"durationMs,omitempty"`
+	HasCover   bool      `json:"hasCover,omitempty"`
 }
 
 // ArtifactMeta 持久化在 artifacts/<id>/meta.json 的制品元数据。
