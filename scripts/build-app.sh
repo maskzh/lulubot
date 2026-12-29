@@ -79,7 +79,12 @@ mkdir -p "${APP_BUNDLE}/Contents/Resources/ai-memory"
 printf '%s\n' "ai-memory 0.10.0 — Apache License 2.0" "https://github.com/alphaonedev/ai-memory-mcp" > "${APP_BUNDLE}/Contents/Resources/ai-memory/NOTICE"
 
 # 单 Go 二进制 lulubot（集成 server / CLI / MCP / hook / statusline / 内嵌 Tailscale 节点）
-(cd "${ROOT_DIR}/server" && CGO_ENABLED=0 mise exec -- go build -trimpath -ldflags "-s -w" -o "${APP_BUNDLE}/Contents/Helpers/lulubot" ./cmd/lulubot)
+if command -v mise >/dev/null 2>&1; then
+  GO_CMD=(mise exec -- go)
+else
+  GO_CMD=(go)
+fi
+(cd "${ROOT_DIR}/server" && CGO_ENABLED=0 "${GO_CMD[@]}" build -trimpath -ldflags "-s -w" -o "${APP_BUNDLE}/Contents/Helpers/lulubot" ./cmd/lulubot)
 
 # release 包去掉 Swift 产物本地符号表，体积约减半（Go 二进制已通过 -s -w 去除调试符号，不做 strip）
 if [[ "${CONFIG}" == "release" ]]; then
