@@ -94,7 +94,7 @@ private struct FixedPreviewLinesModifier: ViewModifier {
 // MARK: - 统一悬停反馈（以侧边栏底部「快捷键 / 应用设置」按钮为准）
 
 /// 悬停反馈：悬停时铺浅品牌色底，可选把前景由 secondary 提亮为 primary（标签内显式指定的前景色优先）
-private struct HoverHighlightModifier: ViewModifier {
+struct HoverHighlightModifier: ViewModifier {
     /// 悬停底色形状，nil 表示只提亮前景
     let shape: AnyShape?
     let brightensForeground: Bool
@@ -107,13 +107,20 @@ private struct HoverHighlightModifier: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovering = false
 
+    /// 高亮判定：悬停、允许高亮且控件可用时才显示底色
+    static func isHighlighted(isHovering: Bool, isActive: Bool, isEnabled: Bool) -> Bool {
+        isHovering && isActive && isEnabled
+    }
+
     func body(content: Content) -> some View {
-        let isHighlighted = isHovering && isActive && isEnabled
+        let isHighlighted = Self.isHighlighted(isHovering: isHovering, isActive: isActive, isEnabled: isEnabled)
         content
             .modifier(BrightenedForeground(isEnabled: brightensForeground, isHighlighted: isHighlighted))
             .background {
-                if isHighlighted, let shape {
+                // 底色常驻、只动画不透明度，避免滚动扫过行时反复插入 / 删除背景视图
+                if let shape {
                     shape.fill(fill)
+                        .opacity(isHighlighted ? 1 : 0)
                 }
             }
             .onHover { hovering in

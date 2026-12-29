@@ -93,26 +93,36 @@ extension View {
     }
 }
 
-private struct BotStatusBadgeModifier: ViewModifier {
+struct BotStatusBadgeModifier: ViewModifier {
     let badge: BotStatusBadge
     let inset: CGFloat
 
+    /// 是否需要套镂空遮罩与徽标叠加层（无徽标时直接返回内容，跳过离屏遮罩）
+    static func showsBadge(_ kind: BotStatusBadgeKind) -> Bool {
+        kind != .none
+    }
+
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
-            .mask {
-                ZStack {
-                    Rectangle()
-                    Color.clear.overlay(alignment: .bottomTrailing) {
-                        badge.cutout
-                            .offset(x: -inset, y: -inset)
-                            .blendMode(.destinationOut)
+        if Self.showsBadge(badge.kind) {
+            content
+                .mask {
+                    ZStack {
+                        Rectangle()
+                        Color.clear.overlay(alignment: .bottomTrailing) {
+                            badge.cutout
+                                .offset(x: -inset, y: -inset)
+                                .blendMode(.destinationOut)
+                        }
                     }
+                    .compositingGroup()
                 }
-                .compositingGroup()
-            }
-            .overlay(alignment: .bottomTrailing) {
-                badge.offset(x: -inset, y: -inset)
-            }
+                .overlay(alignment: .bottomTrailing) {
+                    badge.offset(x: -inset, y: -inset)
+                }
+        } else {
+            content
+        }
     }
 }
 

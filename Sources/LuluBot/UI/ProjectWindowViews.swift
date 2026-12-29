@@ -73,6 +73,7 @@ struct ProjectWindowSidebar: View {
             }
             .frame(height: WindowLayout.controlHeight)
             .padding(.top, WindowLayout.edgeVerticalInset)
+            .windowDragSurface()
             if let project, let connection {
                 projectInfoRow(project: project, connection: connection)
             }

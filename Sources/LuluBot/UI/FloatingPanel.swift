@@ -190,7 +190,8 @@ final class FloatingPanel: NSPanel {
         collectionBehavior = allowsFullScreenSpace ? Self.standaloneCollectionBehavior : Self.mainWindowCollectionBehavior
         isFloatingPanel = allowsFullScreenSpace
         // 遵循 macOS 原生窗口表面与系统外观/液态玻璃/降低透明度设置
-        isMovableByWindowBackground = true
+        // 窗口只从标题栏 / 工具栏拖动，不开启整窗背景拖动，避免拖动滚动区与列表时被窗口拖动接管
+        isMovableByWindowBackground = false
         hasShadow = true
         hidesOnDeactivate = false
 

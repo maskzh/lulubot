@@ -229,6 +229,7 @@ private struct SidebarHeader: View {
             }
             .frame(height: WindowLayout.controlHeight)
             .padding(.top, WindowLayout.edgeVerticalInset)
+            .windowDragSurface()
             SidebarSectionSwitcher(state: state)
         }
         .padding(.horizontal, SidebarMetrics.horizontalPadding)
