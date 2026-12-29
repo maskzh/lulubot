@@ -32,20 +32,111 @@ struct SidebarQuickWinTests {
         standalone.close()
     }
 
-    @Test("顶栏与侧栏头部空白处用 WindowDragGesture 承接拖动，源码不再开启整窗背景拖动")
-    func dragSurfacesCoverTitlebarBlankAreas() throws {
+    /// 查询视图在标题栏区域内会拦截窗口拖动的交互区域（AppKit 原生标题栏拖动判定的实际接口）
+    private static func titlebarDragBlockingRegion(in view: NSView, rect: NSRect) -> AnyObject? {
+        let sel = NSSelectorFromString("_regionForOpaqueDescendants:forMove:forUnderTitlebar:")
+        guard view.responds(to: sel), let imp = view.method(for: sel) else { return nil }
+        typealias Fn = @convention(c) (AnyObject, Selector, NSRect, Bool, Bool) -> Unmanaged<AnyObject>?
+        let fn = unsafeBitCast(imp, to: Fn.self)
+        return fn(view, sel, rect, true, true)?.takeUnretainedValue()
+    }
+
+    @Test("标题栏空白区域不被 SwiftUI 拖拽手势拦截，原生标题栏拖动畅通")
+    func titlebarBlankAreasRemainNativelyDraggable() throws {
         let floatingPanel = try Self.source("Sources/LuluBot/UI/FloatingPanel.swift")
         #expect(floatingPanel.contains("isMovableByWindowBackground = false"))
         #expect(!floatingPanel.contains("isMovableByWindowBackground = true"))
 
-        let designSystem = try Self.source("Sources/LuluBot/UI/DesignSystem.swift")
-        #expect(designSystem.contains("WindowDragGesture()"))
-        let topBar = try Self.source("Sources/LuluBot/UI/ChatTopBar.swift")
-        #expect(topBar.contains(".windowDragSurface()"))
-        let sidebar = try Self.source("Sources/LuluBot/UI/SidebarView.swift")
-        #expect(sidebar.contains(".windowDragSurface()"))
-        let projectWindow = try Self.source("Sources/LuluBot/UI/ProjectWindowViews.swift")
-        #expect(projectWindow.contains(".windowDragSurface()"))
+        // 不允许在纯 AppKit 窗口的顶栏 / 侧栏头部使用 WindowDragGesture（会把整块标题栏标为拦截区）
+        for path in [
+            "Sources/LuluBot/UI/DesignSystem.swift",
+            "Sources/LuluBot/UI/ChatTopBar.swift",
+            "Sources/LuluBot/UI/SidebarView.swift",
+            "Sources/LuluBot/UI/ProjectWindowViews.swift",
+        ] {
+            let content = try Self.source(path)
+            #expect(!content.contains("WindowDragGesture"), "\(path) 不应使用 WindowDragGesture")
+            #expect(!content.contains("windowDragSurface"), "\(path) 不应使用 windowDragSurface")
+        }
+
+        // 铺满标题栏的纯色背景必须禁止命中拦截，避免挡住 AppKit 原生标题栏拖动
+        for path in [
+            "Sources/LuluBot/UI/SidebarView.swift",
+            "Sources/LuluBot/UI/ProjectWindowViews.swift",
+        ] {
+            let content = try Self.source(path)
+            #expect(content.contains(".allowsHitTesting(false)"), "\(path) 背景层应禁止命中拦截")
+        }
+
+        // 离屏验证纯 AppKit FloatingPanel（主窗口与独立窗口）中，顶栏与侧栏头部空白处不被标题栏拦截区吞掉
+        _ = NSApplication.shared
+        let topBarView = GlassEffectContainer(spacing: DS.Spacing.xl) {
+            HStack(spacing: DS.Spacing.xl) {
+                HStack(spacing: 0) {}
+                    .fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {} label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: WindowLayout.controlHeight, height: WindowLayout.controlHeight)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+            }
+        }
+        .padding(.top, WindowLayout.edgeVerticalInset)
+        .padding(.horizontal, WindowLayout.edgeHorizontalInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+        let sidebarHeaderView = VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                Button {} label: {
+                    Image(systemName: "plus")
+                        .frame(width: SidebarMetrics.createButtonSize, height: SidebarMetrics.createButtonSize)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+            }
+            .frame(height: WindowLayout.controlHeight)
+            .padding(.top, WindowLayout.edgeVerticalInset)
+            .padding(.horizontal, SidebarMetrics.horizontalPadding)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            DS.Surface.sidebarBackground
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+
+        for allowsFullScreenSpace in [false, true] {
+            let topBarPanel = FloatingPanel(
+                rootView: topBarView,
+                initialSize: NSSize(width: 800, height: 500),
+                minSize: NSSize(width: 400, height: 300),
+                allowsFullScreenSpace: allowsFullScreenSpace
+            )
+            topBarPanel.contentView?.layoutSubtreeIfNeeded()
+            if let contentView = topBarPanel.contentView {
+                let topRect = NSRect(x: 0, y: 0, width: contentView.bounds.width, height: ChatTopBarMetrics.height)
+                let desc = Self.titlebarDragBlockingRegion(in: contentView, rect: topRect).map { String(describing: $0) } ?? ""
+                #expect(!desc.contains("[0 ") && !desc.contains("800 "), "顶栏空白区被拦截：\(desc)")
+            }
+            topBarPanel.close()
+        }
+
+        let sidebarPanel = FloatingPanel(
+            rootView: sidebarHeaderView,
+            initialSize: NSSize(width: WindowLayout.sidebarWidth, height: 500),
+            minSize: NSSize(width: WindowLayout.sidebarMinWidth, height: 300)
+        )
+        sidebarPanel.contentView?.layoutSubtreeIfNeeded()
+        if let contentView = sidebarPanel.contentView {
+            let topRect = NSRect(x: 0, y: 0, width: contentView.bounds.width, height: ChatTopBarMetrics.height)
+            let desc = Self.titlebarDragBlockingRegion(in: contentView, rect: topRect).map { String(describing: $0) } ?? ""
+            #expect(!desc.contains("[0 "), "侧栏标题栏空白区被拦截：\(desc)")
+        }
+        sidebarPanel.close()
     }
 
     @Test("HoverHighlightModifier 高亮判定保持原有语义：悬停、启用且允许高亮才显示")

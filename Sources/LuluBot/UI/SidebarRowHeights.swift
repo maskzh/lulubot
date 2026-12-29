@@ -84,14 +84,14 @@ enum SidebarRowHeights {
             let bot = sampleBot()
             let data = ConversationListItemData(
                 bot: bot,
-                subtitle: "准备就绪",
+                subtitle: "这是一段用于测高的双行中文摘要内容，覆盖混排最大行高与截断场景",
                 lastActivity: Date(timeIntervalSince1970: 1_800_000_000),
-                isPinned: false,
-                unreadCount: 0,
+                isPinned: true,
+                unreadCount: 99,
                 badgeState: .idle,
-                agent: nil,
-                modelSummary: nil,
-                enabledScheduleCount: 0,
+                agent: ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex),
+                modelSummary: BotModelSummary(displayName: "Flash", rawModelId: "deepseek-chat", effort: .medium),
+                enabledScheduleCount: 2,
                 scheduleAlertLevel: nil
             )
             return AnyView(SidebarConversationRow(
@@ -179,20 +179,20 @@ enum SidebarRowHeights {
         }
     }
 
-    /// 对话行样本 Bot
+    /// 对话行样本 Bot（覆盖 Lulu 头像与全装饰标题行）
     private static func sampleBot() -> Bot {
-        Bot(id: "sample-bot", name: "示例 Bot", agentId: "codex", workspacePath: "/tmp/sample-bot")
+        Bot(id: "sample-bot", name: "示例 Bot", agentId: "codex", workspacePath: "/tmp/sample-bot", avatar: Bot.luluAvatar)
     }
 
-    /// 项目行样本数据
+    /// 项目行样本数据（含未读角标，确保固定行高覆盖最满形态）
     private static func sampleProjectData() -> ProjectListItemData {
         let project = Project(id: "sample-project", name: "示例项目", leadBotId: "sample-bot")
         let overview = ProjectOverview(
             project: project,
             leadName: "示例 Bot",
-            memberCount: 1,
-            isBusy: false,
-            unreadCount: 0
+            memberCount: 3,
+            isBusy: true,
+            unreadCount: 99
         )
         return ProjectListItemData(
             project: project,
@@ -201,7 +201,7 @@ enum SidebarRowHeights {
         )
     }
 
-    /// 项目会话子行样本数据
+    /// 项目会话子行样本数据（含跨 Bot 派单前缀、双行中文摘要与未读角标）
     private static func sampleProjectHomeRow() -> ProjectHomeRow {
         let bot = sampleBot()
         let thread = BotThread(
@@ -215,11 +215,11 @@ enum SidebarRowHeights {
             thread: thread,
             bot: bot,
             dispatcher: nil,
-            statusLevel: .idle,
-            statusText: "空闲",
-            prefixText: nil,
-            summary: "最新回复摘要",
-            unreadCount: 0,
+            statusLevel: .waitingConfirmation,
+            statusText: "等你确认",
+            prefixText: "Lumi",
+            summary: "这是一段用于测高的双行中文会话摘要内容，确保未读角标与双行预览不会超出固定行高",
+            unreadCount: 99,
             isClosed: false,
             lastActiveAt: Date(timeIntervalSince1970: 1_800_000_000)
         )

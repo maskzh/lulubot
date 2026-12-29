@@ -60,8 +60,12 @@ struct MacSidebarPane: View {
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 不透明纯色侧栏：铺满整高（含红绿灯标题栏区域），右缘用极细分割线与主区区分
-        .background(DS.Surface.sidebarBackground.ignoresSafeArea())
+        // 不透明纯色侧栏：铺满整高（含红绿灯标题栏区域），禁止底色层拦截命中以免挡住 AppKit 原生标题栏拖动
+        .background {
+            DS.Surface.sidebarBackground
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(DS.Stroke.sidebarSeparator)
@@ -283,7 +287,6 @@ private struct SidebarHeader: View {
             }
             .frame(height: WindowLayout.controlHeight)
             .padding(.top, WindowLayout.edgeVerticalInset)
-            .windowDragSurface()
             SidebarSectionSwitcher(state: state)
         }
         .padding(.horizontal, SidebarMetrics.horizontalPadding)

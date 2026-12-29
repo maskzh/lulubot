@@ -78,20 +78,6 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
     let scrollView = SidebarScrollView()
     let tableView = SidebarTableView()
     private let tableMenu = SidebarTableMenu()
-    /// 顶部边缘柔化：以侧栏不透明底色融底
-    private let topFade = EdgeFadeView(
-        edge: .top,
-        edgeInset: 0,
-        feather: SidebarMetrics.edgeFadeHeight,
-        color: { DS.Surface.sidebarBackgroundNSColor }
-    )
-    /// 底部边缘柔化：以侧栏不透明底色融底
-    private let bottomFade = EdgeFadeView(
-        edge: .bottom,
-        edgeInset: 0,
-        feather: SidebarMetrics.edgeFadeHeight,
-        color: { DS.Surface.sidebarBackgroundNSColor }
-    )
 
     /// 当前列表模式
     private(set) var mode: SidebarListMode = .conversations
@@ -126,32 +112,17 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         let root = NSView()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = tableView
+        scrollView.borderType = .noBorder
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = false
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsets(top: DS.Spacing.sm, left: 0, bottom: DS.Spacing.sm, right: 0)
-        scrollView.contentView.postsBoundsChangedNotifications = true
-        scrollView.contentView.postsFrameChangedNotifications = true
         root.addSubview(scrollView)
-        topFade.translatesAutoresizingMaskIntoConstraints = false
-        bottomFade.translatesAutoresizingMaskIntoConstraints = false
-        topFade.alphaValue = 0
-        bottomFade.alphaValue = 0
-        root.addSubview(topFade)
-        root.addSubview(bottomFade)
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             scrollView.topAnchor.constraint(equalTo: root.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            topFade.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            topFade.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            topFade.topAnchor.constraint(equalTo: root.topAnchor),
-            topFade.heightAnchor.constraint(equalToConstant: SidebarMetrics.edgeFadeHeight),
-            bottomFade.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            bottomFade.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            bottomFade.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            bottomFade.heightAnchor.constraint(equalToConstant: SidebarMetrics.edgeFadeHeight),
         ])
         view = root
     }
@@ -175,18 +146,6 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
             )
         }
         tableView.menu = tableMenu.menu
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(scrollGeometryDidChange),
-            name: NSView.boundsDidChangeNotification,
-            object: scrollView.contentView
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(scrollGeometryDidChange),
-            name: NSView.frameDidChangeNotification,
-            object: scrollView.contentView
-        )
         startObserving(forceReload: true)
     }
 
@@ -199,25 +158,6 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
                 column.width = width
             }
         }
-        updateEdgeFadeVisibility()
-    }
-
-    @objc private func scrollGeometryDidChange() {
-        updateEdgeFadeVisibility()
-    }
-
-    /// 仅在顶部 / 底部确实有内容滚出可视区时显示柔化渐隐，避免静止在顶 / 底时压暗首尾行
-    private func updateEdgeFadeVisibility() {
-        let clip = scrollView.contentView
-        let topLimit = -scrollView.contentInsets.top
-        let showsTop = clip.bounds.origin.y > topLimit + 1
-        let docHeight = tableView.frame.height
-        let visibleBottom = clip.bounds.maxY - scrollView.contentInsets.bottom
-        let showsBottom = docHeight > visibleBottom + 1
-        let nextTop: CGFloat = showsTop ? 1 : 0
-        let nextBottom: CGFloat = showsBottom ? 1 : 0
-        if topFade.alphaValue != nextTop { topFade.alphaValue = nextTop }
-        if bottomFade.alphaValue != nextBottom { bottomFade.alphaValue = nextBottom }
     }
 
     /// 外部模式变化（对话 / 项目 / 搜索切换）：跨模式整表重载并重建结构观察
@@ -348,7 +288,6 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         if reload {
             rows = newRows
             tableView.reloadData()
-            updateEdgeFadeVisibility()
             return
         }
         let plan = SidebarRowDiff.plan(from: rows, to: newRows, crossMode: false)
@@ -356,7 +295,6 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         rows = newRows
         if plan.reloads {
             tableView.reloadData()
-            updateEdgeFadeVisibility()
             return
         }
         NSAnimationContext.beginGrouping()
@@ -373,7 +311,6 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         }
         tableView.endUpdates()
         NSAnimationContext.endGrouping()
-        updateEdgeFadeVisibility()
     }
 
     // MARK: - NSTableView

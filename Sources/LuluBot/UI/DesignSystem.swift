@@ -93,14 +93,3 @@ extension SheetHeader where Trailing == EmptyView {
         self.init(title: title, onClose: onClose) { EmptyView() }
     }
 }
-
-extension View {
-    /// 标题栏 / 顶栏空白处的窗口拖动热区（窗口不开启整窗背景拖动，只能从标题栏或工具栏拖动）
-    func windowDragSurface() -> some View {
-        background {
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(WindowDragGesture())
-        }
-    }
-}

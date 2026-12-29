@@ -763,15 +763,6 @@ public extension DS.Surface {
             return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
         }
     }
-
-    /// 纯色侧栏底色的 AppKit 取值：与 `sidebarBackground` 同源，供侧栏滚动边缘渐隐层融底
-    static var sidebarBackgroundNSColor: NSColor {
-        NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let c = isDark ? DS.Surface.sidebarBackgroundDark : DS.Surface.sidebarBackgroundLight
-            return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
-        }
-    }
 }
 
 public extension DS.SemanticColor {

@@ -39,7 +39,7 @@ public struct BotScheduleBadge: View {
             }
             .foregroundStyle(foregroundColor)
             .padding(.horizontal, DS.Spacing.sm)
-            .padding(.vertical, DS.Spacing.xxs)
+            .padding(.vertical, DS.Control.modelTagVerticalPadding)
             .background(backgroundStyle, in: Capsule())
             .fixedSize()
         }
@@ -84,7 +84,7 @@ public struct BotThreadBadge: View {
             }
             .foregroundStyle(hasOtherActivity ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.secondary))
             .padding(.horizontal, DS.Spacing.sm)
-            .padding(.vertical, DS.Spacing.xxs)
+            .padding(.vertical, DS.Control.modelTagVerticalPadding)
             .background(hasOtherActivity ? BrandTheme.subtleTintFill : AnyShapeStyle(.fill.tertiary), in: Capsule())
             .fixedSize()
             .accessibilityLabel(

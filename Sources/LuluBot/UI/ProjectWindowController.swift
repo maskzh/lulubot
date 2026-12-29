@@ -179,7 +179,9 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
                         in: self.projectWindowState
                     )
                 }
-                .background(DS.Surface.pageBackground)
+                .background {
+                    DS.Surface.pageBackground.allowsHitTesting(false)
+                }
                 .environment(\.remoteFiles, context.remoteFiles)
             )
         }

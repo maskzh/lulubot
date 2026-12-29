@@ -216,6 +216,8 @@ private struct ProjectsEmptyView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(DS.Surface.pageBackground)
+        .background {
+            DS.Surface.pageBackground.allowsHitTesting(false)
+        }
     }
 }

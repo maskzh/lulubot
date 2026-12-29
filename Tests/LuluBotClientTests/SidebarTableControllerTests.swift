@@ -353,6 +353,113 @@ struct SidebarTableControllerTests {
         #expect(SidebarRowHeights.height(for: .project(projectHome)) == SidebarRowHeights.height(for: .archivedProject(home("p2"))))
     }
 
+    @Test("定时胶囊与模型标签不撑高标题行，且全装饰对话行高度不超过侧栏固定行高")
+    func badgesDoNotInflateTitleRowOrOverflowFixedRowHeight() {
+        _ = NSApplication.shared
+        let rowWidth = WindowLayout.sidebarWidth - SidebarMetrics.listHorizontalPadding * 2
+
+        func measureHeight<V: View>(_ view: V, width: CGFloat? = nil) -> CGFloat {
+            let root: AnyView = width.map { AnyView(view.frame(width: $0)) } ?? AnyView(view)
+            let host = NSHostingView(rootView: root)
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+
+        let headlineHeight = measureHeight(Text("Lulu").font(.headline).lineLimit(1))
+        let deepseekTagHeight = measureHeight(BotModelTag(summary: BotModelSummary(
+            displayName: "Flash",
+            rawModelId: "deepseek-chat",
+            effort: .medium
+        )))
+        let claudeTagHeight = measureHeight(BotModelTag(summary: BotModelSummary(
+            displayName: "Opus",
+            rawModelId: "claude-opus-4-6",
+            effort: .high
+        )))
+        let scheduleBadgeHeight = measureHeight(BotScheduleBadge(enabledCount: 2))
+        let scheduleAlertHeight = measureHeight(BotScheduleBadge(enabledCount: 0, alertLevel: .error))
+
+        #expect(
+            deepseekTagHeight <= headlineHeight,
+            "BotModelTag(deepseek=\(deepseekTagHeight), claude=\(claudeTagHeight)) 不应撑高 .headline(\(headlineHeight))"
+        )
+        #expect(
+            scheduleBadgeHeight <= headlineHeight,
+            "BotScheduleBadge(\(scheduleBadgeHeight)) 不应撑高 .headline(\(headlineHeight))"
+        )
+        #expect(
+            scheduleAlertHeight <= headlineHeight,
+            "告警态 BotScheduleBadge(\(scheduleAlertHeight)) 不应撑高 .headline(\(headlineHeight))"
+        )
+
+        // 构造含 Lulu 头像 + Agent 图标 + DeepSeek 模型标签 + 定时任务胶囊 + 置顶 + 2 行中文摘要 + 未读角标的全装饰对话行
+        let bot = Bot(id: "lulu", name: "Lulu", agentId: "codex", workspacePath: "/tmp/lulu", avatar: Bot.luluAvatar)
+        let agent = ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)
+        let modelOnlyData = ConversationListItemData(
+            bot: bot,
+            subtitle: "今日日程 (12-29)：无 未完成提醒 使用GG给GV发短信（双向保号）· 到期提醒测试溢出",
+            lastActivity: Date(timeIntervalSince1970: 1_800_000_000),
+            isPinned: false,
+            unreadCount: 0,
+            badgeState: .idle,
+            agent: agent,
+            modelSummary: BotModelSummary(
+                displayName: "Flash",
+                rawModelId: "deepseek-chat",
+                effort: .medium
+            ),
+            enabledScheduleCount: 0,
+            scheduleAlertLevel: nil
+        )
+        let fullData = ConversationListItemData(
+            bot: bot,
+            subtitle: "今日日程 (12-29)：无 未完成提醒 使用GG给GV发短信（双向保号）· 到期提醒测试溢出",
+            lastActivity: Date(timeIntervalSince1970: 1_800_000_000),
+            isPinned: true,
+            unreadCount: 12,
+            badgeState: .idle,
+            agent: agent,
+            modelSummary: BotModelSummary(
+                displayName: "Flash",
+                rawModelId: "deepseek-chat",
+                effort: .medium
+            ),
+            enabledScheduleCount: 2,
+            scheduleAlertLevel: nil
+        )
+        let modelOnlyRow = SidebarConversationRow(
+            data: modelOnlyData,
+            ref: ref("lulu"),
+            isSelected: false,
+            showsServerName: false,
+            serverName: "",
+            help: "Lulu",
+            onSelect: {},
+            onOpenWindow: {}
+        )
+        let fullRow = SidebarConversationRow(
+            data: fullData,
+            ref: ref("lulu"),
+            isSelected: true,
+            showsServerName: false,
+            serverName: "",
+            help: "Lulu",
+            onSelect: {},
+            onOpenWindow: {}
+        )
+        let modelOnlyRowHeight = ceil(measureHeight(modelOnlyRow, width: rowWidth))
+        let fullRowHeight = ceil(measureHeight(fullRow, width: rowWidth))
+        let fixedHeight = SidebarRowHeights.height(for: .conversation(ref("lulu")))
+        #expect(
+            fullRowHeight <= fixedHeight,
+            "全装饰对话行高度(\(fullRowHeight)) / 仅模型标签行(\(modelOnlyRowHeight)) 超过 SidebarRowHeights 固定行高(\(fixedHeight))"
+        )
+        #expect(
+            fullRowHeight == modelOnlyRowHeight,
+            "全装饰对话行(\(fullRowHeight)) 应与仅模型标签行(\(modelOnlyRowHeight)) 严格等高"
+        )
+    }
+
     // MARK: - 源码守卫
 
     @Test("侧栏列表已移除违规滚动边缘效果，表格行不再挂载 NativeContextMenuOverlay")
@@ -388,12 +495,8 @@ struct SidebarTableControllerTests {
         #expect(menu.contains("NSMenuDelegate"))
         #expect(menu.contains("func menuNeedsUpdate"))
 
-        // 侧栏边缘柔化复用 EdgeFadeView 并传入侧栏底色
-        let edgeFade = try Self.source("Sources/LuluBot/UI/EdgeFade.swift")
-        #expect(edgeFade.contains("color: @escaping () -> NSColor = { DS.Surface.pageBackgroundNSColor }"))
-        let tokens = try Self.source("Sources/LuluBotDesign/DesignTokens.swift")
-        #expect(tokens.contains("sidebarBackgroundNSColor"))
-        #expect(controller.contains("DS.Surface.sidebarBackgroundNSColor"))
+        // 侧栏列表上下均有实心控件与分割线，不再叠加边缘渐隐阴影遮罩
+        #expect(!controller.contains("EdgeFadeView"))
     }
 }
 #endif

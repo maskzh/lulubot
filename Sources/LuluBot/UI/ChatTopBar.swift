@@ -20,7 +20,6 @@ struct ChatTopBarChrome: ViewModifier {
             .padding(.top, WindowLayout.edgeVerticalInset)
             .padding(.horizontal, WindowLayout.edgeHorizontalInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .windowDragSurface()
             .environment(\.remoteFiles, context.remoteFiles)
     }
 }

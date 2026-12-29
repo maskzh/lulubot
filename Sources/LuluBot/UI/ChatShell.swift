@@ -137,7 +137,9 @@ final class MainWindowController: NSSplitViewController {
             Task { @MainActor in self?.observeOnboarding() }
         }
         if needsOnboarding, onboarding == nil {
-            let host = NSHostingView(rootView: AnyView(OnboardingView(state: state).background(DS.Surface.pageBackground)))
+            let host = NSHostingView(rootView: AnyView(
+                OnboardingView(state: state).background { DS.Surface.pageBackground.allowsHitTesting(false) }
+            ))
             host.sizingOptions = []
             host.frame = view.bounds
             host.autoresizingMask = [.width, .height]

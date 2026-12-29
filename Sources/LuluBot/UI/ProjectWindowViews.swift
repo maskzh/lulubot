@@ -34,7 +34,11 @@ struct ProjectWindowSidebar: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(DS.Surface.sidebarBackground.ignoresSafeArea())
+        .background {
+            DS.Surface.sidebarBackground
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(DS.Stroke.sidebarSeparator)
@@ -73,7 +77,6 @@ struct ProjectWindowSidebar: View {
             }
             .frame(height: WindowLayout.controlHeight)
             .padding(.top, WindowLayout.edgeVerticalInset)
-            .windowDragSurface()
             if let project, let connection {
                 projectInfoRow(project: project, connection: connection)
             }

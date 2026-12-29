@@ -36,8 +36,6 @@ enum SidebarMetrics {
     static let projectTreeIndent: CGFloat = DS.Spacing.xl
     /// 列表行描述固定占位行数（避免实时动态长短变化引起行高抖动，与 iOS 保持一致）
     static let previewLineLimit = 2
-    /// 侧栏滚动列表顶部 / 底部边缘柔化区高度（仅在内容滚出边界时淡入，不压暗首尾正常展示行）
-    static let edgeFadeHeight: CGFloat = DS.Spacing.lg
     /// 搜索结果分组之间额外留白：补足表格统一行间距之外的组间距离
     static let searchGroupGap: CGFloat = DS.Spacing.xl - rowSpacing
 }
