@@ -229,7 +229,7 @@
    - 所有注入都落在 Bot 自己的工作目录：Claude Code `.claude/settings.local.json`、`.mcp.json`；Codex `.codex/hooks.json`；agy `.agents/plugins/lulubot`；Pi `.pi/mcp.json`（鹿鹿的 MCP 设 `exposure: direct` 与长超时）与 `.pi/extensions/lulubot-progress.ts`（Pi 没有命令式钩子，由扩展把生命周期事件按 Claude Code 钩子格式转给入口脚本）；共用入口脚本 `.lulubot/progress-hook.sh`。Pi 自己上报 OSC 7501（启动时设 `PI_PROGRAM_STATUS=1`），`msg` 是会话标题，与 agy 一样不展示。
    - 记忆工具（`bot_memory_search/list/save/update/delete`，记忆组 `BotToolGroup.memory`）在 server 内按次调用内置 `ai-memory` CLI（`AIMemoryCLI`，独立 HOME，新记忆一律存为 long），权限与搜索在 `BotMemory`：普通 Bot 只能增删改自己的命名空间、可读共享（`shared`），共享记忆只有 Lead 能写，Lead 可读写任意命名空间；ai-memory 的全文检索切不开中文，搜索在 Swift 里按子串匹配。不再注入独立的 memory MCP，旧配置里的 `memory` 条目会被清掉。关闭记忆组时同时去掉记忆工具、指令模板里的记忆段落与召回钩子。
    - 记忆召回（`MemoryBootHook`）：Claude Code / Codex / agy 的 `SessionStart` 调用 `.lulubot/memory-boot.sh`（agy 带参数 `agy`，输出 `injectSteps` 系统消息 JSON，任何情况都输出合法 JSON），以独立 HOME 执行内置 `ai-memory boot --quiet --namespace <bot.memoryNamespace>`，召回结果注入会话上下文。记忆库不存在、本 Bot 无记忆（boot 会回退到全局记忆，所有 Bot 共用一个库会串记忆）、ai-memory 缺失时一律静默空输出（agy 输出 `{}`）。
-   - 需要改变 Agent 行为的设置一律用只对本次会话生效的启动参数：Codex `-c`（MCP、目录信任、`features.codex_hooks`），agy `--settings`，Pi `--approve`（只对本次信任工作目录），Claude Code `--allowedTools` 等。Pi 的记忆召回暂未接入（记忆工具照常可用）。
+   - 需要改变 Agent 行为的设置一律用只对本次会话生效的启动参数：Codex `-c`（MCP、目录信任）与 `--enable hooks`，agy `--settings`，Pi `--approve`（只对本次信任工作目录），Claude Code `--allowedTools` 等。Pi 的记忆召回暂未接入（记忆工具照常可用）。
    - 读取用户目录只读（如列出 `~/.agents/skills`）。
    - 已确认的例外：Claude Code 启动时的「信任此目录」确认由运行时代为按下，Claude 会把 Bot 工作目录的信任记录写入它自己的配置（用户已授权）。
 2. **钩子注入遵循高性能、不阻塞、可兼容、异常处理**：

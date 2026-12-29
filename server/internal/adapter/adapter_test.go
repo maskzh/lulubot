@@ -354,11 +354,11 @@ func TestLaunchAndSubagentCommands(t *testing.T) {
 		t.Fatalf("Claude 恢复命令异常: %s", joined)
 	}
 
-	// Codex 恢复指定会话 ID 并带 HTTP MCP 参数与 codex_hooks
+	// Codex 恢复指定会话 ID 并带 HTTP MCP 参数与 --enable hooks
 	codexThread := makeThread("th-codex", protocol.IntegrationCodex, "cx-42")
 	codexCmd := LaunchCommand(codexThread, bot, codex, helpers, LaunchOptions{})
 	codexJoined := strings.Join(codexCmd, " ")
-	if !strings.Contains(codexJoined, "codex resume cx-42") || !strings.Contains(codexJoined, "features.codex_hooks=true") || !strings.Contains(codexJoined, `mcp_servers.lulubot.url="http://127.0.0.1:7789/mcp/uuid-1"`) {
+	if !strings.Contains(codexJoined, "codex resume cx-42") || !containsPair(codexCmd, "--enable", "hooks") || strings.Contains(codexJoined, "features.codex_hooks") || !strings.Contains(codexJoined, `mcp_servers.lulubot.url="http://127.0.0.1:7789/mcp/uuid-1"`) {
 		t.Fatalf("Codex 恢复命令异常: %s", codexJoined)
 	}
 
@@ -446,10 +446,16 @@ func TestLaunchCommandSessionIDPlaceholders(t *testing.T) {
 	if slices.Contains(codexFresh, "resume") || slices.Contains(codexFresh, "--last") {
 		t.Fatalf("Codex 首次启动不应带恢复参数: %v", codexFresh)
 	}
+	if !containsPair(codexFresh, "--enable", "hooks") || strings.Contains(strings.Join(codexFresh, " "), "features.codex_hooks") {
+		t.Fatalf("Codex 首次启动应带 --enable hooks 且不含 features.codex_hooks: %v", codexFresh)
+	}
 	codexResume := LaunchCommand(makeThread(protocol.IntegrationCodex, protocol.ThreadSessionBound, "cx-42"), bot, codex, helpers, LaunchOptions{})
 	noPlaceholder("Codex 恢复", codexResume)
 	if !containsPair(codexResume, "resume", "cx-42") || slices.Contains(codexResume, "--last") {
 		t.Fatalf("Codex 恢复应使用记录的会话 ID: %v", codexResume)
+	}
+	if !containsPair(codexResume, "--enable", "hooks") || strings.Contains(strings.Join(codexResume, " "), "features.codex_hooks") {
+		t.Fatalf("Codex 恢复应带 --enable hooks 且不含 features.codex_hooks: %v", codexResume)
 	}
 
 	// AGY：未绑定冷启动不带恢复参数且不含 --continue；已绑定用 --conversation

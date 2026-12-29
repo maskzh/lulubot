@@ -503,7 +503,7 @@ func LaunchCommand(thread protocol.Thread, bot protocol.Bot, agent protocol.Exte
 	case protocol.IntegrationCodex:
 		argv = append(argv,
 			"-c", fmt.Sprintf("mcp_servers.%s.tool_timeout_sec=%d", ManagedMCPServerName, RenderCardTimeoutSeconds),
-			"-c", "features.codex_hooks=true",
+			"--enable", "hooks",
 		)
 	case protocol.IntegrationClaudeCode:
 		extraEnv = append(extraEnv, "MCP_TOOL_TIMEOUT="+strconv.Itoa(RenderCardTimeoutSeconds*1000))
