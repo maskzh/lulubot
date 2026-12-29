@@ -56,6 +56,12 @@ struct DesignTokenUsageTests {
     private static let swiftUIMenuCallPattern = #"(?<![A-Za-z0-9_])Menu\("#
     /// SwiftUI 右键 / 长按菜单修饰符
     private static let swiftUIContextMenuPattern = #"\.contextMenu\b"#
+    /// 列表左右滑（Swipe Actions）扫描目录
+    private static let swipeScanDirectories = ["Sources/LuluBotDesign", "Apps/iOS"]
+    /// 列表左右滑抽屉按钮禁止出现的图标写法
+    private static let swipeForbiddenIconTokens = ["Label(", "systemImage:", "Image("]
+    /// 列表左右滑抽屉按钮允许的 tint 来源前缀
+    private static let swipeAllowedTintPrefix = "DS.SwipeAction."
 
     /// 枚举 UI 目录下所有 Swift 源码文件（返回相对路径与 URL）
     private static func uiSwiftFiles() -> [(relativePath: String, url: URL)] {
@@ -264,5 +270,63 @@ struct DesignTokenUsageTests {
             }
         }
         #expect(offenders.isEmpty, "菜单请改用 LuluBotDesign 的 MenuModel 与原生渲染器（MenuModel.swift / NativeMenuButton / nativeContextActions）：\(offenders)")
+    }
+
+    /// 读取括号内参数文本（`start` 指向左括号之后），遇同层右括号结束
+    private static func parenthesizedArgument(after start: String.Index, in code: String) -> String {
+        var depth = 1
+        var index = start
+        var argument = ""
+        while index < code.endIndex {
+            let char = code[index]
+            if char == "(" { depth += 1 }
+            if char == ")" {
+                depth -= 1
+                if depth == 0 { break }
+            }
+            argument.append(char)
+            index = code.index(after: index)
+        }
+        return argument
+    }
+
+    @Test("列表左右滑抽屉统一纯文字按钮，颜色只取 DS.SwipeAction 或 role: .destructive")
+    func swipeActionsUsePlainTextAndSharedTokens() throws {
+        var offenders: [String] = []
+        for directory in Self.swipeScanDirectories {
+            let base = Self.repoRoot.appendingPathComponent(directory)
+            guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
+            for case let url as URL in files where url.pathExtension == "swift" {
+                let relative = String(url.path.dropFirst(Self.repoRoot.path.count + 1))
+                let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+                var depth = 0
+                for (index, line) in lines.enumerated() {
+                    let code = Self.stripLineComment(line)
+                    if depth == 0 {
+                        guard code.contains(".swipeActions") else { continue }
+                    }
+                    // 统计花括号配对，确定当前 .swipeActions 代码块的起止行
+                    let opens = code.filter { $0 == "{" }.count
+                    let closes = code.filter { $0 == "}" }.count
+                    if depth > 0 || code.contains(".swipeActions") {
+                        for icon in Self.swipeForbiddenIconTokens where code.contains(icon) {
+                            offenders.append("\(relative):\(index + 1) 禁止图标 \(icon)")
+                        }
+                        // 裸 .tint(...) 只允许引用 DS.SwipeAction
+                        var searchRange = code.startIndex..<code.endIndex
+                        let needle = ".tint("
+                        while let range = code.range(of: needle, range: searchRange) {
+                            let argument = Self.parenthesizedArgument(after: range.upperBound, in: code)
+                            if !argument.contains(Self.swipeAllowedTintPrefix) {
+                                offenders.append("\(relative):\(index + 1) 裸 .tint( 请改用 DS.SwipeAction")
+                            }
+                            searchRange = range.upperBound..<code.endIndex
+                        }
+                    }
+                    depth = max(0, depth + opens - closes)
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "列表左右滑抽屉按钮请用纯文字 Button 与 DS.SwipeAction / role: .destructive：\(offenders)")
     }
 }

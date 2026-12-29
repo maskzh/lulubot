@@ -144,22 +144,18 @@ public struct ProjectHomeView: View {
             .tint(.primary)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if canComplete {
-                    Button {
+                    Button(L("完成", "Complete")) {
                         Task { @MainActor in _ = await session.closeThread(threadId: row.thread.id) }
-                    } label: {
-                        Label(L("完成", "Complete"), systemImage: "checkmark.circle")
                     }
-                    .tint(.gray)
+                    .tint(DS.SwipeAction.neutral)
                 }
             }
             .swipeActions(edge: .leading, allowsFullSwipe: false) {
                 if isActive {
-                    Button {
+                    Button(L("重命名", "Rename")) {
                         beginRename(row.thread)
-                    } label: {
-                        Label(L("重命名", "Rename"), systemImage: "pencil")
                     }
-                    .tint(.gray)
+                    .tint(DS.SwipeAction.neutral)
                 }
             }
             .nativeContextActions { rowMenu(row, isActive: isActive) },

@@ -321,6 +321,16 @@ public enum DS {
         public static let hoverBorder: Color = .primary.opacity(0.22)
     }
 
+    /// 列表左右滑（Swipe Actions）抽屉背景色：唯一数据源；破坏性删除走系统 `role: .destructive`，不在此重复定义红色
+    public enum SwipeAction {
+        /// 主操作：置顶、立即执行
+        public static let primary: Color = BrandTheme.accent
+        /// 状态切换：暂停 / 启用
+        public static let toggle: Color = .orange
+        /// 中性操作：取消置顶、重命名、完成 / 关闭会话
+        public static let neutral: Color = .gray
+    }
+
     /// 表面高亮底色（遵循 macOS 27 Liquid Glass 轻半透明中性选态）
     public enum Surface {
         /// 全局页面底色的浅色值：参考 ChatGPT 浅色画布实测 sRGB #FCFCFC（替代刺眼的原生纯白）

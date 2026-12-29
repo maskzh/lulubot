@@ -295,8 +295,8 @@ struct BotListView: View {
         .listRowBackground(DS.Surface.pageBackground)
         // 同「信息」App：右滑置顶（纯文字抽屉按钮，品牌焦糖色置顶、柔和中性灰取消置顶），长按菜单也能置顶与标已读/未读
         .swipeActions(edge: .leading) {
-            pinButton(entry.target, session: session, showsIcon: false)
-                .tint(mirror.isPinned(entry.target.id) ? Color.secondary : BrandTheme.accent)
+            pinButton(entry.target, session: session)
+                .tint(mirror.isPinned(entry.target.id) ? DS.SwipeAction.neutral : DS.SwipeAction.primary)
         }
         .nativeContextActions {
             let target = entry.target
@@ -325,17 +325,10 @@ struct BotListView: View {
     }
 
     @ViewBuilder
-    private func pinButton(_ target: ChatTarget, session: EngineSession, showsIcon: Bool = true) -> some View {
+    private func pinButton(_ target: ChatTarget, session: EngineSession) -> some View {
         let pinned = session.mirror.isPinned(target.id)
-        let title = pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")
-        if showsIcon {
-            Button(title, systemImage: pinned ? "pin.slash" : "pin") {
-                if let request = session.mirror.togglePin(target.id) { session.perform(request) }
-            }
-        } else {
-            Button(title) {
-                if let request = session.mirror.togglePin(target.id) { session.perform(request) }
-            }
+        Button(pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin")) {
+            if let request = session.mirror.togglePin(target.id) { session.perform(request) }
         }
     }
 

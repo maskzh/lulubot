@@ -150,9 +150,10 @@ public struct ThreadSwitcherList: View {
                         #if os(iOS)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             if allowsEditing && !item.thread.isDefault {
-                                Button(L("关闭", "Close"), role: .destructive) {
+                                Button(L("关闭", "Close")) {
                                     onClose(item.thread)
                                 }
+                                .tint(DS.SwipeAction.neutral)
                             }
                         }
                         #endif

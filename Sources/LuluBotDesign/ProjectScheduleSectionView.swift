@@ -64,11 +64,11 @@ public struct ProjectScheduleSectionView: View {
                     Button(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")) {
                         session.toggleScheduleEnabled(schedule)
                     }
-                    .tint(.orange)
+                    .tint(DS.SwipeAction.toggle)
                 }
                 .swipeActions(edge: .leading, allowsFullSwipe: false) {
                     Button(L("立即执行", "Run Now")) { session.runScheduleNow(schedule) }
-                        .tint(BrandTheme.accent)
+                        .tint(DS.SwipeAction.primary)
                 }
                 .nativeContextActions {
                     MenuModel(elements: [
