@@ -137,6 +137,9 @@ public struct BotSessionHeader: View {
         self.hasOtherThreadActivity = hasOtherThreadActivity
     }
 
+    /// 跟踪动态字号，使副标题行内 Agent 图标与 `.caption2` 文字及模型图标保持等高
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     private static let avatarSize: CGFloat = DS.Avatar.md
     /// 名称右侧 Agent 品牌图标边长（略小于正文字高，视觉克制不抢名称焦点）
     private static let agentIconSize: CGFloat = DS.FontSize.sm
@@ -170,23 +173,23 @@ public struct BotSessionHeader: View {
             HStack(spacing: Self.subtitleSpacing) {
                 // Bot 名与 Agent 图标优先完整展示，模型名空间不足时尾部截断
                 Text(bot.name)
-                    .font(.subheadline)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(1)
                 if let agent {
-                    AgentBrandIcon(agent: agent, size: Self.agentIconSize)
+                    AgentBrandIcon(agent: agent, size: ModelTagTypography.iconSize(for: dynamicTypeSize))
                         .accessibilityLabel(agent.name)
                         .layoutPriority(1)
                 }
                 if let modelSummary {
                     Text("·")
-                        .font(.subheadline)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                     ModelProviderIcon(provider: modelSummary.provider)
                     Text(modelSummary.displayName)
-                        .font(.subheadline)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -224,7 +227,7 @@ public struct BotSessionHeader: View {
                 HStack(spacing: Self.subtitleSpacing) {
                     ModelProviderIcon(provider: modelSummary.provider)
                     Text(modelSummary.displayName)
-                        .font(.subheadline)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)

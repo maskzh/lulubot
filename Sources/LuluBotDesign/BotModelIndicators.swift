@@ -7,7 +7,10 @@ import AppKit
 #endif
 
 /// 模型标签排版度量（列表模型标签与顶栏模型副标题共用）：图标高度统一对齐 `.caption2` 大写字母高度
-private enum ModelTagTypography {
+enum ModelTagTypography {
+    /// 品牌图标相对 `.caption2` 大写字高的等比放大系数（与 LobeHub 矢量图标留白视觉对齐）
+    static let iconBaseScale: CGFloat = 1.15
+
     /// 当前动态字号下 `.caption2` 大写字母的高度（与模型标签文字同字号）
     static func capHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
         #if canImport(UIKit)
@@ -16,6 +19,11 @@ private enum ModelTagTypography {
         #else
         return NSFont.preferredFont(forTextStyle: .caption2).capHeight
         #endif
+    }
+
+    /// 副标题行（`.caption2`）内品牌图标基准边长
+    static func iconSize(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        capHeight(for: dynamicTypeSize) * iconBaseScale
     }
 }
 
@@ -134,8 +142,6 @@ public struct ModelProviderIcon: View {
     public let provider: ModelProvider
     var sizeOverride: CGFloat?
 
-    /// 厂商图标整体在基线上等比放大的系数（相对 `.caption2` 大写字高）
-    private static let baseScale: CGFloat = 1.15
     /// 各厂商图标 PDF 可视范围不同，按其内部留白做光学尺寸补偿（OpenAI / Claude 满幅按 1 倍；DeepSeek 鲸鱼较扁、Gemini 宝石留白较大）
     private static let opticalScaleByProvider: [ModelProvider: CGFloat] = [
         .deepseek: 1.25,
@@ -150,9 +156,8 @@ public struct ModelProviderIcon: View {
     }
 
     private var size: CGFloat {
-        let capHeight = ModelTagTypography.capHeight(for: dynamicTypeSize)
         if let sizeOverride { return sizeOverride }
-        return capHeight * Self.baseScale * (Self.opticalScaleByProvider[provider] ?? 1)
+        return ModelTagTypography.iconSize(for: dynamicTypeSize) * (Self.opticalScaleByProvider[provider] ?? 1)
     }
 
     /// 厂商图标在资源目录里的图片名
