@@ -89,10 +89,16 @@ public enum NativeMenuBuilder {
     public static func nsMenu(_ model: MenuModel) -> NSMenu
     {
         let menu = NSMenu(title: model.title ?? "")
+        populate(model, into: menu)
+        return menu
+    }
+
+    /// 把菜单模型填充进已存在的原生菜单（供 `NSMenuDelegate.menuNeedsUpdate` 动态重建菜单项）
+    public static func populate(_ model: MenuModel, into menu: NSMenu)
+    {
         // 状态由模型决定，不让 AppKit 按响应链自动启用 / 禁用
         menu.autoenablesItems = false
         append(model.elements, to: menu, remoteFiles: model.remoteFiles)
-        return menu
     }
 
     private static func append(_ elements: [MenuElement], to menu: NSMenu, remoteFiles: RemoteFiles?) {

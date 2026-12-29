@@ -4,72 +4,41 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-// MARK: - 对话入口：跨服对话列表
+// MARK: - 对话入口：跨服对话行单元格
 
-/// 侧栏对话列表：受共享服务器筛选约束的跨服对话（置顶优先 + 最近活跃倒序）
-struct SidebarConversationList: View {
-    @Bindable var state: AppState
+/// 对话行单元格：只拿 state 与 ConversationRef，行内容在自身体内订阅镜像派生，单个 Bot 变化只重绘本行
+struct SidebarConversationCell: View {
+    let state: AppState
+    let ref: ConversationRef
     let onOpenWindow: (ConversationRef) -> Void
-    let onRequestDelete: (Bot, ConversationRef, MacConnection) -> Void
 
     var body: some View {
-        let items = state.filteredConversationItems
-        let selectedRef = state.selectedConversationRef
-        if items.isEmpty {
-            emptyHint
+        if let item = conversationItem {
+            let data = item.listItem
+            SidebarConversationRow(
+                data: data,
+                ref: item.ref,
+                isSelected: state.selectedConversationRef == item.ref,
+                showsServerName: state.isMultiServer,
+                serverName: state.serverTitle(for: item.connection.id),
+                help: help(for: item, data: data),
+                onSelect: { state.selectConversation(item.ref) },
+                onOpenWindow: { onOpenWindow(item.ref) }
+            )
+            .equatable()
+            .environment(\.remoteFiles, item.connection.session.remoteFiles)
         } else {
-            ScrollView {
-                LazyVStack(spacing: SidebarMetrics.rowSpacing) {
-                    ForEach(items, id: \.ref) { item in
-                        row(item, selectedRef: selectedRef)
-                    }
-                }
-                .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
-                .padding(.vertical, DS.Spacing.sm)
-            }
-            .scrollIndicators(.never)
-            .scrollEdgeEffectStyle(.soft, for: .all)
+            Color.clear
         }
     }
 
-    private var emptyHint: some View {
-        Group {
-            if state.activeServerFilterId != nil {
-                SidebarEmptyHint(
-                    symbol: "line.3.horizontal.decrease.circle",
-                    title: L("暂无对话", "No Chats"),
-                    message: L("切换筛选查看其他服务端", "Switch filter to view other servers")
-                )
-            } else {
-                SidebarEmptyHint(
-                    symbol: "person.crop.circle.badge.plus",
-                    title: L("还没有 Bot", "No Bots Yet"),
-                    message: L("点右上角 + 新建一个 Bot", "Click + at the top to create a Bot")
-                )
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    private var conversationItem: ServerConversationItem<ConversationModels>? {
+        guard let connection = state.pool.connection(for: ref.serverId),
+              let target = connection.session.mirror.target(for: ref.conversationId) else { return nil }
+        return ServerConversationItem(ref: ref, connection: connection, target: target)
     }
 
-    private func row(_ item: ServerConversationItem<ConversationModels>, selectedRef: ConversationRef?) -> some View {
-        let data = item.listItem
-        let isSelected = selectedRef == item.ref
-        return SidebarConversationRow(
-            data: data,
-            ref: item.ref,
-            isSelected: isSelected,
-            showsServerName: state.isMultiServer,
-            serverName: state.serverTitle(for: item.connection.id),
-            help: shortcutHelp(for: item, data: data),
-            onSelect: { state.selectConversation(item.ref) },
-            onOpenWindow: { onOpenWindow(item.ref) },
-            menu: { menuModel(for: item, selectedRef: selectedRef) }
-        )
-        .equatable()
-        .environment(\.remoteFiles, item.connection.session.remoteFiles)
-    }
-
-    private func shortcutHelp(for item: ServerConversationItem<ConversationModels>, data: ConversationListItemData) -> String {
+    private func help(for item: ServerConversationItem<ConversationModels>, data: ConversationListItemData) -> String {
         var parts: [String] = [data.bot.name]
         if let summary = data.modelSummary {
             parts.append(summary.detailLabel)
@@ -79,62 +48,11 @@ struct SidebarConversationList: View {
         }
         return parts.joined(separator: " · ")
     }
-
-    /// 对话行右键菜单：新窗口、置顶 / 取消置顶、新建会话、标已读 / 未读、删除 Bot
-    private func menuModel(
-        for item: ServerConversationItem<ConversationModels>,
-        selectedRef: ConversationRef?
-    ) -> MenuModel {
-        let bot = item.target.bot
-        let mirror = item.connection.session.mirror
-        let pinned = mirror.isPinned(bot.id)
-        // 私聊入口只承接同 Bot 的私聊会话，不把项目会话带入新会话
-        let currentThreadId: String? = if let ref = selectedRef,
-                                         ref.serverId == item.connection.id,
-                                         let target = mirror.target(for: ref.conversationId),
-                                         target.bot.id == bot.id,
-                                         target.thread.projectId == nil {
-            ref.conversationId
-        } else {
-            nil
-        }
-        var elements: [MenuElement] = [
-            .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
-                onOpenWindow(item.ref)
-            },
-            .action(title: pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin"), icon: .systemImage(pinned ? "pin.slash" : "pin")) {
-                if let request = mirror.togglePin(bot.id) {
-                    item.connection.session.perform(request)
-                }
-            },
-            .action(title: L("新建会话", "New Session"), icon: .systemImage("plus.bubble")) {
-                state.startNewThread(for: bot, from: currentThreadId ?? bot.id, on: item.connection)
-            },
-        ]
-        if mirror.unreadCount(forBot: bot) > 0 {
-            elements.append(.action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
-                for thread in mirror.openThreads(for: bot.id) {
-                    item.connection.session.markRead(conversationId: thread.id)
-                }
-            })
-        } else if !mirror.tasks(for: bot.id).isEmpty {
-            elements.append(.action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
-                item.connection.session.markUnread(conversationId: bot.id)
-            })
-        }
-        if !bot.isLead {
-            elements.append(.separator)
-            elements.append(.action(title: L("删除 Bot", "Delete Bot"), icon: .systemImage("trash"), role: .destructive) {
-                onRequestDelete(bot, item.ref, item.connection)
-            })
-        }
-        return MenuModel(elements: elements)
-    }
 }
 
 // MARK: - 制品入口：类型与服务器筛选导航
 
-/// 侧栏制品筛选导航（布局零跳动）：类型分组绑定共享 ArtifactModel.selectedKind，多服时显示服务器分组
+/// 侧栏制品筛选导航（短列表保持 SwiftUI）：类型分组绑定共享 ArtifactModel.selectedKind，多服时显示服务器分组
 struct SidebarArtifactFilterList: View {
     @Bindable var state: AppState
 
@@ -182,7 +100,6 @@ struct SidebarArtifactFilterList: View {
             .padding(.vertical, DS.Spacing.md)
         }
         .scrollIndicators(.never)
-        .scrollEdgeEffectStyle(.soft, for: .all)
     }
 
     @ViewBuilder
@@ -198,11 +115,165 @@ struct SidebarArtifactFilterList: View {
     }
 }
 
-// MARK: - 全局搜索结果：项目 / 制品 / 对话消息
+// MARK: - 全局搜索结果：项目 / 制品 / 对话消息行单元格
 
-/// 侧栏全局搜索结果：输入非空查询词时替代三入口列表，展示项目、制品与对话消息三组结果
-struct SidebarSearchResults: View {
-    @Bindable var state: AppState
+/// 搜索结果分组标题（项目 / 制品），语言切换时实时刷新文案
+enum SidebarSearchSectionKind: Equatable {
+    /// 项目分组
+    case projects
+    /// 制品分组
+    case artifacts
+
+    /// 当前语言下的分组标题
+    @MainActor
+    var title: String {
+        switch self {
+        case .projects: return L("项目", "Projects")
+        case .artifacts: return L("制品", "Artifacts")
+        }
+    }
+}
+
+/// 搜索结果分组标题视图（纯展示，供单元格与行高测量共用）
+struct SidebarSearchSectionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
+            .padding(.top, SidebarMetrics.searchGroupGap)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 搜索结果分组标题单元格
+struct SidebarSearchSectionHeaderCell: View {
+    let state: AppState
+    let kind: SidebarSearchSectionKind
+
+    var body: some View {
+        let _ = state.clientPreferences.language
+        SidebarSearchSectionHeader(title: kind.title)
+    }
+}
+
+/// 搜索结果命中项目行单元格
+struct SidebarSearchProjectCell: View {
+    let state: AppState
+    let home: ProjectHomeRef
+
+    var body: some View {
+        if let connection = state.pool.connection(for: home.serverId),
+           let project = connection.session.mirror.project(id: home.projectId),
+           let overview = connection.session.mirror.projectOverview(projectId: home.projectId) {
+            let item = ServerProjectItem(connection: connection, project: project, overview: overview)
+            SidebarProjectRow(
+                data: item.listItem,
+                isSelected: false,
+                showsServerName: state.isMultiServer,
+                serverName: state.serverTitle(for: connection.id),
+                onSelect: {
+                    state.openProjectInMain(home)
+                },
+                onOpenWindow: nil
+            )
+            .equatable()
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// 搜索结果命中制品行单元格
+struct SidebarSearchArtifactCell: View {
+    let state: AppState
+    let serverId: String
+    let artifactId: String
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
+    }
+
+    var body: some View {
+        if let entry = state.homeSearch.matchedArtifacts.first(where: { $0.serverId == serverId && $0.id == artifactId }) {
+            Button {
+                MacArtifactOpener.open(entry) { message in
+                    entry.connection.session.toast = message
+                }
+            } label: {
+                SidebarArtifactRow(entry: entry, showsServerName: state.isMultiServer)
+            }
+            .buttonStyle(.plain)
+            .hoverSidebarRow(in: shape, isSelected: false)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// 搜索结果消息命中分组头单元格
+struct SidebarSearchMessageGroupCell: View {
+    let state: AppState
+    let ref: ConversationRef
+
+    var body: some View {
+        if let group = state.homeSearch.messageGroups.first(where: { $0.ref == ref }) {
+            SearchResultGroupHeader(group: group)
+                .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
+                .padding(.top, SidebarMetrics.searchGroupGap)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// 搜索结果消息命中行单元格
+struct SidebarSearchMessageHitCell: View {
+    let state: AppState
+    let ref: ConversationRef
+    let hitId: String
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
+    }
+
+    var body: some View {
+        if let group = state.homeSearch.messageGroups.first(where: { $0.ref == ref }),
+           let hit = group.hits.first(where: { $0.id == hitId }) {
+            let canOpen = state.pool.connection(for: group.ref)?.session.mirror.target(for: group.ref.conversationId) != nil
+            let query = state.homeSearch.trimmedQuery
+            Button {
+                guard canOpen else { return }
+                state.locateMessage(in: group.ref, target: hit.jumpTarget)
+            } label: {
+                MessageSearchHitRow(hit: hit, conversationName: group.name, query: query, isClosed: !canOpen)
+                    .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
+                    .padding(.vertical, DS.Spacing.xxs)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canOpen)
+            .hoverSidebarRow(in: shape, isSelected: false)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// 搜索结果等待消息结果时的尾部加载行
+struct SidebarSearchLoadingCell: View {
+    var body: some View {
+        ProgressView()
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, DS.Spacing.sm)
+    }
+}
+
+/// 搜索结果空态与等待中遮罩：同时负责按搜索词触发消息搜索
+struct SidebarSearchOverlay: View {
+    let state: AppState
 
     var body: some View {
         let search = state.homeSearch
@@ -210,49 +281,9 @@ struct SidebarSearchResults: View {
         let projects = search.matchedProjects
         let artifacts = search.matchedArtifacts
         let groups = search.messageGroups
-        let awaiting = search.isAwaitingMessageResults
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: DS.Spacing.xl) {
-                if !projects.isEmpty {
-                    VStack(alignment: .leading, spacing: SidebarMetrics.rowSpacing) {
-                        groupHeader(L("项目", "Projects"))
-                        ForEach(projects, id: \.id) { item in
-                            projectRow(item)
-                        }
-                    }
-                }
-                if !artifacts.isEmpty {
-                    VStack(alignment: .leading, spacing: SidebarMetrics.rowSpacing) {
-                        groupHeader(L("制品", "Artifacts"))
-                        ForEach(artifacts) { entry in
-                            artifactRow(entry)
-                        }
-                    }
-                }
-                ForEach(groups) { group in
-                    VStack(alignment: .leading, spacing: SidebarMetrics.rowSpacing) {
-                        SearchResultGroupHeader(group: group)
-                            .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-                        ForEach(group.hits) { hit in
-                            hitRow(group, hit, query: query)
-                        }
-                    }
-                }
-                if awaiting && (!projects.isEmpty || !artifacts.isEmpty || !groups.isEmpty) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, DS.Spacing.sm)
-                }
-            }
-            .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
-            .padding(.vertical, DS.Spacing.sm)
-        }
-        .scrollIndicators(.never)
-        .scrollEdgeEffectStyle(.soft, for: .all)
-        .overlay {
+        ZStack {
             if projects.isEmpty && artifacts.isEmpty && groups.isEmpty {
-                if awaiting {
+                if search.isAwaitingMessageResults {
                     ProgressView()
                         .controlSize(.small)
                 } else if !query.isEmpty {
@@ -260,60 +291,50 @@ struct SidebarSearchResults: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
         .task(id: search.searchKey) {
             await search.update()
         }
     }
+}
 
-    private func groupHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-    }
+/// 对话 / 项目列表空态提示遮罩
+struct SidebarListEmptyOverlay: View {
+    let state: AppState
+    let mode: SidebarListMode
 
-    private func projectRow(_ item: ServerProjectItem<ConversationModels>) -> some View {
-        SidebarProjectRow(
-            data: item.listItem,
-            isSelected: false,
-            showsServerName: state.isMultiServer,
-            serverName: state.serverTitle(for: item.connection.id),
-            onSelect: {
-                state.openProjectInMain(ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id))
-            },
-            onOpenWindow: nil
-        )
-        .equatable()
-    }
-
-    private func artifactRow(_ entry: ArtifactEntry<ConversationModels>) -> some View {
-        Button {
-            MacArtifactOpener.open(entry) { message in
-                entry.connection.session.toast = message
+    var body: some View {
+        Group {
+            switch mode {
+            case .conversations:
+                if state.filteredConversationItems.isEmpty {
+                    if state.activeServerFilterId != nil {
+                        SidebarEmptyHint(
+                            symbol: "line.3.horizontal.decrease.circle",
+                            title: L("暂无对话", "No Chats"),
+                            message: L("切换筛选查看其他服务端", "Switch filter to view other servers")
+                        )
+                    } else {
+                        SidebarEmptyHint(
+                            symbol: "person.crop.circle.badge.plus",
+                            title: L("还没有 Bot", "No Bots Yet"),
+                            message: L("点右上角 + 新建一个 Bot", "Click + at the top to create a Bot")
+                        )
+                    }
+                }
+            case .projects:
+                if state.filteredActiveProjectItems.isEmpty && state.filteredArchivedProjectItems.isEmpty {
+                    SidebarEmptyHint(
+                        symbol: "folder.badge.plus",
+                        title: L("还没有项目", "No Projects Yet"),
+                        message: L("点右上角 + 新建一个项目", "Click + at the top to create a project")
+                    )
+                }
+            case .search:
+                EmptyView()
             }
-        } label: {
-            SidebarArtifactRow(entry: entry, showsServerName: state.isMultiServer)
         }
-        .buttonStyle(.plain)
-        .hoverSidebarRow(
-            in: RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous),
-            isSelected: false
-        )
-    }
-
-    private func hitRow(_ group: MessageSearchGroup, _ hit: SearchMessageHit, query: String) -> some View {
-        let canOpen = state.pool.connection(for: group.ref)?.session.mirror.target(for: group.ref.conversationId) != nil
-        let shape = RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
-        return Button {
-            guard canOpen else { return }
-            state.locateMessage(in: group.ref, target: hit.jumpTarget)
-        } label: {
-            MessageSearchHitRow(hit: hit, conversationName: group.name, query: query, isClosed: !canOpen)
-                .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-                .padding(.vertical, DS.Spacing.xxs)
-        }
-        .buttonStyle(.plain)
-        .disabled(!canOpen)
-        .hoverSidebarRow(in: shape, isSelected: false)
+        .allowsHitTesting(false)
     }
 }

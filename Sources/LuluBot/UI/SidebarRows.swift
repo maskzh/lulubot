@@ -5,6 +5,7 @@ import LuluBotDesign
 import SwiftUI
 
 /// 侧栏对话行（紧凑桌面排版）：头像 + 状态徽标、名称、Agent 图标、模型 / 定时标签、置顶图钉、时间、摘要与未读
+/// 右键菜单由侧栏表格统一提供，行本身不再挂载 `NativeContextMenuOverlay`
 struct SidebarConversationRow: View, Equatable {
     let data: ConversationListItemData
     let ref: ConversationRef
@@ -14,7 +15,6 @@ struct SidebarConversationRow: View, Equatable {
     let help: String
     let onSelect: @MainActor () -> Void
     let onOpenWindow: @MainActor () -> Void
-    let menu: @MainActor () -> MenuModel
 
     /// 仅按展示数据比较，流式刷新时未变化的行跳过重建（闭包不参与比较）
     nonisolated static func == (lhs: SidebarConversationRow, rhs: SidebarConversationRow) -> Bool {
@@ -42,7 +42,6 @@ struct SidebarConversationRow: View, Equatable {
         }
         .buttonStyle(.plain)
         .help(help)
-        .nativeContextActions(menu)
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
         .hoverSidebarRow(in: shape, isSelected: isSelected)
     }
@@ -107,13 +106,14 @@ struct SidebarConversationRow: View, Equatable {
 }
 
 /// 侧栏活跃项目行：圆角方形图标（等你确认橙点 / 忙碌点）、名称、负责人与成员数、汇总、活跃时间与未读
+/// 右键菜单由侧栏表格统一提供，行本身不再挂载 `NativeContextMenuOverlay`
 struct SidebarProjectRow: View, Equatable {
     let data: ProjectListItemData
     let isSelected: Bool
     let showsServerName: Bool
     let serverName: String
     let onSelect: () -> Void
-    /// 双击项目行或右键「在新窗口中打开」：打开项目独立窗口（搜索结果等无入口场景传 nil）
+    /// 双击项目行：打开项目独立窗口（搜索结果等无入口场景传 nil）
     let onOpenWindow: (() -> Void)?
 
     nonisolated static func == (lhs: SidebarProjectRow, rhs: SidebarProjectRow) -> Bool {
@@ -139,14 +139,6 @@ struct SidebarProjectRow: View, Equatable {
         }
         .buttonStyle(.plain)
         .help(helpText)
-        .nativeContextActions {
-            guard let onOpenWindow else { return MenuModel(elements: []) }
-            return MenuModel(elements: [
-                .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
-                    onOpenWindow()
-                },
-            ])
-        }
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
         .hoverSidebarRow(in: shape, isSelected: isSelected)
     }
@@ -243,28 +235,40 @@ struct SidebarFilterRow: View {
 
 /// 侧栏搜索结果中的制品行：类型图标 + 标题 + 类型 / Bot / 服务器摘要
 struct SidebarArtifactRow: View {
-    let entry: ArtifactEntry<ConversationModels>
-    let showsServerName: Bool
+    let kind: String
+    let title: String
+    let subtitle: String
 
-    private var subtitle: String {
+    init(entry: ArtifactEntry<ConversationModels>, showsServerName: Bool) {
         let presentation = ArtifactPresentation(kind: entry.meta.kind)
         let parts: [String] = [
             presentation.kindLabel,
             entry.meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines),
             showsServerName ? entry.serverName : nil,
         ].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.joined(separator: " · ")
+        self.init(
+            kind: entry.meta.kind,
+            title: entry.meta.title.isEmpty ? entry.meta.id : entry.meta.title,
+            subtitle: parts.joined(separator: " · ")
+        )
+    }
+
+    /// 供行高测量使用的纯展示数据初始化
+    init(kind: String, title: String, subtitle: String) {
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
     }
 
     var body: some View {
         HStack(spacing: DS.Spacing.md) {
-            Image(systemName: ArtifactPresentation(kind: entry.meta.kind).symbolName)
+            Image(systemName: ArtifactPresentation(kind: kind).symbolName)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(BrandTheme.accent)
                 .frame(width: SidebarMetrics.avatarSize, height: SidebarMetrics.avatarSize)
                 .background(DS.Surface.artifactCoverFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(entry.meta.title.isEmpty ? entry.meta.id : entry.meta.title)
+                Text(title)
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)

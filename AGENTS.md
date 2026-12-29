@@ -82,6 +82,7 @@
   - **Mac 居中弹窗统一用原生 Sheet**：Bot 详情（`BotInfoSheet`）、项目信息（`ProjectInfoSheet`）、新建项目、快捷键一览与对话内 / 文本详情 Sheet 均走 `.macSheet` / `MacSheetPresenter`；支持点击 Sheet 外遮罩关闭（共享 `MacSheetBackdropDismissMonitor`，仅在 Sheet 可见、`attachedSheet == nil`、事件命中父窗口且落点在 Sheet 外时关闭并吞掉事件，不误拦菜单与嵌套确认框），尺寸按 `MacSheetSizing` 三档（`.detail` / `.form` / `.compact`）随父窗口尺寸等比伸缩，受上下限与安全边距封顶，呈现期间父窗口缩放时实时跟随（`MacSheetPresenter` / `MacSheetLayout`）。仅设置页「更换服务端图标」小网格 `.popover` 与 `@` 提及 `AnchoredPanel` 保留。
   - Markdown 正文只有一套渲染：原生 `TranscriptMarkdownView`（Lakr233/MarkdownView，主题只在这里配置）；SwiftUI 里嵌入用 `NativeMarkdownText`（群聊发言、等待处理说明），独占一段的图片按 `MarkdownDocument.segments` 切出后用图片视图显示。不要再新增 SwiftUI 自绘 Markdown。
 - 不在档位上的数值就近取档（如 3→2、5→4），确实需要新尺寸时先在 `DesignTokens.swift` 加具名令牌，再在组件里引用。组件内部可以起别名（如 `A2UIMetrics`），但取值必须来自 DS。
+- **Mac 可滚动长列表统一用原生 `NSTableView` 承载，单元格托管轻量响应式 SwiftUI 行**（如侧栏统一表格 `SidebarTableController`、对话流 `TranscriptTableController`）：表格只观察行序列结构并做增量更新，行内容由各自单元格自行订阅，行高按行种类确定 / 缓存；`ScrollView + LazyVStack` 只用于短列表或不滚动的内容。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
    - 品牌色只通过 `BrandTheme` 的语义令牌使用，界面里不直接写颜色值；浅色变体用系统分级样式从 `accent` 派生（`quaternary` / `secondary`，与系统带色控件同一算法），不写死不透明度：

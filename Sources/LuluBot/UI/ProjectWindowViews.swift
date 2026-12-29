@@ -227,6 +227,7 @@ struct ProjectWindowSidebar: View {
 }
 
 /// 项目侧栏会话行（项目独立窗口与主窗口侧栏项目会话树共用）：成员头像 + 状态点、会话标题、相对时间、实时动态 / 等你确认橙色突出、未读角标
+/// 主窗口侧栏项目树由表格统一提供右键菜单，传 nil 不挂载 `NativeContextMenuOverlay`；项目独立窗口传菜单闭包
 struct ProjectWindowThreadRow: View, Equatable {
     let row: ProjectHomeRow
     let isSelected: Bool
@@ -234,7 +235,8 @@ struct ProjectWindowThreadRow: View, Equatable {
     /// 主窗口侧栏项目树子行左侧缩进（项目独立窗口为 0）
     var leadingInset: CGFloat = 0
     let onSelect: @MainActor () -> Void
-    let menu: @MainActor () -> MenuModel
+    /// 右键菜单构建闭包（nil 表示由外层表格提供菜单或不需要菜单）
+    var menu: (@MainActor () -> MenuModel)? = nil
 
     /// 仅按展示数据比较，事件刷新时未变化的行跳过重建（闭包不参与比较）
     nonisolated static func == (lhs: ProjectWindowThreadRow, rhs: ProjectWindowThreadRow) -> Bool {
@@ -249,15 +251,24 @@ struct ProjectWindowThreadRow: View, Equatable {
     }
 
     var body: some View {
+        Group {
+            if let menu {
+                rowButton.nativeContextActions(menu)
+            } else {
+                rowButton
+            }
+        }
+        .help(row.previewText)
+        .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
+        .hoverSidebarRow(in: shape, isSelected: isSelected)
+        .padding(.leading, leadingInset)
+    }
+
+    private var rowButton: some View {
         Button(action: onSelect) {
             rowContent
         }
         .buttonStyle(.plain)
-        .help(row.previewText)
-        .nativeContextActions(menu)
-        .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
-        .hoverSidebarRow(in: shape, isSelected: isSelected)
-        .padding(.leading, leadingInset)
     }
 
     private var rowContent: some View {

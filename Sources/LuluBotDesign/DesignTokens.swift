@@ -325,6 +325,10 @@ public enum DS {
     public enum Surface {
         /// 全局页面底色的浅色值：参考 ChatGPT 浅色画布实测 sRGB #FCFCFC（替代刺眼的原生纯白）
         private static let pageBackgroundLight = InlineTokenRGBA(252.0 / 255.0, 252.0 / 255.0, 252.0 / 255.0, 1)
+        /// 纯色侧栏底色的浅色值：柔和浅灰，与主区 #FCFCFC 形成克制层级
+        private static let sidebarBackgroundLight = InlineTokenRGBA(243.0 / 255.0, 243.0 / 255.0, 245.0 / 255.0, 1)
+        /// 纯色侧栏底色的深色值：不透明深灰，与主区自然分层
+        private static let sidebarBackgroundDark = InlineTokenRGBA(0.145, 0.145, 0.153, 1)
         /// 全局页面底色：浅色为 sRGB #FCFCFC，深色自动回退原生系统背景（iOS systemBackground / macOS windowBackgroundColor）
         public static let pageBackground: Color = {
             #if canImport(UIKit)
@@ -337,8 +341,8 @@ public enum DS {
         }()
         /// 不透明纯色侧栏底色：浅色柔和浅灰与主区 #FCFCFC 形成克制层级，深色不透明深灰与主区自然分层
         public static let sidebarBackground: Color = dynamicColor(
-            light: InlineTokenRGBA(243.0 / 255.0, 243.0 / 255.0, 245.0 / 255.0, 1),
-            dark: InlineTokenRGBA(0.145, 0.145, 0.153, 1)
+            light: sidebarBackgroundLight,
+            dark: sidebarBackgroundDark
         )
         /// 侧栏列表选中态底色（系统中性灰，明暗自适应，不叠品牌暖色）
         public static let sidebarSelectionFill = AnyShapeStyle(.fill.secondary)
@@ -756,6 +760,15 @@ public extension DS.Surface {
                 return resolved
             }
             let c = DS.Surface.pageBackgroundLight
+            return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+        }
+    }
+
+    /// 纯色侧栏底色的 AppKit 取值：与 `sidebarBackground` 同源，供侧栏滚动边缘渐隐层融底
+    static var sidebarBackgroundNSColor: NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let c = isDark ? DS.Surface.sidebarBackgroundDark : DS.Surface.sidebarBackgroundLight
             return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
         }
     }

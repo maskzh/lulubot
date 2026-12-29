@@ -13,6 +13,10 @@ struct MacSidebarPane: View {
     @State private var newMenuAnchor = NativeMenuAnchorBox()
     /// 正在新建项目的服务器连接（驱动新建项目 sheet）
     @State private var newProjectConnection: MacConnection?
+    /// 表格行弹窗状态宿主：托管在父视图，避免滚动复用表格 cell 时丢状态
+    @State private var sidebarDialogs = SidebarDialogsModel()
+    /// 项目树折叠状态宿主（已归档分区与项目展开）
+    @State private var sidebarTreeState = SidebarTreeStateModel()
 
     private struct SidebarPendingBotDelete: Identifiable {
         let bot: Bot
@@ -27,6 +31,10 @@ struct MacSidebarPane: View {
 
     var body: some View {
         let _ = state.clientPreferences.language
+        // 建立对宿主弹窗状态的观察依赖，单元格/表格设置弹窗状态后本视图即时响应
+        let _ = sidebarDialogs.projectInfoHome
+        let _ = sidebarDialogs.pendingRenameThread
+        let _ = sidebarDialogs.renameThreadTitle
         let newProjectPresented = Binding(
             get: { newProjectConnection != nil },
             set: { if !$0 { newProjectConnection = nil } }
@@ -112,29 +120,75 @@ struct MacSidebarPane: View {
                 .frame(maxHeight: size.height, alignment: .top)
             }
         }
+        .macSheet(isPresented: projectInfoPresented, sizing: .form) { size in
+            if let home = sidebarDialogs.projectInfoHome,
+               let connection = state.pool.connection(for: home.serverId) {
+                ProjectInfoSheet(
+                    session: connection.session,
+                    projectId: home.projectId,
+                    size: size,
+                    onClose: { sidebarDialogs.projectInfoHome = nil },
+                    onOpenThread: { threadId in
+                        state.openProjectInMain(
+                            home,
+                            conversationRef: ConversationRef(serverId: connection.id, conversationId: threadId)
+                        )
+                    }
+                )
+            }
+        }
+        .projectThreadRenameAlert(
+            session: renameSession,
+            pendingThread: Binding(
+                get: { sidebarDialogs.pendingRenameThread },
+                set: { if $0 == nil { sidebarDialogs.clearRename() } }
+            ),
+            title: Binding(
+                get: { sidebarDialogs.renameThreadTitle },
+                set: { sidebarDialogs.renameThreadTitle = $0 }
+            )
+        )
+    }
+
+    /// 项目信息 Sheet 是否呈现
+    private var projectInfoPresented: Binding<Bool> {
+        Binding(
+            get: { sidebarDialogs.projectInfoHome != nil },
+            set: { if !$0 { sidebarDialogs.projectInfoHome = nil } }
+        )
+    }
+
+    /// 重命名弹窗所属连接的会话（连接已移除时为 nil）
+    private var renameSession: EngineSession? {
+        sidebarDialogs.pendingRenameServerId.flatMap { state.pool.connection(for: $0)?.session }
+    }
+
+    /// 列表区域是否由统一表格承载（对话 / 项目 / 搜索），制品筛选短列表保持 SwiftUI
+    private var usesSidebarTable: Bool {
+        state.homeSearch.isSearchActive || state.mainNavigation.section != .artifacts
+    }
+
+    /// 统一表格当前列表模式：搜索优先于三入口
+    private var sidebarTableMode: SidebarListMode {
+        if state.homeSearch.isSearchActive { return .search }
+        return state.mainNavigation.section == .projects ? .projects : .conversations
     }
 
     @ViewBuilder
     private var content: some View {
-        if state.homeSearch.isSearchActive {
-            SidebarSearchResults(state: state)
-        } else {
-            switch state.mainNavigation.section {
-            case .chats:
-                SidebarConversationList(
-                    state: state,
-                    onOpenWindow: { actions.onOpenWindow?($0) },
-                    onRequestDelete: { bot, ref, connection in
-                        pendingDeleteBot = SidebarPendingBotDelete(bot: bot, ref: ref, connection: connection)
-                    }
-                )
-            case .projects:
-                SidebarProjectList(state: state) { projectRef in
-                    actions.onOpenProjectWindow?(projectRef, nil)
+        if usesSidebarTable {
+            SidebarTableContainer(
+                state: state,
+                actions: actions,
+                dialogs: sidebarDialogs,
+                treeState: sidebarTreeState,
+                mode: sidebarTableMode,
+                onRequestDeleteBot: { bot, ref, connection in
+                    pendingDeleteBot = SidebarPendingBotDelete(bot: bot, ref: ref, connection: connection)
                 }
-            case .artifacts:
-                SidebarArtifactFilterList(state: state)
-            }
+            )
+        } else {
+            SidebarArtifactFilterList(state: state)
         }
     }
 

@@ -4,145 +4,24 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 侧栏项目会话树：活跃项目默认展开、可折叠到会话子行，底部附默认折叠的已归档分区
-struct SidebarProjectList: View {
-    @Bindable var state: AppState
-    /// 双击项目行 / 右键「在新窗口中打开」的项目独立窗口入口
-    let onOpenProjectWindow: (ProjectHomeRef) -> Void
-
-    /// 已归档分区是否展开
-    @State private var showsArchived = false
-    /// 用户手动展开的已归档项目键（已归档项目默认折叠，展开查看只读历史会话）
-    @State private var expandedArchivedKeys: Set<String> = []
-
-    var body: some View {
-        let active = state.filteredActiveProjectItems
-        let archived = state.filteredArchivedProjectItems
-        ScrollView {
-            LazyVStack(spacing: SidebarMetrics.rowSpacing) {
-                if active.isEmpty && archived.isEmpty {
-                    SidebarEmptyHint(
-                        symbol: "folder.badge.plus",
-                        title: L("还没有项目", "No Projects Yet"),
-                        message: L("点右上角 + 新建一个项目", "Click + at the top to create a project")
-                    )
-                }
-                ForEach(active, id: \.id) { item in
-                    let home = ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id)
-                    SidebarProjectNode(
-                        state: state,
-                        item: item,
-                        isExpanded: state.isProjectExpanded(home),
-                        isSelected: isProjectSelected(home),
-                        onToggleExpand: { state.toggleProjectExpanded(home) },
-                        onOpenWindow: { onOpenProjectWindow(home) }
-                    )
-                }
-                if !archived.isEmpty {
-                    archivedSection(archived)
-                }
-            }
-            .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
-            .padding(.vertical, DS.Spacing.sm)
-        }
-        .scrollIndicators(.never)
-        .scrollEdgeEffectStyle(.soft, for: .all)
-    }
-
-    private func archivedSection(_ archived: [ServerProjectItem<ConversationModels>]) -> some View {
-        VStack(spacing: SidebarMetrics.rowSpacing) {
-            Button {
-                showsArchived.toggle()
-            } label: {
-                HStack(spacing: DS.Spacing.xs) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .rotationEffect(.degrees(showsArchived ? 90 : 0))
-                    Text(L("已归档 (\(archived.count))", "Archived (\(archived.count))"))
-                        .font(.caption.weight(.semibold))
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-                .padding(.vertical, DS.Spacing.sm)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .hoverTextButton()
-            .accessibilityLabel(L("已归档 (\(archived.count))", "Archived (\(archived.count))"))
-            .accessibilityValue(showsArchived ? L("已展开", "Expanded") : L("已折叠", "Collapsed"))
-
-            if showsArchived {
-                ForEach(archived, id: \.id) { item in
-                    let home = ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id)
-                    SidebarProjectNode(
-                        state: state,
-                        item: item,
-                        isExpanded: expandedArchivedKeys.contains(home.compositeKey),
-                        isSelected: isProjectSelected(home),
-                        onToggleExpand: {
-                            if expandedArchivedKeys.contains(home.compositeKey) {
-                                expandedArchivedKeys.remove(home.compositeKey)
-                            } else {
-                                expandedArchivedKeys.insert(home.compositeKey)
-                            }
-                        },
-                        onOpenWindow: { onOpenProjectWindow(home) }
-                    )
-                }
-            }
-        }
-        .padding(.top, DS.Spacing.sm)
-    }
-
-    /// 项目父行高亮：项目处于当前项目上下文且未选中具体会话（选中会话时只高亮会话子行）
-    private func isProjectSelected(_ home: ProjectHomeRef) -> Bool {
-        state.mainProjectHome?.compositeKey == home.compositeKey && state.selectedConversationRef == nil
-    }
-}
-
-/// 侧栏项目节点：可折叠项目父行（折叠三角 + 项目图标 + 名称 + 未读 + 快捷按钮）与其下的会话子行
-private struct SidebarProjectNode: View {
-    @Bindable var state: AppState
-    let item: ServerProjectItem<ConversationModels>
-    let isExpanded: Bool
+/// 侧栏项目父行（活跃与已归档共用）：折叠三角 + 项目图标 + 名称 + 未读 + 行尾快捷按钮
+struct SidebarProjectParentRow: View {
+    let data: ProjectListItemData
     let isSelected: Bool
+    let isExpanded: Bool
+    let isProjectActive: Bool
+    let helpText: String
+    let newThreadMenuAnchor: NativeMenuAnchorBox
     let onToggleExpand: () -> Void
     let onOpenWindow: () -> Void
-
-    @State private var isProjectInfoPresented = false
-    @State private var newThreadMenuAnchor = NativeMenuAnchorBox()
-    @State private var pendingRenameThread: BotThread?
-    @State private var renameThreadTitle = ""
-
-    private var home: ProjectHomeRef {
-        ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id)
-    }
-
-    private var data: ProjectListItemData { item.listItem }
-
-    private var isProjectActive: Bool { item.project.status == .active }
+    let onNewThread: () -> Void
+    let onShowInfo: () -> Void
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
     }
 
     var body: some View {
-        VStack(spacing: SidebarMetrics.rowSpacing) {
-            projectRow
-            if isExpanded {
-                sessionRows
-            }
-        }
-        .projectThreadRenameAlert(
-            session: item.connection.session,
-            pendingThread: $pendingRenameThread,
-            title: $renameThreadTitle
-        )
-    }
-
-    /// 项目父行：单击展开 / 折叠会话列表，双击打开项目独立两栏窗口
-    private var projectRow: some View {
         HStack(spacing: 0) {
             Button {
                 if NSApp.currentEvent?.clickCount == 2 {
@@ -185,30 +64,13 @@ private struct SidebarProjectNode: View {
         }
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
         .hoverSidebarRow(in: shape, isSelected: isSelected)
-        .nativeContextActions { contextMenu }
-        .macSheet(isPresented: $isProjectInfoPresented, sizing: .form) { size in
-            ProjectInfoSheet(
-                session: item.connection.session,
-                projectId: item.project.id,
-                size: size,
-                onClose: { isProjectInfoPresented = false },
-                onOpenThread: { threadId in
-                    state.openProjectInMain(
-                        home,
-                        conversationRef: ConversationRef(serverId: item.connection.id, conversationId: threadId)
-                    )
-                }
-            )
-        }
     }
 
     /// 右侧克制展示的快捷按钮：活跃项目「+」新建会话 + 项目信息
     private var trailingButtons: some View {
         HStack(spacing: DS.Spacing.xxs) {
             if isProjectActive {
-                Button {
-                    presentNewThread()
-                } label: {
+                Button(action: onNewThread) {
                     Image(systemName: "plus")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -221,9 +83,7 @@ private struct SidebarProjectNode: View {
                 .accessibilityLabel(L("新建会话", "New Session"))
                 .help(L("新建会话", "New Session"))
             }
-            Button {
-                isProjectInfoPresented.toggle()
-            } label: {
+            Button(action: onShowInfo) {
                 Image(systemName: "info.circle")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -237,56 +97,69 @@ private struct SidebarProjectNode: View {
         }
         .padding(.trailing, SidebarMetrics.rowHorizontalPadding)
     }
+}
 
-    private var helpText: String {
+/// 项目树父行单元格：自身订阅项目概览与折叠状态，不依赖表格整表刷新
+struct SidebarProjectCell: View {
+    let state: AppState
+    let home: ProjectHomeRef
+    let isArchived: Bool
+    let treeState: SidebarTreeStateModel
+    let onOpenWindow: () -> Void
+    let onShowInfo: () -> Void
+
+    @State private var newThreadMenuAnchor = NativeMenuAnchorBox()
+
+    var body: some View {
+        if let connection = state.pool.connection(for: home.serverId),
+           let project = connection.session.mirror.project(id: home.projectId),
+           let overview = connection.session.mirror.projectOverview(projectId: home.projectId) {
+            let item = ServerProjectItem(connection: connection, project: project, overview: overview)
+            let data = item.listItem
+            let isProjectActive = project.status == .active
+            let isExpanded = isArchived
+                ? treeState.expandedArchivedKeys.contains(home.compositeKey)
+                : state.isProjectExpanded(home)
+            let isSelected = state.mainProjectHome?.compositeKey == home.compositeKey && state.selectedConversationRef == nil
+            SidebarProjectParentRow(
+                data: data,
+                isSelected: isSelected,
+                isExpanded: isExpanded,
+                isProjectActive: isProjectActive,
+                helpText: helpText(data: data, connection: connection),
+                newThreadMenuAnchor: newThreadMenuAnchor,
+                onToggleExpand: {
+                    if isArchived {
+                        treeState.toggleArchived(home)
+                    } else {
+                        state.toggleProjectExpanded(home)
+                    }
+                },
+                onOpenWindow: onOpenWindow,
+                onNewThread: { presentNewThread(on: connection, projectId: project.id) },
+                onShowInfo: onShowInfo
+            )
+        } else {
+            Color.clear
+        }
+    }
+
+    private func helpText(data: ProjectListItemData, connection: MacConnection) -> String {
         var parts = [data.project.name, data.cleanSubtitle]
-        if state.isMultiServer { parts.append(state.serverTitle(for: item.connection.id)) }
+        if state.isMultiServer { parts.append(state.serverTitle(for: connection.id)) }
         return parts.joined(separator: " · ")
     }
 
-    /// 项目行原生右键菜单：活跃项目含新建会话，全部项目含项目信息与在新窗口中打开
-    private var contextMenu: MenuModel {
-        var elements: [MenuElement] = []
-        if isProjectActive {
-            let members = projectMembers
-            if let bot = ProjectNewThreadMenu.directBot(for: members) {
-                elements.append(.action(title: L("新建会话", "New Session"), icon: .systemImage("plus.bubble")) {
-                    openDraft(botId: bot.id)
-                })
-            } else {
-                elements.append(.submenu(
-                    title: L("新建会话", "New Session"),
-                    icon: .systemImage("plus.bubble"),
-                    elements: ProjectNewThreadMenu.elements(members: members) { bot in
-                        openDraft(botId: bot.id)
-                    }
-                ))
-            }
-        }
-        elements.append(.action(title: L("项目信息", "Project Info"), icon: .systemImage("info.circle")) {
-            isProjectInfoPresented = true
-        })
-        elements.append(.action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
-            onOpenWindow()
-        })
-        return MenuModel(elements: elements, remoteFiles: item.connection.session.remoteFiles)
-    }
-
-    /// 本项目当前成员（沿用项目成员既有排序，Lead 在首位）
-    private var projectMembers: [ProjectMember] {
-        item.connection.session.mirror.members(of: item.project.id)
-    }
-
     /// 点项目行「+」：单成员直接开草稿，多成员在按钮下方弹出原生成员菜单
-    private func presentNewThread() {
-        let members = projectMembers
+    private func presentNewThread(on connection: MacConnection, projectId: String) {
+        let members = connection.session.mirror.members(of: projectId)
         if let bot = ProjectNewThreadMenu.directBot(for: members) {
-            openDraft(botId: bot.id)
+            openDraft(botId: bot.id, on: connection, projectId: projectId)
             return
         }
         NativeMenuPresenter.present(
-            ProjectNewThreadMenu.model(members: members, remoteFiles: item.connection.session.remoteFiles) { bot in
-                openDraft(botId: bot.id)
+            ProjectNewThreadMenu.model(members: members, remoteFiles: connection.session.remoteFiles) { bot in
+                openDraft(botId: bot.id, on: connection, projectId: projectId)
             },
             from: newThreadMenuAnchor,
             placement: .belowTrailing
@@ -294,51 +167,90 @@ private struct SidebarProjectNode: View {
     }
 
     /// 为指定成员展开项目并开启懒创建草稿会话
-    private func openDraft(botId: String) {
+    private func openDraft(botId: String, on connection: MacConnection, projectId: String) {
         state.expandProject(home)
-        state.startProjectDraft(projectId: item.project.id, botId: botId, on: item.connection)
+        state.startProjectDraft(projectId: projectId, botId: botId, on: connection)
     }
+}
 
-    /// 项目下的会话子行：复用项目独立窗口同一行视图与右键菜单（草稿会话 + 开放会话），暂无会话时显示轻量单行
-    @ViewBuilder
-    private var sessionRows: some View {
-        let rows = item.connection.session.mirror.projectWindowRows(projectId: item.project.id)
-        if rows.isEmpty {
-            Text(L("暂无会话", "No Sessions"))
-                .font(.subheadline)
-                .foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, SidebarMetrics.projectTreeIndent + SidebarMetrics.rowHorizontalPadding)
-                .padding(.vertical, DS.Spacing.xs)
+/// 项目下会话子行单元格：复用项目独立窗口同一行视图（右键菜单由表格统一提供）
+struct SidebarProjectThreadCell: View {
+    let state: AppState
+    let home: ProjectHomeRef
+    let threadId: String
+
+    var body: some View {
+        if let connection = state.pool.connection(for: home.serverId),
+           let project = connection.session.mirror.project(id: home.projectId),
+           let row = connection.session.mirror.projectWindowRows(projectId: home.projectId).first(where: { $0.id == threadId }) {
+            let ref = ConversationRef(serverId: connection.id, conversationId: row.id)
+            ProjectWindowThreadRow(
+                row: row,
+                isSelected: state.selectedConversationRef == ref,
+                isProjectActive: project.status == .active,
+                leadingInset: SidebarMetrics.projectTreeIndent,
+                onSelect: { state.selectConversation(ref) },
+                menu: nil
+            )
+            .equatable()
+            .environment(\.remoteFiles, connection.session.remoteFiles)
         } else {
-            let selectedRef = state.selectedConversationRef
-            VStack(spacing: SidebarMetrics.rowSpacing) {
-                ForEach(rows) { row in
-                    ProjectWindowThreadRow(
-                        row: row,
-                        isSelected: selectedRef == ConversationRef(serverId: item.connection.id, conversationId: row.id),
-                        isProjectActive: isProjectActive,
-                        leadingInset: SidebarMetrics.projectTreeIndent,
-                        onSelect: {
-                            state.selectConversation(ConversationRef(serverId: item.connection.id, conversationId: row.id))
-                        },
-                        menu: {
-                            ProjectThreadRowMenu.model(
-                                row: row,
-                                isProjectActive: isProjectActive,
-                                connection: item.connection,
-                                state: state,
-                                onRename: { thread in
-                                    renameThreadTitle = thread.title
-                                    pendingRenameThread = thread
-                                }
-                            )
-                        }
-                    )
-                    .equatable()
-                    .environment(\.remoteFiles, item.connection.session.remoteFiles)
-                }
-            }
+            Color.clear
         }
+    }
+}
+
+/// 项目展开后暂无会话占位行
+struct SidebarProjectEmptyRow: View {
+    var body: some View {
+        Text(L("暂无会话", "No Sessions"))
+            .font(.subheadline)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, SidebarMetrics.projectTreeIndent + SidebarMetrics.rowHorizontalPadding)
+            .padding(.vertical, DS.Spacing.xs)
+    }
+}
+
+/// 已归档分区折叠头行：展开 / 折叠已归档项目列表
+struct SidebarArchivedHeaderRow: View {
+    let count: Int
+    let isExpanded: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(spacing: DS.Spacing.xs) {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                Text(L("已归档 (\(count))", "Archived (\(count))"))
+                    .font(.caption.weight(.semibold))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
+            .padding(.vertical, DS.Spacing.sm)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverTextButton()
+        .padding(.top, DS.Spacing.sm)
+        .accessibilityLabel(L("已归档 (\(count))", "Archived (\(count))"))
+        .accessibilityValue(isExpanded ? L("已展开", "Expanded") : L("已折叠", "Collapsed"))
+    }
+}
+
+/// 已归档分区折叠头单元格：数量与展开状态实时读取共享状态
+struct SidebarArchivedHeaderCell: View {
+    let state: AppState
+    let treeState: SidebarTreeStateModel
+
+    var body: some View {
+        SidebarArchivedHeaderRow(
+            count: state.filteredArchivedProjectItems.count,
+            isExpanded: treeState.showsArchived,
+            onToggle: { treeState.showsArchived.toggle() }
+        )
     }
 }
