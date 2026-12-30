@@ -249,5 +249,56 @@ struct SessionHeaderLayoutTests {
         #expect(abs((headerFrame.minX - capsuleFrame.minX) - leading) < 0.5, "胶囊左侧应严格等于同心内边距：实际 \(headerFrame.minX - capsuleFrame.minX)，期望 \(leading)")
         #expect(abs((capsuleFrame.maxX - headerFrame.maxX) - trailing) < 0.5, "胶囊右侧应严格等于尾距：实际 \(capsuleFrame.maxX - headerFrame.maxX)，期望 \(trailing)")
     }
+
+    @Test("模型图标与思考等级仪表盘自动跟随所在行语义字号缩放")
+    func modelIndicatorsScaleWithTextStyle() {
+        let captionProvider = fittingSize(
+            ModelProviderIcon(provider: .google).modelIndicatorFont(.caption2)
+        )
+        let subheadProvider = fittingSize(
+            ModelProviderIcon(provider: .google).modelIndicatorFont(.subheadline)
+        )
+        let bodyProvider = fittingSize(
+            ModelProviderIcon(provider: .google).modelIndicatorFont(.body)
+        )
+        #expect(subheadProvider.height > captionProvider.height + 0.5, "subheadline 图标应大于 caption2：\(subheadProvider.height) vs \(captionProvider.height)")
+        #expect(bodyProvider.height > subheadProvider.height + 0.5, "body 图标应大于 subheadline：\(bodyProvider.height) vs \(subheadProvider.height)")
+
+        let captionEffort = fittingSize(
+            BotEffortIcon(effort: .high).modelIndicatorFont(.caption2)
+        )
+        let bodyEffort = fittingSize(
+            BotEffortIcon(effort: .high).modelIndicatorFont(.body)
+        )
+        #expect(bodyEffort.height > captionEffort.height + 0.5, "body 思考仪表盘应大于 caption2：\(bodyEffort.height) vs \(captionEffort.height)")
+    }
+
+    @Test("顶栏标题与头像在胶囊内保持上下居中对齐")
+    func headerAvatarAndTitleAreVerticallyCentered() throws {
+        let store = BarFramesStore()
+        let model = BotModelSummary(displayName: "Neon", rawModelId: "gemini-neon", effort: .high)
+        let view = threadHeader(botName: "Lumi", title: "短话题", model: model)
+            .background(FrameProbe(key: "header", store: store))
+            .frame(height: DS.Control.capsuleHeight)
+            .background(FrameProbe(key: "capsule", store: store))
+
+        let host = NSHostingView(rootView: view)
+        host.frame = CGRect(x: 0, y: 0, width: 240, height: DS.Control.capsuleHeight)
+        let window = NSWindow(
+            contentRect: host.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+        window.contentView = nil
+
+        let headerFrame = try #require(store.frames["header"])
+        let capsuleFrame = try #require(store.frames["capsule"])
+        #expect(abs(headerFrame.midY - capsuleFrame.midY) < 0.5, "顶栏内容应在胶囊内垂直居中：header.midY=\(headerFrame.midY), capsule.midY=\(capsuleFrame.midY)")
+    }
 }
 #endif

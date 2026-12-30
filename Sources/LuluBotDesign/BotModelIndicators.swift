@@ -6,31 +6,90 @@ import UIKit
 import AppKit
 #endif
 
-/// 模型标签排版度量（列表模型标签与顶栏模型副标题共用）：图标高度统一对齐 `.caption2` 大写字母高度
+/// 模型标签与顶栏副标题内图标跟随的语义字号环境键（与文字字号同源，避免改字号后图标脱节）
+private struct ModelIndicatorTextStyleKey: EnvironmentKey {
+    static let defaultValue: Font.TextStyle = .caption2
+}
+
+extension EnvironmentValues {
+    /// 模型厂商图标与思考等级仪表盘自动跟随的语义字号样式
+    var modelIndicatorTextStyle: Font.TextStyle {
+        get { self[ModelIndicatorTextStyleKey.self] }
+        set { self[ModelIndicatorTextStyleKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// 统一设置文本语义字号并同步注入模型 / 思考等级图标的基准字号样式
+    func modelIndicatorFont(_ style: Font.TextStyle, weight: Font.Weight? = nil) -> some View {
+        font(weight.map { Font.system(style).weight($0) } ?? Font.system(style))
+            .environment(\.modelIndicatorTextStyle, style)
+    }
+}
+
+/// 模型标签排版度量（列表模型标签与顶栏副标题共用）：图标高度按传入语义字号的大写字母高度自动缩放
 enum ModelTagTypography {
-    /// 品牌图标相对 `.caption2` 大写字高的等比放大系数（与 LobeHub 矢量图标留白视觉对齐）
+    /// 品牌图标相对目标字号大写字高的等比放大系数（与 LobeHub 矢量图标留白视觉对齐）
     static let iconBaseScale: CGFloat = 1.15
 
-    /// 当前动态字号下 `.caption2` 大写字母的高度（与模型标签文字同字号）
-    static func capHeight(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+    /// 当前动态字号下指定语义字号大写字母的高度
+    static func capHeight(for textStyle: Font.TextStyle = .caption2, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
         #if canImport(UIKit)
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
-        return UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits).capHeight
+        return UIFont.preferredFont(forTextStyle: uiTextStyle(for: textStyle), compatibleWith: traits).capHeight
         #else
-        return NSFont.preferredFont(forTextStyle: .caption2).capHeight
+        return NSFont.preferredFont(forTextStyle: nsTextStyle(for: textStyle)).capHeight
         #endif
     }
 
-    /// 副标题行（`.caption2`）内品牌图标基准边长
-    static func iconSize(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
-        capHeight(for: dynamicTypeSize) * iconBaseScale
+    /// 指定语义字号行内品牌图标基准边长
+    static func iconSize(for textStyle: Font.TextStyle = .caption2, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        capHeight(for: textStyle, dynamicTypeSize: dynamicTypeSize) * iconBaseScale
     }
+
+    #if canImport(UIKit)
+    private static func uiTextStyle(for style: Font.TextStyle) -> UIFont.TextStyle {
+        switch style {
+        case .largeTitle: return .largeTitle
+        case .title: return .title1
+        case .title2: return .title2
+        case .title3: return .title3
+        case .headline: return .headline
+        case .subheadline: return .subheadline
+        case .body: return .body
+        case .callout: return .callout
+        case .footnote: return .footnote
+        case .caption: return .caption1
+        case .caption2: return .caption2
+        @unknown default: return .caption2
+        }
+    }
+    #else
+    private static func nsTextStyle(for style: Font.TextStyle) -> NSFont.TextStyle {
+        switch style {
+        case .largeTitle: return .largeTitle
+        case .title: return .title1
+        case .title2: return .title2
+        case .title3: return .title3
+        case .headline: return .headline
+        case .subheadline: return .subheadline
+        case .body: return .body
+        case .callout: return .callout
+        case .footnote: return .footnote
+        case .caption: return .caption1
+        case .caption2: return .caption2
+        @unknown default: return .caption2
+        }
+    }
+    #endif
 }
 
 /// Bot 思考等级（effort）仪表盘图标：
 /// 类似汽车仪表盘的 240° 圆弧刻度 + 进度弧 + 动态指针，按 `AgentEffort.gaugeProgress`（0…1）指示不同思考强度
 public struct BotEffortIcon: View {
     public let effort: AgentEffort
+    /// 可选显式字号样式；未传时自动跟随环境中的 `modelIndicatorTextStyle`
+    private let textStyleOverride: Font.TextStyle?
 
     /// 仪表盘起止角度（SwiftUI 坐标系 0° 在 3 点钟方向，顺时针增加：150° 为左下 8 点，390° 为右下 4 点）
     private static let startAngleDegrees: Double = 150
@@ -53,15 +112,20 @@ public struct BotEffortIcon: View {
     /// 关闭态（off/none）指针不透明度
     private static let offNeedleOpacity: Double = 0.55
 
-    /// 跟踪系统动态字号，图标高度与大写字母高度同步变化
+    /// 跟踪系统动态字号与所在行的语义字号，图标高度与大写字母高度同步变化
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.modelIndicatorTextStyle) private var environmentTextStyle
 
-    public init(effort: AgentEffort) {
+    public init(effort: AgentEffort, textStyle: Font.TextStyle? = nil) {
         self.effort = effort
+        self.textStyleOverride = textStyle
     }
 
     public var body: some View {
-        let size = ModelTagTypography.capHeight(for: dynamicTypeSize)
+        let size = ModelTagTypography.capHeight(
+            for: textStyleOverride ?? environmentTextStyle,
+            dynamicTypeSize: dynamicTypeSize
+        )
         let lineWidth = DS.Control.effortGaugeStrokeWidth + Self.strokeWidthBoost
         // 按可见弧线外沿（含描边）反推半径：让仪表盘实际可视高度严格等于大写字母高度
         let radius = max(0, (size - lineWidth) / Self.visibleHeightRadiusRatio)
@@ -137,10 +201,12 @@ public struct BotEffortIcon: View {
 // 模型厂商图标来自 LobeHub Icons（MIT License）：https://github.com/lobehub/lobe-icons
 // 取 gemini-color / deepseek-color / openai / claude-color 矢量 SVG 转出的矢量 PDF；OpenAI 为单色标识，按模板渲染跟随外观着色
 
-/// 模型厂商品牌图标（未知厂商不展示）；未显式指定尺寸时以 `.caption2` 大写字高为基准，并按各图标自带留白做视觉补偿
+/// 模型厂商品牌图标（未知厂商不展示）；未显式指定尺寸时按所在行语义字号的大写字高自动缩放，并按各图标自带留白做视觉补偿
 public struct ModelProviderIcon: View {
     public let provider: ModelProvider
     var sizeOverride: CGFloat?
+    /// 可选显式字号样式；未传时自动跟随环境中的 `modelIndicatorTextStyle`
+    private let textStyleOverride: Font.TextStyle?
 
     /// 各厂商图标 PDF 可视范围不同，按其内部留白做光学尺寸补偿（OpenAI / Claude 满幅按 1 倍；DeepSeek 鲸鱼较扁、Gemini 宝石留白较大）
     private static let opticalScaleByProvider: [ModelProvider: CGFloat] = [
@@ -149,15 +215,19 @@ public struct ModelProviderIcon: View {
     ]
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.modelIndicatorTextStyle) private var environmentTextStyle
 
-    public init(provider: ModelProvider, size: CGFloat? = nil) {
+    public init(provider: ModelProvider, textStyle: Font.TextStyle? = nil, size: CGFloat? = nil) {
         self.provider = provider
+        self.textStyleOverride = textStyle
         self.sizeOverride = size
     }
 
     private var size: CGFloat {
         if let sizeOverride { return sizeOverride }
-        return ModelTagTypography.iconSize(for: dynamicTypeSize) * (Self.opticalScaleByProvider[provider] ?? 1)
+        let style = textStyleOverride ?? environmentTextStyle
+        return ModelTagTypography.iconSize(for: style, dynamicTypeSize: dynamicTypeSize)
+            * (Self.opticalScaleByProvider[provider] ?? 1)
     }
 
     /// 厂商图标在资源目录里的图片名
@@ -196,7 +266,6 @@ public struct BotModelTag: View {
         HStack(spacing: DS.Control.modelTagIconSpacing) {
             ModelProviderIcon(provider: summary.provider)
             Text(summary.displayName)
-                .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -204,6 +273,7 @@ public struct BotModelTag: View {
                 BotEffortIcon(effort: effort)
             }
         }
+        .modelIndicatorFont(.caption2, weight: .medium)
         .padding(.horizontal, DS.Control.modelTagHorizontalPadding)
         .padding(.vertical, DS.Control.modelTagVerticalPadding)
         .background(.fill.tertiary, in: Capsule())
