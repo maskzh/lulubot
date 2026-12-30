@@ -1061,5 +1061,70 @@ struct SidebarTableControllerTests {
         mirror.endPromotingThread(id: failed.id)
         #expect(!mirror.projectWindowRows(projectId: project.id).map(\.id).contains(failed.id))
     }
+
+    @Test("项目树展开增量更新不得触发隐式 position 动画，避免新行从表格顶部飘下")
+    func projectExpandDoesNotTriggerImplicitPositionAnimation() throws {
+        _ = NSApplication.shared
+        final class MockDS: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+            var rows: [String] = ["P1", "P1-T1", "P1-T2", "P2", "P3"]
+            func numberOfRows(in _: NSTableView) -> Int { rows.count }
+            func tableView(_: NSTableView, heightOfRow row: Int) -> CGFloat {
+                rows[row].contains("-") ? 56 : 36
+            }
+            func tableView(_ tableView: NSTableView, viewFor _: NSTableColumn?, row: Int) -> NSView? {
+                let cell = tableView.makeView(withIdentifier: SidebarTableCellView.identifier, owner: nil) as? SidebarTableCellView
+                    ?? SidebarTableCellView()
+                cell.host.rootView = AnyView(Text(rows[row]))
+                return cell
+            }
+        }
+
+        let ds = MockDS()
+        let tableView = SidebarTableView(frame: NSRect(x: 0, y: 0, width: 260, height: 480))
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("main"))
+        col.width = 260
+        tableView.addTableColumn(col)
+        tableView.headerView = nil
+        tableView.style = .plain
+        tableView.intercellSpacing = NSSize(width: 0, height: SidebarMetrics.rowSpacing)
+        tableView.usesAutomaticRowHeights = false
+        tableView.dataSource = ds
+        tableView.delegate = ds
+
+        let scrollView = SidebarScrollView(frame: NSRect(x: 0, y: 0, width: 260, height: 480))
+        scrollView.documentView = tableView
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 260, height: 480),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = scrollView
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        tableView.reloadData()
+        tableView.layoutSubtreeIfNeeded()
+
+        // 在 P2 下方插入 3 条会话（索引 4、5、6）
+        let inserted = IndexSet([4, 5, 6])
+        ds.rows.insert(contentsOf: ["P2-T1", "P2-T2", "P2-T3"], at: 4)
+        let animation = SidebarTableAnimation(
+            duration: SidebarTableAnimation.standardDuration,
+            removal: [.effectFade, .slideUp],
+            insertion: [.effectFade, .slideDown]
+        )
+        let diff = SidebarRowDiffPlan(removals: [], insertions: inserted, moves: [])
+        SidebarTableController.performUpdates(on: tableView, diff: diff, animation: animation)
+
+        let firstInsertedRow = try #require(tableView.rowView(atRow: 4, makeIfNecessary: false))
+        let container = try #require(firstInsertedRow.superview)
+        // `NSTableRowsClipView` 只能做 bounds / opacity 展开动画，不得附带隐式 position 动画导致从 y=0 飘下
+        let containerAnims = Set(container.layer?.animationKeys() ?? [])
+        #expect(!containerAnims.contains("position"), "插入动画容器不应带隐式 position 动画: \(containerAnims)")
+        let rowAnims = Set(firstInsertedRow.layer?.animationKeys() ?? [])
+        #expect(!rowAnims.contains("position"), "新插入行自身不应带隐式 position 动画: \(rowAnims)")
+    }
 }
 #endif

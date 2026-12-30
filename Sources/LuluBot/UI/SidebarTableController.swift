@@ -502,21 +502,31 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
             diff: plan.diff,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         )
+        Self.performUpdates(on: tableView, diff: plan.diff, animation: animation)
+    }
+
+    /// 在 `NSTableView` 上执行增量增删与重排动画
+    static func performUpdates(
+        on tableView: NSTableView,
+        diff: SidebarRowDiffPlan,
+        animation: SidebarTableAnimation
+    ) {
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = animation.duration
-        NSAnimationContext.current.allowsImplicitAnimation = animation.isAnimated
+        // NSTableView 内部用显式动画驱动行增删与重排；开启隐式动画会让动画容器与复用行从表格顶部飘下
+        NSAnimationContext.current.allowsImplicitAnimation = false
         if animation.isAnimated {
             NSAnimationContext.current.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         }
         tableView.beginUpdates()
-        if !plan.diff.removals.isEmpty {
-            tableView.removeRows(at: plan.diff.removals, withAnimation: animation.removal)
+        if !diff.removals.isEmpty {
+            tableView.removeRows(at: diff.removals, withAnimation: animation.removal)
         }
-        for move in plan.diff.moves {
+        for move in diff.moves {
             tableView.moveRow(at: move.from, to: move.to)
         }
-        if !plan.diff.insertions.isEmpty {
-            tableView.insertRows(at: plan.diff.insertions, withAnimation: animation.insertion)
+        if !diff.insertions.isEmpty {
+            tableView.insertRows(at: diff.insertions, withAnimation: animation.insertion)
         }
         tableView.endUpdates()
         NSAnimationContext.endGrouping()
