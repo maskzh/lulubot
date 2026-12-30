@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastReportedMenuBarPayload: MenuBarIPC.StatePayload?
     /// Helper 进程冷启动后补发首份状态的延迟时长（确保 Helper 已注册分布式通知监听）
     private static let menuBarInitialSyncDelay: Duration = .milliseconds(400)
-    private var chatPanel: FloatingPanel?
+    private var chatWindow: MainChatWindow?
     /// 各会话的独立聊天窗口（键为 `ConversationRef.compositeKey`，按跨服会话复用）
     private var botPanels: [String: FloatingPanel] = [:]
     /// 各项目的独立两栏窗口（键为 `ProjectHomeRef.compositeKey`，面板与窗口状态复用）
@@ -219,8 +219,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                     case let r where r.hasPrefix("resize-"):
                         let parts = r.dropFirst(7).split(separator: "x").compactMap { Double($0) }
-                        if parts.count == 2, let panel = self.chatPanel {
-                            panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.maxY - parts[1], width: parts[0], height: parts[1]), display: true)
+                        if parts.count == 2, let window = self.chatWindow {
+                            window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - parts[1], width: parts[0], height: parts[1]), display: true)
                         }
                     // 验收项目独立两栏窗口：standalone-project 或 standalone-project-<项目名>
                     case let r where r.hasPrefix("standalone-project"):
@@ -258,20 +258,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         }
                     // 性能验收：自动滚动对话并统计帧率 / 展开全部历史轮次
                     case let r where r.hasPrefix("autowheel-"):
-                        ScrollBenchmark.run(in: self.chatPanel, tag: String(r.dropFirst(10)), usesWheel: true)
+                        ScrollBenchmark.run(in: self.chatWindow, tag: String(r.dropFirst(10)), usesWheel: true)
                     case let r where r.hasPrefix("autoscroll-"):
-                        ScrollBenchmark.run(in: self.chatPanel, tag: String(r.dropFirst(11)))
+                        ScrollBenchmark.run(in: self.chatWindow, tag: String(r.dropFirst(11)))
                     case "load-all":
                         NotificationCenter.default.post(name: .debugLoadAllTurns, object: nil)
                     // 验收滚动位置：重读任务记录（模拟新消息到达）/ 导出当前滚动位置
                     case "reload-tasks":
                         self.appState.send(.reload)
                     case let r where r.hasPrefix("wheel-"):
-                        ScrollBenchmark.wheel(in: self.chatPanel, deltaY: Int32(r.dropFirst(6)) ?? 0)
+                        ScrollBenchmark.wheel(in: self.chatWindow, deltaY: Int32(r.dropFirst(6)) ?? 0)
                     case let r where r.hasPrefix("scroll-frac-"):
-                        ScrollBenchmark.scroll(in: self.chatPanel, toFraction: Double(r.dropFirst(12)) ?? 0)
+                        ScrollBenchmark.scroll(in: self.chatWindow, toFraction: Double(r.dropFirst(12)) ?? 0)
                     case let r where r.hasPrefix("scroll-state-"):
-                        ScrollBenchmark.dumpState(in: self.chatPanel, tag: String(r.dropFirst(13)))
+                        ScrollBenchmark.dumpState(in: self.chatWindow, tag: String(r.dropFirst(13)))
                     case let r where r.hasPrefix("snapshot-"):
                         Self.snapshotVisibleWindows(tag: String(r.dropFirst(9)))
                     default: break
@@ -447,7 +447,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let project = projectPanels.first(where: { $0.value.panel === window }) {
             return project.value.state.selectedConversationRef
         }
-        if window === chatPanel {
+        if window === chatWindow {
             return appState.selectedConversationRef
         }
         return nil
@@ -497,7 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 当前是否存在任何可见窗口（主窗口、设置窗口、Bot 独立窗口或项目独立窗口）
     private var hasAnyVisibleWindow: Bool {
-        if chatPanel?.isVisible == true { return true }
+        if chatWindow?.isVisible == true { return true }
         if settingsWindow.window?.isVisible == true { return true }
         if botPanels.values.contains(where: \.isVisible) { return true }
         return projectPanels.values.contains(where: { $0.panel.isVisible })
@@ -544,7 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 退出主应用：收起所有窗口并离开程序坞，只留菜单栏
     private func retreatToMenuBar() {
         cancelPendingReopen()
-        chatPanel?.orderOut(nil)
+        chatWindow?.close()
         botPanels.values.forEach { $0.orderOut(nil) }
         projectPanels.values.forEach { $0.panel.orderOut(nil) }
         settingsWindow.close()
@@ -559,7 +559,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let projectKey = projectPanels.first(where: { $0.value.panel === window })?.key
         let projectWindowState = projectKey.flatMap { projectPanels[$0]?.state }
         let scope: AppShortcutScope
-        if window === chatPanel {
+        if window === chatWindow {
             scope = .mainChat
         } else if standaloneKey != nil {
             scope = .standaloneBot
@@ -582,8 +582,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showSettings()
             return true
         case .closeWindow:
-            if window === chatPanel {
-                chatPanel?.orderOut(nil)
+            if window === chatWindow {
+                chatWindow?.performClose(nil)
                 return true
             }
             if let standaloneKey {
@@ -945,7 +945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pendingReopenTask = nil
             }
             if effect.shouldDismissMainWindow {
-                chatPanel?.orderOut(nil)
+                chatWindow?.close()
             }
         }
         switch destination {
@@ -1108,8 +1108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             toolbarIdentifier: "LuluBotProjectWindow-\(key)",
             frameAutosaveName: Self.projectWindowAutosaveName(for: projectRef),
             initialSize: WindowLayout.mainDefaultSize,
-            minSize: WindowLayout.mainMinSize,
-            allowsFullScreenSpace: true
+            minSize: WindowLayout.mainMinSize
         )
         panel.isPinned = appState.pinnedConversationKeys.contains(windowState.windowKey)
         panel.onEscape = { [weak self] in self?.closeProjectPanel(for: key) }
@@ -1142,8 +1141,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func toggleQuickEntry(forceShow: Bool) {
-        if let panel = chatPanel, panel.isVisible, !forceShow, panel.isKeyWindow {
-            panel.orderOut(nil)
+        if let window = chatWindow, window.isVisible, !forceShow, window.isKeyWindow {
+            window.close()
             return
         }
         appState.beginQuickEntry()
@@ -1291,8 +1290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             toolbarIdentifier: "LuluBotStandalone-\(key)",
             frameAutosaveName: Self.standaloneAutosaveName(for: ref),
             initialSize: FloatingPanel.standaloneDefaultSize,
-            minSize: FloatingPanel.standaloneMinSize,
-            allowsFullScreenSpace: true
+            minSize: FloatingPanel.standaloneMinSize
         )
         panel.isPinned = appState.pinnedConversationKeys.contains(key)
         panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
@@ -1302,14 +1300,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func presentChatPanel(captureContext: Bool, activateKeyboard: Bool) {
         cancelPendingReopen()
         enterDock()
-        let panel = chatPanel ?? makeChatPanel()
-        chatPanel = panel
+        let window = chatWindow ?? makeChatWindow()
+        chatWindow = window
 
         // 先让窗口进入可见状态，再激活主应用（配合 Helper 的 yieldActivation），使系统从全屏 Space 切回主窗口所在桌面 Space
-        if !panel.isVisible {
-            panel.orderFrontCentered()
+        if !window.isVisible {
+            window.orderFrontCentered()
         } else {
-            panel.makeKeyAndOrderFront(nil)
+            window.makeKeyAndOrderFront(nil)
         }
         NSRunningApplication.current.activate(options: [.activateAllWindows])
         if let activeRef = appState.selectedConversationRef {
@@ -1317,26 +1315,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if captureContext {
-            Task { @MainActor [weak self, weak panel] in
+            Task { @MainActor [weak self, weak window] in
                 try? await Task.sleep(for: .milliseconds(16))
                 await self?.appState.prepareQuickEntryContextAsync()
                 if activateKeyboard {
                     self?.appState.panelFocusRevision += 1
                     // 选中内容已采集完，激活窗口（工具栏、红绿灯呈激活态）
                     NSApp.activate()
-                    panel?.makeKey()
+                    window?.makeKey()
                 }
             }
         } else if activateKeyboard {
             appState.panelFocusRevision += 1
             NSApp.activate()
-            panel.makeKey()
+            window.makeKey()
         }
     }
 
-    private func makeChatPanel() -> FloatingPanel {
+    private func makeChatWindow() -> MainChatWindow {
         let actions = ChatWindowActions(
-            onDismiss: { [weak self] in self?.chatPanel?.orderOut(nil) },
+            onDismiss: { [weak self] in self?.chatWindow?.close() },
             onOpenWindow: { [weak self] ref in self?.openWindow(for: ref) },
             onOpenProjectWindow: { [weak self] projectRef, conversationRef in
                 self?.openProjectWindow(for: projectRef, conversationRef: conversationRef)
@@ -1346,13 +1344,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onOpenServerSettings: { [weak self] in self?.showSettings(section: .server) },
             onShowPermissions: { [weak self] in self?.showSettings(section: .general) }
         )
-        let panel = FloatingPanel(
+        return MainChatWindow(
             contentViewController: ChatShell.mainController(state: appState, actions: actions),
-            frameAutosaveName: Self.mainPanelAutosaveName,
-            allowsFullScreenSpace: false
+            frameAutosaveName: Self.mainPanelAutosaveName
         )
-        panel.onEscape = { [weak panel] in panel?.orderOut(nil) }
-        return panel
     }
 
     // MARK: - macOS Services 接收入口

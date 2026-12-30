@@ -295,7 +295,7 @@ final class ComposerNSTextView: NSTextView {
         }
     }
 
-    /// 禁用 NSTextView 内置的 Quick Look 接管（其默认只认 fileWrapper，会抢走响应链导致 0 项），统一交由 FloatingPanel -> QuickLookPresenter 处理
+    /// 禁用 NSTextView 内置的 Quick Look 接管（其默认只认 fileWrapper，会抢走响应链导致 0 项），统一交由 MainChatWindow / FloatingPanel -> QuickLookPresenter 处理
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
         false
     }

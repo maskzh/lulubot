@@ -17,16 +17,48 @@ struct SidebarQuickWinTests {
         try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8)
     }
 
-    @Test("FloatingPanel 关闭整窗背景拖动，主窗口与独立窗口均保留标准标题栏 / 工具栏")
+    @Test("MainChatWindow 与 FloatingPanel 关闭整窗背景拖动，主窗口原生 NSWindow 支持系统全屏")
     func floatingPanelDisablesBackgroundMovability() {
         _ = NSApplication.shared
-        let main = FloatingPanel(rootView: Color.clear)
-        let standalone = FloatingPanel(rootView: Color.clear, allowsFullScreenSpace: true)
-        for panel in [main, standalone] {
-            #expect(panel.isMovableByWindowBackground == false)
-            #expect(panel.styleMask.contains(.fullSizeContentView))
-            #expect(panel.toolbar != nil)
-            #expect(panel.toolbarStyle == .unified)
+        let main = MainChatWindow(rootView: Color.clear)
+        let standalone = FloatingPanel(rootView: Color.clear)
+
+        #expect(!((main as NSWindow) is NSPanel))
+        #expect(main.collectionBehavior.contains(.managed))
+        #expect(main.collectionBehavior.contains(.fullScreenPrimary))
+        #expect(!main.collectionBehavior.contains(.fullScreenAuxiliary))
+        #expect(!main.styleMask.contains(.nonactivatingPanel))
+        let fsMenuItem = NSMenuItem(
+            title: "Enter Full Screen",
+            action: #selector(NSWindow.toggleFullScreen(_:)),
+            keyEquivalent: ""
+        )
+        #expect(main.validateMenuItem(fsMenuItem))
+
+        // 主窗口可见后可成为主窗，且不响应 Esc 关闭（cancelOperation 不应关闭或隐藏主窗口）
+        main.orderFront(nil)
+        #expect(main.canBecomeMain)
+        main.cancelOperation(nil)
+        #expect(main.isVisible)
+
+        // 全屏通知触发时自动隐藏 / 恢复空工具栏，防止系统在全屏顶部叠出空白工具栏遮挡顶栏控件
+        #expect(main.toolbar?.isVisible == true)
+        NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: main)
+        #expect(main.toolbar?.isVisible == false)
+        NotificationCenter.default.post(name: NSWindow.willExitFullScreenNotification, object: main)
+        #expect(main.toolbar?.isVisible == true)
+
+        #expect(!standalone.canBecomeMain)
+        #expect(standalone.styleMask.contains(.nonactivatingPanel))
+        #expect(standalone.collectionBehavior.contains(.fullScreenAuxiliary))
+        #expect(!standalone.collectionBehavior.contains(.fullScreenPrimary))
+        #expect(!standalone.validateMenuItem(fsMenuItem))
+
+        for window in [main as NSWindow, standalone as NSWindow] {
+            #expect(window.isMovableByWindowBackground == false)
+            #expect(window.styleMask.contains(.fullSizeContentView))
+            #expect(window.toolbar != nil)
+            #expect(window.toolbarStyle == .unified)
         }
         main.close()
         standalone.close()
@@ -109,34 +141,40 @@ struct SidebarQuickWinTests {
                 .allowsHitTesting(false)
         }
 
-        for allowsFullScreenSpace in [false, true] {
-            let topBarPanel = FloatingPanel(
+        let topBarWindows: [NSWindow] = [
+            MainChatWindow(
                 rootView: topBarView,
                 initialSize: NSSize(width: 800, height: 500),
-                minSize: NSSize(width: 400, height: 300),
-                allowsFullScreenSpace: allowsFullScreenSpace
-            )
-            topBarPanel.contentView?.layoutSubtreeIfNeeded()
-            if let contentView = topBarPanel.contentView {
+                minSize: NSSize(width: 400, height: 300)
+            ),
+            FloatingPanel(
+                rootView: topBarView,
+                initialSize: NSSize(width: 800, height: 500),
+                minSize: NSSize(width: 400, height: 300)
+            ),
+        ]
+        for topBarWindow in topBarWindows {
+            topBarWindow.contentView?.layoutSubtreeIfNeeded()
+            if let contentView = topBarWindow.contentView {
                 let topRect = NSRect(x: 0, y: 0, width: contentView.bounds.width, height: ChatTopBarMetrics.height)
                 let desc = Self.titlebarDragBlockingRegion(in: contentView, rect: topRect).map { String(describing: $0) } ?? ""
                 #expect(!desc.contains("[0 ") && !desc.contains("800 "), "顶栏空白区被拦截：\(desc)")
             }
-            topBarPanel.close()
+            topBarWindow.close()
         }
 
-        let sidebarPanel = FloatingPanel(
+        let sidebarWindow = MainChatWindow(
             rootView: sidebarHeaderView,
             initialSize: NSSize(width: WindowLayout.sidebarWidth, height: 500),
             minSize: NSSize(width: WindowLayout.sidebarMinWidth, height: 300)
         )
-        sidebarPanel.contentView?.layoutSubtreeIfNeeded()
-        if let contentView = sidebarPanel.contentView {
+        sidebarWindow.contentView?.layoutSubtreeIfNeeded()
+        if let contentView = sidebarWindow.contentView {
             let topRect = NSRect(x: 0, y: 0, width: contentView.bounds.width, height: ChatTopBarMetrics.height)
             let desc = Self.titlebarDragBlockingRegion(in: contentView, rect: topRect).map { String(describing: $0) } ?? ""
             #expect(!desc.contains("[0 "), "侧栏标题栏空白区被拦截：\(desc)")
         }
-        sidebarPanel.close()
+        sidebarWindow.close()
     }
 
     @Test("HoverHighlightModifier 高亮判定保持原有语义：悬停、启用且允许高亮才显示")
