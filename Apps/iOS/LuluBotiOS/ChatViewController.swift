@@ -743,28 +743,33 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             return
         }
         lastMenuState = (showsRex, status, isDefaultThread)
-        var elements: [MenuElement] = []
-        if showsRex {
-            elements.append(.action(title: SessionTerminalEntry.rex.openTitle, icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
-                guard let self else { return }
-                self.session.openInRex(target.bot, threadId: self.conversationId)
-            })
-        }
+        var coreSection: [MenuElement] = []
         if isDefaultThread {
-            elements.append(.action(
+            coreSection.append(.action(
                 title: L("开启新话题", "New Topic"),
                 icon: .systemImage("plus.bubble")
             ) { [weak self] in
                 self?.session.perform(.resetBotContext(target.bot))
             })
         }
+        var openSection: [MenuElement] = []
+        if showsRex {
+            openSection.append(.action(title: SessionTerminalEntry.rex.openTitle, icon: .systemImage(SessionTerminalEntry.symbolName)) { [weak self] in
+                guard let self else { return }
+                self.session.openInRex(target.bot, threadId: self.conversationId)
+            })
+        }
+        let menuModel = MenuModel.sectioned(
+            title: status == .connected ? "" : status.title,
+            [coreSection, openSection]
+        )
         // 更多按钮兼作连接状态指示：连接中图标呼吸闪动，异常时换成空心感叹号
         let item = UIBarButtonItem(
             image: UIImage(systemName: status.isFailing ? ServerConnectionStatus.warningSymbol : "ellipsis"),
             // 连接中或异常时用菜单标题给出状态说明；无可用动作时仍保留状态按钮但不弹空菜单
-            menu: elements.isEmpty
+            menu: menuModel.isEmpty
                 ? nil
-                : NativeMenuBuilder.uiMenu(MenuModel(title: status == .connected ? "" : status.title, elements: elements))
+                : NativeMenuBuilder.uiMenu(menuModel)
         )
         if status == .connecting {
             item.addSymbolEffect(.pulse)

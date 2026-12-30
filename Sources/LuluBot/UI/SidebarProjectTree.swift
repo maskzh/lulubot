@@ -4,7 +4,7 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 侧栏项目父行（活跃与已归档共用）：项目图标 + 名称 + 未读 + 悬停展开的右侧操作与折叠指示
+/// 侧栏项目父行（活跃与已归档共用）：项目图标 + 名称 + 未读 + 悬停展开的右侧操作与常驻折叠指示
 struct SidebarProjectParentRow: View {
     let data: ProjectListItemData
     let isSelected: Bool
@@ -59,7 +59,7 @@ struct SidebarProjectParentRow: View {
         .onHover { isHovering = $0 }
     }
 
-    /// 右侧辅助区：悬停显示「+ / ⓘ」，折叠指示折叠时常驻、展开时仅悬停显示，始终锚定最右端
+    /// 右侧辅助区：悬停显示「+ / ⓘ」，折叠指示无论展开或折叠均常驻最右端
     private var trailingAccessories: some View {
         HStack(spacing: DS.Spacing.xxs) {
             if isHovering {
@@ -89,19 +89,17 @@ struct SidebarProjectParentRow: View {
                 .accessibilityLabel(L("项目信息", "Project Info"))
                 .help(L("项目信息", "Project Info"))
             }
-            if isHovering || !isExpanded {
-                Button(action: onToggleExpand) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.tertiary)
-                        .frame(width: SidebarMetrics.projectTreeDisclosureWidth, height: DS.Control.smallIconButtonSize)
-                        .contentShape(Rectangle())
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                }
-                .buttonStyle(.plain)
-                .hoverTextButton()
-                .accessibilityLabel(isExpanded ? L("折叠", "Collapse") : L("展开", "Expand"))
+            Button(action: onToggleExpand) {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: SidebarMetrics.projectTreeDisclosureWidth, height: DS.Control.smallIconButtonSize)
+                    .contentShape(Rectangle())
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
             }
+            .buttonStyle(.plain)
+            .hoverTextButton()
+            .accessibilityLabel(isExpanded ? L("折叠", "Collapse") : L("展开", "Expand"))
         }
         .padding(.trailing, DS.Spacing.xs)
         .animation(DS.Motion.hover, value: isHovering)

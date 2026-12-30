@@ -290,13 +290,18 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
             let dialogs = self.dialogs
             let actions = self.actions
             let requestDelete = self.onRequestDeleteBot
+            let isProjectWindow = self.projectWindowState != nil
             return SidebarRowMenuBuilder.model(
                 for: row,
                 state: state,
                 dialogs: dialogs,
+                isProjectWindow: isProjectWindow,
                 onOpenWindow: { actions?.onOpenWindow?($0) },
                 onRequestDelete: { bot, ref, connection in requestDelete?(bot, ref, connection) },
-                onOpenProjectWindow: { actions?.onOpenProjectWindow?($0, nil) }
+                onOpenProjectWindow: { home, ref in actions?.onOpenProjectWindow?(home, ref) },
+                onFocusProjectInMainWindow: actions?.onFocusProjectInMainWindow.map { focus in
+                    { home, ref in focus(home, ref) }
+                }
             )
         }
         tableView.menu = tableMenu.menu
@@ -644,10 +649,11 @@ struct SidebarTableHost: NSViewControllerRepresentable {
     init(
         state: AppState,
         projectWindowState: ProjectWindowState,
+        actions: ChatWindowActions? = nil,
         dialogs: SidebarDialogsModel
     ) {
         self.state = state
-        self.actions = nil
+        self.actions = actions
         self.dialogs = dialogs
         self.treeState = nil
         self.projectWindowState = projectWindowState

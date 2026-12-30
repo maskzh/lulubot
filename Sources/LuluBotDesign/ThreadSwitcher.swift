@@ -33,14 +33,14 @@ public enum ThreadSwitcherMenu {
         }
         elements.append(.separator)
         elements.append(.action(
-            title: L("新会话", "New Session"),
+            title: L("新建会话", "New Session"),
             icon: .systemImage("plus.bubble")
         ) {
             onNewThread()
         })
         let current = items.first { $0.thread.id == currentThreadId }?.thread
         if let onRenameCurrent, current != nil {
-            elements.append(.action(title: L("重命名会话…", "Rename Session…"), icon: .systemImage("pencil")) {
+            elements.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
                 onRenameCurrent()
             })
         }

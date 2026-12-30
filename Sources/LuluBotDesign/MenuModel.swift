@@ -143,6 +143,23 @@ public struct MenuModel {
         self.remoteFiles = remoteFiles
     }
 
+    /// 按语义分段拼接菜单：自动跳过空段，只在相邻非空段之间插入一条分隔线
+    public static func sectioned(
+        title: String? = nil,
+        _ sections: [[MenuElement]],
+        remoteFiles: RemoteFiles? = nil
+    ) -> MenuModel {
+        let nonEmpty = sections.filter { !$0.isEmpty }
+        var elements: [MenuElement] = []
+        for (index, section) in nonEmpty.enumerated() {
+            if index > 0 {
+                elements.append(.separator)
+            }
+            elements.append(contentsOf: section)
+        }
+        return MenuModel(title: title, elements: elements, remoteFiles: remoteFiles)
+    }
+
     /// 没有任何可见元素时不弹菜单
     public var isEmpty: Bool {
         elements.allSatisfy { element in

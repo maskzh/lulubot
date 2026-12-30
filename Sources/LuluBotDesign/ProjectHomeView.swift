@@ -182,25 +182,27 @@ public struct ProjectHomeView: View {
         pendingRenameThread = thread
     }
 
-    /// 行原生右键 / 长按菜单（左滑完成、右滑重命名之外的原生入口）
+    /// 行原生右键 / 长按菜单（左滑完成、右滑重命名之外的原生入口；按编辑 / 打开方式 / 收尾分段与 Mac 对齐）
     private func rowMenu(_ row: ProjectHomeRow, isActive: Bool) -> MenuModel {
-        var elements: [MenuElement] = []
-        if isActive {
-            elements.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
+        var editSection: [MenuElement] = []
+        if isActive, session.mirror.canRenameThread(row.thread) {
+            editSection.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
                 beginRename(row.thread)
             })
-            if !row.thread.isDefault {
-                elements.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark.circle")) {
-                    Task { @MainActor in _ = await session.closeThread(threadId: row.thread.id) }
-                })
-            }
         }
+        var openSection: [MenuElement] = []
         if let terminalEntry, let onOpenTerminal, let bot = row.bot {
-            elements.append(.action(title: terminalEntry.openTitle, icon: .systemImage(SessionTerminalEntry.symbolName)) {
+            openSection.append(.action(title: terminalEntry.openTitle, icon: .systemImage(SessionTerminalEntry.symbolName)) {
                 onOpenTerminal(row.thread, bot)
             })
         }
-        return MenuModel(elements: elements)
+        var finishSection: [MenuElement] = []
+        if isActive, !row.thread.isDefault, !row.thread.isDraft, !row.isClosed {
+            finishSection.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark.circle")) {
+                Task { @MainActor in _ = await session.closeThread(threadId: row.thread.id) }
+            })
+        }
+        return MenuModel.sectioned([editSection, openSection, finishSection])
     }
 
     private var sidebarIndependentListStyle: some ListStyle {

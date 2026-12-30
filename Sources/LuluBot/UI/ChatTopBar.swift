@@ -293,38 +293,83 @@ struct ConversationTopBar: View {
         NativeMenuPresenter.present(moreMenuModel(for: target, ref: ref), from: moreMenuAnchor, placement: .belowTrailing)
     }
 
-    /// 更多菜单：窗口入口、终端 / Rex、重命名会话与开启新话题（制品统一收口到左侧栏底部「制品」入口）
+    /// 更多菜单（与侧栏右键菜单统一为四段式顺序）：
+    /// 开启新话题 / 重命名 │ 在新或主窗口中打开 · 终端 / Rex 入口 │ 完成（活跃项目会话）
     private func moreMenuModel(for target: ChatTarget, ref: ConversationRef) -> MenuModel {
-        let openModifiers: MenuKeyModifiers = [.command, .option]
         let connection = context.connection
-        var elements: [MenuElement] = []
-        if context.isStandalone {
-            elements.append(.action(
-                title: L("在主窗口中打开", "Open in Main Window"),
-                icon: .systemImage("macwindow"),
-                keyEquivalent: "o",
-                keyEquivalentModifiers: openModifiers
-            ) {
+        return Self.buildMoreMenu(
+            target: target,
+            ref: ref,
+            isStandalone: context.isStandalone,
+            connection: connection,
+            state: state,
+            onOpenWindow: { actions.onOpenWindow?(ref) },
+            onOpenMainWindow: {
                 if let projectWindow = context.projectWindowState {
                     actions.onFocusProjectInMainWindow?(projectWindow.projectRef, ref)
                 } else {
                     actions.onFocusInMainWindow?(ref)
                 }
+            },
+            onRename: {
+                renameThreadTitle = target.thread.title
+                pendingRenameThread = target.thread
+            }
+        )
+    }
+
+    /// 构造聊天顶栏「更多」菜单（独立方法，便于单测直接校验顺序与分段）
+    static func buildMoreMenu(
+        target: ChatTarget,
+        ref _: ConversationRef,
+        isStandalone: Bool,
+        connection: MacConnection?,
+        state: AppState,
+        onOpenWindow: @escaping @MainActor () -> Void,
+        onOpenMainWindow: @escaping @MainActor () -> Void,
+        onRename: @escaping @MainActor () -> Void
+    ) -> MenuModel {
+        let openModifiers: MenuKeyModifiers = [.command, .option]
+        let bot = target.bot
+
+        var primarySection: [MenuElement] = []
+        if target.thread.isDefault {
+            primarySection.append(.action(
+                title: L("开启新话题", "New Topic"),
+                icon: .systemImage("plus.bubble"),
+                keyEquivalent: "n",
+                keyEquivalentModifiers: openModifiers
+            ) {
+                state.resetBotContext(bot, on: connection)
             })
+        } else if let connection, connection.session.mirror.canRenameThread(target.thread) {
+            primarySection.append(.action(
+                title: L("重命名", "Rename"),
+                icon: .systemImage("pencil"),
+                handler: onRename
+            ))
+        }
+
+        var openSection: [MenuElement] = []
+        if isStandalone {
+            openSection.append(.action(
+                title: L("在主窗口中打开", "Open in Main Window"),
+                icon: .systemImage("macwindow"),
+                keyEquivalent: "o",
+                keyEquivalentModifiers: openModifiers,
+                handler: onOpenMainWindow
+            ))
         } else {
-            elements.append(.action(
+            openSection.append(.action(
                 title: L("在新窗口中打开", "Open in New Window"),
                 icon: .systemImage("macwindow.badge.plus"),
                 keyEquivalent: "o",
-                keyEquivalentModifiers: openModifiers
-            ) {
-                actions.onOpenWindow?(ref)
-            })
+                keyEquivalentModifiers: openModifiers,
+                handler: onOpenWindow
+            ))
         }
-
-        let bot = target.bot
         let entry = state.sessionTerminalEntry(for: connection)
-        elements.append(.action(
+        openSection.append(.action(
             title: entry.openTitle,
             icon: .systemImage(SessionTerminalEntry.symbolName),
             keyEquivalent: "t",
@@ -335,25 +380,22 @@ struct ConversationTopBar: View {
             case .terminal: state.openAttachInTerminal(for: target.thread, owner: bot, connection: connection)
             }
         })
-        if let connection, connection.session.mirror.canRenameThread(target.thread) {
-            elements.append(.action(
-                title: L("重命名", "Rename"),
-                icon: .systemImage("pencil")
+
+        var finishSection: [MenuElement] = []
+        if let connection,
+           let projectId = target.thread.projectId,
+           connection.session.mirror.project(id: projectId)?.status == .active,
+           !target.thread.isDefault,
+           !target.thread.isDraft,
+           target.thread.status == .open {
+            finishSection.append(.action(
+                title: L("完成", "Complete"),
+                icon: .systemImage("checkmark.circle")
             ) {
-                renameThreadTitle = target.thread.title
-                pendingRenameThread = target.thread
+                Task { @MainActor in _ = await connection.session.closeThread(threadId: target.thread.id) }
             })
         }
-        if target.thread.isDefault {
-            elements.append(.action(
-                title: L("开启新话题", "New Topic"),
-                icon: .systemImage("plus.bubble"),
-                keyEquivalent: "n",
-                keyEquivalentModifiers: openModifiers
-            ) {
-                state.resetBotContext(bot, on: connection)
-            })
-        }
-        return MenuModel(elements: elements)
+
+        return MenuModel.sectioned([primarySection, openSection, finishSection])
     }
 }

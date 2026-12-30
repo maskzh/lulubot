@@ -50,7 +50,7 @@ final class ProjectStandaloneWindowController: NSSplitViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         let sidebarHost = NSHostingView(
-            rootView: ProjectWindowSidebar(state: state, projectWindowState: projectWindowState)
+            rootView: ProjectWindowSidebar(state: state, projectWindowState: projectWindowState, actions: actions)
         )
         sidebarHost.sizingOptions = []
         // 侧栏顶部自行按红绿灯安全区摆放，不再叠加标题栏安全区

@@ -7,6 +7,7 @@ import SwiftUI
 struct ProjectWindowSidebar: View {
     @Bindable var state: AppState
     let projectWindowState: ProjectWindowState
+    var actions: ChatWindowActions? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isProjectInfoPresented = false
@@ -173,6 +174,7 @@ struct ProjectWindowSidebar: View {
         SidebarTableHost(
             state: state,
             projectWindowState: projectWindowState,
+            actions: actions,
             dialogs: sidebarDialogs
         )
         .overlay(alignment: .top) {
@@ -432,7 +434,8 @@ struct ProjectWindowEmptyView: View {
     }
 }
 
-/// 项目会话行原生右键菜单构建（项目独立窗口与主窗口侧栏项目会话树共用）：重命名 / 完成 / 在 Rex 或终端中打开会话
+/// 项目会话行原生右键菜单构建（项目独立窗口与主窗口侧栏项目会话树共用）：
+/// 重命名 │ 在新/主窗口中打开 · 在 Rex 或终端中打开会话 │ 完成
 @MainActor
 enum ProjectThreadRowMenu {
     static func model(
@@ -440,26 +443,32 @@ enum ProjectThreadRowMenu {
         isProjectActive: Bool,
         connection: MacConnection,
         state: AppState,
+        windowAction: MenuElement? = nil,
         onRename: @escaping (BotThread) -> Void
     ) -> MenuModel {
-        var elements: [MenuElement] = []
-        if isProjectActive {
-            elements.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
+        var editSection: [MenuElement] = []
+        if isProjectActive, connection.session.mirror.canRenameThread(row.thread) {
+            editSection.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
                 onRename(row.thread)
             })
-            if !row.thread.isDefault {
-                elements.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark.circle")) {
-                    Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
-                })
-            }
+        }
+        var openSection: [MenuElement] = []
+        if let windowAction {
+            openSection.append(windowAction)
         }
         if let bot = row.bot {
             let entry = state.sessionTerminalEntry(for: connection)
-            elements.append(.action(title: entry.openTitle, icon: .systemImage(SessionTerminalEntry.symbolName)) {
+            openSection.append(.action(title: entry.openTitle, icon: .systemImage(SessionTerminalEntry.symbolName)) {
                 state.sessionTerminalAction(for: row.thread, owner: bot, connection: connection).action()
             })
         }
-        return MenuModel(elements: elements)
+        var finishSection: [MenuElement] = []
+        if ProjectWindowThreadRow.supportsQuickComplete(row: row, isProjectActive: isProjectActive) {
+            finishSection.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark.circle")) {
+                Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
+            })
+        }
+        return MenuModel.sectioned([editSection, openSection, finishSection])
     }
 }
 

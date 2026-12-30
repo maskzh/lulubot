@@ -609,12 +609,13 @@ struct SidebarTableControllerTests {
         #expect(iconLeading == 14)
         #expect(titleLeading == 50)
 
-        // 源码契约：父行已移除左侧折叠三角且右侧仅悬停时显示操作；子行无缩进且共享 28pt 头像与单行紧凑规范
+        // 源码契约：父行已移除左侧折叠三角，右侧折叠箭头无论展开/折叠均常驻显示；子行无缩进且共享 28pt 头像与单行紧凑规范
         let treeSource = try Self.codeLines("Sources/LuluBot/UI/SidebarProjectTree.swift")
         #expect(!treeSource.contains("projectTreeChevronWidth"))
         #expect(!treeSource.contains("projectTreeIndent"))
         #expect(treeSource.contains("size: SidebarMetrics.projectTreeAvatarSize"))
-        #expect(treeSource.contains("isHovering || !isExpanded"))
+        #expect(!treeSource.contains("isHovering || !isExpanded"))
+        #expect(treeSource.contains("rotationEffect(.degrees(isExpanded ? 90 : 0))"))
         #expect(treeSource.contains(".padding(.trailing, DS.Spacing.xs)"))
         let viewsSource = try Self.codeLines("Sources/LuluBot/UI/ProjectWindowViews.swift")
         #expect(!viewsSource.contains("enum Style"))
@@ -1129,6 +1130,283 @@ struct SidebarTableControllerTests {
         #expect(!containerAnims.contains("position"), "插入动画容器不应带隐式 position 动画: \(containerAnims)")
         let rowAnims = Set(firstInsertedRow.layer?.animationKeys() ?? [])
         #expect(!rowAnims.contains("position"), "新插入行自身不应带隐式 position 动画: \(rowAnims)")
+    }
+
+    @Test("右键菜单与聊天更多菜单统一按四段式排序（Bot、项目、项目会话与会话切换文案一致）")
+    func unifiedContextAndMoreMenusOrder() throws {
+        // 提取菜单项扁平标题序列（分隔线用 "|" 表示）
+        func titles(of model: MenuModel) -> [String] {
+            model.elements.map { element in
+                switch element.content {
+                case .action(let action): return action.title
+                case .submenu(let title, _, _): return title
+                case .separator: return "|"
+                case .group(let title, _): return title ?? ""
+                }
+            }
+        }
+
+        // 1. MenuModel.sectioned 自动跳过空段，无首尾或连续分隔线
+        let sectioned = MenuModel.sectioned([
+            [],
+            [.action(title: "A") {}],
+            [],
+            [.action(title: "B") {}, .action(title: "C") {}],
+            [],
+        ])
+        #expect(titles(of: sectioned) == ["A", "|", "B", "C"])
+
+        // 2. 准备 Bot、活跃项目、归档项目、活跃/归档/草稿项目会话、私聊非主会话
+        let state = AppState()
+        let connection = state.localConnection
+        let mirror = connection.session.mirror
+
+        let lead = Bot(id: "bot-lead", name: "Lumi", agentId: "codex", workspacePath: "/tmp/lead", isLead: true)
+        let normal = Bot(id: "bot-a", name: "Bot A", agentId: "codex", workspacePath: "/tmp/a", isLead: false)
+        let activeProject = Project(
+            id: "prj-active",
+            name: "活跃项目",
+            dir: "/tmp/active",
+            leadBotId: lead.id,
+            memberBotIds: [lead.id],
+            status: .active
+        )
+        let archivedProject = Project(
+            id: "prj-archived",
+            name: "归档项目",
+            dir: "/tmp/archived",
+            leadBotId: lead.id,
+            memberBotIds: [lead.id],
+            status: .archived
+        )
+        let dmSubThread = BotThread(id: "th-dm", botId: normal.id, title: "私聊子会话", kind: .user, status: .open)
+        let activeProjectThread = BotThread(
+            id: "th-prj-active",
+            botId: lead.id,
+            projectId: activeProject.id,
+            title: "项目会话",
+            kind: .user,
+            status: .open
+        )
+        let archivedProjectThread = BotThread(
+            id: "th-prj-archived",
+            botId: lead.id,
+            projectId: archivedProject.id,
+            title: "历史会话",
+            kind: .user,
+            status: .open
+        )
+        let normalTask = DispatchTask(
+            id: "task-a",
+            botId: normal.id,
+            botName: normal.name,
+            prompt: "hi",
+            threadId: normal.id,
+            status: .completed
+        )
+        let activeProjectTask = DispatchTask(
+            id: "task-prj-active",
+            botId: lead.id,
+            botName: lead.name,
+            prompt: "hi",
+            threadId: activeProjectThread.id,
+            status: .completed
+        )
+        let archivedProjectTask = DispatchTask(
+            id: "task-prj-archived",
+            botId: lead.id,
+            botName: lead.name,
+            prompt: "hi",
+            threadId: archivedProjectThread.id,
+            status: .completed
+        )
+
+        mirror.apply(.bots([lead, normal]))
+        mirror.apply(.projects([activeProject, archivedProject]))
+        mirror.apply(.threads(ThreadDelta(
+            upserted: [dmSubThread, activeProjectThread, archivedProjectThread],
+            removedIds: []
+        )))
+        mirror.apply(.tasksChanged(TaskDelta(upserted: [normalTask, activeProjectTask, archivedProjectTask], removedIds: [])))
+        let draftThread = mirror.beginDraftThread(projectId: activeProject.id, botId: lead.id)
+
+        let dialogs = SidebarDialogsModel()
+        let openWinTitle = L("在新窗口中打开", "Open in New Window")
+        let openMainTitle = L("在主窗口中打开", "Open in Main Window")
+        let terminalTitle = state.sessionTerminalEntry(for: connection).openTitle
+        let newSessionTitle = L("新建会话", "New Session")
+        let newTopicTitle = L("开启新话题", "New Topic")
+        let renameTitle = L("重命名", "Rename")
+        let completeTitle = L("完成", "Complete")
+        let projectInfoTitle = L("项目信息", "Project Info")
+        let pinTitle = L("置顶", "Pin")
+        let markUnreadTitle = L("标为未读", "Mark as Unread")
+        let deleteBotTitle = L("删除 Bot", "Delete Bot")
+
+        // 3. Bot 侧栏右键：新建会话 │ 置顶 / 标为未读 │ 在新窗口中打开 │ 删除 Bot（总管无删除）
+        let botMenu = try #require(SidebarRowMenuBuilder.model(
+            for: .conversation(ConversationRef(serverId: connection.id, conversationId: normal.id)),
+            state: state,
+            dialogs: dialogs,
+            onOpenWindow: { _ in },
+            onRequestDelete: { _, _, _ in },
+            onOpenProjectWindow: { _, _ in }
+        ))
+        #expect(titles(of: botMenu) == [newSessionTitle, "|", pinTitle, markUnreadTitle, "|", openWinTitle, "|", deleteBotTitle])
+
+        let leadMenu = try #require(SidebarRowMenuBuilder.model(
+            for: .conversation(ConversationRef(serverId: connection.id, conversationId: lead.id)),
+            state: state,
+            dialogs: dialogs,
+            onOpenWindow: { _ in },
+            onRequestDelete: { _, _, _ in },
+            onOpenProjectWindow: { _, _ in }
+        ))
+        #expect(titles(of: leadMenu) == [newSessionTitle, "|", pinTitle, "|", openWinTitle])
+
+        // 4. 项目父行侧栏右键：新建会话（活跃） │ 项目信息 │ 在新窗口中打开
+        let activeHome = ProjectHomeRef(serverId: connection.id, projectId: activeProject.id)
+        let archivedHome = ProjectHomeRef(serverId: connection.id, projectId: archivedProject.id)
+        let activeProjectMenu = try #require(SidebarRowMenuBuilder.model(
+            for: .project(activeHome),
+            state: state,
+            dialogs: dialogs,
+            onOpenWindow: { _ in },
+            onRequestDelete: { _, _, _ in },
+            onOpenProjectWindow: { _, _ in }
+        ))
+        #expect(titles(of: activeProjectMenu) == [newSessionTitle, "|", projectInfoTitle, "|", openWinTitle])
+
+        let archivedProjectMenu = try #require(SidebarRowMenuBuilder.model(
+            for: .archivedProject(archivedHome),
+            state: state,
+            dialogs: dialogs,
+            onOpenWindow: { _ in },
+            onRequestDelete: { _, _, _ in },
+            onOpenProjectWindow: { _, _ in }
+        ))
+        #expect(titles(of: archivedProjectMenu) == [projectInfoTitle, "|", openWinTitle])
+
+        // 5. 项目会话侧栏右键（主窗 / 独立窗 / 归档 / 草稿）
+        let mainThreadMenu = try #require(SidebarRowMenuBuilder.model(
+            for: .projectThread(activeHome, activeProjectThread.id),
+            state: state,
+            dialogs: dialogs,
+            isProjectWindow: false,
+            onOpenWindow: { _ in },
+            onRequestDelete: { _, _, _ in },
+            onOpenProjectWindow: { _, _ in }
+        ))
+        #expect(titles(of: mainThreadMenu) == [renameTitle, "|", openWinTitle, terminalTitle, "|", completeTitle])
+
+        let standaloneThreadMenu = try #require(SidebarRowMenuBuilder.model(
+            for: .projectThread(activeHome, activeProjectThread.id),
+            state: state,
+            dialogs: dialogs,
+            isProjectWindow: true,
+            onOpenWindow: { _ in },
+            onRequestDelete: { _, _, _ in },
+            onOpenProjectWindow: { _, _ in },
+            onFocusProjectInMainWindow: { _, _ in }
+        ))
+        #expect(titles(of: standaloneThreadMenu) == [renameTitle, "|", openMainTitle, terminalTitle, "|", completeTitle])
+
+        let archivedThreadMenu = try #require(SidebarRowMenuBuilder.model(
+            for: .projectThread(archivedHome, archivedProjectThread.id),
+            state: state,
+            dialogs: dialogs,
+            isProjectWindow: false,
+            onOpenWindow: { _ in },
+            onRequestDelete: { _, _, _ in },
+            onOpenProjectWindow: { _, _ in }
+        ))
+        #expect(titles(of: archivedThreadMenu) == [openWinTitle, terminalTitle])
+
+        let draftThreadMenu = try #require(SidebarRowMenuBuilder.model(
+            for: .projectThread(activeHome, draftThread.id),
+            state: state,
+            dialogs: dialogs,
+            isProjectWindow: false,
+            onOpenWindow: { _ in },
+            onRequestDelete: { _, _, _ in },
+            onOpenProjectWindow: { _, _ in }
+        ))
+        #expect(titles(of: draftThreadMenu) == [openWinTitle, terminalTitle])
+
+        // 6. 聊天顶栏「更多」菜单：与侧栏右键菜单顺序、分组完全对齐
+        let botMainMore = ConversationTopBar.buildMoreMenu(
+            target: ChatTarget(bot: normal, thread: BotThread(id: normal.id, botId: normal.id, title: normal.name, kind: .default)),
+            ref: ConversationRef(serverId: connection.id, conversationId: normal.id),
+            isStandalone: false,
+            connection: connection,
+            state: state,
+            onOpenWindow: {},
+            onOpenMainWindow: {},
+            onRename: {}
+        )
+        #expect(titles(of: botMainMore) == [newTopicTitle, "|", openWinTitle, terminalTitle])
+
+        let botSubMore = ConversationTopBar.buildMoreMenu(
+            target: ChatTarget(bot: normal, thread: dmSubThread),
+            ref: ConversationRef(serverId: connection.id, conversationId: dmSubThread.id),
+            isStandalone: true,
+            connection: connection,
+            state: state,
+            onOpenWindow: {},
+            onOpenMainWindow: {},
+            onRename: {}
+        )
+        #expect(titles(of: botSubMore) == [renameTitle, "|", openMainTitle, terminalTitle])
+
+        let projectChatMore = ConversationTopBar.buildMoreMenu(
+            target: ChatTarget(bot: lead, thread: activeProjectThread),
+            ref: ConversationRef(serverId: connection.id, conversationId: activeProjectThread.id),
+            isStandalone: false,
+            connection: connection,
+            state: state,
+            onOpenWindow: {},
+            onOpenMainWindow: {},
+            onRename: {}
+        )
+        #expect(titles(of: projectChatMore) == titles(of: mainThreadMenu))
+
+        let projectStandaloneChatMore = ConversationTopBar.buildMoreMenu(
+            target: ChatTarget(bot: lead, thread: activeProjectThread),
+            ref: ConversationRef(serverId: connection.id, conversationId: activeProjectThread.id),
+            isStandalone: true,
+            connection: connection,
+            state: state,
+            onOpenWindow: {},
+            onOpenMainWindow: {},
+            onRename: {}
+        )
+        #expect(titles(of: projectStandaloneChatMore) == titles(of: standaloneThreadMenu))
+
+        let archivedProjectChatMore = ConversationTopBar.buildMoreMenu(
+            target: ChatTarget(bot: lead, thread: archivedProjectThread),
+            ref: ConversationRef(serverId: connection.id, conversationId: archivedProjectThread.id),
+            isStandalone: false,
+            connection: connection,
+            state: state,
+            onOpenWindow: {},
+            onOpenMainWindow: {},
+            onRename: {}
+        )
+        #expect(titles(of: archivedProjectChatMore) == titles(of: archivedThreadMenu))
+
+        // 7. ThreadSwitcherMenu 文案规范：新建会话、重命名（无省略号）
+        let switcher = ThreadSwitcherMenu.model(
+            items: [ThreadSwitchItem(thread: dmSubThread, unreadCount: 0, isBusy: false)],
+            currentThreadId: dmSubThread.id,
+            onSelect: { _ in },
+            onNewThread: {},
+            onRenameCurrent: {},
+            onCloseCurrent: {}
+        )
+        let switcherTitles = titles(of: switcher)
+        #expect(switcherTitles.contains(newSessionTitle))
+        #expect(switcherTitles.contains(renameTitle))
+        #expect(!switcherTitles.contains { $0.contains("…") })
     }
 }
 #endif
