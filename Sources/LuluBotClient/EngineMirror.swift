@@ -43,6 +43,8 @@ public final class EngineMirror {
     public private(set) var loadedClosedProjects: Set<String> = []
     /// 懒创建草稿话题（本地合成 ID → 合成话题，未发出首条消息前不会出现在开放话题列表）
     public private(set) var draftThreads: [String: BotThread] = [:]
+    /// 正在由草稿转正并发送首条消息的真实话题 ID：在首个任务事件回流前保持可见，避免侧栏闪烁或误触发删除再插入动画
+    public private(set) var promotingThreadIds: Set<String> = []
     /// 全部任务（新的在前）
     public private(set) var tasks: [DispatchTask] = []
     /// Bot 通过 render 创建的 A2UI 交互卡片
@@ -167,6 +169,9 @@ public final class EngineMirror {
             removeClosedThreads(ids: Set(delta.upserted.filter(\.isOpen).map(\.id)))
             guard threads != next else { return false }
             threads = next
+            if !promotingThreadIds.isEmpty {
+                promotingThreadIds.formIntersection(next.map(\.id))
+            }
             updateThreadsByBot(from: next)
             recomputeUnreadCounts()
         case .threadsSnapshot(let next):
@@ -178,6 +183,9 @@ public final class EngineMirror {
             }
             guard threads != open else { return false }
             threads = open
+            if !promotingThreadIds.isEmpty {
+                promotingThreadIds.formIntersection(open.map(\.id))
+            }
             updateThreadsByBot(from: open)
             recomputeUnreadCounts()
         case .projects(let nextProjects):
@@ -189,6 +197,9 @@ public final class EngineMirror {
             tasks = next
             let indexed = Self.index(next)
             tasksByConversation = indexed
+            if !promotingThreadIds.isEmpty {
+                promotingThreadIds.subtract(indexed.keys)
+            }
             stepOverrides.removeAll(keepingCapacity: true)
             rebuildConversationSummaries(from: indexed)
             updateEarliestPendingByThread(from: next)
@@ -204,7 +215,13 @@ public final class EngineMirror {
             let next = delta.applied(to: tasks)
             guard tasks != next else { return false }
             tasks = next
-            tasksByConversation = Self.index(next)
+            let indexed = Self.index(next)
+            tasksByConversation = indexed
+            if !promotingThreadIds.isEmpty {
+                for id in affected where !(indexed[id]?.isEmpty ?? true) {
+                    promotingThreadIds.remove(id)
+                }
+            }
             for task in delta.upserted { stepOverrides.removeValue(forKey: task.id) }
             for id in delta.removedIds { stepOverrides.removeValue(forKey: id) }
             updateConversationSummaries(for: affected)
@@ -814,6 +831,16 @@ extension EngineMirror {
     /// 丢弃本地草稿话题（未发送直接返回时清理）
     public func discardDraftThread(id: String) {
         draftThreads.removeValue(forKey: id)
+    }
+
+    /// 标记真实话题处于草稿转正发送窗口，直到首个任务事件回流或发送失败清理
+    public func beginPromotingThread(id: String) {
+        promotingThreadIds.insert(id)
+    }
+
+    /// 结束真实话题的草稿转正窗口（发送失败时回退清理）
+    public func endPromotingThread(id: String) {
+        promotingThreadIds.remove(id)
     }
 
     /// 写入一页已关闭话题（append 为真时按游标续接并去重）

@@ -288,6 +288,8 @@ public final class EngineSession {
         guard let created = await createThread(botId: target.bot.id, projectId: projectId) else { return false }
         mirror.apply(.threads(ThreadDelta(upserted: [created], removedIds: [])))
         drafts.moveDraft(from: target.id, to: created.id)
+        // 先登记转正态再移除草稿：保证列表在同一事务内原地从草稿切到真实会话，无空窗闪烁
+        mirror.beginPromotingThread(id: created.id)
         mirror.discardDraftThread(id: target.id)
         onDraftThreadCreated?(target.id, created)
         let realTarget = ChatTarget(bot: target.bot, thread: created)
@@ -297,6 +299,7 @@ public final class EngineSession {
             try await sendDraft(to: realTarget, mentionCatalog: mentionCatalog(realTarget), sendNow: sendNow)
             return true
         } catch {
+            mirror.endPromotingThread(id: created.id)
             toast = L("发送失败：\(error.localizedDescription)", "Failed to send: \(error.localizedDescription)")
             return false
         }

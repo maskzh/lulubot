@@ -1,17 +1,26 @@
+import AppKit
 import Foundation
 import LuluBotClient
 import LuluBotCore
 import Observation
 import SwiftUI
 
-/// 侧栏表格承载的三种列表模式：跨模式切换时整表 reloadData，同模式内走增量更新
+/// 侧栏表格承载的列表模式：跨模式切换时整表 reloadData，同模式内走增量更新
 enum SidebarListMode: Equatable {
     /// 对话列表
     case conversations
     /// 项目会话树
     case projects
+    /// 项目独立窗口的单一项目会话列表
+    case projectWindow(ProjectHomeRef)
     /// 全局搜索结果
     case search
+
+    /// 是否为项目独立窗口单项目模式
+    var isProjectWindow: Bool {
+        if case .projectWindow = self { return true }
+        return false
+    }
 }
 
 /// 侧栏表格行（统一描述三份列表，每个 case 自带稳定行 ID）
@@ -90,6 +99,11 @@ enum SidebarRowBuilder {
     /// 对话列表：保持传入的跨服排序与筛选顺序
     static func conversationRows(refs: [ConversationRef]) -> [SidebarRow] {
         refs.map { .conversation($0) }
+    }
+
+    /// 项目独立窗口单一项目会话列表：直接平铺该项目的会话行
+    static func projectWindowRows(home: ProjectHomeRef, threadIds: [String]) -> [SidebarRow] {
+        threadIds.map { .projectThread(home, $0) }
     }
 
     /// 项目树展平：活跃项目及其会话子行，末尾附已归档分区
@@ -191,14 +205,17 @@ struct SidebarRowDiffPlan: Equatable {
 
 /// 侧栏行序列差分（纯值计算）
 enum SidebarRowDiff {
-    /// 计算本次行序列更新计划
+    /// 计算本次行序列更新计划（`allowsEmptyTransition` 为真时允许 0 ↔ N 走增量增删，供项目独立窗口首条新建 / 末条完成播动画）
     static func plan(
         from old: [SidebarRow],
         to new: [SidebarRow],
-        crossMode: Bool
+        crossMode: Bool,
+        allowsEmptyTransition: Bool = false
     ) -> SidebarTableUpdatePlan {
-        // 跨模式或任意一侧为空（清空 / 首次填充）直接整表重载
-        if crossMode || old.isEmpty || new.isEmpty {
+        if crossMode {
+            return SidebarTableUpdatePlan(reloads: true, diff: .empty)
+        }
+        if !allowsEmptyTransition && (old.isEmpty || new.isEmpty) {
             return SidebarTableUpdatePlan(reloads: true, diff: .empty)
         }
         if old == new {
@@ -298,6 +315,86 @@ enum SidebarRowDiff {
             cursor = previous[cursor]
         }
         return result
+    }
+}
+
+/// 侧栏表格单次增量更新的动画配置（纯计算，便于单测验证）
+struct SidebarTableAnimation: Equatable {
+    /// 标准列表项增删动画时长（与 `DS.Motion.standard` 对齐）
+    static let standardDuration: TimeInterval = 0.22
+    /// 减弱动态效果时的淡入淡出时长（与 `DS.Motion.resolve` 对齐）
+    static let reducedDuration: TimeInterval = 0.15
+    /// 无动画
+    static let none = SidebarTableAnimation(duration: 0, removal: [], insertion: [])
+
+    /// 动画时长（0 表示无动画）
+    let duration: TimeInterval
+    /// 删除行动画选项
+    let removal: NSTableView.AnimationOptions
+    /// 插入行动画选项
+    let insertion: NSTableView.AnimationOptions
+
+    /// 是否启用动画
+    var isAnimated: Bool { duration > 0 }
+}
+
+/// 侧栏表格增量更新动画策略（纯函数）：
+/// - 仅项目树与项目独立窗口列表启用标准列表项动画，对话列表与搜索保持即时更新
+/// - 同项目草稿转正（草稿替换为正式会话）静默原地交接，避免闪出再闪入
+/// - 遵循系统「减弱动态效果」：仅淡入淡出，不做滑移与重排位移
+enum SidebarRowAnimationPolicy {
+    static func animation(
+        mode: SidebarListMode,
+        old: [SidebarRow],
+        new: [SidebarRow],
+        diff: SidebarRowDiffPlan,
+        reduceMotion: Bool
+    ) -> SidebarTableAnimation {
+        guard !diff.isEmpty else { return .none }
+        switch mode {
+        case .conversations, .search:
+            return .none
+        case .projects, .projectWindow:
+            break
+        }
+        if isDraftPromotion(old: old, new: new, diff: diff) {
+            return .none
+        }
+        if reduceMotion {
+            guard !diff.removals.isEmpty || !diff.insertions.isEmpty else { return .none }
+            return SidebarTableAnimation(
+                duration: SidebarTableAnimation.reducedDuration,
+                removal: [.effectFade],
+                insertion: [.effectFade]
+            )
+        }
+        return SidebarTableAnimation(
+            duration: SidebarTableAnimation.standardDuration,
+            removal: [.effectFade, .slideUp],
+            insertion: [.effectFade, .slideDown]
+        )
+    }
+
+    /// 是否为同项目草稿转正（移除了草稿会话并同项目插入了等量正式会话）
+    private static func isDraftPromotion(
+        old: [SidebarRow],
+        new: [SidebarRow],
+        diff: SidebarRowDiffPlan
+    ) -> Bool {
+        guard !diff.removals.isEmpty, diff.removals.count == diff.insertions.count else { return false }
+        var removedDraftHomes: [ProjectHomeRef] = []
+        for idx in diff.removals {
+            guard case .projectThread(let home, let id) = old[idx],
+                  id.hasPrefix(BotThread.draftIdPrefix) else { return false }
+            removedDraftHomes.append(home)
+        }
+        var insertedRealHomes: [ProjectHomeRef] = []
+        for idx in diff.insertions {
+            guard case .projectThread(let home, let id) = new[idx],
+                  !id.hasPrefix(BotThread.draftIdPrefix) else { return false }
+            insertedRealHomes.append(home)
+        }
+        return Set(removedDraftHomes) == Set(insertedRealHomes)
     }
 }
 

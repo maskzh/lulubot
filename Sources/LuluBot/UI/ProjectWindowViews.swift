@@ -3,15 +3,16 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 项目独立窗口左侧栏：不透明纯色底 + 红绿灯安全区 + 项目信息 + 平铺项目会话列表（无毛玻璃）
+/// 项目独立窗口左侧栏：不透明纯色底 + 红绿灯安全区 + 项目信息 + 复用统一侧栏表格平铺项目会话列表（无毛玻璃）
 struct ProjectWindowSidebar: View {
     @Bindable var state: AppState
     let projectWindowState: ProjectWindowState
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isProjectInfoPresented = false
     @State private var newThreadMenuAnchor = NativeMenuAnchorBox()
-    @State private var pendingRenameThread: BotThread?
-    @State private var renameTitle = ""
+    /// 表格行重命名弹窗状态宿主（与主窗口侧栏共用 `SidebarDialogsModel`）
+    @State private var sidebarDialogs = SidebarDialogsModel()
 
     private var connection: MacConnection? {
         state.pool.connection(for: projectWindowState.projectRef.serverId)
@@ -19,6 +20,8 @@ struct ProjectWindowSidebar: View {
 
     var body: some View {
         let _ = state.clientPreferences.language
+        let _ = sidebarDialogs.pendingRenameThread
+        let _ = sidebarDialogs.renameThreadTitle
         let project = connection?.session.mirror.project(id: projectWindowState.projectRef.projectId)
         VStack(spacing: 0) {
             header(project: project, connection: connection)
@@ -48,8 +51,14 @@ struct ProjectWindowSidebar: View {
         .environment(\.remoteFiles, connection?.session.remoteFiles ?? state.fallbackRemoteFiles)
         .projectThreadRenameAlert(
             session: connection?.session,
-            pendingThread: $pendingRenameThread,
-            title: $renameTitle
+            pendingThread: Binding(
+                get: { sidebarDialogs.pendingRenameThread },
+                set: { if $0 == nil { sidebarDialogs.clearRename() } }
+            ),
+            title: Binding(
+                get: { sidebarDialogs.renameThreadTitle },
+                set: { sidebarDialogs.renameThreadTitle = $0 }
+            )
         )
     }
 
@@ -156,59 +165,34 @@ struct ProjectWindowSidebar: View {
         .help(project.name)
     }
 
-    /// 会话列表主体：平铺项目主页开放会话行，空项目 / 已删除项目给出占位提示
+    /// 会话列表主体：复用主窗口侧栏统一 `SidebarTableHost`（共享行高、右键圆角高亮与增删动画），空态作为覆盖层淡入淡出以免卸载表格打断退场动画
     @ViewBuilder
     private func listContent(project: Project?, connection: MacConnection?) -> some View {
-        if let connection {
-            let rows = project.map { connection.session.mirror.projectWindowRows(projectId: $0.id) } ?? []
-            if rows.isEmpty {
-                emptyHint(project: project)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: SidebarMetrics.rowSpacing) {
-                        ForEach(rows) { row in
-                            ProjectWindowThreadRow(
-                                row: row,
-                                isSelected: projectWindowState.selectedThreadId == row.id,
-                                isProjectActive: project?.status == .active,
-                                onSelect: {
-                                    state.selectProjectWindowThread(row.id, in: projectWindowState, on: connection)
-                                },
-                                onComplete: {
-                                    Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
-                                },
-                                menu: {
-                                    ProjectThreadRowMenu.model(
-                                        row: row,
-                                        isProjectActive: project?.status == .active,
-                                        connection: connection,
-                                        state: state,
-                                        onRename: { thread in
-                                            renameTitle = thread.title
-                                            pendingRenameThread = thread
-                                        }
-                                    )
-                                }
-                            )
-                            .equatable()
-                            .environment(\.remoteFiles, connection.session.remoteFiles)
-                        }
+        let isEmpty = connection == nil
+            || (project.map { connection?.session.mirror.projectWindowRows(projectId: $0.id).isEmpty ?? true } ?? true)
+        SidebarTableHost(
+            state: state,
+            projectWindowState: projectWindowState,
+            dialogs: sidebarDialogs
+        )
+        .overlay(alignment: .top) {
+            if isEmpty {
+                Group {
+                    if connection != nil {
+                        emptyHint(project: project)
+                    } else {
+                        SidebarEmptyHint(
+                            symbol: "folder.badge.questionmark",
+                            title: L("项目已不存在", "Project Not Found"),
+                            message: L("该项目所在的服务器已移除", "The server for this project was removed")
+                        )
                     }
-                    .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
-                    .padding(.vertical, DS.Spacing.sm)
                 }
-                .scrollIndicators(.never)
-                .scrollEdgeEffectStyle(.soft, for: .all)
+                .allowsHitTesting(false)
+                .transition(.opacity)
             }
-        } else {
-            SidebarEmptyHint(
-                symbol: "folder.badge.questionmark",
-                title: L("项目已不存在", "Project Not Found"),
-                message: L("该项目所在的服务器已移除", "The server for this project was removed")
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .animation(DS.Motion.resolve(DS.Motion.standard, reduceMotion: reduceMotion), value: isEmpty)
     }
 
     /// 项目为空 / 已归档 / 已删除时的侧栏占位提示
@@ -236,7 +220,7 @@ struct ProjectWindowSidebar: View {
 }
 
 /// 项目侧栏会话行（项目独立窗口与主窗口侧栏项目会话树共用）：成员头像 + 状态点、会话标题、相对时间、实时动态 / 等你确认橙色突出、未读角标，悬停右侧显示飞书风「完成」钩号按钮
-/// 主窗口侧栏项目树由表格统一提供右键菜单，传 nil 不挂载 `NativeContextMenuOverlay`；项目独立窗口传菜单闭包
+/// 右键菜单由外层 `SidebarTableController` 统一提供，行本身不再挂载 `NativeContextMenuOverlay`
 struct ProjectWindowThreadRow: View, Equatable {
     let row: ProjectHomeRow
     let isSelected: Bool
@@ -244,8 +228,6 @@ struct ProjectWindowThreadRow: View, Equatable {
     let onSelect: @MainActor () -> Void
     /// 悬停右侧「完成」按钮回调（非活跃项目 / 默认会话 / 本地草稿 / 已关闭会话不展示）
     var onComplete: (@MainActor () -> Void)? = nil
-    /// 右键菜单构建闭包（nil 表示由外层表格提供菜单或不需要菜单）
-    var menu: (@MainActor () -> MenuModel)? = nil
 
     /// 行悬停态：控制右侧「完成」钩号与渐隐遮罩显隐
     @State private var isHovering = false
@@ -271,17 +253,11 @@ struct ProjectWindowThreadRow: View, Equatable {
     }
 
     var body: some View {
-        Group {
-            if let menu {
-                rowInteractiveBody.nativeContextActions(menu)
-            } else {
-                rowInteractiveBody
-            }
-        }
-        .help(row.previewText)
-        .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
-        .hoverSidebarRow(in: shape, isSelected: isSelected)
-        .onHover { isHovering = $0 }
+        rowInteractiveBody
+            .help(row.previewText)
+            .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
+            .hoverSidebarRow(in: shape, isSelected: isSelected)
+            .onHover { isHovering = $0 }
     }
 
     private var rowInteractiveBody: some View {

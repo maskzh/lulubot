@@ -334,7 +334,7 @@ struct SidebarListEmptyOverlay: View {
                         message: L("点右上角 + 新建一个项目", "Click + at the top to create a project")
                     )
                 }
-            case .search:
+            case .projectWindow, .search:
                 EmptyView()
             }
         }

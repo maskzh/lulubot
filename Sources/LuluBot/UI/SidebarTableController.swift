@@ -180,18 +180,19 @@ final class SidebarTableCellView: NSTableCellView {
     }
 }
 
-/// 侧栏统一表格容器控制器（一个容器，三份数据）：
-/// - 只观察行序列结构，同模式内走 NSTableView 增量更新，跨模式 / 清空时整表重载
+/// 侧栏统一表格容器控制器（主窗口三份列表与项目独立窗口单项目会话列表共用）：
+/// - 只观察行序列结构，同模式内走 NSTableView 增量更新（项目会话增删带原生列表动画），跨模式 / 首帧整表重载
 /// - 单元格各自托管轻量响应式 SwiftUI 行视图，内容变化只重绘对应行
 /// - 行高按行种类缓存实测固定高度，滚动过程不动态测量
 /// - 唯一原生右键菜单按点击行动态填充，弹窗状态托管在宿主视图
 @MainActor
 final class SidebarTableController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     private let state: AppState
-    private let actions: ChatWindowActions
+    private let actions: ChatWindowActions?
     private let dialogs: SidebarDialogsModel
-    private let treeState: SidebarTreeStateModel
-    private let onRequestDeleteBot: (Bot, ConversationRef, MacConnection) -> Void
+    private let treeState: SidebarTreeStateModel?
+    private let projectWindowState: ProjectWindowState?
+    private let onRequestDeleteBot: ((Bot, ConversationRef, MacConnection) -> Void)?
 
     /// 列表视为「停在顶部附近」的最大文档位移：搜索框展开 / 收起时回到新的顶部留白
     static let nearTopTolerance: CGFloat = DS.Spacing.xxl
@@ -220,7 +221,7 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
     private let tableMenu = SidebarTableMenu()
 
     /// 当前列表模式
-    private(set) var mode: SidebarListMode = .conversations
+    private(set) var mode: SidebarListMode
     /// 当前表格行序列
     private(set) var rows: [SidebarRow] = []
     /// 是否处于结构观察中
@@ -229,20 +230,28 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
     private var observationGeneration: UInt64 = 0
     /// 是否已有排队中的结构刷新
     private var hasScheduledRefresh = false
-    /// 当前滚动区顶部内容内边距（随搜索框展开 / 收起动态更新）
-    private(set) var topContentInset: CGFloat = SidebarMetrics.listContentTopInset(showsSearch: false)
+    /// 项目独立窗口上次应用行序列时快照是否已就绪（避免首份快照到达时整批播插入动画）
+    private var hadLoadedProjectWindowSnapshot = false
+    /// 当前滚动区顶部内容内边距（随搜索框展开 / 收起或项目独立窗口顶边距动态更新）
+    private(set) var topContentInset: CGFloat
 
     init(
         state: AppState,
-        actions: ChatWindowActions,
+        actions: ChatWindowActions? = nil,
         dialogs: SidebarDialogsModel,
-        treeState: SidebarTreeStateModel,
-        onRequestDeleteBot: @escaping (Bot, ConversationRef, MacConnection) -> Void
+        treeState: SidebarTreeStateModel? = nil,
+        projectWindowState: ProjectWindowState? = nil,
+        initialMode: SidebarListMode = .conversations,
+        topContentInset: CGFloat = SidebarMetrics.listContentTopInset(showsSearch: false),
+        onRequestDeleteBot: ((Bot, ConversationRef, MacConnection) -> Void)? = nil
     ) {
         self.state = state
         self.actions = actions
         self.dialogs = dialogs
         self.treeState = treeState
+        self.projectWindowState = projectWindowState
+        self.mode = initialMode
+        self.topContentInset = topContentInset
         self.onRequestDeleteBot = onRequestDeleteBot
         super.init(nibName: nil, bundle: nil)
         configureTableView()
@@ -285,9 +294,9 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
                 for: row,
                 state: state,
                 dialogs: dialogs,
-                onOpenWindow: { actions.onOpenWindow?($0) },
-                onRequestDelete: requestDelete,
-                onOpenProjectWindow: { actions.onOpenProjectWindow?($0, nil) }
+                onOpenWindow: { actions?.onOpenWindow?($0) },
+                onRequestDelete: { bot, ref, connection in requestDelete?(bot, ref, connection) },
+                onOpenProjectWindow: { actions?.onOpenProjectWindow?($0, nil) }
             )
         }
         tableView.menu = tableMenu.menu
@@ -407,6 +416,7 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         case .conversations:
             return SidebarRowBuilder.conversationRows(refs: state.filteredConversationItems.map(\.ref))
         case .projects:
+            let treeState = self.treeState
             let active = state.filteredActiveProjectItems.map { projectItem -> SidebarProjectBuildItem in
                 let home = ProjectHomeRef(serverId: projectItem.connection.id, projectId: projectItem.project.id)
                 let threadIds: [String] = state.isProjectExpanded(home)
@@ -416,7 +426,8 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
             }
             let archived = state.filteredArchivedProjectItems.map { projectItem -> SidebarProjectBuildItem in
                 let home = ProjectHomeRef(serverId: projectItem.connection.id, projectId: projectItem.project.id)
-                let isExpanded = treeState.showsArchived && treeState.expandedArchivedKeys.contains(home.compositeKey)
+                let isExpanded = (treeState?.showsArchived ?? false)
+                    && (treeState?.expandedArchivedKeys.contains(home.compositeKey) ?? false)
                 let threadIds: [String] = isExpanded
                     ? projectItem.connection.session.mirror.projectWindowRows(projectId: projectItem.project.id).map(\.id)
                     : []
@@ -426,9 +437,14 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
                 active: active,
                 archived: archived,
                 collapsedActiveKeys: state.collapsedProjectKeys,
-                showsArchived: treeState.showsArchived,
-                expandedArchivedKeys: treeState.expandedArchivedKeys
+                showsArchived: treeState?.showsArchived ?? false,
+                expandedArchivedKeys: treeState?.expandedArchivedKeys ?? []
             )
+        case .projectWindow(let home):
+            guard let connection = state.pool.connection(for: home.serverId),
+                  connection.session.mirror.project(id: home.projectId) != nil else { return [] }
+            let threadIds = connection.session.mirror.projectWindowRows(projectId: home.projectId).map(\.id)
+            return SidebarRowBuilder.projectWindowRows(home: home, threadIds: threadIds)
         case .search:
             let search = state.homeSearch
             let projects = search.matchedProjects.map {
@@ -449,32 +465,58 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         }
     }
 
-    /// 应用新行序列：跨模式 / 清空整表重载，同模式增量更新
+    /// 项目独立窗口当前所属连接的快照是否已加载完成
+    private func isProjectWindowSnapshotLoaded() -> Bool {
+        guard case .projectWindow(let home) = mode else { return false }
+        return state.pool.connection(for: home.serverId)?.session.mirror.hasLoadedSnapshot ?? false
+    }
+
+    /// 应用新行序列：跨模式 / 首帧整表重载，同模式增量更新并按策略播放标准列表动画
     private func apply(rows newRows: [SidebarRow], reload: Bool) {
+        let wasSnapshotLoaded = hadLoadedProjectWindowSnapshot
+        hadLoadedProjectWindowSnapshot = isProjectWindowSnapshotLoaded()
         tableMenu.rows = newRows
         if reload {
             rows = newRows
             tableView.reloadData()
             return
         }
-        let plan = SidebarRowDiff.plan(from: rows, to: newRows, crossMode: false)
+        let oldRows = rows
+        let allowsEmptyTransition = mode.isProjectWindow && wasSnapshotLoaded
+        let plan = SidebarRowDiff.plan(
+            from: oldRows,
+            to: newRows,
+            crossMode: false,
+            allowsEmptyTransition: allowsEmptyTransition
+        )
         guard !plan.isEmpty else { return }
         rows = newRows
         if plan.reloads {
             tableView.reloadData()
             return
         }
+        let animation = SidebarRowAnimationPolicy.animation(
+            mode: mode,
+            old: oldRows,
+            new: newRows,
+            diff: plan.diff,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
         NSAnimationContext.beginGrouping()
-        NSAnimationContext.current.duration = 0
+        NSAnimationContext.current.duration = animation.duration
+        NSAnimationContext.current.allowsImplicitAnimation = animation.isAnimated
+        if animation.isAnimated {
+            NSAnimationContext.current.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        }
         tableView.beginUpdates()
         if !plan.diff.removals.isEmpty {
-            tableView.removeRows(at: plan.diff.removals, withAnimation: [])
+            tableView.removeRows(at: plan.diff.removals, withAnimation: animation.removal)
         }
         for move in plan.diff.moves {
             tableView.moveRow(at: move.from, to: move.to)
         }
         if !plan.diff.insertions.isEmpty {
-            tableView.insertRows(at: plan.diff.insertions, withAnimation: [])
+            tableView.insertRows(at: plan.diff.insertions, withAnimation: animation.insertion)
         }
         tableView.endUpdates()
         NSAnimationContext.endGrouping()
@@ -502,18 +544,27 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         let content: AnyView
         switch row {
         case .conversation(let ref):
-            let openWindow = actions.onOpenWindow
+            let openWindow = actions?.onOpenWindow
             content = AnyView(SidebarConversationCell(state: state, ref: ref, onOpenWindow: { openWindow?($0) }))
         case .project(let home):
             content = AnyView(projectCell(for: home, isArchived: false))
         case .archivedProject(let home):
             content = AnyView(projectCell(for: home, isArchived: true))
         case .projectThread(let home, let threadId):
-            content = AnyView(SidebarProjectThreadCell(state: state, home: home, threadId: threadId))
+            content = AnyView(SidebarProjectThreadCell(
+                state: state,
+                home: home,
+                threadId: threadId,
+                projectWindowState: projectWindowState
+            ))
         case .projectEmpty:
             content = AnyView(SidebarProjectEmptyRow())
         case .archivedHeader:
-            content = AnyView(SidebarArchivedHeaderCell(state: state, treeState: treeState))
+            if let treeState {
+                content = AnyView(SidebarArchivedHeaderCell(state: state, treeState: treeState))
+            } else {
+                content = AnyView(EmptyView())
+            }
         case .searchProjectsHeader:
             content = AnyView(SidebarSearchSectionHeaderCell(state: state, kind: .projects))
         case .searchProject(let home):
@@ -535,44 +586,90 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
     /// 项目父行单元格：弹窗与窗口动作由表格/宿主提供，单元格自身不持有弹窗状态
     private func projectCell(for home: ProjectHomeRef, isArchived: Bool) -> some View {
         let dialogs = self.dialogs
-        let openProjectWindow = actions.onOpenProjectWindow
+        let openProjectWindow = actions?.onOpenProjectWindow
         return SidebarProjectCell(
             state: state,
             home: home,
             isArchived: isArchived,
-            treeState: treeState,
+            treeState: treeState ?? SidebarTreeStateModel(),
             onOpenWindow: { openProjectWindow?(home, nil) },
             onShowInfo: { dialogs.projectInfoHome = home }
         )
     }
 }
 
-/// SwiftUI 宿主：把统一侧栏表格接入 `MacSidebarPane` 中部区域
+/// SwiftUI 宿主：把统一侧栏表格接入主窗口侧栏与项目独立窗口侧栏
 struct SidebarTableHost: NSViewControllerRepresentable {
     let state: AppState
-    let actions: ChatWindowActions
+    let actions: ChatWindowActions?
     let dialogs: SidebarDialogsModel
-    let treeState: SidebarTreeStateModel
+    let treeState: SidebarTreeStateModel?
+    let projectWindowState: ProjectWindowState?
     let mode: SidebarListMode
-    /// 顶部搜索框是否展开：决定列表顶部悬浮控件留白高度
-    let showsSearch: Bool
-    let onRequestDeleteBot: (Bot, ConversationRef, MacConnection) -> Void
+    /// 顶部搜索框显隐（非 nil 时用于主窗口侧栏动态计算顶部悬浮控件留白；nil 时直接使用固定 `topContentInset`）
+    let showsSearch: Bool?
+    let fixedTopContentInset: CGFloat
+    let onRequestDeleteBot: ((Bot, ConversationRef, MacConnection) -> Void)?
+
+    /// 主窗口侧栏构造入口
+    init(
+        state: AppState,
+        actions: ChatWindowActions,
+        dialogs: SidebarDialogsModel,
+        treeState: SidebarTreeStateModel,
+        mode: SidebarListMode,
+        showsSearch: Bool,
+        onRequestDeleteBot: @escaping (Bot, ConversationRef, MacConnection) -> Void
+    ) {
+        self.state = state
+        self.actions = actions
+        self.dialogs = dialogs
+        self.treeState = treeState
+        self.projectWindowState = nil
+        self.mode = mode
+        self.showsSearch = showsSearch
+        self.fixedTopContentInset = SidebarMetrics.listContentTopInset(showsSearch: showsSearch)
+        self.onRequestDeleteBot = onRequestDeleteBot
+    }
+
+    /// 项目独立窗口侧栏构造入口：复用同一原生表格、行高、右键菜单与增删动画
+    init(
+        state: AppState,
+        projectWindowState: ProjectWindowState,
+        dialogs: SidebarDialogsModel
+    ) {
+        self.state = state
+        self.actions = nil
+        self.dialogs = dialogs
+        self.treeState = nil
+        self.projectWindowState = projectWindowState
+        self.mode = .projectWindow(projectWindowState.projectRef)
+        self.showsSearch = nil
+        self.fixedTopContentInset = DS.Spacing.sm
+        self.onRequestDeleteBot = nil
+    }
 
     func makeNSViewController(context _: Context) -> SidebarTableController {
-        let controller = SidebarTableController(
+        let initialTop = showsSearch.map { SidebarMetrics.listContentTopInset(showsSearch: $0) } ?? fixedTopContentInset
+        return SidebarTableController(
             state: state,
             actions: actions,
             dialogs: dialogs,
             treeState: treeState,
+            projectWindowState: projectWindowState,
+            initialMode: mode,
+            topContentInset: initialTop,
             onRequestDeleteBot: onRequestDeleteBot
         )
-        controller.update(showsSearch: showsSearch)
-        return controller
     }
 
     func updateNSViewController(_ controller: SidebarTableController, context _: Context) {
         controller.update(mode: mode)
-        controller.update(showsSearch: showsSearch)
+        if let showsSearch {
+            controller.update(showsSearch: showsSearch)
+        } else {
+            controller.updateTopContentInset(fixedTopContentInset)
+        }
     }
 }
 

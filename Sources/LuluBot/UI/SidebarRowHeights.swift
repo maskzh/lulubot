@@ -122,8 +122,7 @@ enum SidebarRowHeights {
                 row: sampleProjectHomeRow(),
                 isSelected: false,
                 isProjectActive: true,
-                onSelect: {},
-                menu: nil
+                onSelect: {}
             ))
         case .projectEmpty:
             return AnyView(SidebarProjectEmptyRow())

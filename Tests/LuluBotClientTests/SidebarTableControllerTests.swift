@@ -3,6 +3,7 @@ import AppKit
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
+import LuluBotKit
 import SwiftUI
 import Testing
 @testable import LuluBot
@@ -508,8 +509,7 @@ struct SidebarTableControllerTests {
                 row: row,
                 isSelected: false,
                 isProjectActive: true,
-                onSelect: {},
-                menu: nil
+                onSelect: {}
             )
             .frame(width: rowWidth)
             let host = NSHostingView(rootView: view)
@@ -625,10 +625,12 @@ struct SidebarTableControllerTests {
         #expect(viewsSource.contains("size: SidebarMetrics.projectTreeAvatarSize"))
         #expect(viewsSource.contains(".padding(.vertical, SidebarMetrics.projectTreeRowVerticalPadding)"))
         #expect(viewsSource.contains(".fixedPreviewLines(SidebarMetrics.projectTreePreviewLineLimit"))
-        // 顶行保留 12pt 外边距，projectInfoRow / 归档提示 / 列表三处共用 8pt 外缘
+        // 顶行保留 12pt 外边距，projectInfoRow 与归档提示共用 8pt 外缘，列表外缘由复用的 SidebarTableCellView 提供
         #expect(viewsSource.contains(".padding(.horizontal, SidebarMetrics.horizontalPadding)"))
         let listHorizontalPaddingUses = viewsSource.components(separatedBy: ".padding(.horizontal, SidebarMetrics.listHorizontalPadding)").count - 1
-        #expect(listHorizontalPaddingUses >= 3)
+        #expect(listHorizontalPaddingUses >= 2)
+        #expect(viewsSource.contains("SidebarTableHost("))
+        #expect(!viewsSource.contains("LazyVStack"))
         let heightsSource = try Self.codeLines("Sources/LuluBot/UI/SidebarRowHeights.swift")
         #expect(!heightsSource.contains("projectTreeIndent"))
     }
@@ -789,6 +791,7 @@ struct SidebarTableControllerTests {
             "Sources/LuluBot/UI/SidebarLists.swift",
             "Sources/LuluBot/UI/SidebarProjectTree.swift",
             "Sources/LuluBot/UI/SidebarView.swift",
+            "Sources/LuluBot/UI/ProjectWindowViews.swift",
         ]
         for path in sidebarFiles {
             let code = try Self.codeLines(path)
@@ -796,11 +799,6 @@ struct SidebarTableControllerTests {
             #expect(!code.contains(".nativeContextActions"), "\(path) 的表格行不应挂载原生右键菜单覆盖层")
             #expect(!code.contains("NativeContextMenuOverlay"), "\(path) 的表格行不应挂载 NativeContextMenuOverlay")
         }
-        // 项目独立窗口仍保留行级右键菜单，但仅菜单闭包非 nil 时挂载
-        let projectWindow = try Self.codeLines("Sources/LuluBot/UI/ProjectWindowViews.swift")
-        #expect(projectWindow.contains("if let menu"))
-        #expect(projectWindow.contains(".nativeContextActions(menu)"))
-        #expect(projectWindow.contains("var menu: (@MainActor () -> MenuModel)?"))
 
         // 统一表格使用 NSTableView 增量更新与单一菜单委托，且自定义 menu(for:) 消除系统方形右键高亮框
         let controller = try Self.source("Sources/LuluBot/UI/SidebarTableController.swift")
@@ -871,6 +869,197 @@ struct SidebarTableControllerTests {
         #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(mainThread), isProjectActive: true))
         #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(draftThread), isProjectActive: true))
         #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(closedThread, isClosed: true), isProjectActive: true))
+    }
+
+    // MARK: - 项目会话列表动画与项目独立窗口复用
+
+    @Test("项目会话新建 / 完成动画策略：草稿转正静默交接，减弱动态仅淡入淡出，对话与搜索即时更新")
+    func projectSessionAnimationPolicy() {
+        let projectHome = home("prj-1")
+        let draftId = BotThread.draftIdPrefix + "abc"
+        let t1 = SidebarRow.projectThread(projectHome, "t1")
+        let t2 = SidebarRow.projectThread(projectHome, "t2")
+        let draft = SidebarRow.projectThread(projectHome, draftId)
+        let parent = SidebarRow.project(projectHome)
+        let empty = SidebarRow.projectEmpty(projectHome)
+
+        // 1. 项目树新建草稿：标准淡入 + 下滑
+        let insertOld = [parent, t1]
+        let insertNew = [parent, draft, t1]
+        let insertDiff = SidebarRowDiff.plan(from: insertOld, to: insertNew)
+        let insertAnim = SidebarRowAnimationPolicy.animation(
+            mode: .projects, old: insertOld, new: insertNew, diff: insertDiff, reduceMotion: false
+        )
+        #expect(insertAnim.isAnimated)
+        #expect(insertAnim.duration == SidebarTableAnimation.standardDuration)
+        #expect(insertAnim.insertion == [.effectFade, .slideDown])
+        #expect(insertAnim.removal == [.effectFade, .slideUp])
+
+        // 2. 项目独立窗口完成会话：标准淡出 + 上滑
+        let removeOld = [t1, t2]
+        let removeNew = [t2]
+        let removeDiff = SidebarRowDiff.plan(from: removeOld, to: removeNew)
+        let removeAnim = SidebarRowAnimationPolicy.animation(
+            mode: .projectWindow(projectHome), old: removeOld, new: removeNew, diff: removeDiff, reduceMotion: false
+        )
+        #expect(removeAnim.isAnimated)
+        #expect(removeAnim.removal == [.effectFade, .slideUp])
+
+        // 3. 空项目新建首条（占位行替换）与完成末条（恢复占位行）：均播放动画
+        let firstDiff = SidebarRowDiff.plan(from: [parent, empty], to: [parent, draft])
+        let firstAnim = SidebarRowAnimationPolicy.animation(
+            mode: .projects, old: [parent, empty], new: [parent, draft], diff: firstDiff, reduceMotion: false
+        )
+        #expect(firstAnim.isAnimated)
+
+        // 4. 草稿转正（同项目 draft → 正式 thread）：静默原地交接，不闪出再闪入
+        let promoteOld = [parent, draft, t1]
+        let promoteNew = [parent, t2, t1]
+        let promoteDiff = SidebarRowDiff.plan(from: promoteOld, to: promoteNew)
+        let promoteAnim = SidebarRowAnimationPolicy.animation(
+            mode: .projects, old: promoteOld, new: promoteNew, diff: promoteDiff, reduceMotion: false
+        )
+        #expect(promoteAnim == .none)
+
+        // 项目独立窗口同样识别草稿转正（即便排序变化）
+        let standalonePromoteOld = [draft, t1]
+        let standalonePromoteNew = [t1, t2]
+        let standalonePromoteDiff = SidebarRowDiff.plan(from: standalonePromoteOld, to: standalonePromoteNew)
+        let standalonePromoteAnim = SidebarRowAnimationPolicy.animation(
+            mode: .projectWindow(projectHome),
+            old: standalonePromoteOld,
+            new: standalonePromoteNew,
+            diff: standalonePromoteDiff,
+            reduceMotion: false
+        )
+        #expect(standalonePromoteAnim == .none)
+
+        // 5. 放弃未发送草稿（无新会话替换）：正常播放移除动画
+        let abandonOld = [parent, draft, t1]
+        let abandonNew = [parent, t1]
+        let abandonDiff = SidebarRowDiff.plan(from: abandonOld, to: abandonNew)
+        let abandonAnim = SidebarRowAnimationPolicy.animation(
+            mode: .projects, old: abandonOld, new: abandonNew, diff: abandonDiff, reduceMotion: false
+        )
+        #expect(abandonAnim.isAnimated)
+
+        // 6. 减弱动态效果：增删仅淡入淡出，纯重排无动画
+        let reducedRemove = SidebarRowAnimationPolicy.animation(
+            mode: .projectWindow(projectHome), old: removeOld, new: removeNew, diff: removeDiff, reduceMotion: true
+        )
+        #expect(reducedRemove.duration == SidebarTableAnimation.reducedDuration)
+        #expect(reducedRemove.removal == [.effectFade])
+        #expect(reducedRemove.insertion == [.effectFade])
+
+        let reorderDiff = SidebarRowDiff.plan(from: [t1, t2], to: [t2, t1])
+        let reducedReorder = SidebarRowAnimationPolicy.animation(
+            mode: .projectWindow(projectHome), old: [t1, t2], new: [t2, t1], diff: reorderDiff, reduceMotion: true
+        )
+        #expect(reducedReorder == .none)
+
+        // 7. 对话列表与搜索模式保持即时无动画
+        let convDiff = SidebarRowDiff.plan(from: [.conversation(ref("a"))], to: [.conversation(ref("a")), .conversation(ref("b"))])
+        #expect(SidebarRowAnimationPolicy.animation(
+            mode: .conversations,
+            old: [.conversation(ref("a"))],
+            new: [.conversation(ref("a")), .conversation(ref("b"))],
+            diff: convDiff,
+            reduceMotion: false
+        ) == .none)
+        #expect(SidebarRowAnimationPolicy.animation(
+            mode: .search,
+            old: [.searchProject(projectHome)],
+            new: [.searchProject(projectHome), .searchLoading],
+            diff: SidebarRowDiff.plan(from: [.searchProject(projectHome)], to: [.searchProject(projectHome), .searchLoading]),
+            reduceMotion: false
+        ) == .none)
+    }
+
+    @Test("项目独立窗口 0 ↔ 1 会话切换允许增量增删动画，且在真实 NSTableView 中无越界")
+    func projectWindowEmptyTransitionIncrementalDiff() {
+        let projectHome = home("prj-1")
+        let only = SidebarRowBuilder.projectWindowRows(home: projectHome, threadIds: ["t1"])
+        #expect(only == [.projectThread(projectHome, "t1")])
+
+        let insertPlan = SidebarRowDiff.plan(from: [], to: only, crossMode: false, allowsEmptyTransition: true)
+        #expect(!insertPlan.reloads)
+        #expect(insertPlan.diff.insertions == IndexSet(integer: 0))
+        #expect(insertPlan.diff.removals.isEmpty)
+
+        let removePlan = SidebarRowDiff.plan(from: only, to: [], crossMode: false, allowsEmptyTransition: true)
+        #expect(!removePlan.reloads)
+        #expect(removePlan.diff.removals == IndexSet(integer: 0))
+        #expect(removePlan.diff.insertions.isEmpty)
+
+        // 真实 NSTableView 执行 0 → 1 → 0 带动画增量更新
+        _ = NSApplication.shared
+        final class MockDS: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+            var rows: [SidebarRow] = []
+            func numberOfRows(in _: NSTableView) -> Int { rows.count }
+            func tableView(_: NSTableView, viewFor _: NSTableColumn?, row: Int) -> NSView? {
+                NSTextField(labelWithString: "\(rows[row])")
+            }
+        }
+        let ds = MockDS()
+        let table = NSTableView(frame: NSRect(x: 0, y: 0, width: 240, height: 300))
+        table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c")))
+        table.rowHeight = 52
+        table.dataSource = ds
+        table.delegate = ds
+        table.reloadData()
+
+        ds.rows = only
+        table.beginUpdates()
+        table.insertRows(at: insertPlan.diff.insertions, withAnimation: [.effectFade, .slideDown])
+        table.endUpdates()
+        #expect(table.numberOfRows == 1)
+
+        ds.rows = []
+        table.beginUpdates()
+        table.removeRows(at: removePlan.diff.removals, withAnimation: [.effectFade, .slideUp])
+        table.endUpdates()
+        #expect(table.numberOfRows == 0)
+    }
+
+    @Test("草稿转正窗口：真实会话在首个任务回流前保持可见，任务到达或失败后自动清理")
+    func draftPromotionKeepsRowContinuouslyVisible() {
+        let mirror = EngineMirror()
+        let bot = Bot(id: "bot-a", name: "Bot A", agentId: "codex", workspacePath: "/tmp/bot-a")
+        let project = Project(id: "prj-1", name: "测试项目", dir: "/tmp/prj-1", leadBotId: bot.id, memberBotIds: [bot.id])
+        mirror.apply(.bots([bot]))
+        mirror.apply(.projects([project]))
+
+        let draft = mirror.beginDraftThread(projectId: project.id, botId: bot.id)
+        #expect(mirror.projectWindowRows(projectId: project.id).map(\.id) == [draft.id])
+
+        let created = BotThread(id: "th-real", botId: bot.id, projectId: project.id, title: "新会话", kind: .user, status: .open)
+        mirror.apply(.threads(ThreadDelta(upserted: [created], removedIds: [])))
+        mirror.beginPromotingThread(id: created.id)
+        mirror.discardDraftThread(id: draft.id)
+        // 任务尚未回流时，列表已无缝切到真实会话，无空窗期
+        #expect(mirror.projectWindowRows(projectId: project.id).map(\.id) == [created.id])
+        #expect(mirror.promotingThreadIds.contains(created.id))
+
+        // 首条任务回流后自动退出转正集合，行仍保留
+        let task = DispatchTask(
+            id: "task-1",
+            botId: bot.id,
+            botName: bot.name,
+            prompt: "你好",
+            threadId: created.id,
+            status: .running
+        )
+        mirror.apply(.tasksChanged(TaskDelta(upserted: [task], removedIds: [])))
+        #expect(!mirror.promotingThreadIds.contains(created.id))
+        #expect(mirror.projectWindowRows(projectId: project.id).map(\.id) == [created.id])
+
+        // 发送失败路径：endPromotingThread 清理无任务的空线程
+        let failed = BotThread(id: "th-fail", botId: bot.id, projectId: project.id, title: "新会话", kind: .user, status: .open)
+        mirror.apply(.threads(ThreadDelta(upserted: [failed], removedIds: [])))
+        mirror.beginPromotingThread(id: failed.id)
+        #expect(mirror.projectWindowRows(projectId: project.id).map(\.id).contains(failed.id))
+        mirror.endPromotingThread(id: failed.id)
+        #expect(!mirror.projectWindowRows(projectId: project.id).map(\.id).contains(failed.id))
     }
 }
 #endif

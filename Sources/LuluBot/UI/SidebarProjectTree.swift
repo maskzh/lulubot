@@ -190,29 +190,76 @@ struct SidebarProjectCell: View {
     }
 }
 
-/// 项目下会话子行单元格：复用项目独立窗口同一行视图（右键菜单由表格统一提供）
+/// 项目下会话子行单元格（主窗口侧栏项目树与项目独立窗口侧栏共用）：
+/// 缓存最近一次同 threadId 的渲染快照，确保 `NSTableView` 播放删除淡出动画期间离开的行保持完整内容不瞬间空白
 struct SidebarProjectThreadCell: View {
     let state: AppState
     let home: ProjectHomeRef
     let threadId: String
+    /// 非 nil 时表示运行在项目独立窗口，选中态与点击路由归属该独立窗口
+    var projectWindowState: ProjectWindowState? = nil
+
+    @State private var snapshotBox = LastSnapshotBox()
+
+    private struct Snapshot {
+        let threadId: String
+        let row: ProjectHomeRow
+        let isSelected: Bool
+        let isProjectActive: Bool
+        let remoteFiles: RemoteFiles
+    }
+
+    /// 非观察引用盒：在 `body` 读取最新行时同步留存一份退场快照，不触发额外 SwiftUI 刷新
+    private final class LastSnapshotBox {
+        var snapshot: Snapshot?
+    }
 
     var body: some View {
         if let connection = state.pool.connection(for: home.serverId),
            let project = connection.session.mirror.project(id: home.projectId),
            let row = connection.session.mirror.projectWindowRows(projectId: home.projectId).first(where: { $0.id == threadId }) {
             let ref = ConversationRef(serverId: connection.id, conversationId: row.id)
+            let isSelected = projectWindowState.map { $0.selectedThreadId == row.id }
+                ?? (state.selectedConversationRef == ref)
+            let isProjectActive = project.status == .active
+            let _ = {
+                snapshotBox.snapshot = Snapshot(
+                    threadId: threadId,
+                    row: row,
+                    isSelected: isSelected,
+                    isProjectActive: isProjectActive,
+                    remoteFiles: connection.session.remoteFiles
+                )
+            }()
             ProjectWindowThreadRow(
                 row: row,
-                isSelected: state.selectedConversationRef == ref,
-                isProjectActive: project.status == .active,
-                onSelect: { state.selectConversation(ref) },
+                isSelected: isSelected,
+                isProjectActive: isProjectActive,
+                onSelect: {
+                    if let projectWindowState {
+                        state.selectProjectWindowThread(row.id, in: projectWindowState, on: connection)
+                    } else {
+                        state.selectConversation(ref)
+                    }
+                },
                 onComplete: {
                     Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
-                },
-                menu: nil
+                }
             )
             .equatable()
             .environment(\.remoteFiles, connection.session.remoteFiles)
+        } else if let fallback = snapshotBox.snapshot, fallback.threadId == threadId {
+            // 会话已被移除、表格正在播放删除动画：以非交互态保留原行外观直至退场结束
+            ProjectWindowThreadRow(
+                row: fallback.row,
+                isSelected: fallback.isSelected,
+                isProjectActive: fallback.isProjectActive,
+                onSelect: {},
+                onComplete: nil
+            )
+            .equatable()
+            .allowsHitTesting(false)
+            .environment(\.remoteFiles, fallback.remoteFiles)
         } else {
             Color.clear
         }

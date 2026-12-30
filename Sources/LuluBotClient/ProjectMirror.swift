@@ -216,10 +216,10 @@ extension EngineMirror {
             }
     }
 
-    /// 项目主页开放话题行：平铺全部未关闭有消息话题，按「等你确认 > 工作中 > 最近活跃」排序
+    /// 项目主页开放话题行：平铺全部未关闭有消息（或正由草稿转正发送首条消息）话题，按「等你确认 > 工作中 > 最近活跃」排序
     public func projectHomeRows(projectId: String) -> [ProjectHomeRow] {
         let rows = projectThreads(projectId: projectId)
-            .filter { !tasks(for: $0.id).isEmpty }
+            .filter { !tasks(for: $0.id).isEmpty || promotingThreadIds.contains($0.id) }
             .map { makeProjectHomeRow(thread: $0, isClosed: false) }
         return rows.sorted { lhs, rhs in
             if lhs.statusLevel != rhs.statusLevel { return lhs.statusLevel < rhs.statusLevel }
