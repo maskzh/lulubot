@@ -354,15 +354,8 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 			}
 			fuID := makeTaskID(now)
 			fu := protocol.TaskFollowUp{ID: fuID, Prompt: body, DisplayPrompt: &body, CreatedAt: nowTS}
-			updated, merged, mergeErr := b.eng.mutateTaskCond(existing.ID, func(tk *protocol.DispatchTask) bool {
-				if tk.Status != protocol.TaskStatusRunning || tk.Reply != nil {
-					return false
-				}
-				tk.FollowUps = append(append([]protocol.TaskFollowUp(nil), tk.FollowUps...), fu)
-				tk.AwaitTurnAfter = nil
-				tk.TurnID = turnID
-				return true
-			})
+			// 合并追问与投递入队在同一事务内完成，不能先单独追加一次
+			_, merged, mergeErr := b.eng.mergeFollowUpAndEnqueue(existing.ID, fu, turnID, *existing, target)
 			if mergeErr != nil {
 				actionErr = mergeErr
 				return
@@ -372,8 +365,6 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 					actionErr = mcp.ToolError{Message: fmt.Sprintf("写入协作看板失败：%v", err)}
 					return
 				}
-				b.eng.turnState.cancelSettle(existing.ID)
-				b.eng.deliverFollowUpLocked(fu, updated, target)
 				return
 			}
 		}
