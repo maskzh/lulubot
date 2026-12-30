@@ -40,6 +40,10 @@ enum SidebarMetrics {
     static let switcherTrackPadding: CGFloat = DS.Spacing.xxs
     /// 分段切换器单项高度
     static let switcherItemHeight: CGFloat = DS.Control.tabItemHeight
+    /// 分段切换器右上角未读角标水平偏移（略贴近分段右上角，不侵入相邻分段文字）
+    static let switcherBadgeOffsetX: CGFloat = DS.Spacing.xxs
+    /// 分段切换器右上角未读角标垂直偏移（骑跨分段上沿，不遮挡居中图标与标题）
+    static let switcherBadgeOffsetY: CGFloat = -DS.Spacing.sm
     /// 顶部新建按钮与右侧顶栏玻璃按钮一致的视觉尺寸
     static let createButtonSize: CGFloat = DS.FontSize.xl + DS.Spacing.xl
     /// 项目树父行右端折叠指示占位宽度
@@ -72,7 +76,7 @@ enum SidebarMetrics {
     }
 }
 
-/// 主窗口一级入口在侧栏里的展示文案
+/// 主窗口一级入口在侧栏里的展示文案与图标
 extension MainSection {
     /// 侧栏分段切换器标题
     var sidebarTitle: String {
@@ -80,6 +84,15 @@ extension MainSection {
         case .chats: return L("对话", "Chats")
         case .projects: return L("项目", "Projects")
         case .artifacts: return L("制品", "Artifacts")
+        }
+    }
+
+    /// 侧栏分段切换器图标
+    var sidebarSymbol: String {
+        switch self {
+        case .chats: return "bubble.left.and.bubble.right"
+        case .projects: return "folder"
+        case .artifacts: return "square.grid.2x2"
         }
     }
 }
@@ -99,15 +112,12 @@ struct SidebarSectionSwitcher: View {
                     state.selectSection(section)
                 } label: {
                     HStack(spacing: DS.Spacing.xs) {
+                        Image(systemName: section.sidebarSymbol)
+                            .font(.subheadline.weight(.semibold))
                         Text(section.sidebarTitle)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
-                            .allowsTightening(true)
-                        if unreadCount > 0 {
-                            UnreadCountBadge(count: unreadCount)
-                        }
                     }
-                    .padding(.horizontal, DS.Spacing.xs)
                     .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .frame(maxWidth: .infinity)
                     .frame(height: SidebarMetrics.switcherItemHeight)
@@ -121,9 +131,18 @@ struct SidebarSectionSwitcher: View {
                                 }
                         }
                     }
+                    .overlay(alignment: .topTrailing) {
+                        if unreadCount > 0 {
+                            UnreadCountBadge(count: unreadCount)
+                                .offset(x: SidebarMetrics.switcherBadgeOffsetX, y: SidebarMetrics.switcherBadgeOffsetY)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                // 带未读角标的分段抬高层级，避免相邻分段选中底色遮挡右上角微探出的角标
+                .zIndex(unreadCount > 0 ? 1 : 0)
                 .accessibilityLabel(section.sidebarTitle)
                 .accessibilityValue(
                     unreadCount > 0
