@@ -346,19 +346,23 @@ struct ConversationDetailView: View {
                 .tint(DS.SwipeAction.primary)
         }
         .nativeContextActions {
-            MenuModel(elements: [
-                .action(title: L("立即执行", "Run Now"), icon: .systemImage("bolt")) {
-                    session.runScheduleNow(schedule)
-                },
-                .action(
-                    title: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable"),
-                    icon: .systemImage(schedule.enabled ? "pause" : "play")
-                ) {
-                    session.toggleScheduleEnabled(schedule)
-                },
-                .action(title: L("删除", "Delete"), icon: .systemImage("trash"), role: .destructive) {
-                    session.deleteSchedule(schedule)
-                }
+            MenuModel.sectioned([
+                [
+                    .action(title: L("立即执行", "Run Now"), icon: .systemImage("bolt")) {
+                        session.runScheduleNow(schedule)
+                    },
+                    .action(
+                        title: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable"),
+                        icon: .systemImage(schedule.enabled ? "pause" : "play")
+                    ) {
+                        session.toggleScheduleEnabled(schedule)
+                    },
+                ],
+                [
+                    .action(title: L("删除", "Delete"), icon: .systemImage("trash"), role: .destructive) {
+                        session.deleteSchedule(schedule)
+                    },
+                ],
             ])
         }
     }

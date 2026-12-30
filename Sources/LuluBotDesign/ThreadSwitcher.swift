@@ -185,17 +185,21 @@ public struct ThreadSwitcherList: View {
         }
     }
 
-    /// 长按/右键菜单：可编辑且非默认话题提供重命名与关闭
+    /// 长按/右键菜单：可编辑且非默认话题提供重命名与关闭（按编辑 / 危险操作分段）
     private func contextMenu(for item: ThreadSwitchItem) -> MenuModel {
         guard allowsEditing, !item.thread.isDefault else { return MenuModel(elements: []) }
-        return MenuModel(elements: [
-            .action(title: L("重命名…", "Rename…"), icon: .systemImage("pencil")) {
-                renameText = item.thread.title
-                renameTarget = item.thread
-            },
-            .action(title: L("关闭会话", "Close Session"), icon: .systemImage("xmark.circle"), role: .destructive) {
-                onClose(item.thread)
-            }
+        return MenuModel.sectioned([
+            [
+                .action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
+                    renameText = item.thread.title
+                    renameTarget = item.thread
+                },
+            ],
+            [
+                .action(title: L("关闭会话", "Close Session"), icon: .systemImage("xmark.circle"), role: .destructive) {
+                    onClose(item.thread)
+                },
+            ],
         ])
     }
 

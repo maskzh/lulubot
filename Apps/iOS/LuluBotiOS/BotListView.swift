@@ -22,15 +22,25 @@ struct BotListView: View {
     let onOpenConversationFromRoot: (ConversationRef) -> Void
     let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
     let onOpenProject: (ServerConnection<ConversationModels>, String) -> Void
+    let onNewProjectThread: (ServerConnection<ConversationModels>, String, Bot) -> Void
+    let onOpenProjectThread: (ServerConnection<ConversationModels>, String, String) -> Void
     let onOpenSettings: () -> Void
     @State private var didOpenDebugInitialBot = false
     @State private var didOpenDebugProject = false
     @State private var didPresentDebugCreateProject = false
     /// 正在新建项目的服务器连接
     @State private var newProjectConnection: ServerConnection<ConversationModels>?
+    /// 长按项目卡片打开「项目信息」sheet 对应的项目引用
+    @State private var projectInfoTarget: ProjectInfoTarget?
     /// 已归档项目只读列表 sheet 是否展开
     @State private var isArchivedSheetPresented = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private struct ProjectInfoTarget: Identifiable {
+        let id: String
+        let connection: ServerConnection<ConversationModels>
+        let projectId: String
+    }
 
     private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
     private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
@@ -134,6 +144,26 @@ struct BotListView: View {
                 )
             }
         }
+        .sheet(item: $projectInfoTarget) { target in
+            NavigationStack {
+                ProjectInfoView(
+                    session: target.connection.session,
+                    projectId: target.projectId,
+                    onOpenThread: { threadId in
+                        projectInfoTarget = nil
+                        onOpenProjectThread(target.connection, target.projectId, threadId)
+                    }
+                )
+                .navigationTitle(L("项目信息", "Project Info"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(role: .close) { projectInfoTarget = nil }
+                    }
+                }
+            }
+            .environment(\.remoteFiles, target.connection.session.remoteFiles)
+        }
         .sheet(isPresented: $isArchivedSheetPresented) {
             let items = filteredArchivedItems()
             ArchivedProjectsSheet(
@@ -204,7 +234,8 @@ struct BotListView: View {
             archivedCount: archivedCount,
             dynamicTypeSize: dynamicTypeSize,
             onOpenProject: onOpenProject,
-            onOpenArchived: { isArchivedSheetPresented = true }
+            onOpenArchived: { isArchivedSheetPresented = true },
+            contextMenuProvider: { projectContextMenu(for: $0) }
         )
         .ignoresSafeArea()
         .overlay {
@@ -222,6 +253,39 @@ struct BotListView: View {
     private func filteredArchivedItems() -> [ServerProjectItem<ConversationModels>] {
         let visibleIds = Set(filteredConnections.map(\.id))
         return state.pool.archivedProjectItems().filter { visibleIds.contains($0.connection.id) }
+    }
+
+    /// 项目卡片长按菜单：新建会话（活跃） │ 项目信息
+    private func projectContextMenu(for entry: ProjectCardCollectionEntry) -> MenuModel {
+        let connection = entry.connection
+        let project = entry.data.project
+        var createSection: [MenuElement] = []
+        if project.status == .active {
+            let members = connection.session.mirror.members(of: project.id)
+            if let bot = ProjectNewThreadMenu.directBot(for: members) {
+                createSection.append(.action(title: L("新建会话", "New Session"), icon: .systemImage("plus.bubble")) {
+                    onNewProjectThread(connection, project.id, bot)
+                })
+            } else {
+                createSection.append(.submenu(
+                    title: L("新建会话", "New Session"),
+                    icon: .systemImage("plus.bubble"),
+                    elements: ProjectNewThreadMenu.elements(members: members) { bot in
+                        onNewProjectThread(connection, project.id, bot)
+                    }
+                ))
+            }
+        }
+        let infoSection: [MenuElement] = [
+            .action(title: L("项目信息", "Project Info"), icon: .systemImage("info.circle")) {
+                projectInfoTarget = ProjectInfoTarget(
+                    id: "\(connection.id)|\(project.id)",
+                    connection: connection,
+                    projectId: project.id
+                )
+            },
+        ]
+        return MenuModel.sectioned([createSection, infoSection], remoteFiles: connection.session.remoteFiles)
     }
 
     @ViewBuilder

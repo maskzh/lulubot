@@ -78,8 +78,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     /// 调试构建：是否已触发过自动打开话题切换 Sheet
     private var hasTriggeredDebugThreads = false
     private var lastTargetExisted = true
-    /// 上一次构建右上角菜单时的 Rex 入口显示状态、连接状态与默认话题标记（避免重复重建，同时响应变化）
-    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool)?
+    /// 上一次构建右上角菜单时的状态（避免重复重建，同时响应草稿转正、项目归档或连接变化）
+    private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool, canRename: Bool, canComplete: Bool)?
     /// 已归档项目只读提示浮层宿主（仅只读项目存在）
     private var readOnlyNoticeHost: UIHostingController<AnyView>?
     /// 当前聊天页是否因已归档项目而只读（隐藏输入框）
@@ -732,17 +732,26 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             lastMenuState = nil
             return
         }
+        let thread = target.thread
         let showsRex = mirror.sessionTerminalEntry(platform: .iOS) == .rex
         let status = ServerConnectionStatus(session: session)
-        let isDefaultThread = mirror.thread(id: conversationId)?.isDefault ?? false
+        let isDefaultThread = thread.isDefault
+        let canRename = mirror.canRenameThread(thread)
+        let canComplete: Bool = {
+            guard let projectId = thread.projectId,
+                  mirror.project(id: projectId)?.status == .active else { return false }
+            return !thread.isDefault && !thread.isDraft && thread.status == .open
+        }()
         if navigationItem.rightBarButtonItem != nil,
            let last = lastMenuState,
            last.showsRex == showsRex,
            last.status == status,
-           last.isDefaultThread == isDefaultThread {
+           last.isDefaultThread == isDefaultThread,
+           last.canRename == canRename,
+           last.canComplete == canComplete {
             return
         }
-        lastMenuState = (showsRex, status, isDefaultThread)
+        lastMenuState = (showsRex, status, isDefaultThread, canRename, canComplete)
         var coreSection: [MenuElement] = []
         if isDefaultThread {
             coreSection.append(.action(
@@ -750,6 +759,13 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 icon: .systemImage("plus.bubble")
             ) { [weak self] in
                 self?.session.perform(.resetBotContext(target.bot))
+            })
+        } else if canRename {
+            coreSection.append(.action(
+                title: L("重命名", "Rename"),
+                icon: .systemImage("pencil")
+            ) { [weak self] in
+                self?.presentRenameAlert(for: thread)
             })
         }
         var openSection: [MenuElement] = []
@@ -759,9 +775,18 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                 self.session.openInRex(target.bot, threadId: self.conversationId)
             })
         }
+        var finishSection: [MenuElement] = []
+        if canComplete {
+            finishSection.append(.action(
+                title: L("完成", "Complete"),
+                icon: .systemImage("checkmark.circle")
+            ) { [weak self] in
+                self?.completeProjectThread(thread)
+            })
+        }
         let menuModel = MenuModel.sectioned(
             title: status == .connected ? "" : status.title,
-            [coreSection, openSection]
+            [coreSection, openSection, finishSection]
         )
         // 更多按钮兼作连接状态指示：连接中图标呼吸闪动，异常时换成空心感叹号
         let item = UIBarButtonItem(
@@ -778,6 +803,38 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         navigationItem.rightBarButtonItem = nil
         navigationItem.rightBarButtonItems = nil
         navigationItem.rightBarButtonItem = item
+    }
+
+    /// 聊天顶栏「重命名」原生输入弹窗
+    private func presentRenameAlert(for thread: BotThread) {
+        let alert = UIAlertController(
+            title: L("重命名会话", "Rename Session"),
+            message: nil,
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.text = thread.title
+            field.placeholder = L("会话名称", "Session Name")
+            field.clearButtonMode = .whileEditing
+        }
+        alert.addAction(UIAlertAction(title: L("取消", "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: L("确定", "OK"), style: .default) { [weak self, weak alert] _ in
+            let trimmed = (alert?.textFields?.first?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != thread.title else { return }
+            self?.session.perform(.renameThread(threadId: thread.id, title: trimmed))
+        })
+        (navigationController ?? self).present(alert, animated: true)
+    }
+
+    /// 聊天顶栏「完成」项目会话：关闭会话后退回项目主页
+    private func completeProjectThread(_ thread: BotThread) {
+        Task { [weak self] in
+            guard let self else { return }
+            guard await self.session.closeThread(threadId: thread.id) != nil else { return }
+            if self.navigationController?.topViewController === self {
+                self.navigationController?.popViewController(animated: true)
+            }
+        }
     }
 
     // MARK: - 附件选择与网页预览

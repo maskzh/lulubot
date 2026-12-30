@@ -1407,6 +1407,32 @@ struct SidebarTableControllerTests {
         #expect(switcherTitles.contains(newSessionTitle))
         #expect(switcherTitles.contains(renameTitle))
         #expect(!switcherTitles.contains { $0.contains("…") })
+
+        // 8. 共用会话列表、定时任务长按、iOS 聊天更多与项目卡片长按均统一走 MenuModel.sectioned 且无省略号旧文案
+        let switcherSource = try Self.codeLines("Sources/LuluBotDesign/ThreadSwitcher.swift")
+        #expect(!switcherSource.contains("重命名…"))
+        #expect(!switcherSource.contains("Rename…"))
+        #expect(switcherSource.contains("MenuModel.sectioned"))
+
+        let scheduleSectionSource = try Self.codeLines("Sources/LuluBotDesign/ProjectScheduleSectionView.swift")
+        #expect(scheduleSectionSource.contains("MenuModel.sectioned"))
+
+        let iosDetailSource = try Self.codeLines("Apps/iOS/LuluBotiOS/ConversationDetailView.swift")
+        #expect(iosDetailSource.contains("MenuModel.sectioned"))
+
+        let iosChatSource = try Self.codeLines("Apps/iOS/LuluBotiOS/ChatViewController.swift")
+        #expect(iosChatSource.contains("mirror.canRenameThread(thread)"))
+        #expect(iosChatSource.contains(#"title: L("重命名", "Rename")"#))
+        #expect(iosChatSource.contains(#"title: L("完成", "Complete")"#))
+        #expect(iosChatSource.contains("MenuModel.sectioned("))
+
+        let iosListSource = try Self.codeLines("Apps/iOS/LuluBotiOS/BotListView.swift")
+        #expect(iosListSource.contains("projectContextMenu(for: $0)"))
+        #expect(iosListSource.contains("MenuModel.sectioned([createSection, infoSection]"))
+
+        let iosProjectCollectionSource = try Self.codeLines("Apps/iOS/LuluBotiOS/ProjectCardCollectionView.swift")
+        #expect(iosProjectCollectionSource.contains("contextMenuConfigurationForItemsAt"))
+        #expect(iosProjectCollectionSource.contains("NativeMenuBuilder.uiMenu(model)"))
     }
 }
 #endif

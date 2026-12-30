@@ -522,6 +522,30 @@ final class ConversationStackContainerController: UIViewController {
         return vc
     }
 
+    /// 从项目列表长按直接开新会话：一步推入 `[根页, 项目主页, 草稿聊天页]`，返回落回项目主页
+    func pushProjectDraft(for connection: ServerConnection<ConversationModels>, projectId: String, bot: Bot) {
+        guard let draft = connection.session.beginProjectDraft(projectId: projectId, botId: bot.id) else { return }
+        pushProjectConversation(for: connection, projectId: projectId, conversationId: draft.id)
+    }
+
+    /// 从项目列表项目信息页打开指定项目会话：保持 `[根页, 项目主页, 会话聊天页]` 三层导航栈
+    func pushProjectConversation(
+        for connection: ServerConnection<ConversationModels>,
+        projectId: String,
+        conversationId: String
+    ) {
+        let ref = ConversationRef(serverId: connection.id, conversationId: conversationId)
+        guard let chatVC = dequeueController(for: ref) else { return }
+        let nav = activeNavigationController
+        detachFromOtherNavigationStackIfNeeded(chatVC, target: nav)
+        let homeVC = makeProjectHomeController(for: connection, projectId: projectId)
+        if let root = nav.viewControllers.first {
+            nav.setViewControllers([root, homeVC, chatVC], animated: true)
+        } else {
+            nav.setViewControllers([homeVC, chatVC], animated: true)
+        }
+    }
+
     /// 为项目成员开启懒创建草稿话题并推入其聊天页（发出首条消息前不产生服务端话题）
     private func openProjectDraft(projectId: String, bot: Bot, connection: ServerConnection<ConversationModels>) {
         guard let draft = connection.session.beginProjectDraft(projectId: projectId, botId: bot.id) else { return }
@@ -723,6 +747,12 @@ final class ConversationStackContainerController: UIViewController {
                 },
                 onOpenProject: { [weak self] connection, projectId in
                     self?.pushProjectHome(for: connection, projectId: projectId)
+                },
+                onNewProjectThread: { [weak self] connection, projectId, bot in
+                    self?.pushProjectDraft(for: connection, projectId: projectId, bot: bot)
+                },
+                onOpenProjectThread: { [weak self] connection, projectId, threadId in
+                    self?.pushProjectConversation(for: connection, projectId: projectId, conversationId: threadId)
                 },
                 onOpenSettings: { [weak self] in
                     self?.onOpenSettings()

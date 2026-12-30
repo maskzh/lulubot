@@ -35,11 +35,13 @@ struct ProjectCardCollectionView: UIViewControllerRepresentable {
     let dynamicTypeSize: DynamicTypeSize
     let onOpenProject: (ServerConnection<ConversationModels>, String) -> Void
     let onOpenArchived: () -> Void
+    let contextMenuProvider: (ProjectCardCollectionEntry) -> MenuModel
 
     func makeUIViewController(context: Context) -> ProjectCardCollectionController {
         ProjectCardCollectionController(
             onOpenProject: onOpenProject,
-            onOpenArchived: onOpenArchived
+            onOpenArchived: onOpenArchived,
+            contextMenuProvider: contextMenuProvider
         )
     }
 
@@ -49,7 +51,8 @@ struct ProjectCardCollectionView: UIViewControllerRepresentable {
             archivedCount: archivedCount,
             dynamicTypeSize: dynamicTypeSize,
             onOpenProject: onOpenProject,
-            onOpenArchived: onOpenArchived
+            onOpenArchived: onOpenArchived,
+            contextMenuProvider: contextMenuProvider
         )
     }
 }
@@ -69,6 +72,7 @@ final class ProjectCardCollectionController: UIViewController, UICollectionViewD
 
     private var onOpenProject: (ServerConnection<ConversationModels>, String) -> Void
     private var onOpenArchived: () -> Void
+    private var contextMenuProvider: (ProjectCardCollectionEntry) -> MenuModel
 
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<SectionID, ItemID>!
@@ -81,10 +85,12 @@ final class ProjectCardCollectionController: UIViewController, UICollectionViewD
 
     init(
         onOpenProject: @escaping (ServerConnection<ConversationModels>, String) -> Void,
-        onOpenArchived: @escaping () -> Void
+        onOpenArchived: @escaping () -> Void,
+        contextMenuProvider: @escaping (ProjectCardCollectionEntry) -> MenuModel
     ) {
         self.onOpenProject = onOpenProject
         self.onOpenArchived = onOpenArchived
+        self.contextMenuProvider = contextMenuProvider
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -111,10 +117,12 @@ final class ProjectCardCollectionController: UIViewController, UICollectionViewD
         archivedCount: Int,
         dynamicTypeSize: DynamicTypeSize,
         onOpenProject: @escaping (ServerConnection<ConversationModels>, String) -> Void,
-        onOpenArchived: @escaping () -> Void
+        onOpenArchived: @escaping () -> Void,
+        contextMenuProvider: @escaping (ProjectCardCollectionEntry) -> MenuModel
     ) {
         self.onOpenProject = onOpenProject
         self.onOpenArchived = onOpenArchived
+        self.contextMenuProvider = contextMenuProvider
 
         let typeSizeChanged = self.dynamicTypeSize != dynamicTypeSize
         let archivedCountChanged = self.archivedCount != archivedCount
@@ -307,6 +315,22 @@ final class ProjectCardCollectionController: UIViewController, UICollectionViewD
         case .archived:
             collectionView.deselectItem(at: indexPath, animated: true)
             onOpenArchived()
+        }
+    }
+
+    func collectionView(
+        _: UICollectionView,
+        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+        point _: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let indexPath = indexPaths.first,
+              let item = dataSource.itemIdentifier(for: indexPath),
+              case .project(let id) = item,
+              let entry = entriesById[id] else { return nil }
+        let model = contextMenuProvider(entry)
+        guard !model.isEmpty else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            NativeMenuBuilder.uiMenu(model)
         }
     }
 }
