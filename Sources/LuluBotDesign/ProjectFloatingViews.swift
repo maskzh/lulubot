@@ -11,8 +11,6 @@ public struct ProjectInfoView: View {
     @State private var isPrechecking = false
     /// 添加成员列表是否展开（默认折叠）
     @State private var isAddMembersExpanded = false
-    /// 绑定目录单行最小缩放比例（长路径不换行）
-    private static let directoryMinimumScale: CGFloat = 0.5
 
     public init(
         session: EngineSession,
@@ -65,17 +63,10 @@ public struct ProjectInfoView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
                 }
-                // 用 HStack 而非 LabeledContent：避免长路径在 iOS 表单中自动切换为上下两行布局
-                HStack(spacing: DS.Spacing.md) {
-                    Text(L("绑定目录", "Directory"))
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    Spacer(minLength: DS.Spacing.xs)
+                LabeledContent(L("目录", "Directory")) {
                     Text(project.dir ?? L("未绑定目录", "No directory bound"))
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(Self.directoryMinimumScale)
-                        .truncationMode(.middle)
+                        .multilineTextAlignment(.trailing)
                         .textSelection(.enabled)
                         #if os(macOS)
                         .help(project.dir ?? "")
