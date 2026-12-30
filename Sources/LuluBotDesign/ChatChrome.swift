@@ -143,8 +143,8 @@ public struct BotSessionHeader: View {
     private static let avatarSize: CGFloat = DS.Avatar.md
     /// 名称右侧 Agent 品牌图标边长（略小于正文字高，视觉克制不抢名称焦点）
     private static let agentIconSize: CGFloat = DS.FontSize.sm
-    /// 顶栏第二行副标题语义字号（与首页对话列表 BotModelTag 一致，文字与行内图标共用同一数据源）
-    private static let subtitleTextStyle: Font.TextStyle = .caption2
+    /// 顶栏第二行副标题语义字号（使用 footnote，文字与行内图标共用同一数据源）
+    private static let subtitleTextStyle: Font.TextStyle = .footnote
     /// 双行态主副标题之间的紧凑垂直间距
     private static let twoLineSpacing: CGFloat = 0
     /// 副标题行内图标与文字间距

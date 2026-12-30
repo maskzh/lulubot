@@ -273,7 +273,7 @@ public struct BotModelTag: View {
                 BotEffortIcon(effort: effort)
             }
         }
-        .modelIndicatorFont(.caption2, weight: .medium)
+        .modelIndicatorFont(.caption, weight: .medium)
         .padding(.horizontal, DS.Control.modelTagHorizontalPadding)
         .padding(.vertical, DS.Control.modelTagVerticalPadding)
         .background(.fill.tertiary, in: Capsule())
