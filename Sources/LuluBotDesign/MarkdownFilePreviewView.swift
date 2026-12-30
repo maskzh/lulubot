@@ -48,7 +48,7 @@ public struct MarkdownFilePreviewContent: View {
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, DS.Spacing.xxl)
                     } else {
-                        LazyVStack(alignment: .leading, spacing: MarkdownView.blockSpacing) {
+                        LazyVStack(alignment: .leading, spacing: MarkdownCache.blockSpacing) {
                             ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                                 switch segment {
                                 case .markdown(let text):
@@ -122,10 +122,7 @@ public struct MarkdownFilePreviewSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(action: onClose) {
-                            Image(systemName: "xmark")
-                        }
-                        .accessibilityLabel(L("关闭", "Close"))
+                        Button(role: .close, action: onClose)
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         ShareLink(item: fileURL) {

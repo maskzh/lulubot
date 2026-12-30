@@ -7,7 +7,7 @@ import AppKit
 import LuluBotClient
 import LuluBotCore
 import SwiftUI
-// 只按类型导入：本模块自己也有名为 MarkdownView 的 SwiftUI 视图
+// 按类型导入第三方 MarkdownView，保持依赖面最小
 import class MarkdownView.MarkdownContent
 import class MarkdownView.MarkdownTextView
 import enum MarkdownView.LinkPayload
@@ -348,7 +348,7 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         theme.colors.highlight = accent
         theme.colors.emphasis = accent
         theme.colors.codeBackground = inlineCodeBackground
-        theme.spacings.paragraph = MarkdownView.blockSpacing
+        theme.spacings.paragraph = MarkdownCache.blockSpacing
         theme.spacings.final = 0
         themes[fonts] = theme
         return theme

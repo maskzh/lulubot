@@ -172,3 +172,25 @@ extension View {
         }
     }
 }
+
+/// 隐藏分栏控制器自动注入的系统滚动边缘效果视图（滚动口袋与背景层），由侧栏与对话区滚动视图共用
+class ScrollPocketSuppressingScrollView: NSScrollView {
+    /// macOS 26/27 AppKit 自动注入的系统滚动边缘效果私有视图类名
+    private static let systemEdgeEffectViewNames: Set<String> = ["NSScrollPocket", "BackdropView"]
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        suppressSystemEdgeEffect(in: subview)
+    }
+
+    override func layout() {
+        super.layout()
+        subviews.forEach(suppressSystemEdgeEffect)
+    }
+
+    /// 隐藏直接子视图中的系统滚动口袋与顶部背景层，避免与自绘边缘渐隐双层叠加或出现硬边
+    private func suppressSystemEdgeEffect(in subview: NSView) {
+        guard Self.systemEdgeEffectViewNames.contains(String(describing: type(of: subview))) else { return }
+        subview.isHidden = true
+    }
+}

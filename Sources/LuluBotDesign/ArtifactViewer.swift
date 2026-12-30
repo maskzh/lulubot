@@ -348,12 +348,7 @@ public struct ArtifactViewerContent: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         if let onClose {
-                            Button(action: onClose) {
-                                Image(systemName: "xmark")
-                                    .foregroundStyle(Color.primary)
-                            }
-                            .tint(.primary)
-                            .accessibilityLabel(L("关闭", "Close"))
+                            Button(role: .close, action: onClose)
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {

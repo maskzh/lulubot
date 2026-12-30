@@ -51,8 +51,8 @@ struct ReplySegmentModelTests {
         })
         #expect(rows.map(\.id) == (0..<rows.count).map { "\(reply.id)-b\($0)" })
         for index in 0..<(rows.count - 1) {
-            #expect(rows[index].bottomPadding + rows[index + 1].topPadding == MarkdownView.blockSpacing)
-            #expect(TranscriptSpacing.gap(rows[index].block, rows[index + 1].block) == MarkdownView.blockSpacing)
+            #expect(rows[index].bottomPadding + rows[index + 1].topPadding == MarkdownCache.blockSpacing)
+            #expect(TranscriptSpacing.gap(rows[index].block, rows[index + 1].block) == MarkdownCache.blockSpacing)
         }
     }
 

@@ -27,14 +27,8 @@ enum WindowLayout {
     static let topFadeHeight: CGFloat = edgeVerticalInset + controlHeight + edgeFadeFeather
     /// 浮动菜单相对触发按钮的间距（+ 菜单、@ 菜单、⌘K 更多菜单统一）
     static let popoverSpacing: CGFloat = DS.Popover.anchorSpacing
-    /// 顶部「更多」菜单距顶边偏移（edgeVerticalInset + controlHeight + popoverSpacing）
-    static let topMenuOffset: CGFloat = edgeVerticalInset + controlHeight + popoverSpacing
     /// 对话阅读区与输入框统一的最大宽度
     static let maxContentWidth: CGFloat = 720
-    /// macOS List 自带的行左右边距（listRowInsets 清零后仍保留）
-    static let listRowHorizontalInset: CGFloat = 8
-    /// 聊天记录内容区水平内边距：加上 List 自带边距后与输入框外缘相同，消息左右边缘对齐输入框
-    static let transcriptHorizontalPadding: CGFloat = edgeHorizontalInset - listRowHorizontalInset
     /// 左侧原生两栏侧栏默认宽度
     static let sidebarWidth: CGFloat = 260
     /// 左侧侧栏可拖拽最小宽度

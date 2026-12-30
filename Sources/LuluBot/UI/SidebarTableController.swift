@@ -5,27 +5,8 @@ import LuluBotDesign
 import Observation
 import SwiftUI
 
-/// 侧栏表格滚动视图：隐藏分栏控制器自动注入的系统滚动口袋 / 背景层（与 `TranscriptScrollView` 一致）
-final class SidebarScrollView: NSScrollView {
-    /// 系统自动注入的滚动边缘效果视图类名
-    private static let systemEdgeEffectViewNames: Set<String> = ["NSScrollPocket", "BackdropView"]
-
-    override func didAddSubview(_ subview: NSView) {
-        super.didAddSubview(subview)
-        suppressSystemEdgeEffect(in: subview)
-    }
-
-    override func layout() {
-        super.layout()
-        subviews.forEach(suppressSystemEdgeEffect)
-    }
-
-    /// 侧栏已自绘边缘渐隐层，隐藏系统滚动口袋避免双层叠加或硬边
-    private func suppressSystemEdgeEffect(in subview: NSView) {
-        guard Self.systemEdgeEffectViewNames.contains(String(describing: type(of: subview))) else { return }
-        subview.isHidden = true
-    }
-}
+/// 侧栏表格滚动视图：复用 `ScrollPocketSuppressingScrollView` 隐藏分栏控制器自动注入的系统滚动口袋 / 背景层
+typealias SidebarScrollView = ScrollPocketSuppressingScrollView
 
 /// 侧栏列表表格：不画选中、不接管焦点，点击与悬停事件交给单元格内托管的 SwiftUI 行视图；
 /// 自行按命中行弹出右键菜单，并绘制贴合行卡片内缩与圆角的强调色高亮框（对齐访达 / 备忘录，替代系统方形右键外框）

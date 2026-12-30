@@ -7,41 +7,12 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// Markdown 富文本渲染：块级结构来自 MarkdownDocument，行内样式交给 SwiftUI Text
-public struct MarkdownView: View, Equatable {
-    let blocks: [MarkdownBlock]
-    let imagePixelSizes: [String: CGSize]
-    var chatFontSize: ChatFontSize = .medium
-
-    /// 块与块之间的垂直间距
-    public static let blockSpacing: CGFloat = DS.Spacing.lg
-
-    public init(_ markdown: String, imagePixelSizes: [String: CGSize] = [:], chatFontSize: ChatFontSize = .medium) {
-        blocks = MarkdownCache.blocks(for: markdown, codePointSize: chatFontSize.codePointSize)
-        self.imagePixelSizes = imagePixelSizes
-        self.chatFontSize = chatFontSize
-    }
-
-    public init(blocks: [MarkdownBlock], imagePixelSizes: [String: CGSize] = [:], chatFontSize: ChatFontSize = .medium) {
-        self.blocks = blocks
-        self.imagePixelSizes = imagePixelSizes
-        self.chatFontSize = chatFontSize
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: Self.blockSpacing) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                MarkdownBlockView(block: block, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
-    }
-}
-
 /// 解析结果缓存（同时预渲染行内代码样式，避免每次滚动/悬停重复遍历 AttributedString runs）
 @MainActor
 public enum MarkdownCache {
+    /// 块与块之间的垂直间距（与原生 MarkdownView 段落间距及回复分片行间距共用）
+    public nonisolated static let blockSpacing: CGFloat = DS.Spacing.lg
+
     private struct CacheKey: Hashable {
         let markdown: String
         let homeDirectory: String?
@@ -143,7 +114,7 @@ public struct MarkdownBlockView: View, Equatable {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(.tertiary)
                     .frame(width: DS.Layout.quoteBarWidth)
-                VStack(alignment: .leading, spacing: MarkdownView.blockSpacing) {
+                VStack(alignment: .leading, spacing: MarkdownCache.blockSpacing) {
                     ForEach(Array(children.enumerated()), id: \.offset) { _, child in
                         MarkdownBlockView(block: child, imagePixelSizes: imagePixelSizes, chatFontSize: chatFontSize)
                     }

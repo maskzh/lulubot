@@ -2,7 +2,6 @@ import AppKit
 import LuluBotCore
 import QuartzCore
 import LuluBotDesign
-import SwiftUI
 
 /// 列表行在底层 NSTableView 中的定位信息（用于精准读取行矩形并校验表状态同步）
 struct TranscriptTableRowLocation {
@@ -51,7 +50,7 @@ final class TranscriptSmoothScroller {
         guard scrollView !== candidate else { return }
         detachObserver()
         scrollView = candidate
-        candidate.isHidden = isScrollViewHidden
+        candidate.isHidden = false
         liveScrollObserver = NotificationCenter.default.addObserver(
             forName: NSScrollView.willStartLiveScrollNotification,
             object: candidate,
@@ -69,16 +68,6 @@ final class TranscriptSmoothScroller {
             Task { @MainActor in
                 self?.onUserScrollEnded?()
             }
-        }
-    }
-
-    /// 控制底层 NSScrollView 原生显隐：保留在窗口视图树中，零拔插、零重建行高与 KeyViewLoop，且完全不拦截滚轮与命中测试
-    private var isScrollViewHidden = false
-
-    func setScrollViewHidden(_ hidden: Bool) {
-        isScrollViewHidden = hidden
-        if let scrollView, scrollView.isHidden != hidden {
-            scrollView.isHidden = hidden
         }
     }
 
@@ -138,11 +127,6 @@ final class TranscriptSmoothScroller {
             return nil
         }
         return (scrollView, rowRect, metrics)
-    }
-
-    /// 立即取消正在进行的程序平滑滚动并定格在当前帧（供显式跳转回退 proxy.scrollTo 前清理旧动画）
-    func cancelActiveAnimation() {
-        cancelActiveAnimationPreservingVisiblePosition()
     }
 
     private func scroll(_ scrollView: NSScrollView, toY targetY: CGFloat, animated: Bool) {
@@ -256,53 +240,6 @@ final class TranscriptSmoothScroller {
         if let endLiveScrollObserver {
             NotificationCenter.default.removeObserver(endLiveScrollObserver)
             self.endLiveScrollObserver = nil
-        }
-    }
-}
-
-/// 零尺寸探针视图：挂载在 List 内部行上，通过 `enclosingScrollView` 精确定位当前 List 所属的 NSScrollView（按 Bot 严格隔离）
-struct TranscriptScrollViewFinder: NSViewRepresentable {
-    let onResolve: (NSScrollView) -> Void
-
-    func makeNSView(context: Context) -> ProbeNSView {
-        let view = ProbeNSView()
-        view.onResolve = onResolve
-        return view
-    }
-
-    func updateNSView(_ nsView: ProbeNSView, context: Context) {
-        nsView.onResolve = onResolve
-        nsView.resolveIfNeeded()
-    }
-
-    final class ProbeNSView: NSView {
-        var onResolve: ((NSScrollView) -> Void)?
-        private weak var resolvedScrollView: NSScrollView?
-
-        override func viewDidMoveToSuperview() {
-            super.viewDidMoveToSuperview()
-            resolveIfNeeded()
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            resolveIfNeeded()
-        }
-
-        override func layout() {
-            super.layout()
-            resolveIfNeeded()
-        }
-
-        func resolveIfNeeded() {
-            guard window != nil else { return }
-            if let existing = resolvedScrollView, existing.window === window {
-                return
-            }
-            if let enclosing = enclosingScrollView {
-                resolvedScrollView = enclosing
-                onResolve?(enclosing)
-            }
         }
     }
 }
