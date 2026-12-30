@@ -593,16 +593,14 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         return AnyView(content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
     }
 
-    /// 项目父行单元格：弹窗与窗口动作由表格/宿主提供，单元格自身不持有弹窗状态
+    /// 项目父行单元格：弹窗动作由表格/宿主提供，单元格自身不持有弹窗状态
     private func projectCell(for home: ProjectHomeRef, isArchived: Bool) -> some View {
         let dialogs = self.dialogs
-        let openProjectWindow = actions?.onOpenProjectWindow
         return SidebarProjectCell(
             state: state,
             home: home,
             isArchived: isArchived,
             treeState: treeState ?? SidebarTreeStateModel(),
-            onOpenWindow: { openProjectWindow?(home, nil) },
             onShowInfo: { dialogs.projectInfoHome = home }
         )
     }

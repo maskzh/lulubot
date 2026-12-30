@@ -113,7 +113,6 @@ enum SidebarRowHeights {
                 helpText: "示例项目",
                 newThreadMenuAnchor: NativeMenuAnchorBox(),
                 onToggleExpand: {},
-                onOpenWindow: {},
                 onNewThread: {},
                 onShowInfo: {}
             ))
@@ -136,8 +135,7 @@ enum SidebarRowHeights {
                 isSelected: false,
                 showsServerName: false,
                 serverName: "",
-                onSelect: {},
-                onOpenWindow: nil
+                onSelect: {}
             ))
         case .searchArtifact:
             return AnyView(SidebarArtifactRow(

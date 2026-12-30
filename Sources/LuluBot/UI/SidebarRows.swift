@@ -113,8 +113,6 @@ struct SidebarProjectRow: View, Equatable {
     let showsServerName: Bool
     let serverName: String
     let onSelect: () -> Void
-    /// 双击项目行：打开项目独立窗口（搜索结果等无入口场景传 nil）
-    let onOpenWindow: (() -> Void)?
 
     nonisolated static func == (lhs: SidebarProjectRow, rhs: SidebarProjectRow) -> Bool {
         lhs.data == rhs.data
@@ -128,13 +126,7 @@ struct SidebarProjectRow: View, Equatable {
     }
 
     var body: some View {
-        Button {
-            if NSApp.currentEvent?.clickCount == 2, let onOpenWindow {
-                onOpenWindow()
-            } else {
-                onSelect()
-            }
-        } label: {
+        Button(action: onSelect) {
             rowContent
         }
         .buttonStyle(.plain)

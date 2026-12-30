@@ -13,7 +13,6 @@ struct SidebarProjectParentRow: View {
     let helpText: String
     let newThreadMenuAnchor: NativeMenuAnchorBox
     let onToggleExpand: () -> Void
-    let onOpenWindow: () -> Void
     let onNewThread: () -> Void
     let onShowInfo: () -> Void
 
@@ -26,13 +25,7 @@ struct SidebarProjectParentRow: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button {
-                if NSApp.currentEvent?.clickCount == 2 {
-                    onOpenWindow()
-                } else {
-                    onToggleExpand()
-                }
-            } label: {
+            Button(action: onToggleExpand) {
                 HStack(spacing: DS.Spacing.xs) {
                     ProjectIcon(
                         name: data.project.name,
@@ -122,7 +115,6 @@ struct SidebarProjectCell: View {
     let home: ProjectHomeRef
     let isArchived: Bool
     let treeState: SidebarTreeStateModel
-    let onOpenWindow: () -> Void
     let onShowInfo: () -> Void
 
     @State private var newThreadMenuAnchor = NativeMenuAnchorBox()
@@ -152,7 +144,6 @@ struct SidebarProjectCell: View {
                         state.toggleProjectExpanded(home)
                     }
                 },
-                onOpenWindow: onOpenWindow,
                 onNewThread: { presentNewThread(on: connection, projectId: project.id) },
                 onShowInfo: onShowInfo
             )

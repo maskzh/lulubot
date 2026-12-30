@@ -573,7 +573,6 @@ struct SidebarTableControllerTests {
                 helpText: "示例项目",
                 newThreadMenuAnchor: NativeMenuAnchorBox(),
                 onToggleExpand: {},
-                onOpenWindow: {},
                 onNewThread: {},
                 onShowInfo: {}
             )
@@ -812,6 +811,11 @@ struct SidebarTableControllerTests {
 
         // 侧栏列表上下均有实心控件与分割线，不再叠加边缘渐隐阴影遮罩
         #expect(!controller.contains("EdgeFadeView"))
+
+        // 项目父行只响应单击展开/折叠，不响应双击开独立窗口（避免连续点击展开/折叠误开独立窗；独立窗走右键菜单）
+        let projectTree = try Self.codeLines("Sources/LuluBot/UI/SidebarProjectTree.swift")
+        #expect(!projectTree.contains("clickCount"), "项目父行不应监听双击开独立窗口")
+        #expect(menu.contains("onOpenProjectWindow"), "右键菜单应保留项目独立窗口入口")
     }
 
     @Test("会话重命名与项目行悬停快速完成资格判定正确")

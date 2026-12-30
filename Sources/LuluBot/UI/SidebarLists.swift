@@ -179,8 +179,7 @@ struct SidebarSearchProjectCell: View {
                 serverName: state.serverTitle(for: connection.id),
                 onSelect: {
                     state.openProjectInMain(home)
-                },
-                onOpenWindow: nil
+                }
             )
             .equatable()
         } else {
