@@ -216,5 +216,38 @@ struct SidebarQuickWinTests {
         #expect(none == plain)
         #expect(working == plain)
     }
+
+    @Test("标准原生主菜单栏接通设置、⌃⌘F / 🌐F 全屏与窗口菜单，不再存在占位空白 Settings 场景")
+    func standardMainMenuWiresSettingsAndFullScreen() throws {
+        let appSource = try Self.source("Sources/LuluBot/LuluBotApp.swift")
+        #expect(!appSource.contains("Settings { EmptyView() }"))
+
+        final class MenuTarget: NSObject {
+            var openedSettings = false
+            @objc func openSettings(_ sender: Any?) { openedSettings = true }
+        }
+
+        let app = NSApplication.shared
+        let target = MenuTarget()
+        let menu = AppMainMenu.makeMainMenu(
+            app: app,
+            settingsTarget: target,
+            settingsAction: #selector(MenuTarget.openSettings(_:))
+        )
+
+        let allItems = menu.items.flatMap { $0.submenu?.items ?? [] }
+        let settingsItem = try #require(allItems.first(where: { $0.action == #selector(MenuTarget.openSettings(_:)) }))
+        #expect(settingsItem.keyEquivalent == ",")
+        #expect(settingsItem.target === target)
+
+        let fullScreenItem = try #require(allItems.first(where: { $0.action == #selector(NSWindow.toggleFullScreen(_:)) }))
+        #expect(fullScreenItem.keyEquivalent == "f")
+
+        // 确认 Help 菜单不含 SwiftUI 误塞的 Toggle Sidebar，且标准系统菜单已注册
+        let helpItems = app.helpMenu?.items ?? []
+        #expect(!helpItems.contains(where: { $0.action == Selector(("toggleSidebar:")) }))
+        #expect(app.windowsMenu != nil)
+        #expect(app.servicesMenu != nil)
+    }
 }
 #endif

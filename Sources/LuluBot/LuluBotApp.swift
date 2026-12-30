@@ -14,21 +14,19 @@ final class LuluBotApplication: NSApplication {
     }
 }
 
-/// LuluBot 应用入口：菜单栏 + 浮动聊天主面板 + 复用 ManagedWindow 承载的应用设置与 Bot 详情
+/// 原生 AppKit 应用入口：由 `AppMainMenu` 接管标准系统主菜单栏
 @main
-struct LuluBotApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-
-    init() {
+@MainActor
+enum LuluBotEntryPoint {
+    static func main() {
         // 进程启动时立即清理宿主 Agent / Herdr 注入的环境变量，避免传导给下游进程
         ProcessEnvironmentSanitizer.sanitizeCurrentProcess()
-        // 非 .app 包启动（如 swift run）没有 Info.plist 的 NSPrincipalClass，提前实例化保证 NSApp 是 LuluBotApplication
-        _ = LuluBotApplication.shared
-    }
-
-    var body: some Scene {
-        // 菜单栏由 AppDelegate 原生 NSStatusItem（StatusBarController）托管，确保在全屏 Space 下稳定显示与展开
-        Settings { EmptyView() }
+        let app = LuluBotApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) {
+            app.run()
+        }
     }
 }
 
@@ -105,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return AvatarImageCache.image(at: path, remoteFiles: remoteFiles).map(Image.init(nsImage:))
         }
         NSApp.setActivationPolicy(.accessory)
+        observeMainMenu()
         setupMenuBar()
         // 系统关机 / 注销时允许直接退出
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -979,6 +978,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             focusProjectInMainWindow(projectRef, conversationRef: conversationRef)
         default:
             break
+        }
+    }
+
+    @objc func openSettingsFromMenu(_ sender: Any?) {
+        showSettings()
+    }
+
+    /// 挂载并随语言设置刷新原生 macOS 主菜单栏
+    private func observeMainMenu() {
+        withObservationTracking {
+            let _ = appState.clientPreferences.language
+            AppMainMenu.install(
+                settingsTarget: self,
+                settingsAction: #selector(openSettingsFromMenu(_:))
+            )
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeMainMenu() }
         }
     }
 
