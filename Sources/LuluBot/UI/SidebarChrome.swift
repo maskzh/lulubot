@@ -50,6 +50,12 @@ enum SidebarMetrics {
     static let projectTreeRowVerticalPadding: CGFloat = DS.Spacing.sm
     /// 项目会话行（两处复用）预览固定占位行数
     static let projectTreePreviewLineLimit = 1
+    /// 项目会话行悬停右侧「完成」钩号按钮热区边长
+    static let completeActionButtonSize: CGFloat = 28
+    /// 项目会话行悬停右侧「完成」按钮的完全留白遮罩宽度（覆盖按钮与右内边距，避免文字重叠）
+    static let completeActionReservedWidth: CGFloat = completeActionButtonSize + rowHorizontalPadding
+    /// 项目会话行悬停右侧「完成」按钮左侧的渐隐过渡宽度（参考飞书悬停渐隐效果）
+    static let completeActionFadeWidth: CGFloat = DS.Spacing.xxl
     /// 列表行描述固定占位行数（避免实时动态长短变化引起行高抖动，与 iOS 保持一致）
     static let previewLineLimit = 2
     /// 搜索结果分组之间额外留白：补足表格统一行间距之外的组间距离
@@ -128,7 +134,7 @@ struct SidebarSectionSwitcher: View {
             }
         }
         .padding(SidebarMetrics.switcherTrackPadding)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+        .background(DS.Surface.sidebarSegmentTrackFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
     }
 }
 

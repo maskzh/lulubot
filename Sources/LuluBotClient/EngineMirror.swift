@@ -788,6 +788,15 @@ extension EngineMirror {
         draftThreads[id] != nil
     }
 
+    /// 指定会话是否允许重命名（非主会话、非本地草稿、处于开放状态，且项目会话要求项目活跃）
+    public func canRenameThread(_ thread: BotThread) -> Bool {
+        guard !thread.isDefault, !thread.isDraft, thread.isOpen else { return false }
+        if let projectId = thread.projectId {
+            return project(id: projectId)?.status == .active
+        }
+        return true
+    }
+
     /// 创建本地草稿话题并登记到镜像（不产生任何服务端话题）
     public func beginDraftThread(projectId: String, botId: String) -> BotThread {
         let draft = BotThread(

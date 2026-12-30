@@ -175,6 +175,9 @@ struct ProjectWindowSidebar: View {
                                 onSelect: {
                                     state.selectProjectWindowThread(row.id, in: projectWindowState, on: connection)
                                 },
+                                onComplete: {
+                                    Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
+                                },
                                 menu: {
                                     ProjectThreadRowMenu.model(
                                         row: row,
@@ -232,15 +235,20 @@ struct ProjectWindowSidebar: View {
     }
 }
 
-/// 项目侧栏会话行（项目独立窗口与主窗口侧栏项目会话树共用）：成员头像 + 状态点、会话标题、相对时间、实时动态 / 等你确认橙色突出、未读角标
+/// 项目侧栏会话行（项目独立窗口与主窗口侧栏项目会话树共用）：成员头像 + 状态点、会话标题、相对时间、实时动态 / 等你确认橙色突出、未读角标，悬停右侧显示飞书风「完成」钩号按钮
 /// 主窗口侧栏项目树由表格统一提供右键菜单，传 nil 不挂载 `NativeContextMenuOverlay`；项目独立窗口传菜单闭包
 struct ProjectWindowThreadRow: View, Equatable {
     let row: ProjectHomeRow
     let isSelected: Bool
     let isProjectActive: Bool
     let onSelect: @MainActor () -> Void
+    /// 悬停右侧「完成」按钮回调（非活跃项目 / 默认会话 / 本地草稿 / 已关闭会话不展示）
+    var onComplete: (@MainActor () -> Void)? = nil
     /// 右键菜单构建闭包（nil 表示由外层表格提供菜单或不需要菜单）
     var menu: (@MainActor () -> MenuModel)? = nil
+
+    /// 行悬停态：控制右侧「完成」钩号与渐隐遮罩显隐
+    @State private var isHovering = false
 
     /// 仅按展示数据比较，事件刷新时未变化的行跳过重建（闭包不参与比较）
     nonisolated static func == (lhs: ProjectWindowThreadRow, rhs: ProjectWindowThreadRow) -> Bool {
@@ -249,28 +257,80 @@ struct ProjectWindowThreadRow: View, Equatable {
             && lhs.isProjectActive == rhs.isProjectActive
     }
 
+    /// 指定会话行是否支持快速完成（纯逻辑，供视图与单测共用）
+    nonisolated static func supportsQuickComplete(row: ProjectHomeRow, isProjectActive: Bool) -> Bool {
+        isProjectActive && !row.thread.isDefault && !row.thread.isDraft && !row.isClosed
+    }
+
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
+    }
+
+    private var showsCompleteAction: Bool {
+        isHovering && onComplete != nil && Self.supportsQuickComplete(row: row, isProjectActive: isProjectActive)
     }
 
     var body: some View {
         Group {
             if let menu {
-                rowButton.nativeContextActions(menu)
+                rowInteractiveBody.nativeContextActions(menu)
             } else {
-                rowButton
+                rowInteractiveBody
             }
         }
         .help(row.previewText)
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
         .hoverSidebarRow(in: shape, isSelected: isSelected)
+        .onHover { isHovering = $0 }
     }
 
-    private var rowButton: some View {
+    private var rowInteractiveBody: some View {
         Button(action: onSelect) {
-            rowContent
+            maskedRowContent
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if showsCompleteAction, let onComplete {
+                Button(action: onComplete) {
+                    Image(systemName: "checkmark")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(
+                            width: SidebarMetrics.completeActionButtonSize,
+                            height: SidebarMetrics.completeActionButtonSize
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .hoverIconButton()
+                .padding(.trailing, SidebarMetrics.rowHorizontalPadding)
+                .accessibilityLabel(L("完成", "Complete"))
+                .help(L("完成", "Complete"))
+            }
+        }
+        .animation(DS.Motion.hover, value: showsCompleteAction)
+    }
+
+    /// 悬停显示「完成」按钮时对右侧加透明渐隐遮罩，让时间与未读角标柔和淡出、不引发文字重排跳动
+    @ViewBuilder
+    private var maskedRowContent: some View {
+        if showsCompleteAction {
+            rowContent.mask {
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: SidebarMetrics.completeActionFadeWidth)
+                    Color.clear
+                        .frame(width: SidebarMetrics.completeActionReservedWidth)
+                }
+            }
+        } else {
+            rowContent
+        }
     }
 
     private var rowContent: some View {

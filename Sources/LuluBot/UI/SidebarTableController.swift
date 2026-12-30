@@ -27,9 +27,127 @@ final class SidebarScrollView: NSScrollView {
     }
 }
 
-/// 侧栏列表表格：不画选中、不接管焦点，点击与悬停事件交给单元格内托管的 SwiftUI 行视图
+/// 侧栏列表表格：不画选中、不接管焦点，点击与悬停事件交给单元格内托管的 SwiftUI 行视图；
+/// 自行按命中行弹出右键菜单，并绘制贴合行卡片内缩与圆角的强调色高亮框（对齐访达 / 备忘录，替代系统方形右键外框）
 final class SidebarTableView: NSTableView {
+    /// 右键高亮框叠放层级：高于单元格视图，确保描边不被行底色遮挡
+    private static let highlightLayerZPosition: CGFloat = 1000
+    /// 右键高亮框描边宽度（与系统焦点 / 选中环一致）
+    nonisolated static let contextMenuHighlightLineWidth: CGFloat = DS.Stroke.selectionRing
+
     override var acceptsFirstResponder: Bool { false }
+    /// 最近一次右键 / ⌃ 点击命中的行索引
+    private(set) var contextMenuRow: Int = -1
+    /// 当前正在展示右键圆角高亮框的行索引（-1 表示未展示）
+    private(set) var highlightedContextMenuRow: Int = -1
+    /// 贴合行卡片圆角的右键高亮框图层
+    private let contextMenuHighlightLayer = CAShapeLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        configureHighlightLayer()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        configureHighlightLayer()
+    }
+
+    /// 按表格行区域推算贴合卡片内缩与内描边的圆角矩形（纯几何计算，便于单测验证）
+    nonisolated static func contextMenuHighlightRect(forRowRect rowRect: CGRect) -> CGRect {
+        let inset = SidebarMetrics.listHorizontalPadding
+        let halfLine = contextMenuHighlightLineWidth / 2
+        let cardRect = rowRect.insetBy(dx: inset, dy: 0)
+        return cardRect.insetBy(dx: halfLine, dy: halfLine)
+    }
+
+    /// 更新当前展示右键圆角高亮框的行索引（传 -1 隐藏）
+    func setHighlightedContextMenuRow(_ row: Int) {
+        highlightedContextMenuRow = row
+        updateContextMenuHighlightLayer()
+    }
+
+    override func layout() {
+        super.layout()
+        updateContextMenuHighlightLayer()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateContextMenuHighlightLayer()
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = self.row(at: convert(event.locationInWindow, from: nil))
+        guard row >= 0, let menu else {
+            contextMenuRow = -1
+            return nil
+        }
+        contextMenuRow = row
+        menu.delegate?.menuNeedsUpdate?(menu)
+        guard !menu.items.isEmpty else {
+            contextMenuRow = -1
+            return nil
+        }
+        return menu
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let menu = menu(for: event) else { return }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.modifierFlags.contains(.control), let menu = menu(for: event) else {
+            super.mouseDown(with: event)
+            return
+        }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    private func configureHighlightLayer() {
+        wantsLayer = true
+        contextMenuHighlightLayer.fillColor = nil
+        contextMenuHighlightLayer.lineWidth = Self.contextMenuHighlightLineWidth
+        contextMenuHighlightLayer.zPosition = Self.highlightLayerZPosition
+        contextMenuHighlightLayer.isHidden = true
+        layer?.addSublayer(contextMenuHighlightLayer)
+    }
+
+    private func updateContextMenuHighlightLayer() {
+        if contextMenuHighlightLayer.superlayer == nil {
+            wantsLayer = true
+            layer?.addSublayer(contextMenuHighlightLayer)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        guard highlightedContextMenuRow >= 0, highlightedContextMenuRow < numberOfRows else {
+            contextMenuHighlightLayer.isHidden = true
+            contextMenuHighlightLayer.path = nil
+            return
+        }
+        let strokeRect = Self.contextMenuHighlightRect(forRowRect: rect(ofRow: highlightedContextMenuRow))
+        guard strokeRect.width > 0, strokeRect.height > 0 else {
+            contextMenuHighlightLayer.isHidden = true
+            return
+        }
+        let radius = max(0, SidebarMetrics.rowCornerRadius - Self.contextMenuHighlightLineWidth / 2)
+        contextMenuHighlightLayer.frame = bounds
+        contextMenuHighlightLayer.path = CGPath(
+            roundedRect: strokeRect,
+            cornerWidth: radius,
+            cornerHeight: radius,
+            transform: nil
+        )
+        var strokeColor = NSColor.controlAccentColor.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            strokeColor = (NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? NSColor.controlAccentColor).cgColor
+        }
+        contextMenuHighlightLayer.strokeColor = strokeColor
+        contextMenuHighlightLayer.isHidden = false
+    }
 }
 
 /// 托管单行 SwiftUI 响应式视图的单元格：左右留出侧栏列表水平外边距
@@ -153,7 +271,10 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        tableMenu.clickedRowProvider = { [weak self] in self?.tableView.clickedRow ?? -1 }
+        tableMenu.clickedRowProvider = { [weak self] in self?.tableView.contextMenuRow ?? -1 }
+        tableMenu.onHighlightRowChange = { [weak self] row in
+            self?.tableView.setHighlightedContextMenuRow(row)
+        }
         tableMenu.modelProvider = { [weak self] row in
             guard let self else { return nil }
             let state = self.state

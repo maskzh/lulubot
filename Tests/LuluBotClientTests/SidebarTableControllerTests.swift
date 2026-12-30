@@ -313,6 +313,21 @@ struct SidebarTableControllerTests {
         #expect(host.menu.items[0].title == "新建会话")
         #expect(host.menu.items[0].submenu?.items.first?.title == "成员")
 
+        // 菜单展开时通知圆角高亮框定位到命中行，关闭后恢复 -1
+        var highlightedRows: [Int] = []
+        host.onHighlightRowChange = { highlightedRows.append($0) }
+        host.menuWillOpen(host.menu)
+        host.menuDidClose(host.menu)
+        #expect(highlightedRows == [1, -1])
+
+        // 圆角高亮框几何与行卡片内缩 / 内描边严格对齐
+        let highlight = SidebarTableView.contextMenuHighlightRect(forRowRect: CGRect(x: 0, y: 20, width: 260, height: 54))
+        let halfLine = SidebarTableView.contextMenuHighlightLineWidth / 2
+        #expect(highlight.minX == SidebarMetrics.listHorizontalPadding + halfLine)
+        #expect(highlight.maxX == 260 - SidebarMetrics.listHorizontalPadding - halfLine)
+        #expect(highlight.minY == 20 + halfLine)
+        #expect(highlight.maxY == 74 - halfLine)
+
         // 无菜单行与越界索引清空菜单
         clickedRow = 2
         host.menuNeedsUpdate(host.menu)
@@ -677,14 +692,36 @@ struct SidebarTableControllerTests {
         // 侧栏纵向容器零间距，悬浮层覆盖在列表之上
         #expect(sidebar.contains("VStack(spacing: 0) {"))
 
-        // 分段切换器保留原版手写轨道与选中态白胶囊，不使用原生分段控件或玻璃
+        // 分段切换器保留原版手写轨道与选中态白胶囊，使用不透明令牌且不使用原生分段控件或玻璃
         let chrome = try Self.codeLines("Sources/LuluBot/UI/SidebarChrome.swift")
-        #expect(chrome.contains(".background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))"))
+        #expect(chrome.contains(".background(DS.Surface.sidebarSegmentTrackFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))"))
         #expect(chrome.contains("DS.Surface.sidebarSegmentFill"))
         #expect(chrome.contains("SidebarMetrics.switcherTrackPadding"))
         #expect(chrome.contains("SidebarMetrics.switcherItemHeight"))
         #expect(!chrome.contains("NSSegmentedControl"))
         #expect(!chrome.contains(".glassEffect"))
+
+        // 外轨与选中态胶囊在浅色 / 深色外观下均为完全不透明，避免列表滚动内容穿透按钮组
+        for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try #require(NSAppearance(named: appearanceName))
+            var trackAlpha: CGFloat = 0
+            var segmentAlpha: CGFloat = 0
+            appearance.performAsCurrentDrawingAppearance {
+                trackAlpha = (NSColor(DS.Surface.sidebarSegmentTrackFill).usingColorSpace(.sRGB) ?? .clear).alphaComponent
+                segmentAlpha = (NSColor(DS.Surface.sidebarSegmentFill).usingColorSpace(.sRGB) ?? .clear).alphaComponent
+            }
+            #expect(trackAlpha == 1, "\(appearanceName.rawValue) 下外轨底色应完全不透明")
+            #expect(segmentAlpha == 1, "\(appearanceName.rawValue) 下选中胶囊底色应完全不透明")
+        }
+
+        // 聊天顶栏「更多」菜单包含重命名入口，项目会话行悬停支持飞书风右侧「完成」钩号
+        let topBar = try Self.codeLines("Sources/LuluBot/UI/ChatTopBar.swift")
+        #expect(topBar.contains("canRenameThread(target.thread)"))
+        #expect(topBar.contains(#"title: L("重命名", "Rename")"#))
+        let projectViews = try Self.codeLines("Sources/LuluBot/UI/ProjectWindowViews.swift")
+        #expect(projectViews.contains(#"Image(systemName: "checkmark")"#))
+        #expect(projectViews.contains("SidebarMetrics.completeActionFadeWidth"))
+        #expect(projectViews.contains("SidebarMetrics.completeActionReservedWidth"))
 
         // 制品筛选短列表与表格列表共用动态顶部留白，底部保持 8pt
         let lists = try Self.codeLines("Sources/LuluBot/UI/SidebarLists.swift")
@@ -765,17 +802,75 @@ struct SidebarTableControllerTests {
         #expect(projectWindow.contains(".nativeContextActions(menu)"))
         #expect(projectWindow.contains("var menu: (@MainActor () -> MenuModel)?"))
 
-        // 统一表格使用 NSTableView 增量更新与单一菜单委托
+        // 统一表格使用 NSTableView 增量更新与单一菜单委托，且自定义 menu(for:) 消除系统方形右键高亮框
         let controller = try Self.source("Sources/LuluBot/UI/SidebarTableController.swift")
-        for token in ["beginUpdates()", "endUpdates()", "removeRows(at:", "insertRows(at:", "moveRow(at:", "selectionHighlightStyle = .none", "intercellSpacing = NSSize(width: 0, height: SidebarMetrics.rowSpacing)", "SidebarScrollView"] {
+        for token in ["beginUpdates()", "endUpdates()", "removeRows(at:", "insertRows(at:", "moveRow(at:", "selectionHighlightStyle = .none", "intercellSpacing = NSSize(width: 0, height: SidebarMetrics.rowSpacing)", "SidebarScrollView", "override func menu(for event: NSEvent)"] {
             #expect(controller.contains(token), "SidebarTableController 缺少 \(token)")
         }
+        #expect(!controller.contains("super.menu(for:"), "SidebarTableView 不应调用 super.menu(for:)，避免触发系统方形右键高亮框")
         let menu = try Self.source("Sources/LuluBot/UI/SidebarTableMenu.swift")
         #expect(menu.contains("NSMenuDelegate"))
         #expect(menu.contains("func menuNeedsUpdate"))
 
         // 侧栏列表上下均有实心控件与分割线，不再叠加边缘渐隐阴影遮罩
         #expect(!controller.contains("EdgeFadeView"))
+    }
+
+    @Test("会话重命名与项目行悬停快速完成资格判定正确")
+    func threadRenameAndQuickCompleteEligibility() {
+        let mirror = EngineMirror()
+        let activeProject = Project(
+            id: "prj-active",
+            name: "活跃项目",
+            dir: "/tmp/active",
+            leadBotId: "bot-a",
+            memberBotIds: ["bot-a"],
+            status: .active
+        )
+        let archivedProject = Project(
+            id: "prj-archived",
+            name: "归档项目",
+            dir: "/tmp/archived",
+            leadBotId: "bot-a",
+            memberBotIds: ["bot-a"],
+            status: .archived
+        )
+        mirror.apply(.projects([activeProject, archivedProject]))
+
+        let mainThread = BotThread(id: "bot-a", botId: "bot-a", title: "主会话", kind: .default, status: .open)
+        let dmUserThread = BotThread(id: "th-dm", botId: "bot-a", title: "单聊新会话", kind: .user, status: .open)
+        let activeProjectThread = BotThread(id: "th-active", botId: "bot-a", projectId: activeProject.id, title: "项目会话", kind: .user, status: .open)
+        let archivedProjectThread = BotThread(id: "th-archived", botId: "bot-a", projectId: archivedProject.id, title: "归档会话", kind: .user, status: .open)
+        let closedThread = BotThread(id: "th-closed", botId: "bot-a", projectId: activeProject.id, title: "已关闭会话", kind: .user, status: .closed)
+        let draftThread = BotThread(id: BotThread.draftIdPrefix + "1", botId: "bot-a", projectId: activeProject.id, title: "草稿", kind: .user, status: .open)
+
+        #expect(!mirror.canRenameThread(mainThread))
+        #expect(mirror.canRenameThread(dmUserThread))
+        #expect(mirror.canRenameThread(activeProjectThread))
+        #expect(!mirror.canRenameThread(archivedProjectThread))
+        #expect(!mirror.canRenameThread(closedThread))
+        #expect(!mirror.canRenameThread(draftThread))
+
+        func makeRow(_ thread: BotThread, isClosed: Bool = false) -> ProjectHomeRow {
+            ProjectHomeRow(
+                thread: thread,
+                bot: nil,
+                dispatcher: nil,
+                statusLevel: isClosed ? .closed : .idle,
+                statusText: "",
+                prefixText: nil,
+                summary: "",
+                unreadCount: 0,
+                isClosed: isClosed,
+                lastActiveAt: Date()
+            )
+        }
+
+        #expect(ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(activeProjectThread), isProjectActive: true))
+        #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(activeProjectThread), isProjectActive: false))
+        #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(mainThread), isProjectActive: true))
+        #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(draftThread), isProjectActive: true))
+        #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(closedThread, isClosed: true), isProjectActive: true))
     }
 }
 #endif

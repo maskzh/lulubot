@@ -206,6 +206,9 @@ struct SidebarProjectThreadCell: View {
                 isSelected: state.selectedConversationRef == ref,
                 isProjectActive: project.status == .active,
                 onSelect: { state.selectConversation(ref) },
+                onComplete: {
+                    Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
+                },
                 menu: nil
             )
             .equatable()

@@ -364,10 +364,15 @@ public enum DS {
         public static let sidebarSelectionFill = AnyShapeStyle(.fill.secondary)
         /// 侧栏列表悬停态浅底（系统中性浅灰，轻于选中态）
         public static let sidebarHoverFill = AnyShapeStyle(.fill.quaternary)
-        /// 侧栏顶部三段切换器选中胶囊底色（浅色抬起纯白、深色抬起中性灰，对齐系统原生分段控件）
+        /// 侧栏顶部三段切换器外轨底色（不透明中性灰，浮动于滚动列表之上不透底）
+        public static let sidebarSegmentTrackFill: Color = dynamicColor(
+            light: InlineTokenRGBA(232.0 / 255.0, 232.0 / 255.0, 235.0 / 255.0, 1),
+            dark: InlineTokenRGBA(0.196, 0.196, 0.204, 1)
+        )
+        /// 侧栏顶部三段切换器选中胶囊底色（浅色抬起纯白、深色抬起不透明中性灰，对齐系统原生分段控件）
         public static let sidebarSegmentFill: Color = dynamicColor(
             light: InlineTokenRGBA(1, 1, 1, 1),
-            dark: InlineTokenRGBA(1, 1, 1, 0.14)
+            dark: InlineTokenRGBA(0.294, 0.294, 0.306, 1)
         )
         /// 浮动菜单行高亮（新建 Bot、⌘K、+、@）：中性浅灰，删除行也一样
         public static let menuHighlightFill = AnyShapeStyle(.fill.tertiary)

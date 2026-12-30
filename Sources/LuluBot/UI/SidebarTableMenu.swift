@@ -14,6 +14,8 @@ final class SidebarTableMenu: NSObject, NSMenuDelegate {
     var clickedRowProvider: () -> Int = { -1 }
     /// 按行构建菜单模型（返回 nil 表示该行无菜单）
     var modelProvider: (SidebarRow) -> MenuModel? = { _ in nil }
+    /// 右键菜单展开 / 收起时通知表格更新圆角高亮框所在行（-1 表示隐藏）
+    var onHighlightRowChange: ((Int) -> Void)?
 
     override init() {
         super.init()
@@ -26,6 +28,17 @@ final class SidebarTableMenu: NSObject, NSMenuDelegate {
         let row = clickedRowProvider()
         guard rows.indices.contains(row), let model = modelProvider(rows[row]) else { return }
         NativeMenuBuilder.populate(model, into: menu)
+    }
+
+    /// 菜单展开时点亮命中行圆角外框（对齐访达 / 备忘录原生右键反馈）
+    func menuWillOpen(_: NSMenu) {
+        let row = clickedRowProvider()
+        onHighlightRowChange?(rows.indices.contains(row) ? row : -1)
+    }
+
+    /// 菜单关闭后立即撤掉高亮外框
+    func menuDidClose(_: NSMenu) {
+        onHighlightRowChange?(-1)
     }
 }
 

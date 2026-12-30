@@ -293,7 +293,7 @@ struct ConversationTopBar: View {
         NativeMenuPresenter.present(moreMenuModel(for: target, ref: ref), from: moreMenuAnchor, placement: .belowTrailing)
     }
 
-    /// 更多菜单：窗口入口、终端 / Rex 与开启新话题（制品统一收口到左侧栏底部「制品」入口）
+    /// 更多菜单：窗口入口、终端 / Rex、重命名会话与开启新话题（制品统一收口到左侧栏底部「制品」入口）
     private func moreMenuModel(for target: ChatTarget, ref: ConversationRef) -> MenuModel {
         let openModifiers: MenuKeyModifiers = [.command, .option]
         let connection = context.connection
@@ -335,6 +335,15 @@ struct ConversationTopBar: View {
             case .terminal: state.openAttachInTerminal(for: target.thread, owner: bot, connection: connection)
             }
         })
+        if let connection, connection.session.mirror.canRenameThread(target.thread) {
+            elements.append(.action(
+                title: L("重命名", "Rename"),
+                icon: .systemImage("pencil")
+            ) {
+                renameThreadTitle = target.thread.title
+                pendingRenameThread = target.thread
+            })
+        }
         if target.thread.isDefault {
             elements.append(.action(
                 title: L("开启新话题", "New Topic"),
