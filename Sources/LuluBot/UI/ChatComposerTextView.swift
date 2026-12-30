@@ -128,13 +128,10 @@ struct ChatComposerTextView: NSViewRepresentable {
         }
     }
 
-    /// 锁定最小行高等于正文行高，确保删除胶囊后的空格（行内仅剩附件）时基线与行高完全不抖动
+    /// 使用系统默认段落样式，不设 `minimumLineHeight`：`.SFNS-Regular` 含 leading 而中文回退字体无 leading，
+    /// TextKit 1 下设 `minimumLineHeight` 会让纯英文/拼音与含中文行的基线和行高产生 0.69pt 跳变；内联胶囊高度已 ≥ 正文行高
     static var defaultParagraphStyle: NSParagraphStyle {
-        let style = NSMutableParagraphStyle()
-        let font = preferredBodyFont
-        let lineHeight = ceil(font.ascender - font.descender + font.leading)
-        style.minimumLineHeight = lineHeight
-        return style
+        .default
     }
 
     static var defaultTypingAttributes: [NSAttributedString.Key: Any] {
