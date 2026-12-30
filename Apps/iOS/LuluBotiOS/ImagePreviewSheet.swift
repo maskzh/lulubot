@@ -91,10 +91,7 @@ struct ImageFilePreviewSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel(L("关闭", "Close"))
+                    Button(role: .close, action: onClose)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     if let currentItem, let localURL = localURLs[currentItem.id] {

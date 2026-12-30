@@ -42,7 +42,6 @@ struct ArtifactsView: View {
     }
 
     private var connections: [ServerConnection<ConversationModels>] { state.connections }
-    private var isMultiServer: Bool { connections.count >= 2 }
 
     /// 实际生效的服务器筛选：所选服务器已不在连接中时回退到全部
     private var activeServerFilterId: String? {
@@ -50,9 +49,6 @@ struct ArtifactsView: View {
     }
 
     var body: some View {
-        // 订阅类型筛选变化，保证工具栏筛选按钮激活态随观察刷新
-        let _ = model.selectedKind
-        let _ = activeServerFilterId
         let entries = model.visibleEntries
         ZStack {
             ScrollView {
@@ -68,23 +64,6 @@ struct ArtifactsView: View {
                 emptyOverlay
             }
         }
-        .background(
-            BotListToolbarBridge(
-                serverIcon: .cloud,
-                status: .connected,
-                showsCreate: false,
-                canCreate: false,
-                showsFilter: !connections.isEmpty,
-                isFilterActive: activeServerFilterId != nil || model.selectedKind != .all,
-                onOpenSettings: onOpenSettings,
-                createAction: nil,
-                createAccessibilityLabel: L("新建", "New"),
-                createMenu: { MenuModel(elements: []) },
-                filterMenu: toolbarFilterMenu,
-                showsServerStatus: false
-            )
-            .allowsHitTesting(false)
-        )
         .onChange(of: connections.map(\.id), initial: true) { _, ids in
             filter.reconcile(with: connections)
             model.selectedServerId = activeServerFilterId
@@ -110,7 +89,6 @@ struct ArtifactsView: View {
         }
         .sheet(item: $videoTarget) { target in
             ArtifactVideoPlayerSheet(
-                id: target.id,
                 url: target.url,
                 title: target.title,
                 onClose: { videoTarget = nil }
@@ -136,48 +114,6 @@ struct ArtifactsView: View {
         } message: { entry in
             Text(L("将永久删除「\(entry.meta.title)」及其全部历史版本。", "Permanently delete \"\(entry.meta.title)\" and all its versions."))
         }
-    }
-
-    // MARK: - 顶栏筛选菜单（服务器 + 类型合并同一菜单分组）
-
-    /// 筛选菜单：多服时先给服务器筛选分组，再给类型筛选分组（各档位带当前数量与选中对勾）
-    private func toolbarFilterMenu() -> MenuModel {
-        var elements: [MenuElement] = []
-        if isMultiServer {
-            let selected = activeServerFilterId
-            var serverElements: [MenuElement] = [
-                .action(
-                    title: L("全部", "All"),
-                    icon: .systemImage(ServerIcon.cloud.symbolName),
-                    isChecked: selected == nil
-                ) {
-                    filter.selectedServerId = nil
-                    model.selectedServerId = nil
-                }
-            ]
-            for connection in connections {
-                serverElements.append(.action(
-                    title: state.serverTitle(for: connection.id),
-                    icon: .systemImage(state.icon(for: connection.address).symbolName),
-                    isChecked: selected == connection.id
-                ) {
-                    filter.selectedServerId = connection.id
-                    model.selectedServerId = connection.id
-                })
-            }
-            elements.append(.group(title: L("服务器", "Server"), serverElements))
-        }
-        let kindElements = ArtifactKindFilter.allCases.map { option in
-            MenuElement.action(
-                title: "\(option.title) \(model.count(for: option))",
-                icon: .systemImage(option.symbolName),
-                isChecked: model.selectedKind == option
-            ) {
-                model.selectedKind = option
-            }
-        }
-        elements.append(.group(title: L("类型", "Type"), kindElements))
-        return MenuModel(elements: elements)
     }
 
     // MARK: - 网格与骨架

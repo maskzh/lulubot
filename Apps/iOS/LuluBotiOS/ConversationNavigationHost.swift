@@ -501,9 +501,6 @@ final class ConversationStackContainerController: UIViewController {
             onOpenThread: { [weak self] thread in
                 self?.pushConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
             },
-            onNewThread: { [weak self] bot in
-                self?.openProjectDraft(projectId: projectId, bot: bot, connection: connection)
-            },
             headerModel: headerModel
         )
         .dynamicTypeSize(dynamicTypeSize)
@@ -514,6 +511,9 @@ final class ConversationStackContainerController: UIViewController {
             session: connection.session,
             dynamicTypeSize: dynamicTypeSize,
             headerModel: headerModel,
+            onNewThread: { [weak self] bot in
+                self?.openProjectDraft(projectId: projectId, bot: bot, connection: connection)
+            },
             rootView: AnyView(page)
         )
         vc.navigationItem.largeTitleDisplayMode = .never
@@ -964,16 +964,6 @@ final class ConversationStackContainerController: UIViewController {
                 detachFromStaging(vc)
             }
         }
-    }
-
-    private func clearAllCachedControllers() {
-        prewarmTask?.cancel()
-        prewarmTask = nil
-        for vc in cachedControllers.values {
-            detachFromStaging(vc)
-        }
-        cachedControllers.removeAll()
-        mountPool.evictAll()
     }
 
     /// 同步当前可见聊天页所属会话（用于仅在打开的会话上显示提示与标记已读）

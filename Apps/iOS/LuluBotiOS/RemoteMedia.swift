@@ -14,7 +14,7 @@ private final class RemoteMediaDecodeSignal {
 }
 
 /// iOS 端的远程文件展示与统一媒体预览：
-/// - 所有文件（含图片）走 `.pageSheet` 模态的原生 `QLPreviewController`（不卸载底层对话页，消除退场闪屏）
+/// - 按 `MediaPreviewRouter` 分派：外链交由系统打开，Markdown 走 `.pageSheet` 原生 `MarkdownFilePreviewSheet`（超大或非 UTF-8 回退 QuickLook），图片走 `.pageSheet` 原生多图预览 `ImageFilePreviewSheet`，超大文本走系统分享，其余文件走 `.pageSheet` 模态原生 `QLPreviewController`（不卸载底层对话页，消除退场闪屏）
 /// - 头像与内联图片全程走后台 ImageIO 降采样解码与有界内存缓存，主线程零磁盘 I/O
 @MainActor
 enum RemoteMedia {
@@ -115,7 +115,7 @@ enum RemoteMedia {
         }
     }
 
-    /// 下载并预览 server 上的文件，Markdown 用原生 MarkdownView 渲染，其余文件走无闪屏 QuickLook
+    /// 下载并预览 server 上的文件：按类型分派至外链打开、原生 Markdown 预览、多图预览、系统分享或无闪屏 QuickLook
     static func previewRemote(_ url: URL, displayName: String? = nil, remoteFiles: RemoteFiles = fallbackRemoteFiles) async {
         let name = displayName ?? (url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent)
         switch MediaPreviewRouter.route(for: url) {

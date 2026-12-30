@@ -88,7 +88,6 @@ enum ArtifactPreviewPresenter {
             return
         }
         let sheet = ArtifactVideoPlayerSheet(
-            id: reference.canonicalURLString,
             url: url,
             title: meta?.title ?? reference.id,
             onClose: { [weak presenter] in presenter?.dismiss(animated: true) }

@@ -13,20 +13,17 @@ final class ProjectHomeHeaderModel {
     var isInfoPresented = false
 }
 
-/// iOS 项目主页：共享 ProjectHomeView 承载话题列表，顶栏中部直接展示项目图标与项目名（无外层胶囊），右侧活跃项目只保留新建话题按钮
+/// iOS 项目主页：共享 ProjectHomeView 承载话题列表，顶栏中部与右侧「+」按钮均由 `ProjectHomeHostingController` 唯一持有
 struct ProjectHomePage: View {
     let session: EngineSession
     let projectId: String
     let models: ConversationModels
     let onOpenThread: (BotThread) -> Void
-    let onNewThread: (Bot) -> Void
     @Bindable var headerModel: ProjectHomeHeaderModel
 
     private var mirror: EngineMirror { session.mirror }
 
     var body: some View {
-        let project = mirror.project(id: projectId)
-        let members = project.map { mirror.members(of: $0.id) } ?? []
         ProjectHomeView(
             session: session,
             projectId: projectId,
@@ -41,16 +38,6 @@ struct ProjectHomePage: View {
                 // iOS 无多窗口：回到项目主页时清理未发送的本地草稿话题，不留空话题
                 session.discardDraftThreads(projectId: projectId)
             }
-            .background(
-                // 顶栏右侧「+」按钮：活跃项目单个圆形玻璃按钮，成员或归档状态变化时随 mirror 更新实时刷新
-                ProjectNewThreadToolbarBridge(
-                    members: members,
-                    remoteFiles: session.remoteFiles,
-                    isActive: project?.status == .active,
-                    onNewThread: onNewThread
-                )
-                .allowsHitTesting(false)
-            )
             .sheet(isPresented: $headerModel.isInfoPresented) {
                 NavigationStack {
                     ProjectInfoView(
@@ -73,97 +60,6 @@ struct ProjectHomePage: View {
                 }
                 .environment(\.remoteFiles, session.remoteFiles)
             }
-    }
-}
-
-/// iOS 项目主页顶栏右侧「新建会话」按钮桥接：活跃项目显示单个独立圆形玻璃「+」，单成员直接开草稿，多成员展开延迟构建的原生成员菜单
-struct ProjectNewThreadToolbarBridge: UIViewControllerRepresentable {
-    let members: [ProjectMember]
-    let remoteFiles: RemoteFiles
-    let isActive: Bool
-    let onNewThread: (Bot) -> Void
-
-    func makeUIViewController(context: Context) -> Controller {
-        Controller()
-    }
-
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.sync(members: members, remoteFiles: remoteFiles, isActive: isActive, onNewThread: onNewThread)
-    }
-
-    @MainActor
-    final class Controller: UIViewController {
-        private var members: [ProjectMember] = []
-        private var remoteFiles: RemoteFiles?
-        private var isActive = false
-        private var onNewThread: (Bot) -> Void = { _ in }
-        private var newThreadItem: UIBarButtonItem?
-        /// 「+」按钮当前形态：true 为直接动作（单成员），false 为菜单（多成员），nil 为尚未创建
-        private var lastIsAction: Bool?
-
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            applyToolbarIfAttached()
-        }
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            applyToolbarIfAttached()
-        }
-
-        func sync(members: [ProjectMember], remoteFiles: RemoteFiles, isActive: Bool, onNewThread: @escaping (Bot) -> Void) {
-            self.members = members
-            self.remoteFiles = remoteFiles
-            self.isActive = isActive
-            self.onNewThread = onNewThread
-            applyToolbarIfAttached()
-        }
-
-        /// 归档项目不放置按钮，活跃项目右侧仅保留单个「+」按钮
-        private func applyToolbarIfAttached() {
-            guard let parent else { return }
-            let navItem = parent.navigationItem
-            let items = makeNewThreadItem().map { [$0] } ?? []
-            navItem.setRightBarButtonItemsIfChanged(items)
-        }
-
-        /// 单成员直接动作与多成员菜单两种形态按需重建
-        private func makeNewThreadItem() -> UIBarButtonItem? {
-            guard isActive else {
-                newThreadItem = nil
-                lastIsAction = nil
-                return nil
-            }
-            let isAction = ProjectNewThreadMenu.directBot(for: members) != nil
-            if newThreadItem == nil || lastIsAction != isAction {
-                lastIsAction = isAction
-                let item: UIBarButtonItem
-                if isAction {
-                    item = UIBarButtonItem(
-                        image: UIImage(systemName: "plus"),
-                        primaryAction: UIAction { [weak self] _ in
-                            guard let self, let bot = ProjectNewThreadMenu.directBot(for: self.members) else { return }
-                            self.onNewThread(bot)
-                        }
-                    )
-                } else {
-                    item = UIBarButtonItem(
-                        image: UIImage(systemName: "plus"),
-                        menu: makeDeferredToolbarMenu { [weak self] in
-                            guard let self else { return MenuModel(elements: []) }
-                            return ProjectNewThreadMenu.model(members: self.members, remoteFiles: self.remoteFiles) { bot in
-                                self.onNewThread(bot)
-                            }
-                        }
-                    )
-                }
-                // 不与其它按钮共享玻璃背景，保持独立圆形按钮
-                item.sharesBackground = false
-                newThreadItem = item
-            }
-            newThreadItem?.setAccessibilityLabelIfChanged(L("新建会话", "New Session"))
-            return newThreadItem
-        }
     }
 }
 
@@ -194,15 +90,19 @@ struct ProjectHomeTitleView: View {
     }
 }
 
-/// 项目主页宿主控制器：携带所属服务器与项目，供导航宿主识别并避免重复压栈；顶栏中部经原生 titleView 承载项目标题
+/// 项目主页宿主控制器：唯一持有 `navigationItem`（中部项目标题 + 右侧活跃项目「+」按钮），供导航宿主识别并避免重复压栈
 @MainActor
 final class ProjectHomeHostingController: UIHostingController<AnyView> {
     let serverId: String
     let projectId: String
     private let session: EngineSession
     private let headerModel: ProjectHomeHeaderModel
+    private let onNewThread: (Bot) -> Void
     private var dynamicTypeSize: DynamicTypeSize
     private var titleHost: UIHostingController<AnyView>!
+    private var newThreadItem: UIBarButtonItem?
+    /// 「+」按钮当前形态：true 为单成员直接动作，false 为多人 / 零成员延迟菜单，nil 为尚未创建
+    private var lastIsAction: Bool?
 
     init(
         serverId: String,
@@ -210,6 +110,7 @@ final class ProjectHomeHostingController: UIHostingController<AnyView> {
         session: EngineSession,
         dynamicTypeSize: DynamicTypeSize,
         headerModel: ProjectHomeHeaderModel,
+        onNewThread: @escaping (Bot) -> Void,
         rootView: AnyView
     ) {
         self.serverId = serverId
@@ -217,12 +118,20 @@ final class ProjectHomeHostingController: UIHostingController<AnyView> {
         self.session = session
         self.dynamicTypeSize = dynamicTypeSize
         self.headerModel = headerModel
+        self.onNewThread = onNewThread
         super.init(rootView: rootView)
         setupTitleView()
+        syncNewThreadToolbarItem()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    /// 利用 iOS 26 UIKit Observation 自动跟踪项目归档态与成员集合变化，幂等更新右侧「+」按钮
+    override func updateProperties() {
+        super.updateProperties()
+        syncNewThreadToolbarItem()
+    }
 
     /// 顶栏中部项目标题：原生 titleView + 独立宿主严格居中，点击手势直接打开项目信息 sheet
     private func setupTitleView() {
@@ -233,6 +142,48 @@ final class ProjectHomeHostingController: UIHostingController<AnyView> {
         navigationItem.titleView = titleHost.view
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTitleTap))
         titleHost.view.addGestureRecognizer(tap)
+    }
+
+    /// 归档项目隐藏按钮；活跃项目右侧仅保留单个独立圆形玻璃「+」按钮（仅依赖项目状态与成员集合，不订阅会话未读 / 忙态）
+    private func syncNewThreadToolbarItem() {
+        let mirror = session.mirror
+        guard mirror.project(id: projectId)?.status == .active else {
+            newThreadItem = nil
+            lastIsAction = nil
+            navigationItem.setRightBarButtonItemsIfChanged([])
+            return
+        }
+        let isAction = mirror.memberBots(of: projectId).count == 1
+        if newThreadItem == nil || lastIsAction != isAction {
+            lastIsAction = isAction
+            let item: UIBarButtonItem
+            if isAction {
+                item = UIBarButtonItem(
+                    image: UIImage(systemName: "plus"),
+                    primaryAction: UIAction { [weak self] _ in
+                        guard let self,
+                              let bot = ProjectNewThreadMenu.directBot(for: self.session.mirror.members(of: self.projectId)) else { return }
+                        self.onNewThread(bot)
+                    }
+                )
+            } else {
+                item = UIBarButtonItem(
+                    image: UIImage(systemName: "plus"),
+                    menu: makeDeferredToolbarMenu { [weak self] in
+                        guard let self else { return MenuModel(elements: []) }
+                        let members = self.session.mirror.members(of: self.projectId)
+                        return ProjectNewThreadMenu.model(members: members, remoteFiles: self.session.remoteFiles) { bot in
+                            self.onNewThread(bot)
+                        }
+                    }
+                )
+            }
+            // 不与其它按钮共享玻璃背景，保持独立圆形按钮
+            item.sharesBackground = false
+            newThreadItem = item
+        }
+        newThreadItem?.setAccessibilityLabelIfChanged(L("新建会话", "New Session"))
+        navigationItem.setRightBarButtonItemsIfChanged(newThreadItem.map { [$0] } ?? [])
     }
 
     private func makeTitleRootView() -> AnyView {

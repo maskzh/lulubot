@@ -557,6 +557,44 @@ struct ProjectClientTests {
         #expect(overview.enabledScheduleCount == 1)
         #expect(!overview.hasFailedSchedule)
     }
+
+    @Test("memberBots 与 members 成员顺序一致，且不订阅会话未读与忙态变更")
+    func memberBotsMatchesMembersWithoutObservingThreadStatusOrUnread() {
+        let mirror = EngineMirror()
+        let lead = makeBot("lead", isLead: true)
+        let role = makeBot("role", projectId: "prj-1")
+        let invited = makeBot("invited")
+        let project = makeProject("prj-1", leadBotId: "lead", memberBotIds: ["invited"])
+        mirror.apply(.bots([lead, role, invited]))
+        mirror.apply(.projects([project]))
+
+        let thread = makeThread("t-lead", botId: "lead", projectId: "prj-1")
+        mirror.apply(.threads(ThreadDelta(upserted: [thread], removedIds: [])))
+
+        let lightweight = mirror.memberBots(of: "prj-1")
+        let full = mirror.members(of: "prj-1")
+        #expect(lightweight.map(\.bot.id) == full.map(\.bot.id))
+        #expect(lightweight.map(\.role) == full.map(\.role))
+
+        final class FlagBox: @unchecked Sendable {
+            var triggered = false
+        }
+        let flag = FlagBox()
+        withObservationTracking {
+            _ = mirror.memberBots(of: "prj-1").count
+        } onChange: {
+            flag.triggered = true
+        }
+        // 高频会话未读、任务和运行态变更不得触发 memberBots 观察
+        mirror.apply(.tasks([task("m1", bot: "lead", thread: "t-lead", at: 10)]))
+        mirror.apply(.threadStatuses(["t-lead": BotRuntimeStatus(state: .working)]))
+        mirror.apply(.readCursors(["t-lead": baseDate]))
+        #expect(!flag.triggered)
+
+        // 成员列表变更应立即触发观察
+        mirror.apply(.projects([makeProject("prj-1", leadBotId: "lead", memberBotIds: [])]))
+        #expect(flag.triggered)
+    }
 }
 
 private extension EngineRequest {

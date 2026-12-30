@@ -148,26 +148,3 @@ enum ServerStatusBarIcon {
         return UIImage(cgImage: cgImage, scale: Self.renderScale, orientation: .up).withRenderingMode(.alwaysOriginal)
     }
 }
-
-/// 连接状态图标：已连接为绿色实心勾，连接中为转圈，断开重连为橙色空心感叹号，被拒绝为红色空心感叹号
-struct ServerStatusIcon: View {
-    let session: EngineSession
-
-    var body: some View {
-        let status = ServerConnectionStatus(session: session)
-        switch status {
-        case .connected:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                .accessibilityLabel(status.title)
-        case .connecting:
-            ProgressView()
-                .accessibilityLabel(status.title)
-        case .disconnected:
-            Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
-                .accessibilityLabel(status.title)
-        case .rejected:
-            Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
-                .accessibilityLabel(L("被拒绝", "Refused"))
-        }
-    }
-}

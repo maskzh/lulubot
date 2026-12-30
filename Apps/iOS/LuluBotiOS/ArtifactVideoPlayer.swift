@@ -5,7 +5,6 @@ import AVKit
 
 /// 制品视频播放页：复用系统 AVPlayerViewController 直接播放 HTTP 内容地址（服务端支持 Range 拖动）
 struct ArtifactVideoPlayerSheet: View {
-    let id: String
     let url: URL
     let title: String
     let onClose: () -> Void
@@ -18,11 +17,7 @@ struct ArtifactVideoPlayerSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(action: onClose) {
-                            Image(systemName: "xmark")
-                        }
-                        .tint(.primary)
-                        .accessibilityLabel(L("关闭", "Close"))
+                        Button(role: .close, action: onClose)
                     }
                 }
         }

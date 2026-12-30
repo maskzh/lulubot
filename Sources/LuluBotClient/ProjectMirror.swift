@@ -182,16 +182,13 @@ extension EngineMirror {
         return project.status != .active
     }
 
-    /// 项目成员（Lead → 项目角色 → 受邀长期角色），附带各自在本项目内的开放话题
-    public func members(of projectId: String) -> [ProjectMember] {
+    /// 项目成员 Bot 列表（Lead → 项目角色 → 受邀长期角色，仅依赖 projects 与 bots，不读取会话未读或忙态）
+    public func memberBots(of projectId: String) -> [(bot: Bot, role: ProjectMemberKind)] {
         guard let project = project(id: projectId) else { return [] }
-        var seen: Set<String> = [], result: [ProjectMember] = []
+        var seen: Set<String> = [], result: [(Bot, ProjectMemberKind)] = []
         func append(_ bot: Bot, _ role: ProjectMemberKind) {
             guard seen.insert(bot.id).inserted else { return }
-            let items = projectThreads(projectId: projectId, botId: bot.id).map {
-                ThreadSwitchItem(thread: $0, unreadCount: unreadCount(for: $0.id), isBusy: isThreadBusy($0.id))
-            }
-            result.append(ProjectMember(bot: bot, role: role, threads: items))
+            result.append((bot, role))
         }
         if let lead = bots.first(where: { $0.id == project.leadBotId }) { append(lead, .lead) }
         for bot in bots where bot.projectId == project.id { append(bot, .projectRole) }
@@ -199,6 +196,16 @@ extension EngineMirror {
             if let bot = bots.first(where: { $0.id == id }), bot.projectId == nil { append(bot, .invited) }
         }
         return result
+    }
+
+    /// 项目成员（Lead → 项目角色 → 受邀长期角色），附带各自在本项目内的开放话题
+    public func members(of projectId: String) -> [ProjectMember] {
+        memberBots(of: projectId).map { bot, role in
+            let items = projectThreads(projectId: projectId, botId: bot.id).map {
+                ThreadSwitchItem(thread: $0, unreadCount: unreadCount(for: $0.id), isBusy: isThreadBusy($0.id))
+            }
+            return ProjectMember(bot: bot, role: role, threads: items)
+        }
     }
 
     /// 可邀请加入项目的长期角色（排除 lead、项目角色与已在受邀列表中的成员）

@@ -1,6 +1,15 @@
 import LuluBotDesign
 import UIKit
 
+/// 顶栏筛选按钮共享外观常量（对话 / 项目列表与制品页共用，保持图标与激活着色一致）
+@MainActor
+enum ToolbarFilterButtonStyle {
+    /// 顶栏筛选按钮图标
+    static let symbolName = "line.3.horizontal.decrease"
+    /// 筛选按钮处于激活筛选时的品牌着色
+    static let activeTintColor = UIColor(BrandTheme.accent)
+}
+
 /// 导航栏按钮属性幂等写入：值未变化时不触碰 UIKit 属性。
 /// iOS 27 上重复设置 `UIBarButtonItem` 属性会刷新其视图并触发 SwiftUI 重新求值，
 /// 在 `updateUIViewController` 中无条件写入会形成主线程 100% CPU 的更新循环。

@@ -46,11 +46,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
 
     @MainActor
     final class Controller: UIViewController {
-        /// 顶栏筛选按钮图标
-        private static let filterSymbolName = "line.3.horizontal.decrease"
-        /// 筛选按钮处于激活筛选时的品牌着色
-        private static let filterActiveTintColor = UIColor(BrandTheme.accent)
-
         /// 服务器状态图标当前已渲染的输入（图标、连接状态、深浅色外观）
         private struct StatusIconState: Equatable {
             let icon: ServerIcon
@@ -210,7 +205,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             }
             if filterItem == nil {
                 let item = UIBarButtonItem(
-                    image: UIImage(systemName: Self.filterSymbolName),
+                    image: UIImage(systemName: ToolbarFilterButtonStyle.symbolName),
                     menu: makeDeferredToolbarMenu { [weak self] in self?.filterMenu() ?? MenuModel(elements: []) }
                 )
                 item.setAccessibilityLabelIfChanged(L("筛选", "Filter"))
@@ -218,7 +213,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             }
             filterItem?.setSelectedIfChanged(
                 isFilterActive,
-                tint: isFilterActive ? Self.filterActiveTintColor : nil
+                tint: isFilterActive ? ToolbarFilterButtonStyle.activeTintColor : nil
             )
             return filterItem
         }
