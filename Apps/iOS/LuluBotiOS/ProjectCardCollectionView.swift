@@ -109,7 +109,9 @@ final class ProjectCardCollectionController: UIViewController, UICollectionViewD
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        clearSelectionAlongsideTransition(animated: animated)
+        for indexPath in collectionView.indexPathsForSelectedItems ?? [] {
+            collectionView.deselectItem(at: indexPath, animated: animated)
+        }
     }
 
     func sync(
@@ -186,7 +188,8 @@ final class ProjectCardCollectionController: UIViewController, UICollectionViewD
         layoutConfig.interSectionSpacing = DS.Spacing.lg
 
         let layout = UICollectionViewCompositionalLayout(sectionProvider: { _, layoutEnvironment in
-            var listConfig = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
+            // 使用 .plain 而非 .insetGrouped，避免 iOS 26/27 外层 26pt 分组裁剪切掉卡片 17pt 圆角的转角描边
+            var listConfig = UICollectionLayoutListConfiguration(appearance: .plain)
             listConfig.backgroundColor = DS.Surface.pageBackgroundUIColor
             listConfig.showsSeparators = false
             let section = NSCollectionLayoutSection.list(using: listConfig, layoutEnvironment: layoutEnvironment)
@@ -259,61 +262,34 @@ final class ProjectCardCollectionController: UIViewController, UICollectionViewD
         }
     }
 
-    /// 统一原生卡片外观：常规态为白卡（深色 #1C1C1E）+ 细描边，按压与选中态沿用系统 `listCell` 原生高亮色
+    /// 统一原生卡片外观：从干净配置绘制完整连续圆角与内嵌细描边，按压态使用克制轻柔底色
     private static func applyCardBackground(
         to cell: UICollectionViewCell,
         state: UICellConfigurationState
     ) {
-        let base = (cell as? UICollectionViewListCell)?.defaultBackgroundConfiguration() ?? .listCell()
-        var background = base.updated(for: state)
+        var background = UIBackgroundConfiguration.clear()
         background.cornerRadius = DS.Radius.xl
         background.edgesAddingLayoutMarginsToBackgroundInsets = []
+        background.backgroundColor = (state.isHighlighted || state.isSelected)
+            ? DS.Surface.groupedCardPressedBackgroundUIColor
+            : DS.Surface.groupedCardBackgroundUIColor
         background.strokeColor = DS.Stroke.subtleBorderUIColor
         background.strokeWidth = DS.Stroke.hairline
-        background.strokeOutset = 0
-        if !state.isHighlighted && !state.isSelected {
-            background.backgroundColor = DS.Surface.groupedCardBackgroundUIColor
-            background.backgroundColorTransformer = nil
-            background.visualEffect = nil
-        }
+        // 描边向内收半线宽（对齐 SwiftUI strokeBorder），确保四边与四个转角完整闭合不被外缘裁剪
+        background.strokeOutset = -DS.Stroke.hairline / 2
         cell.backgroundConfiguration = background
-    }
-
-    /// 侧滑返回时跟随导航转场手势渐退卡片选中高亮（对齐原生 `UITableViewController.clearsSelectionOnViewWillAppear`）
-    private func clearSelectionAlongsideTransition(animated: Bool) {
-        guard let selected = collectionView.indexPathsForSelectedItems, !selected.isEmpty else { return }
-        guard let coordinator = transitionCoordinator else {
-            for indexPath in selected {
-                collectionView.deselectItem(at: indexPath, animated: animated)
-            }
-            return
-        }
-        coordinator.animate(alongsideTransition: { [weak self] _ in
-            guard let self else { return }
-            for indexPath in selected {
-                self.collectionView.deselectItem(at: indexPath, animated: true)
-            }
-        }, completion: { [weak self] context in
-            guard let self, context.isCancelled else { return }
-            for indexPath in selected {
-                self.collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
-            }
-        })
     }
 
     // MARK: - UICollectionViewDelegate
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: true)
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
         switch item {
         case .project(let id):
-            guard let entry = entriesById[id] else {
-                collectionView.deselectItem(at: indexPath, animated: true)
-                return
-            }
+            guard let entry = entriesById[id] else { return }
             onOpenProject(entry.connection, entry.data.project.id)
         case .archived:
-            collectionView.deselectItem(at: indexPath, animated: true)
             onOpenArchived()
         }
     }
