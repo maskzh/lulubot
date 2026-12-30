@@ -288,6 +288,8 @@ struct ProjectClientTests {
             task("a3", bot: "role", thread: "t-closed", at: 3)
         ]))
         #expect(mirror.projectUnreadCount(projectId: "prj-1") == 2)
+        #expect(mirror.projectUnreadCount == 2)
+        #expect(mirror.chatUnreadCount == 0)
         #expect(mirror.totalUnreadCount == 2)
 
         mirror.apply(.threadStatuses(["t-lead": BotRuntimeStatus(state: .blocked)]))
@@ -302,6 +304,7 @@ struct ProjectClientTests {
         #expect(mirror.activeProjects.map(\.id) == ["prj-1"])
         #expect(mirror.isReadOnlyProjectThread("t-lead"))
         #expect(mirror.projectUnreadCount(projectId: "prj-1") == 0)
+        #expect(mirror.projectUnreadCount == 0)
         #expect(!mirror.isProjectBusy(projectId: "prj-1"))
         #expect(mirror.totalUnreadCount == 0)
 
@@ -339,7 +342,9 @@ struct ProjectClientTests {
         mirror.apply(.threadStatuses(["t-lead": BotRuntimeStatus(state: .blocked)]))
 
         #expect(mirror.unreadCount(forBot: lead) == 0)
+        #expect(mirror.chatUnreadCount == 0)
         #expect(mirror.projectUnreadCount(projectId: "prj-1") == 1)
+        #expect(mirror.projectUnreadCount == 1)
         #expect(mirror.totalUnreadCount == 1)
         #expect(mirror.threads(for: lead.id).map(\.id) == ["lead"])
         #expect(mirror.openThreads(for: lead.id).map(\.id) == ["lead"])

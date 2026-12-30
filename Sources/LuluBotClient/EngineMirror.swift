@@ -101,6 +101,10 @@ public final class EngineMirror {
     public private(set) var unreadCountByConversation: [String: Int] = [:]
     /// 所有话题的未读总数（供 MenuBar 与 Dock / App 角标订阅）
     public private(set) var totalUnreadCount: Int = 0
+    /// 私聊对话的未读总数（供 iOS TabBar 与 Mac 侧栏切换器「对话」订阅）
+    public private(set) var chatUnreadCount: Int = 0
+    /// 活跃项目的未读总数（供 iOS TabBar 与 Mac 侧栏切换器「项目」订阅）
+    public private(set) var projectUnreadCount: Int = 0
     /// 按话题 ID 索引的最早进行中任务创建时间（仅在值变化时更新，避免 `status(of:)` 订阅全局 `tasks`）
     public private(set) var earliestPendingByThread: [String: Date] = [:]
     /// 按话题 ID 索引的交互卡片
@@ -428,17 +432,24 @@ public final class EngineMirror {
         longTermBots.map(\.id)
     }
 
-    /// 未读统计使用的话题 ID：只统计私聊与活跃项目话题（排除归档中 / 已归档项目）；话题列表尚未到达时回退长期 Bot 默认话题
-    private var unreadThreadIds: [String] {
-        var ids = Set(threads.compactMap { thread -> String? in
-            guard !thread.isSystemBackground else { return nil }
-            guard let projectId = thread.projectId else { return thread.id }
-            return project(id: projectId)?.status == .active ? thread.id : nil
-        })
-        if threads.isEmpty {
-            for bot in longTermBots { ids.insert(bot.id) }
+    /// 未读统计使用的话题分组：私聊开放话题与活跃项目开放话题（排除归档中 / 已归档项目与系统后台话题）；
+    /// 话题列表尚未到达时私聊回退长期 Bot 默认话题
+    private var unreadThreadGroups: (chats: [String], projects: [String]) {
+        var chatIds: Set<String> = []
+        var projectIds: Set<String> = []
+        for thread in threads where !thread.isSystemBackground {
+            if let projectId = thread.projectId {
+                if project(id: projectId)?.status == .active {
+                    projectIds.insert(thread.id)
+                }
+            } else {
+                chatIds.insert(thread.id)
+            }
         }
-        return Array(ids)
+        if threads.isEmpty {
+            for bot in longTermBots { chatIds.insert(bot.id) }
+        }
+        return (Array(chatIds), Array(projectIds))
     }
 
     /// Bot 当前生效模型的精简展示摘要（优先用户配置 `bot.model`，未配置时回退运行时上报 `botModels[bot.id]`）
@@ -518,16 +529,20 @@ public final class EngineMirror {
         }
     }
 
-    /// 重算各会话的未读消息数与总数；值未变时不写入，维持细粒度 Observation 隔离
+    /// 重算各会话的未读消息数、分类未读数与总数；值未变时不写入，维持细粒度 Observation 隔离
     private func recomputeUnreadCounts() {
         guard let cursors = readCursors else {
             if !unreadCountByConversation.isEmpty { unreadCountByConversation = [:] }
+            if chatUnreadCount != 0 { chatUnreadCount = 0 }
+            if projectUnreadCount != 0 { projectUnreadCount = 0 }
             if totalUnreadCount != 0 { totalUnreadCount = 0 }
             return
         }
+        let groups = unreadThreadGroups
         var nextByConversation: [String: Int] = [:]
-        var total = 0
-        for id in unreadThreadIds {
+        var chatsTotal = 0
+        var projectsTotal = 0
+        for id in groups.chats {
             guard let cursor = cursors[id] else { continue }
             let count = UnreadCalculator.unreadCount(
                 for: id,
@@ -537,11 +552,31 @@ public final class EngineMirror {
             )
             if count > 0 {
                 nextByConversation[id] = count
-                total += count
+                chatsTotal += count
             }
         }
+        for id in groups.projects {
+            guard let cursor = cursors[id] else { continue }
+            let count = UnreadCalculator.unreadCount(
+                for: id,
+                tasks: tasks(for: id),
+                surfaces: surfaces(for: id),
+                readCursor: cursor
+            )
+            if count > 0 {
+                nextByConversation[id] = count
+                projectsTotal += count
+            }
+        }
+        let total = chatsTotal + projectsTotal
         if unreadCountByConversation != nextByConversation {
             unreadCountByConversation = nextByConversation
+        }
+        if chatUnreadCount != chatsTotal {
+            chatUnreadCount = chatsTotal
+        }
+        if projectUnreadCount != projectsTotal {
+            projectUnreadCount = projectsTotal
         }
         if totalUnreadCount != total {
             totalUnreadCount = total

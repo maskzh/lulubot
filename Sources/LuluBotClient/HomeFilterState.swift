@@ -30,6 +30,20 @@ public final class HomeFilterState {
         return connections.filter { $0.id == serverId }
     }
 
+    /// 按当前服务器筛选统计私聊对话未读总数
+    public func chatUnreadCount<Models: ServerConversationModels>(
+        in connections: [ServerConnection<Models>]
+    ) -> Int {
+        filteredConnections(from: connections).reduce(0) { $0 + $1.chatUnreadCount }
+    }
+
+    /// 按当前服务器筛选统计活跃项目未读总数
+    public func projectUnreadCount<Models: ServerConversationModels>(
+        in connections: [ServerConnection<Models>]
+    ) -> Int {
+        filteredConnections(from: connections).reduce(0) { $0 + $1.projectUnreadCount }
+    }
+
     /// 是否已按具体服务器筛选（非「全部」）
     public func isActive<Models: ServerConversationModels>(
         in connections: [ServerConnection<Models>]

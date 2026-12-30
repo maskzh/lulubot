@@ -128,6 +128,10 @@ public final class ServerConnection<Models: ServerConversationModels> {
     }
 
     public var totalUnreadCount: Int { session.mirror.totalUnreadCount }
+    /// 本服务器私聊对话未读总数
+    public var chatUnreadCount: Int { session.mirror.chatUnreadCount }
+    /// 本服务器活跃项目未读总数
+    public var projectUnreadCount: Int { session.mirror.projectUnreadCount }
 
     /// 搜索本服务器的会话消息（含历史话题归档），失败返回 nil
     public func searchMessages(query: String, conversationId: String? = nil, limit: Int? = nil) async -> SearchMessagesPage? {

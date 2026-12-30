@@ -44,6 +44,18 @@ extension AppState {
         return pool.archivedProjectItems().filter { visibleIds.contains($0.connection.id) }
     }
 
+    /// 按当前服务器筛选统计指定一级入口的未读总数（仅对话与项目计入，制品恒为 0）
+    func sectionUnreadCount(for section: MainSection) -> Int {
+        switch section {
+        case .chats:
+            return homeFilter.chatUnreadCount(in: sortedConnections)
+        case .projects:
+            return homeFilter.projectUnreadCount(in: sortedConnections)
+        case .artifacts:
+            return 0
+        }
+    }
+
     /// 切换主窗口一级入口：项目入口无有效项目时自动选中首个活跃项目
     func selectSection(_ section: MainSection) {
         mainNavigation.selectSection(section)

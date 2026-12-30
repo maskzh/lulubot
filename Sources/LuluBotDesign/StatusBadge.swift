@@ -50,6 +50,11 @@ public struct UnreadCountBadge: View {
         count > maxDisplayCount ? "\(maxDisplayCount)+" : "\(count)"
     }
 
+    /// 供系统 TabBar 角标使用的文案：无未读时返回 nil，有未读时返回 `1–99+`
+    public static func badgeValue(for count: Int) -> String? {
+        count > 0 ? label(for: count) : nil
+    }
+
     public var body: some View {
         let text = Self.label(for: count)
         let isSingleDigit = count < 10

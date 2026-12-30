@@ -72,7 +72,7 @@ enum SidebarMetrics {
     }
 }
 
-/// 主窗口一级入口在侧栏里的展示文案与图标
+/// 主窗口一级入口在侧栏里的展示文案
 extension MainSection {
     /// 侧栏分段切换器标题
     var sidebarTitle: String {
@@ -80,15 +80,6 @@ extension MainSection {
         case .chats: return L("对话", "Chats")
         case .projects: return L("项目", "Projects")
         case .artifacts: return L("制品", "Artifacts")
-        }
-    }
-
-    /// 侧栏分段切换器图标
-    var sidebarSymbol: String {
-        switch self {
-        case .chats: return "bubble.left.and.bubble.right"
-        case .projects: return "folder"
-        case .artifacts: return "square.grid.2x2"
         }
     }
 }
@@ -103,16 +94,20 @@ struct SidebarSectionSwitcher: View {
         HStack(spacing: 0) {
             ForEach(MainSection.allCases, id: \.self) { section in
                 let isSelected = section == current
+                let unreadCount = state.sectionUnreadCount(for: section)
                 Button {
                     state.selectSection(section)
                 } label: {
                     HStack(spacing: DS.Spacing.xs) {
-                        Image(systemName: section.sidebarSymbol)
-                            .font(.subheadline.weight(.semibold))
                         Text(section.sidebarTitle)
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
+                            .allowsTightening(true)
+                        if unreadCount > 0 {
+                            UnreadCountBadge(count: unreadCount)
+                        }
                     }
+                    .padding(.horizontal, DS.Spacing.xs)
                     .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .frame(maxWidth: .infinity)
                     .frame(height: SidebarMetrics.switcherItemHeight)
@@ -130,6 +125,11 @@ struct SidebarSectionSwitcher: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(section.sidebarTitle)
+                .accessibilityValue(
+                    unreadCount > 0
+                        ? L("\(UnreadCountBadge.label(for: unreadCount)) 条未读消息", "\(UnreadCountBadge.label(for: unreadCount)) unread messages")
+                        : ""
+                )
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }

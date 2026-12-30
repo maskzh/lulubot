@@ -131,6 +131,7 @@ final class ConversationStackContainerController: UIViewController {
         view.backgroundColor = DS.Surface.pageBackgroundUIColor
 
         setupTabs()
+        startObservingTabBadges()
         startObservingNavigationRequest()
     }
 
@@ -363,6 +364,10 @@ final class ConversationStackContainerController: UIViewController {
         self.state = state
         self.dynamicTypeSize = dynamicTypeSize
         self.onOpenSettings = onOpenSettings
+        applyTabBadges(
+            chats: filterState.chatUnreadCount(in: state.connections),
+            projects: filterState.projectUnreadCount(in: state.connections)
+        )
         installDraftThreadCallbacks()
         if let searchController, searchController.searchBar.text != searchModel.query {
             searchController.searchBar.text = searchModel.query
@@ -581,6 +586,34 @@ final class ConversationStackContainerController: UIViewController {
                 nav.setViewControllers(stack, animated: false)
             }
             return
+        }
+    }
+
+    /// 监听对话与活跃项目未读总数（跟随当前服务器筛选）并同步到底部原生 Tab 角标
+    private func startObservingTabBadges() {
+        let (chatsCount, projectsCount) = withObservationTracking {
+            let connections = state.connections
+            return (
+                filterState.chatUnreadCount(in: connections),
+                filterState.projectUnreadCount(in: connections)
+            )
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.startObservingTabBadges()
+            }
+        }
+        applyTabBadges(chats: chatsCount, projects: projectsCount)
+    }
+
+    /// 把未读计数写入「对话 / 项目」原生 UITab 角标（值未变时跳过，避免无谓触碰 UIKit TabBar 布局）
+    private func applyTabBadges(chats: Int, projects: Int) {
+        let chatsBadge = UnreadCountBadge.badgeValue(for: chats)
+        if let chatsTab = tabEntry(.chats)?.tab, chatsTab.badgeValue != chatsBadge {
+            chatsTab.badgeValue = chatsBadge
+        }
+        let projectsBadge = UnreadCountBadge.badgeValue(for: projects)
+        if let projectsTab = tabEntry(.projects)?.tab, projectsTab.badgeValue != projectsBadge {
+            projectsTab.badgeValue = projectsBadge
         }
     }
 

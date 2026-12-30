@@ -55,18 +55,22 @@ struct UnreadClientAndUITests {
         // 同步游标后精准算出 2 条未读
         mirror.apply(.readCursors([bot.id: baseDate]))
         #expect(mirror.unreadCount(for: bot.id) == 2)
+        #expect(mirror.chatUnreadCount == 2)
+        #expect(mirror.projectUnreadCount == 0)
         #expect(mirror.totalUnreadCount == 2)
         #expect(mirror.canMarkUnread(bot.id) == false)
 
         // 乐观标已读
         #expect(mirror.markReadLocally(conversationId: bot.id, at: t2))
         #expect(mirror.unreadCount(for: bot.id) == 0)
+        #expect(mirror.chatUnreadCount == 0)
         #expect(mirror.totalUnreadCount == 0)
         #expect(mirror.canMarkUnread(bot.id) == true)
 
         // 乐观手动标未读
         #expect(mirror.markUnreadLocally(conversationId: bot.id))
         #expect(mirror.unreadCount(for: bot.id) == 1)
+        #expect(mirror.chatUnreadCount == 1)
         #expect(mirror.totalUnreadCount == 1)
 
         // snapshot 导出与重新导入保持 readCursors 一致
@@ -131,6 +135,11 @@ struct UnreadClientAndUITests {
         #expect(UnreadCountBadge.label(for: 1) == "1")
         #expect(UnreadCountBadge.label(for: 99) == "99")
         #expect(UnreadCountBadge.label(for: 100) == "99+")
+        #expect(UnreadCountBadge.badgeValue(for: 0) == nil)
+        #expect(UnreadCountBadge.badgeValue(for: -1) == nil)
+        #expect(UnreadCountBadge.badgeValue(for: 1) == "1")
+        #expect(UnreadCountBadge.badgeValue(for: 99) == "99")
+        #expect(UnreadCountBadge.badgeValue(for: 100) == "99+")
     }
 
     #if canImport(AppKit)
