@@ -30,6 +30,7 @@ struct BotListView: View {
     @State private var newProjectConnection: ServerConnection<ConversationModels>?
     /// 已归档项目只读列表 sheet 是否展开
     @State private var isArchivedSheetPresented = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
     private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
@@ -152,14 +153,11 @@ struct BotListView: View {
         }
     }
 
-    /// 首页两个分区各自的原生列表样式：对话通栏 plain，项目全局底色卡片流
+    /// 首页两个分区各自的原生列表样式：对话通栏 plain，项目原生集合视图分组卡片
     @ViewBuilder
     private var listContent: some View {
         if section == .projects {
             projectList
-                .background(DS.Surface.pageBackground)
-                .scrollEdgeEffectStyle(.soft, for: .top)
-                .scrollDismissesKeyboard(.interactively)
         } else {
             chatList
                 .listStyle(.plain)
@@ -188,24 +186,27 @@ struct BotListView: View {
 
     // MARK: - 项目分区
 
-    /// 项目分区：全局统一底色上的描边卡片流，每个活跃项目一张独立卡片，末尾按需附归档入口
+    /// 项目分区：原生 `UICollectionView`（`insetGrouped` 列表布局 + 1px 细描边白卡），每个活跃项目一张独立卡片，末尾按需附归档入口
     private var projectList: some View {
         let activeProjects = filteredProjectItems()
         let archivedCount = filteredConnections.reduce(0) { $0 + $1.session.mirror.archivedProjects.count }
         let showsServerName = isMultiServer && activeServerFilterId == nil
-        return ScrollView {
-            LazyVStack(spacing: DS.Spacing.lg) {
-                ForEach(activeProjects, id: \.id) { item in
-                    projectCard(item, showsServerName: showsServerName)
-                }
-                if archivedCount > 0 {
-                    archivedEntryRow(count: archivedCount)
-                }
-            }
-            .padding(.horizontal, DS.Spacing.xxl)
-            .padding(.top, DS.Spacing.md)
-            .padding(.bottom, DS.Spacing.xxxl)
+        let entries = activeProjects.map { item in
+            ProjectCardCollectionEntry(
+                id: item.id,
+                connection: item.connection,
+                data: item.listItem,
+                serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil
+            )
         }
+        return ProjectCardCollectionView(
+            entries: entries,
+            archivedCount: archivedCount,
+            dynamicTypeSize: dynamicTypeSize,
+            onOpenProject: onOpenProject,
+            onOpenArchived: { isArchivedSheetPresented = true }
+        )
+        .ignoresSafeArea()
         .overlay {
             if activeProjects.isEmpty && archivedCount == 0 {
                 projectEmptyOverlay()
@@ -221,47 +222,6 @@ struct BotListView: View {
     private func filteredArchivedItems() -> [ServerProjectItem<ConversationModels>] {
         let visibleIds = Set(filteredConnections.map(\.id))
         return state.pool.archivedProjectItems().filter { visibleIds.contains($0.connection.id) }
-    }
-
-    /// 单张项目卡片：整卡可点击进入项目主页，保留按压反馈与连续圆角细描边
-    private func projectCard(_ item: ServerProjectItem<ConversationModels>, showsServerName: Bool) -> some View {
-        Button {
-            onOpenProject(item.connection, item.project.id)
-        } label: {
-            ProjectCardView(
-                data: item.listItem,
-                serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil
-            )
-            .padding(.horizontal, DS.Spacing.xl)
-            .padding(.vertical, DS.Spacing.lg)
-        }
-        .buttonStyle(ProjectCardButtonStyle())
-        .environment(\.remoteFiles, item.connection.session.remoteFiles)
-    }
-
-    /// 列表末尾归档入口行（仅存在已归档项目时显示）
-    private func archivedEntryRow(count: Int) -> some View {
-        Button {
-            isArchivedSheetPresented = true
-        } label: {
-            HStack(spacing: DS.Spacing.md) {
-                Image(systemName: "archivebox")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                Text(L("已归档项目", "Archived Projects"))
-                    .foregroundStyle(.primary)
-                Spacer(minLength: DS.Spacing.xs)
-                Text("\(count)")
-                    .font(.body.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, DS.Spacing.xl)
-            .padding(.vertical, DS.Spacing.xl)
-        }
-        .buttonStyle(ProjectCardButtonStyle())
     }
 
     @ViewBuilder
@@ -609,22 +569,5 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
         }
-    }
-}
-
-/// 项目卡片按钮样式：纯白（浅色）/ #1C1C1E（深色）底面 + 连续圆角细描边，按下时叠加中性轻高亮
-private struct ProjectCardButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-        configuration.label
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.Surface.groupedCardBackground, in: shape)
-            .overlay {
-                if configuration.isPressed {
-                    shape.fill(DS.Surface.iconHoverFill)
-                }
-            }
-            .hairlineBorder(cornerRadius: DS.Radius.xl)
-            .contentShape(shape)
     }
 }

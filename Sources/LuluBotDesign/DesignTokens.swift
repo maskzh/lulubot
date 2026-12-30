@@ -320,7 +320,9 @@ public enum DS {
         public static let selectionRing: CGFloat = 2
         public static let dropRing: CGFloat = 3
 
-        public static let subtleBorder: Color = .primary.opacity(0.10)
+        /// 浅细描边不透明度（SwiftUI 与 UIKit 同源复用）
+        private static let subtleBorderOpacity: Double = 0.10
+        public static let subtleBorder: Color = .primary.opacity(subtleBorderOpacity)
         /// 侧栏专用淡分割线：只比纯色侧栏底色微弱一层呼吸感，浅 / 深色自适应
         public static let sidebarSeparator: Color = .primary.opacity(0.06)
         public static let controlBorder: Color = .primary.opacity(0.12)
@@ -402,10 +404,14 @@ public enum DS {
             light: InlineTokenRGBA(0.949, 0.949, 0.969, 1),
             dark: InlineTokenRGBA(0.110, 0.110, 0.118, 1)
         )
+        /// 原生分组列表卡片底色的浅色值（对齐 iOS .insetGrouped 纯白卡片）
+        private static let groupedCardLight = InlineTokenRGBA(1, 1, 1, 1)
+        /// 原生分组列表卡片底色的深色值（对齐 iOS .insetGrouped 深色 #1C1C1E 卡片）
+        private static let groupedCardDark = InlineTokenRGBA(0.110, 0.110, 0.118, 1)
         /// 原生分组列表卡片底色（对齐 iOS .insetGrouped 的卡片：浅色白、深色 #1C1C1E）
         public static let groupedCardBackground = dynamicColor(
-            light: InlineTokenRGBA(1, 1, 1, 1),
-            dark: InlineTokenRGBA(0.110, 0.110, 0.118, 1)
+            light: groupedCardLight,
+            dark: groupedCardDark
         )
         /// 制品卡片角标底色（等效 iOS 的 systemBackground 88% 不透明：浅色白、深色黑）
         public static let artifactBadgeFill = dynamicColor(
@@ -813,6 +819,18 @@ public extension DS.Surface {
             let c = DS.Surface.pageBackgroundLight
             return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
         }
+    }
+
+    /// 原生分组列表卡片底色的 UIKit 取值（与 `DS.Surface.groupedCardBackground` 同源：浅色纯白、深色 #1C1C1E）
+    static var groupedCardBackgroundUIColor: UIColor {
+        DS.SemanticColor.makeDynamicUIColor(light: DS.Surface.groupedCardLight, dark: DS.Surface.groupedCardDark)
+    }
+}
+
+public extension DS.Stroke {
+    /// 浅细描边的 UIKit 取值（与 `DS.Stroke.subtleBorder` 同源，自适应明暗外观）
+    static var subtleBorderUIColor: UIColor {
+        UIColor.label.withAlphaComponent(DS.Stroke.subtleBorderOpacity)
     }
 }
 
