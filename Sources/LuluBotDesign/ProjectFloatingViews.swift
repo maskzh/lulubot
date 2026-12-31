@@ -74,11 +74,15 @@ public struct ProjectInfoView: View {
     private func infoForm(_ project: Project) -> some View {
         Form {
             Section(L("项目信息", "Project Info")) {
-                LabeledContent(L("名称", "Name")) {
-                    Text(project.name)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
+                DetailEditableTextRow(
+                    label: L("名称", "Name"),
+                    placeholder: L("项目名称", "Project Name"),
+                    value: project.name,
+                    isEditable: project.status == .active
+                ) { newName in
+                    await session.updateProject(projectId: project.id, name: newName) != nil
                 }
+                .id(project.id)
                 LabeledContent(L("目录", "Directory")) {
                     Text(project.dir ?? L("未绑定目录", "No directory bound"))
                         .foregroundStyle(.secondary)
@@ -95,6 +99,8 @@ public struct ProjectInfoView: View {
         }
         #if os(macOS)
         .formStyle(.grouped)
+        #else
+        .scrollDismissesKeyboard(.interactively)
         #endif
         .onChange(of: projectId) { _, _ in isAddMembersExpanded = false }
     }

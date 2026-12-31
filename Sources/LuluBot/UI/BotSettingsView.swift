@@ -14,20 +14,12 @@ struct BotInfoSheet: View {
     /// 删除 Bot 后的回调（如关闭对应独立窗口）
     let onDeleted: (() -> Void)?
 
-    @State private var nameInput = ""
-    @State private var summaryInput = ""
-    @State private var modelInput = ""
     /// 待确认切换的目标 Agent（Bot 已有会话时弹出二次确认，防误触丢失当前会话）
     @State private var pendingSwitchAgent: ExternalAgent?
     /// 待确认设为总管的 Bot
     @State private var pendingMakeLeadBot: Bot?
     /// 待确认删除的 Bot
     @State private var pendingDeleteBot: Bot?
-    /// 正在编辑的资料字段；默认只读，点编辑图标后才出现输入框
-    @State private var editingField: ProfileField?
-    @FocusState private var focusedField: ProfileField?
-
-    private enum ProfileField { case name, summary, model }
 
     private static let avatarSize: CGFloat = DS.Avatar.sheet
 
@@ -40,7 +32,7 @@ struct BotInfoSheet: View {
     var body: some View {
         let _ = state.clientPreferences.language
         return VStack(spacing: 0) {
-            SheetHeader(title: L("详细信息", "Details"), onClose: closeSheet)
+            SheetHeader(title: L("详细信息", "Details"), onClose: onClose)
 
             ScrollView {
                 if let bot {
@@ -58,7 +50,6 @@ struct BotInfoSheet: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .background(DS.Surface.pageBackground)
         .task(id: botId) {
-            syncFields()
             await state.refreshBotStates(on: connection)
         }
         .task(id: [botId, bot?.agentId ?? ""]) {
@@ -66,9 +57,6 @@ struct BotInfoSheet: View {
                 await state.refreshBotUsage(botId: botId, on: connection)
             }
         }
-        .onChange(of: bot?.agentId) { _, _ in syncModelField() }
-        .onChange(of: bot?.model) { _, _ in syncModelField() }
-        .onDisappear { saveAllEditableFields() }
         .modifier(BotInfoSheetConfirmationsModifier(
             pendingMakeLeadBot: $pendingMakeLeadBot,
             pendingSwitchAgent: $pendingSwitchAgent,
@@ -79,12 +67,6 @@ struct BotInfoSheet: View {
             },
             onDelete: { target, purgeData in deleteBot(target, purgeData: purgeData) }
         ))
-    }
-
-    /// 关闭 Sheet：先保存编辑中的资料字段，再通知上层收起
-    private func closeSheet() {
-        saveAllEditableFields()
-        onClose()
     }
 
     /// 确认删除并收起 Sheet
@@ -176,8 +158,18 @@ struct BotInfoSheet: View {
 
             // 精简可编辑资料（默认全部只读态，点编辑图标后再进入编辑）
             VStack(alignment: .leading, spacing: DS.Spacing.xl) {
-                profileRow(.name, label: L("名称", "Name"), placeholder: L("Bot 名称", "Bot Name"), text: $nameInput)
-                profileRow(.summary, label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), text: $summaryInput)
+                profileRow(label: L("名称", "Name"), placeholder: L("Bot 名称", "Bot Name"), value: bot.name) { newName in
+                    if let updated = bot.updatingProfile(name: newName, summary: bot.summary ?? "") {
+                        state.updateBot(updated, on: connection)
+                    }
+                    return true
+                }
+                profileRow(label: L("简介", "Summary"), placeholder: L("添加简介", "Add a summary"), value: bot.summary ?? "", allowsEmpty: true) { newSummary in
+                    if let updated = bot.updatingProfile(name: bot.name, summary: newSummary) {
+                        state.updateBot(updated, on: connection)
+                    }
+                    return true
+                }
                 agentSwitchRow(for: bot)
                 modelSwitchRow(for: bot)
                 if (mirror.agent(for: bot)?.integration ?? .codex).supportsEffort {
@@ -232,11 +224,6 @@ struct BotInfoSheet: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        // 点弹框里其他地方（不可聚焦区域不会让输入框失焦）也结束编辑
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if let editing = editingField { finishEditing(editing) }
-        }
     }
 
     /// Agent 切换行：直接展示原生选择器，选中其他 Agent 时复用确认/切换流程
@@ -254,7 +241,6 @@ struct BotInfoSheet: View {
                 fallbackName: fallbackName,
                 isEnabled: choices.count > 1 && !(connection.session.isRemote && connection.session.remoteConnected != true)
             ) { target in
-                if let editing = editingField { finishEditing(editing) }
                 guard target.id != bot.agentId else { return }
                 if mirror.isBotBusy(bot) {
                     state.switchBotAgent(bot, to: target, on: connection)
@@ -292,7 +278,6 @@ struct BotInfoSheet: View {
                     fallbackTitle: selected,
                     isEnabled: !isRemoteDisconnected
                 ) { nextId in
-                    if let editing = editingField { finishEditing(editing) }
                     let normalized: String? = nextId.isEmpty ? nil : nextId
                     guard normalized != bot.model else { return }
                     var updated = bot
@@ -307,7 +292,14 @@ struct BotInfoSheet: View {
             } else {
                 L("默认（留空跟随 Agent 配置）", "Default (leave empty)")
             }
-            profileRow(.model, label: L("模型", "Model"), placeholder: placeholder, text: $modelInput)
+            profileRow(label: L("模型", "Model"), placeholder: placeholder, value: bot.model ?? "", allowsEmpty: true) { newModel in
+                let normalized: String? = newModel.isEmpty ? nil : newModel
+                guard normalized != bot.model else { return true }
+                var updated = bot
+                updated.model = normalized
+                state.updateBot(updated, on: connection)
+                return true
+            }
         }
     }
 
@@ -331,7 +323,6 @@ struct BotInfoSheet: View {
                 fallbackTitle: selected,
                 isEnabled: !isRemoteDisconnected
             ) { nextId in
-                if let editing = editingField { finishEditing(editing) }
                 let normalized: String? = nextId.isEmpty ? nil : nextId
                 guard normalized != bot.effort else { return }
                 var updated = bot
@@ -373,145 +364,26 @@ struct BotInfoSheet: View {
         .frame(minHeight: DS.Control.editableRowMinHeight)
     }
 
-    private func profileRow(_ field: ProfileField, label: String, placeholder: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+    private func profileRow(
+        label: String,
+        placeholder: String,
+        value: String,
+        allowsEmpty: Bool = false,
+        onCommit: @escaping @MainActor (String) async -> Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             Text(label)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            if editingField == field {
-                // 编辑态：输入框 + 右侧勾号确认（与只读态的编辑按钮同一位置）
-                HStack(spacing: DS.Spacing.sm) {
-                    profileTextField(placeholder: placeholder, text: text)
-                        .focused($focusedField, equals: field)
-                        .onSubmit { finishEditing(field) }
-                        // 弹框里输入框刚出现时还没挂到窗口上，下一轮再聚焦才能生效
-                        .onAppear { DispatchQueue.main.async { focusedField = field } }
-                        .onChange(of: focusedField) { _, focused in
-                            if focused != field { finishEditing(field) }
-                        }
-                    Button {
-                        finishEditing(field)
-                    } label: {
-                        Image(systemName: "checkmark")
-                            .font(.subheadline)
-                            .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .hoverIconButton()
-                    .accessibilityLabel(L("完成", "Done"))
-                    .help(L("完成", "Done"))
-                }
-            } else {
-                // 垫一个隐藏的同款输入框占位，只读态与编辑态高度严格一致，切换不抖动
-                ZStack {
-                    profileTextField(placeholder: placeholder, text: text).hidden()
-                    profileReadOnly(field, label: label, placeholder: placeholder, text: text)
-                }
-            }
+            InlineEditableField(
+                label: label,
+                placeholder: placeholder,
+                value: value,
+                allowsEmpty: allowsEmpty,
+                onCommit: onCommit
+            )
+            .id("\(botId)-\(label)")
         }
-    }
-
-    /// 名称 / 简介只读态：文字 + 编辑按钮
-    private func profileReadOnly(_ field: ProfileField, label: String, placeholder: String, text: Binding<String>) -> some View {
-        HStack(spacing: DS.Spacing.sm) {
-            let value = text.wrappedValue
-            Text(value.isEmpty ? placeholder : value)
-                .font(.callout)
-                .foregroundStyle(value.isEmpty ? .tertiary : .primary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            Spacer(minLength: DS.Spacing.xs)
-            Button {
-                if let editing = editingField { finishEditing(editing) }
-                editingField = field
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.subheadline)
-                    .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .hoverIconButton()
-            .accessibilityLabel(L("编辑\(label)", "Edit \(label)"))
-            .help(L("编辑\(label)", "Edit \(label)"))
-        }
-    }
-
-    /// 名称 / 简介输入框（编辑态使用，只读态隐藏占位）
-    private func profileTextField(placeholder: String, text: Binding<String>) -> some View {
-        TextField(placeholder, text: text, axis: .vertical)
-            .textFieldStyle(.roundedBorder)
-            .font(.callout)
-            .lineLimit(1...2)
-            // 输入框边框向外扩，文字位置与只读态一致
-            .padding(.horizontal, -DS.Spacing.sm)
-    }
-
-    /// 结束某个字段的编辑：保存并回到只读（只收起自己，不影响刚切换过去的另一个字段）
-    private func finishEditing(_ field: ProfileField) {
-        if field == .model {
-            saveModelIfNeeded()
-        } else {
-            saveProfile()
-        }
-        if editingField == field { editingField = nil }
-    }
-
-    private func syncFields() {
-        guard let bot else { return }
-        nameInput = bot.name
-        summaryInput = bot.summary ?? ""
-        modelInput = bot.model ?? ""
-    }
-
-    private func syncModelField() {
-        guard let bot, editingField != .model else { return }
-        modelInput = bot.model ?? ""
-    }
-
-    private func saveAllEditableFields() {
-        guard let bot else { return }
-        var updated = bot
-        var changed = false
-        if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            nameInput = bot.name
-        } else if let profileUpdated = updated.updatingProfile(name: nameInput, summary: summaryInput) {
-            updated = profileUpdated
-            changed = true
-        }
-        let catalog = mirror.agentModels[bot.agentId] ?? []
-        if catalog.isEmpty {
-            let trimmed = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalized: String? = trimmed.isEmpty ? nil : trimmed
-            if normalized != updated.model {
-                updated.model = normalized
-                changed = true
-            }
-        }
-        if changed { state.updateBot(updated, on: connection) }
-    }
-
-    private func saveProfile() {
-        guard let bot else { return }
-        if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            nameInput = bot.name
-            return
-        }
-        if let updated = bot.updatingProfile(name: nameInput, summary: summaryInput) { state.updateBot(updated, on: connection) }
-    }
-
-    private func saveModelIfNeeded() {
-        guard let bot else { return }
-        let catalog = mirror.agentModels[bot.agentId] ?? []
-        guard catalog.isEmpty else { return }
-        let trimmed = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized: String? = trimmed.isEmpty ? nil : trimmed
-        guard normalized != bot.model else { return }
-        var updated = bot
-        updated.model = normalized
-        state.updateBot(updated, on: connection)
     }
 
     private func skillBinding(_ skill: String, for bot: Bot) -> Binding<Bool> {

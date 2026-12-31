@@ -11,18 +11,7 @@ struct ConversationDetailView: View {
     let serverName: String
     let conversationId: String
 
-    /// Bot 详情页可编辑文本字段（用于统一焦点追踪与失焦保存）
-    private enum EditableField: Hashable {
-        case name
-        case summary
-        case model
-    }
-
     @Environment(\.dismiss) private var dismiss
-    @State private var nameInput = ""
-    @State private var summaryInput = ""
-    @State private var modelInput = ""
-    @FocusState private var focusedField: EditableField?
     @State private var pendingAgent: ExternalAgent?
     @State private var isConfirmingMakeLead = false
     @State private var isConfirmingDelete = false
@@ -43,7 +32,7 @@ struct ConversationDetailView: View {
             if let bot = mirror.target(for: conversationId)?.bot, !bot.isLead {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        dismissKeyboard(for: bot)
+                        dismissKeyboard()
                         isConfirmingMakeLead = true
                     } label: {
                         Image(systemName: "star")
@@ -89,13 +78,30 @@ struct ConversationDetailView: View {
                 .listRowBackground(Color.clear)
             }
             Section(L("资料", "Profile")) {
-                TextField(L("名称", "Name"), text: $nameInput)
-                    .focused($focusedField, equals: .name)
-                    .submitLabel(.done)
-                    .onSubmit { dismissKeyboard(for: bot) }
-                TextField(L("简介", "Summary"), text: $summaryInput, axis: .vertical)
-                    .focused($focusedField, equals: .summary)
-                    .onSubmit { dismissKeyboard(for: bot) }
+                InlineEditableField(
+                    label: L("名称", "Name"),
+                    placeholder: L("名称", "Name"),
+                    value: bot.name,
+                    lineLimit: 1...1
+                ) { newName in
+                    if let updated = bot.updatingProfile(name: newName, summary: bot.summary ?? "") {
+                        session.perform(.updateBot(updated))
+                    }
+                    return true
+                }
+                .id("\(bot.id)-name")
+                InlineEditableField(
+                    label: L("简介", "Summary"),
+                    placeholder: L("简介", "Summary"),
+                    value: bot.summary ?? "",
+                    allowsEmpty: true
+                ) { newSummary in
+                    if let updated = bot.updatingProfile(name: bot.name, summary: newSummary) {
+                        session.perform(.updateBot(updated))
+                    }
+                    return true
+                }
+                .id("\(bot.id)-summary")
             }
             Section {
                 if !serverName.isEmpty {
@@ -157,14 +163,25 @@ struct ConversationDetailView: View {
                         } else {
                             L("默认", "Default")
                         }
-                        TextField(placeholder, text: $modelInput)
-                            .focused($focusedField, equals: .model)
-                            .multilineTextAlignment(.trailing)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .submitLabel(.done)
-                            .disabled(isDisconnected)
-                            .onSubmit { dismissKeyboard(for: bot) }
+                        InlineEditableField(
+                            label: L("模型", "Model"),
+                            placeholder: placeholder,
+                            value: bot.model ?? "",
+                            allowsEmpty: true,
+                            lineLimit: 1...1,
+                            alignment: .trailing
+                        ) { newModel in
+                            let normalized: String? = newModel.isEmpty ? nil : newModel
+                            guard normalized != bot.model else { return true }
+                            var updated = bot
+                            updated.model = normalized
+                            session.perform(.updateBot(updated))
+                            return true
+                        }
+                        .id("\(bot.id)-model")
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .disabled(isDisconnected)
                     }
                 }
                 let effortIntegration = mirror.agent(for: bot)?.integration ?? .codex
@@ -235,36 +252,17 @@ struct ConversationDetailView: View {
             if !bot.isLead {
                 Section {
                     Button(L("删除 Bot", "Delete Bot"), role: .destructive) {
-                        dismissKeyboard(for: bot)
+                        dismissKeyboard()
                         isConfirmingDelete = true
                     }
                 }
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .background(
-            KeyboardDismissTapBridge(isActive: focusedField != nil) {
-                dismissKeyboard(for: bot)
-            }
-        )
         .task(id: [bot.id, bot.agentId]) {
             if mirror.agent(for: bot)?.integration.supportsUsageRefresh == true {
                 session.perform(.refreshBotUsage(botId: bot.id))
             }
-        }
-        .onAppear {
-            nameInput = bot.name
-            summaryInput = bot.summary ?? ""
-            modelInput = bot.model ?? ""
-        }
-        .onChange(of: focusedField) { previous, _ in
-            guard let previous else { return }
-            commitField(previous, for: bot)
-        }
-        .onChange(of: bot.agentId) { _, _ in modelInput = bot.model ?? "" }
-        .onChange(of: bot.model) { _, next in modelInput = next ?? "" }
-        .onDisappear {
-            saveAllEditableFields(bot)
         }
         .alert(
             L("切换为 \(pendingAgent?.name ?? "")？", "Switch to \(pendingAgent?.name ?? "")?"),
@@ -386,182 +384,7 @@ struct ConversationDetailView: View {
         }
     }
 
-    /// 主动结束文本输入并收起键盘（由焦点离开回调触发提交；焦点未同步时兜底保存）
-    private func dismissKeyboard(for bot: Bot) {
-        let hadFocus = focusedField != nil
-        focusedField = nil
+    private func dismissKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        if !hadFocus {
-            saveAllEditableFields(bot)
-        }
-    }
-
-    /// 焦点离开某个输入框时按字段提交保存
-    private func commitField(_ field: EditableField, for bot: Bot) {
-        switch field {
-        case .name, .summary:
-            saveProfile(bot)
-        case .model:
-            saveModel(bot)
-        }
-    }
-
-    private func saveAllEditableFields(_ bot: Bot) {
-        guard let current = mirror.bots.first(where: { $0.id == bot.id }) else { return }
-        var updated = current
-        var changed = false
-        if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            nameInput = current.name
-        } else if let profileUpdated = updated.updatingProfile(name: nameInput, summary: summaryInput) {
-            updated = profileUpdated
-            changed = true
-        }
-        let catalog = mirror.agentModels[current.agentId] ?? []
-        if catalog.isEmpty {
-            let trimmed = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalized: String? = trimmed.isEmpty ? nil : trimmed
-            if normalized != updated.model {
-                updated.model = normalized
-                changed = true
-            }
-        }
-        if changed { session.perform(.updateBot(updated)) }
-    }
-
-    private func saveProfile(_ bot: Bot) {
-        guard let current = mirror.bots.first(where: { $0.id == bot.id }) else { return }
-        if let updated = current.updatingProfile(name: nameInput, summary: summaryInput) {
-            session.perform(.updateBot(updated))
-        } else if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            nameInput = current.name
-        }
-    }
-
-    private func saveModel(_ bot: Bot) {
-        guard let current = mirror.bots.first(where: { $0.id == bot.id }) else { return }
-        let catalog = mirror.agentModels[current.agentId] ?? []
-        guard catalog.isEmpty else { return }
-        let trimmed = modelInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized: String? = trimmed.isEmpty ? nil : trimmed
-        guard normalized != current.model else { return }
-        var updated = current
-        updated.model = normalized
-        session.perform(.updateBot(updated))
-    }
-
-}
-
-/// 表单空白区轻点收起键盘桥接：在当前页宿主视图上挂载不吞触摸的点击手势，
-/// 仅在输入框已聚焦且触摸未落在文本输入或原生控件内时主动失焦
-private struct KeyboardDismissTapBridge: UIViewRepresentable {
-    let isActive: Bool
-    let onDismiss: () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(isActive: isActive, onDismiss: onDismiss)
-    }
-
-    func makeUIView(context: Context) -> AnchorView {
-        let view = AnchorView()
-        view.isUserInteractionEnabled = false
-        view.backgroundColor = .clear
-        view.onWindowChange = { [weak coordinator = context.coordinator] anchor in
-            coordinator?.attachIfNeeded(from: anchor)
-        }
-        return view
-    }
-
-    func updateUIView(_ uiView: AnchorView, context: Context) {
-        context.coordinator.isActive = isActive
-        context.coordinator.onDismiss = onDismiss
-        context.coordinator.attachIfNeeded(from: uiView)
-    }
-
-    static func dismantleUIView(_ uiView: AnchorView, coordinator: Coordinator) {
-        coordinator.detach()
-    }
-
-    final class AnchorView: UIView {
-        var onWindowChange: ((AnchorView) -> Void)?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            onWindowChange?(self)
-        }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var isActive: Bool
-        var onDismiss: () -> Void
-        private weak var attachedView: UIView?
-        private var tapRecognizer: UITapGestureRecognizer?
-
-        init(isActive: Bool, onDismiss: @escaping () -> Void) {
-            self.isActive = isActive
-            self.onDismiss = onDismiss
-        }
-
-        func attachIfNeeded(from anchor: UIView) {
-            guard anchor.window != nil,
-                  let hostView = Self.hostingRootView(from: anchor),
-                  attachedView !== hostView else { return }
-            detach()
-            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
-            tap.cancelsTouchesInView = false
-            tap.delegate = self
-            hostView.addGestureRecognizer(tap)
-            attachedView = hostView
-            tapRecognizer = tap
-        }
-
-        func detach() {
-            if let tapRecognizer {
-                attachedView?.removeGestureRecognizer(tapRecognizer)
-            }
-            attachedView = nil
-            tapRecognizer = nil
-        }
-
-        @objc private func handleTap() {
-            guard isActive else { return }
-            onDismiss()
-        }
-
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard isActive else { return false }
-            return !Self.isInteractiveOrTextInput(touch.view)
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            true
-        }
-
-        /// 查找所属 UIViewController 的根视图，使手势仅覆盖当前详情页内容区
-        private static func hostingRootView(from view: UIView) -> UIView? {
-            var responder: UIResponder? = view
-            while let current = responder {
-                if let controller = current as? UIViewController {
-                    return controller.view
-                }
-                responder = current.next
-            }
-            return nil
-        }
-
-        /// 判断触摸是否落在文本输入或原生控件内，避免打断光标定位、输入框切换与菜单弹出
-        private static func isInteractiveOrTextInput(_ view: UIView?) -> Bool {
-            var current = view
-            while let candidate = current {
-                if candidate is UITextInput || candidate is UIControl {
-                    return true
-                }
-                current = candidate.superview
-            }
-            return false
-        }
     }
 }
