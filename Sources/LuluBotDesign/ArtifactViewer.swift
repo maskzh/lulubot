@@ -244,7 +244,7 @@ public struct ArtifactNavigationChromePlan: Equatable, Sendable {
 
 /// Mac 与 iOS 共用的沙箱 Artifact 预览视图：
 /// - Mac 端不自绘顶栏，网页忽略顶部安全区铺满窗口顶端，由外层纯透明无标题栏的原生工具栏仅承载刷新按钮；
-/// - iOS 端采用无标题纯透明顶栏并保留顶部安全区，网页铺满底部，仅保留关闭与刷新按钮。
+/// - iOS 端采用无标题纯透明顶栏，网页铺满上下安全区（顶部以随页面滚动的内边距避让按钮、不绘制顶栏底色），仅保留关闭与刷新按钮。
 public struct ArtifactViewerContent: View {
     public let reference: ArtifactReference
     public let url: URL
@@ -307,8 +307,7 @@ public struct ArtifactViewerContent: View {
         #if os(iOS)
         NavigationStack {
             webBody
-                .ignoresSafeArea(edges: .bottom)
-                .background(Color(uiColor: pageTheme?.uiColor ?? .systemBackground))
+                .ignoresSafeArea(edges: [.top, .bottom])
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbar {
@@ -452,6 +451,35 @@ public struct ArtifactWebView: NSViewRepresentable {
     }
 }
 #elseif os(iOS)
+/// 网页铺满顶部（页面背景延伸到顶栏之下，不绘制顶栏底色），用根元素上内边距让出顶部安全区，避让关闭与刷新按钮；边距随页面滚动，不常驻占位
+private final class ArtifactInsetWebView: WKWebView {
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        scrollView.contentInsetAdjustmentBehavior = .never
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        applyTopMargin()
+    }
+
+    /// 把顶部安全区写成根元素上内边距（页面背景属于画布，会自然铺进边距）；页面加载完成与安全区变化时都要调用
+    func applyTopMargin() {
+        // 未声明 viewport 的页面按桌面宽度缩放渲染，需按当前缩放折算成 CSS 像素才等于安全区点数
+        let script = """
+        (() => {
+          const scale = (window.visualViewport && window.visualViewport.scale) || 1;
+          document.documentElement.style.setProperty('padding-top', (\(safeAreaInsets.top) / scale) + 'px', 'important');
+        })()
+        """
+        evaluateJavaScript(script)
+    }
+}
+
 public struct ArtifactWebView: UIViewRepresentable {
     public let url: URL
     public let reloadToken: Int
@@ -478,7 +506,7 @@ public struct ArtifactWebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         context.coordinator.configure(userContentController: config.userContentController)
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = ArtifactInsetWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         context.coordinator.syncSystemAppearance(
@@ -662,6 +690,9 @@ public final class ArtifactWebCoordinator: NSObject, WKNavigationDelegate, WKUID
         onLoading(false)
         onError(nil)
         onTitle(webView.title)
+        #if os(iOS)
+        (webView as? ArtifactInsetWebView)?.applyTopMargin()
+        #endif
         probePageTheme(in: webView)
     }
 
