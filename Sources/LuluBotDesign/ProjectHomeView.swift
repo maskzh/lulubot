@@ -199,7 +199,7 @@ public struct ProjectHomeView: View {
         }
         var finishSection: [MenuElement] = []
         if isActive, !row.thread.isDefault, !row.thread.isDraft, !row.isClosed {
-            finishSection.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark.circle")) {
+            finishSection.append(.action(title: L("完成", "Complete"), icon: .systemImage("flag.checkered")) {
                 Task { @MainActor in _ = await session.closeThread(threadId: row.thread.id) }
             })
         }

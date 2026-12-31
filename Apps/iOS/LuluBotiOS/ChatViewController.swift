@@ -785,7 +785,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         if canComplete {
             finishSection.append(.action(
                 title: L("完成", "Complete"),
-                icon: .systemImage("checkmark.circle")
+                icon: .systemImage("flag.checkered")
             ) { [weak self] in
                 self?.completeProjectThread(thread)
             })
