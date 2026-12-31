@@ -93,7 +93,7 @@
 
 | 令牌 | 浅色 | 深色 | 用途 |
 |---|---|---|---|
-| `DS.Surface.pageBackground` | `#FCFCFC` | 系统 `windowBackground` / `systemBackground` | 全局页面底 |
+| `DS.Surface.pageBackground` | `#F7F6F3`（微暖灰） | 系统 `windowBackground` / `systemBackground` | 全局页面底 |
 | `DS.Surface.sidebarBackground` | `#F3F3F5` | `0.145 / 0.145 / 0.153` | 纯色侧栏 |
 | `DS.Surface.sidebarSegmentTrackFill` | `#E8E8EB` | `0.196 / 0.196 / 0.204` | 侧栏三段切换器外轨 |
 | `DS.Surface.sidebarSegmentFill` | 白 | `0.294 / 0.294 / 0.306` | 切换器选中胶囊 |
