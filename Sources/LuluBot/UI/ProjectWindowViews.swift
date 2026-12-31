@@ -313,7 +313,7 @@ struct ProjectWindowThreadRow: View, Equatable {
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     Text(row.thread.title)
-                        .font(.headline)
+                        .font(row.unreadCount > 0 ? DS.Typography.listItemTitleUnread : DS.Typography.listItemTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .layoutPriority(1)

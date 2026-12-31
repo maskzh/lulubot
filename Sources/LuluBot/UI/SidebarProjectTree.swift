@@ -33,7 +33,7 @@ struct SidebarProjectParentRow: View {
             Button(action: onToggleExpand) {
                 HStack(spacing: DS.Spacing.xs) {
                     Text(data.project.name)
-                        .font(.headline)
+                        .font(DS.Typography.listTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     if data.hasWaitingConfirmation { ProjectWaitingDot() }

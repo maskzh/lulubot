@@ -6,10 +6,19 @@
 
 ## 0. 总原则
 
+### 设计原则（设计师把关，改规范前先过这几条）
+
+1. **层级先靠排版**：区分层级的顺序是 位置 / 留白 → 字重 → 灰阶 → 字号，彩色排在最后。同一列表里相邻两级至少差一个维度（如字重 semibold → regular）。
+2. **一个视图一个焦点**：一屏只有一个实心主按钮、一个 headline 层级；其余降为次要样式。
+3. **颜色是信号，不是装饰**：彩色只用来表示「可推进」（品牌）和「状态」（StatusColor），面积越小越好；强调、选中、未读优先用字重、实心符号和灰阶表达。
+4. **状态不只靠颜色**：状态同时有形状 / 动画 / 文字中的至少一种辅助（工作中 = 主前景呼吸点，等你处理 = 橙点 + 文案），保证色弱和减弱动态效果下仍可辨认。
+5. **原生优先**：系统控件、系统语义色、系统字体样式能解决的不自绘；Mac 对齐 macOS 自带 App，iOS 对齐 iOS 自带 App。
+6. **双端同构、明暗同权**：同一语义在 Mac / iOS、浅色 / 深色下用同一个令牌，任何改动都要两端两色同时成立。
+
 1. **对齐 Apple HIG**：颜色只用系统语义色（系统 red / orange / green / blue 与 label、分级填充会自动适配浅色、深色和增强对比度），系统控件保持原生表现，iOS 独立页面以 Apple 自家 App 为准。
 2. **组件里不写颜色值和尺寸数字**，只引用具名令牌；确实需要新值时先在 `DesignTokens.swift` 加令牌，并写中文注释说明用途。
 3. **明暗主题由令牌负责**：令牌要么基于系统语义色（`.primary`、系统分级填充、`labelColor`），要么用 `dynamicColor(light:dark:)` 给两套值；组件里**不写 `colorScheme == .dark ? … : …` 分支**。
-4. **颜色只表达语义**：品牌色表示「可推进 / 你选了它」，状态色表示运行状态，灰阶负责层级；装饰性用色只在「开始」场景出现。
+4. **颜色只表达语义，强调靠灰阶与字重**：强调、层级与重点一律用灰阶四档（primary → quaternary）与字重（regular / medium / semibold）表达，不靠彩色；品牌色只表示「可推进 / 你选了它」，状态色只表示状态；装饰性用色只在「开始」场景出现。
 5. **尺寸按 Mac 点数书写**，iOS 在 `pt()` 里统一乘平台倍率 16/13 再取整，组件不碰倍率。
 6. `DesignTokenUsageTests` 自动守卫，以下写法都会被拦截：
    - 颜色：内联系统分级填充、`Color(white:)`、字面量透明度灰值、组件直接写系统彩色（`.red` / `.orange` / `.green` / `.blue` 等）、写死 RGB、`Color.accentColor`；
@@ -102,11 +111,11 @@
 
 ### 1.3 状态与提示色（`DS.StatusColor`，对齐 HIG）
 
-色相只表达一种意思：**蓝 = 进行中 / 提示，绿 = 可用 / 成功，橙 = 需要注意，红 = 错误 / 破坏 / 通知**。组件禁止直接写系统彩色。
+色相只表达一种意思：**黑 / 白（主前景）= 进行中，绿 = 可用 / 成功，橙 = 需要注意，红 = 错误 / 破坏 / 通知，蓝 = 提示信息**。组件禁止直接写系统彩色。
 
 | 令牌 | 系统色 | 用途 |
 |---|---|---|
-| `working` | blue（配呼吸动画） | 工作中、执行中、运行中、多会话忙碌点 |
+| `working` | `.primary`（浅色黑 / 深色白，配呼吸动画） | 工作中、执行中、运行中、多会话忙碌点 |
 | `idle` | green | 空闲、在线可用（静态圆点）、定时任务已启用 |
 | `success` | green | 已连接、操作成功、下载完成 |
 | `blocked` | orange | 等你处理：等待确认、权限请求、子 Agent 阻塞、项目待确认圆点 |
@@ -149,6 +158,7 @@
 | 圆角 | `DS.Radius` | `xs 6 / sm 8 / md 10 / lg 12 / xl 14 / xxl 16 / panel 20 / bubble 18（胶囊高 36 的一半）`；浮动菜单外框另见 `DS.Popover.cornerRadius` |
 | 字号 | `DS.FontSize` | `xs 11 / md 12.5 / base 13 / lg 14 / xl 16`（iOS 换算为 14 / 15 / 16 / 17 / 20，原 11.5 档已并入 xs）；正文、标题、列表等一律用系统语义字号（支持动态字体），只有卡片、角标、键帽等需要精确对齐的紧凑元素才用 `DS.FontSize` |
 | 行距 | `DS.Typography` | `lineSpacing 3`、`codeLineSpacing 2`；`shortcut` 为等宽数字的键帽字体 |
+| 文字层级 | `DS.Typography` | `listTitle`（headline / semibold：Bot 名、项目名、顶层条目）→ `listItemTitle`（body / regular：嵌套在项目下的会话）→ `listMeta`（subheadline + `.secondary`：时间、摘要）；嵌套条目有未读时用 `listItemTitleUnread`（body / semibold），用字重而不是颜色提示；分组小标题 `sectionHeader`（subheadline / semibold） |
 | 头像 | `DS.Avatar` | `xs 16 / sm 20 / md 24 / lg 28 / xl 36 / chatList 39 / sheet 48 / empty 56 / detail 88` |
 | 控件 | `DS.Control` | 胶囊高 36、发送按钮 26、行内图标按钮 22、回复操作 20、页签 40×28、未读角标高 16、状态圆点 7、设置图标容器 24、设置 Agent 图标 20、节点图标 32、状态小胶囊高 26 |
 | 描边线宽 | `DS.Stroke` | `thin 0.5 / hairline 0.75 / dividerWidth 1 / focus 1.5 / selectionRing 2 / dropRing 3` |

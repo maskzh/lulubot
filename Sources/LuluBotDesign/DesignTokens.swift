@@ -67,10 +67,10 @@ private func pt(_ macPoints: CGFloat) -> CGFloat {
 }
 
 public enum DS {
-    /// 状态语义色（对齐 Apple HIG：只用系统色，自动适配明暗与增强对比度；红 = 错误 / 破坏 / 通知，橙 = 警告 / 需要注意，绿 = 成功 / 在线，蓝 = 提示信息）
+    /// 状态语义色（对齐 Apple HIG：只用系统色，自动适配明暗与增强对比度；进行中用主前景黑 / 白，红 = 错误 / 破坏 / 通知，橙 = 警告 / 需要注意，绿 = 成功 / 在线，蓝 = 提示信息）
     public enum StatusColor {
-        /// 工作中 / 执行中 / 运行中：系统蓝（HIG 中进行中的活动用蓝，绿色留给「可用 / 成功」；配合呼吸动画）
-        public static let working: Color = .blue
+        /// 工作中 / 执行中 / 运行中：主前景色（浅色黑、深色白，靠呼吸动画表达「在跑」，不额外占用彩色；绿色留给「可用 / 成功」）
+        public static let working: Color = .primary
         /// 阻塞等待用户处理或告警：橙色
         public static let blocked: Color = .orange
         /// 失败 / 异常：红色
@@ -544,6 +544,14 @@ public enum DS {
         public static let shortcut: Font = .system(.subheadline, design: .default, weight: .medium).monospacedDigit()
         public static let shortcutTracking: CGFloat = 0.35
         public static let sectionHeader: Font = .subheadline.weight(.semibold)
+        /// 列表顶层 / 分组标题（Bot 名、项目名、无父级的条目标题）：系统 headline（semibold）
+        public static let listTitle: Font = .headline
+        /// 嵌套在分组下的条目标题（项目树里的会话）：系统 body 常规字重，靠字重与上一级拉开层级
+        public static let listItemTitle: Font = .body
+        /// 嵌套条目有未读时的标题：body 升为 semibold，用字重而不是颜色表达「有新内容」
+        public static let listItemTitleUnread: Font = .body.weight(.semibold)
+        /// 列表元信息（时间、摘要、第二行）：系统 subheadline，配 `.secondary`
+        public static let listMeta: Font = .subheadline
         /// 正文行距（Markdown、卡片正文、纯文本回复）
         public static let lineSpacing: CGFloat = pt(3)
         /// 代码块行距
