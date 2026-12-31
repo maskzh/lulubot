@@ -460,75 +460,79 @@ type EngineSnapshot struct {
 	SpeechAcceptsOggOpus bool `json:"speechAcceptsOggOpus,omitempty"`
 }
 
-// MarshalJSON 保证快照中所有非可选集合编码为 [] 或 {}，永不输出 null。
-func (s EngineSnapshot) MarshalJSON() ([]byte, error) {
-	type alias EngineSnapshot
-	a := alias(s)
-	if a.Bots == nil {
-		a.Bots = []Bot{}
+// normalizeCollections 补全 EngineSnapshot 中的 nil 集合为空切片/空 map，供 JSON 编解码共用。
+func (s *EngineSnapshot) normalizeCollections() {
+	if s.Bots == nil {
+		s.Bots = []Bot{}
 	}
-	if a.Agents == nil {
-		a.Agents = []ExternalAgent{}
+	if s.Agents == nil {
+		s.Agents = []ExternalAgent{}
 	}
-	if a.Threads == nil {
-		a.Threads = []Thread{}
+	if s.Threads == nil {
+		s.Threads = []Thread{}
 	}
-	if a.Projects == nil {
-		a.Projects = []Project{}
+	if s.Projects == nil {
+		s.Projects = []Project{}
 	}
-	if a.Tasks == nil {
-		a.Tasks = []DispatchTask{}
+	if s.Tasks == nil {
+		s.Tasks = []DispatchTask{}
 	}
-	if a.Surfaces == nil {
-		a.Surfaces = []BotSurface{}
+	if s.Surfaces == nil {
+		s.Surfaces = []BotSurface{}
 	}
-	if a.Schedules == nil {
-		a.Schedules = []BotSchedule{}
+	if s.Schedules == nil {
+		s.Schedules = []BotSchedule{}
 	}
-	if a.ThreadStatuses == nil {
-		a.ThreadStatuses = map[string]BotRuntimeStatus{}
+	if s.ThreadStatuses == nil {
+		s.ThreadStatuses = map[string]BotRuntimeStatus{}
 	}
-	if a.SessionTitles == nil {
-		a.SessionTitles = map[string]string{}
+	if s.SessionTitles == nil {
+		s.SessionTitles = map[string]string{}
 	}
-	if a.ThreadActivities == nil {
-		a.ThreadActivities = map[string]BotActivity{}
+	if s.ThreadActivities == nil {
+		s.ThreadActivities = map[string]BotActivity{}
 	}
-	if a.SubagentsByThread == nil {
-		a.SubagentsByThread = map[string][]SubagentTerminalInfo{}
+	if s.SubagentsByThread == nil {
+		s.SubagentsByThread = map[string][]SubagentTerminalInfo{}
 	} else {
-		clean := make(map[string][]SubagentTerminalInfo, len(a.SubagentsByThread))
-		for k, v := range a.SubagentsByThread {
+		clean := make(map[string][]SubagentTerminalInfo, len(s.SubagentsByThread))
+		for k, v := range s.SubagentsByThread {
 			if v == nil {
 				clean[k] = []SubagentTerminalInfo{}
 			} else {
 				clean[k] = v
 			}
 		}
-		a.SubagentsByThread = clean
+		s.SubagentsByThread = clean
 	}
-	if a.IMStatuses == nil {
-		a.IMStatuses = []IMChannelStatusEntry{}
+	if s.IMStatuses == nil {
+		s.IMStatuses = []IMChannelStatusEntry{}
 	}
-	if a.SharedSkills == nil {
-		a.SharedSkills = []string{}
+	if s.SharedSkills == nil {
+		s.SharedSkills = []string{}
 	}
-	if a.InstalledAgentIDs == nil {
-		a.InstalledAgentIDs = []string{}
+	if s.InstalledAgentIDs == nil {
+		s.InstalledAgentIDs = []string{}
 	}
-	if a.ReadCursors == nil {
-		a.ReadCursors = map[string]Timestamp{}
+	if s.ReadCursors == nil {
+		s.ReadCursors = map[string]Timestamp{}
 	}
-	if a.BotModels == nil {
-		a.BotModels = map[string]string{}
+	if s.BotModels == nil {
+		s.BotModels = map[string]string{}
 	}
-	if a.BotUsages == nil {
-		a.BotUsages = map[string]BotUsage{}
+	if s.BotUsages == nil {
+		s.BotUsages = map[string]BotUsage{}
 	}
-	if a.Artifacts == nil {
-		a.Artifacts = []ArtifactMeta{}
+	if s.Artifacts == nil {
+		s.Artifacts = []ArtifactMeta{}
 	}
-	return json.Marshal(a)
+}
+
+// MarshalJSON 保证快照中所有非可选集合编码为 [] 或 {}，永不输出 null。
+func (s EngineSnapshot) MarshalJSON() ([]byte, error) {
+	s.normalizeCollections()
+	type alias EngineSnapshot
+	return json.Marshal(alias(s))
 }
 
 // UnmarshalJSON 解码 EngineSnapshot 并补全空集合。
@@ -538,60 +542,8 @@ func (s *EngineSnapshot) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
-	if a.Bots == nil {
-		a.Bots = []Bot{}
-	}
-	if a.Agents == nil {
-		a.Agents = []ExternalAgent{}
-	}
-	if a.Threads == nil {
-		a.Threads = []Thread{}
-	}
-	if a.Projects == nil {
-		a.Projects = []Project{}
-	}
-	if a.Tasks == nil {
-		a.Tasks = []DispatchTask{}
-	}
-	if a.Surfaces == nil {
-		a.Surfaces = []BotSurface{}
-	}
-	if a.Schedules == nil {
-		a.Schedules = []BotSchedule{}
-	}
-	if a.ThreadStatuses == nil {
-		a.ThreadStatuses = map[string]BotRuntimeStatus{}
-	}
-	if a.SessionTitles == nil {
-		a.SessionTitles = map[string]string{}
-	}
-	if a.ThreadActivities == nil {
-		a.ThreadActivities = map[string]BotActivity{}
-	}
-	if a.SubagentsByThread == nil {
-		a.SubagentsByThread = map[string][]SubagentTerminalInfo{}
-	}
-	if a.IMStatuses == nil {
-		a.IMStatuses = []IMChannelStatusEntry{}
-	}
-	if a.SharedSkills == nil {
-		a.SharedSkills = []string{}
-	}
-	if a.InstalledAgentIDs == nil {
-		a.InstalledAgentIDs = []string{}
-	}
-	if a.ReadCursors == nil {
-		a.ReadCursors = map[string]Timestamp{}
-	}
-	if a.BotModels == nil {
-		a.BotModels = map[string]string{}
-	}
-	if a.BotUsages == nil {
-		a.BotUsages = map[string]BotUsage{}
-	}
-	if a.Artifacts == nil {
-		a.Artifacts = []ArtifactMeta{}
-	}
-	*s = EngineSnapshot(a)
+	out := EngineSnapshot(a)
+	out.normalizeCollections()
+	*s = out
 	return nil
 }

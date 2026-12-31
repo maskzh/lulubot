@@ -97,7 +97,6 @@ enum SidebarRowMenuBuilder {
               let target = connection.session.mirror.target(for: ref.conversationId) else { return nil }
         let bot = target.bot
         let mirror = connection.session.mirror
-        let pinned = mirror.isPinned(bot.id)
         // 私聊入口只承接同 Bot 的私聊会话，不把项目会话带入新会话
         let currentThreadId: String? = if let selected = state.selectedConversationRef,
                                          selected.serverId == connection.id,
@@ -108,41 +107,13 @@ enum SidebarRowMenuBuilder {
         } else {
             nil
         }
-        let createSection: [MenuElement] = [
-            .action(title: L("新建会话", "New Session"), icon: .systemImage("plus.bubble")) {
-                state.startNewThread(for: bot, from: currentThreadId ?? bot.id, on: connection)
-            },
-        ]
-        var stateSection: [MenuElement] = [
-            .action(title: pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin"), icon: .systemImage(pinned ? "pin.slash" : "pin")) {
-                if let request = mirror.togglePin(bot.id) {
-                    connection.session.perform(request)
-                }
-            },
-        ]
-        if mirror.unreadCount(forBot: bot) > 0 {
-            stateSection.append(.action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
-                for thread in mirror.openThreads(for: bot.id) {
-                    connection.session.markRead(conversationId: thread.id)
-                }
-            })
-        } else if !mirror.tasks(for: bot.id).isEmpty {
-            stateSection.append(.action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
-                connection.session.markUnread(conversationId: bot.id)
-            })
-        }
-        let openSection: [MenuElement] = [
-            .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
-                onOpenWindow(ref)
-            },
-        ]
-        var destructiveSection: [MenuElement] = []
-        if !bot.isLead {
-            destructiveSection.append(.action(title: L("删除 Bot", "Delete Bot"), icon: .systemImage("trash"), role: .destructive) {
-                onRequestDelete(bot, ref, connection)
-            })
-        }
-        return MenuModel.sectioned([createSection, stateSection, openSection, destructiveSection])
+        return ConversationRowMenu.model(
+            bot: bot,
+            session: connection.session,
+            onNewThread: { state.startNewThread(for: bot, from: currentThreadId ?? bot.id, on: connection) },
+            onOpenWindow: { onOpenWindow(ref) },
+            onDelete: { onRequestDelete(bot, ref, connection) }
+        )
     }
 
     /// 项目父行右键菜单：新建会话（活跃） │ 项目信息 │ 在新窗口中打开
@@ -154,41 +125,15 @@ enum SidebarRowMenuBuilder {
     ) -> MenuModel? {
         guard let connection = state.pool.connection(for: home.serverId),
               let project = connection.session.mirror.project(id: home.projectId) else { return nil }
-        let mirror = connection.session.mirror
-        var createSection: [MenuElement] = []
-        if project.status == .active {
-            let members = mirror.members(of: project.id)
-            let openDraft: @MainActor (Bot) -> Void = { bot in
+        return ProjectRowMenu.model(
+            project: project,
+            session: connection.session,
+            onNewThread: { bot in
                 state.expandProject(home)
                 state.startProjectDraft(projectId: project.id, botId: bot.id, on: connection)
-            }
-            if let bot = ProjectNewThreadMenu.directBot(for: members) {
-                createSection.append(.action(title: L("新建会话", "New Session"), icon: .systemImage("plus.bubble")) {
-                    openDraft(bot)
-                })
-            } else {
-                createSection.append(.submenu(
-                    title: L("新建会话", "New Session"),
-                    icon: .systemImage("plus.bubble"),
-                    elements: ProjectNewThreadMenu.elements(members: members) { bot in
-                        openDraft(bot)
-                    }
-                ))
-            }
-        }
-        let infoSection: [MenuElement] = [
-            .action(title: L("项目信息", "Project Info"), icon: .systemImage("info.circle")) {
-                dialogs.projectInfoHome = home
             },
-        ]
-        let openSection: [MenuElement] = [
-            .action(title: L("在新窗口中打开", "Open in New Window"), icon: .systemImage("macwindow.badge.plus")) {
-                onOpenProjectWindow(home)
-            },
-        ]
-        return MenuModel.sectioned(
-            [createSection, infoSection, openSection],
-            remoteFiles: connection.session.remoteFiles
+            onShowInfo: { dialogs.projectInfoHome = home },
+            onOpenWindow: { onOpenProjectWindow(home) }
         )
     }
 

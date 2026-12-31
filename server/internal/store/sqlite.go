@@ -330,8 +330,8 @@ func migrateBotBodies(tx *sql.Tx, migrate func(string) (string, bool, error)) er
 	return nil
 }
 
-// migrateLegacyToolGroupsBody 替换并保序去重 disabledToolGroups 中的旧工具组名，其余字段原样保留。
-func migrateLegacyToolGroupsBody(body string) (string, bool, error) {
+// transformBotDisabledToolGroups 对 Bot JSON 的 disabledToolGroups 字段按规则变换并保序去重，其余字段原样保留。
+func transformBotDisabledToolGroups(body string, transform func(group string) (next string, keep bool)) (string, bool, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(body), &fields); err != nil {
 		return body, false, err
@@ -348,9 +348,12 @@ func migrateLegacyToolGroupsBody(body string) (string, bool, error) {
 	seen := make(map[string]struct{}, len(groups))
 	changed := false
 	for _, group := range groups {
-		next := group
-		if renamed, ok := legacyToolGroupRenames[group]; ok {
-			next = renamed
+		next, keep := transform(group)
+		if !keep {
+			changed = true
+			continue
+		}
+		if next != group {
 			changed = true
 		}
 		if _, dup := seen[next]; dup {
@@ -373,6 +376,16 @@ func migrateLegacyToolGroupsBody(body string) (string, bool, error) {
 		return body, false, err
 	}
 	return string(out), true, nil
+}
+
+// migrateLegacyToolGroupsBody 替换并保序去重 disabledToolGroups 中的旧工具组名，其余字段原样保留。
+func migrateLegacyToolGroupsBody(body string) (string, bool, error) {
+	return transformBotDisabledToolGroups(body, func(group string) (string, bool) {
+		if renamed, ok := legacyToolGroupRenames[group]; ok {
+			return renamed, true
+		}
+		return group, true
+	})
 }
 
 // migrateSQLiteV3 创建发件箱 deliveries 与看板消费台账 board_deliveries 表及索引。
@@ -430,46 +443,12 @@ func migrateSQLiteV4(tx *sql.Tx) error {
 
 // migrateArtifactMediaToolGroupsBody 剥离已废弃的图片 / 视频制品工具组名，其余禁用项保序去重，其他字段原样保留。
 func migrateArtifactMediaToolGroupsBody(body string) (string, bool, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(body), &fields); err != nil {
-		return body, false, err
-	}
-	raw, ok := fields["disabledToolGroups"]
-	if !ok || len(raw) == 0 || string(raw) == "null" {
-		return body, false, nil
-	}
-	var groups []string
-	if err := json.Unmarshal(raw, &groups); err != nil {
-		return body, false, err
-	}
-	migrated := make([]string, 0, len(groups))
-	seen := make(map[string]struct{}, len(groups))
-	changed := false
-	for _, group := range groups {
+	return transformBotDisabledToolGroups(body, func(group string) (string, bool) {
 		if _, removed := removedArtifactMediaToolGroups[group]; removed {
-			changed = true
-			continue
+			return "", false
 		}
-		if _, dup := seen[group]; dup {
-			changed = true
-			continue
-		}
-		seen[group] = struct{}{}
-		migrated = append(migrated, group)
-	}
-	if !changed {
-		return body, false, nil
-	}
-	encoded, err := json.Marshal(migrated)
-	if err != nil {
-		return body, false, err
-	}
-	fields["disabledToolGroups"] = encoded
-	out, err := json.Marshal(fields)
-	if err != nil {
-		return body, false, err
-	}
-	return string(out), true, nil
+		return group, true
+	})
 }
 
 func (s *SQLStore) RootDir() string     { return s.rootDir }

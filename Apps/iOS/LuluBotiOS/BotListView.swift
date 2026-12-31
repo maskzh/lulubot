@@ -339,51 +339,37 @@ struct BotListView: View {
         return state.pool.archivedProjectItems().filter { visibleIds.contains($0.connection.id) }
     }
 
-    /// 项目行长按菜单：新建会话（活跃） │ 项目信息
+    /// 项目行长按菜单：新建会话（活跃） │ 项目信息（与 Mac 侧栏共用 ProjectRowMenu）
     private func projectContextMenu(connection: ServerConnection<ConversationModels>, project: Project) -> MenuModel {
-        var createSection: [MenuElement] = []
-        if project.status == .active {
-            let members = connection.session.mirror.members(of: project.id)
-            if let bot = ProjectNewThreadMenu.directBot(for: members) {
-                createSection.append(.action(title: L("新建会话", "New Session"), icon: .systemImage("plus.bubble")) {
-                    onNewProjectThread(connection, project.id, bot)
-                })
-            } else {
-                createSection.append(.submenu(
-                    title: L("新建会话", "New Session"),
-                    icon: .systemImage("plus.bubble"),
-                    elements: ProjectNewThreadMenu.elements(members: members) { bot in
-                        onNewProjectThread(connection, project.id, bot)
-                    }
-                ))
-            }
-        }
-        let infoSection: [MenuElement] = [
-            .action(title: L("项目信息", "Project Info"), icon: .systemImage("info.circle")) {
+        ProjectRowMenu.model(
+            project: project,
+            session: connection.session,
+            onNewThread: { bot in onNewProjectThread(connection, project.id, bot) },
+            onShowInfo: {
                 projectInfoTarget = ProjectInfoTarget(
                     id: "\(connection.id)|\(project.id)",
                     connection: connection,
                     projectId: project.id
                 )
-            },
-        ]
-        return MenuModel.sectioned([createSection, infoSection], remoteFiles: connection.session.remoteFiles)
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func emptyStateView(_ state: HomeListEmptyState) -> some View {
+        ContentUnavailableView(
+            state.title,
+            systemImage: state.symbolName,
+            description: Text(state.description)
+        )
     }
 
     @ViewBuilder
     private func projectEmptyOverlay() -> some View {
         if activeServerFilterId != nil {
-            ContentUnavailableView(
-                L("暂无项目", "No Projects"),
-                systemImage: "line.3.horizontal.decrease.circle",
-                description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
-            )
+            emptyStateView(.filteredProjects)
         } else if !connections.isEmpty && connections.allSatisfy({ $0.session.mirror.hasLoadedSnapshot }) {
-            ContentUnavailableView(
-                L("还没有项目", "No Projects Yet"),
-                systemImage: "folder.badge.plus",
-                description: Text(L("点右上角 + 新建一个项目", "Tap + at the top to create a project"))
-            )
+            emptyStateView(.emptyProjects)
         } else if let connection = connections.first {
             connectionPlaceholder(for: connection)
         }
@@ -411,42 +397,19 @@ struct BotListView: View {
                 .tint(mirror.isPinned(entry.target.id) ? DS.SwipeAction.neutral : DS.SwipeAction.primary)
         }
         .nativeContextActions {
-            let target = entry.target
-            let pinned = mirror.isPinned(target.id)
-            var stateActions: [MenuElement] = [
-                .action(
-                    title: pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin"),
-                    icon: .systemImage(pinned ? "pin.slash" : "pin")
-                ) {
-                    if let request = mirror.togglePin(target.id) { session.perform(request) }
-                }
-            ]
-            if mirror.unreadCount(forBot: target.bot) > 0 {
-                stateActions.append(.action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
-                    for thread in mirror.openThreads(for: target.bot.id) {
-                        session.markRead(conversationId: thread.id)
-                    }
-                })
-            } else if !mirror.tasks(for: target.id).isEmpty {
-                stateActions.append(.action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
-                    session.markUnread(conversationId: target.id)
-                })
-            }
-            let createActions: [MenuElement] = [
-                .action(title: L("新建会话", "New Session"), icon: .systemImage("plus.bubble")) {
+            let bot = entry.target.bot
+            return ConversationRowMenu.model(
+                bot: bot,
+                session: session,
+                onNewThread: {
                     Task {
-                        if let thread = await session.createThread(botId: target.bot.id) {
+                        if let thread = await session.createThread(botId: bot.id) {
                             onSelectConversation(ConversationRef(serverId: entry.connection.id, conversationId: thread.id))
                         }
                     }
-                }
-            ]
-            let deleteActions: [MenuElement] = target.bot.isLead ? [] : [
-                .action(title: L("删除 Bot", "Delete Bot"), icon: .systemImage("trash"), role: .destructive) {
-                    pendingDeleteBot = PendingDeleteBot(bot: target.bot, session: session)
-                }
-            ]
-            return MenuModel.sectioned([createActions, stateActions, deleteActions])
+                },
+                onDelete: { pendingDeleteBot = PendingDeleteBot(bot: bot, session: session) }
+            )
         }
     }
 
@@ -463,17 +426,9 @@ struct BotListView: View {
     private func listOverlay(isEmpty: Bool) -> some View {
         if isEmpty {
             if activeServerFilterId != nil {
-                ContentUnavailableView(
-                    L("暂无对话", "No Chats"),
-                    systemImage: "line.3.horizontal.decrease.circle",
-                    description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
-                )
+                emptyStateView(.filteredChats)
             } else if !connections.isEmpty && connections.allSatisfy({ $0.session.mirror.hasLoadedSnapshot }) {
-                ContentUnavailableView(
-                    L("还没有 Bot", "No Bots Yet"),
-                    systemImage: "person.crop.circle.badge.plus",
-                    description: Text(L("点右上角 + 新建一个 Bot", "Tap + at the top to create a Bot"))
-                )
+                emptyStateView(.emptyChats)
             } else if let connection = connections.first {
                 connectionPlaceholder(for: connection)
             }

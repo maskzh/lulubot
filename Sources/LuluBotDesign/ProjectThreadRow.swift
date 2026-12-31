@@ -28,7 +28,7 @@ public struct ProjectThreadRow: View {
                         .fixedSize()
                 }
                 HStack(alignment: .center, spacing: DS.Spacing.md) {
-                    detailLine
+                    row.detailLine
                         .font(.subheadline)
                         .lineLimit(1)
                         .multilineTextAlignment(.leading)
@@ -46,36 +46,39 @@ public struct ProjectThreadRow: View {
         .accessibilityLabel("\(row.thread.title)，\(row.previewText)")
     }
 
-    /// 第二行正文：有跨 Bot 派单前缀时以次要色显示前缀与冒号，正文按状态等级着色
-    private var detailLine: Text {
-        let detail = Text(row.detailText).foregroundStyle(detailColor)
-        guard let prefix = row.prefixText, !prefix.isEmpty else { return detail }
-        return Text("\(prefix)\(L("：", ": "))").foregroundStyle(Color.secondary) + detail
-    }
-
-    /// 第二行正文颜色：等你确认橙色突出，工作中主色清晰可读，空闲与已完成使用次要色
-    private var detailColor: Color {
-        switch row.statusLevel {
-        case .waitingConfirmation: return .orange
-        case .working: return .primary
-        case .idle, .closed: return .secondary
-        }
-    }
-
     @ViewBuilder
     private var avatar: some View {
         if let bot = row.bot {
-            BotAvatar(bot: bot, size: DS.Avatar.xl, status: avatarStatus)
+            BotAvatar(bot: bot, size: DS.Avatar.xl, status: row.avatarStatus)
         } else {
             Circle()
                 .fill(DS.Surface.avatarNeutralFill)
                 .frame(width: DS.Avatar.xl, height: DS.Avatar.xl)
         }
     }
+}
+
+public extension ProjectHomeRow {
+    /// 第二行正文颜色：等你确认橙色突出，工作中主色清晰可读，空闲与已完成使用次要色
+    var detailColor: Color {
+        switch statusLevel {
+        case .waitingConfirmation: return .orange
+        case .working: return .primary
+        case .idle, .closed: return .secondary
+        }
+    }
+
+    /// 第二行正文：有跨 Bot 派单前缀时以次要色显示前缀与冒号，正文按状态等级着色（Mac 项目窗口与共享行共用）
+    var detailLine: Text {
+        let detail = Text(detailText).foregroundStyle(detailColor)
+        guard let prefix = prefixText, !prefix.isEmpty else { return detail }
+        let prefixText = Text("\(prefix)\(L("：", ": "))").foregroundStyle(Color.secondary)
+        return Text("\(prefixText)\(detail)")
+    }
 
     /// 头像状态圆点：等你确认 / 工作中对应运行时状态，空闲与已完成不显示
-    private var avatarStatus: BotRuntimeState? {
-        switch row.statusLevel {
+    var avatarStatus: BotRuntimeState? {
+        switch statusLevel {
         case .waitingConfirmation: return .blocked
         case .working: return .working
         case .idle, .closed: return nil

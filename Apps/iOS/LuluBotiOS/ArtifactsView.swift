@@ -210,23 +210,14 @@ struct ArtifactsView: View {
         videoTarget = VideoPreviewTarget(id: entry.id, serverId: entry.serverId, url: url, title: entry.meta.title)
     }
 
-    /// 未知类型兜底：下载到本地缓存后用现有系统预览 / 分享打开
+    /// 未知类型兜底：复用 ArtifactPreviewPresenter 下载到本地缓存后系统预览 / 分享
     private func openFileFallback(_ entry: ArtifactEntry<ConversationModels>) {
-        guard let ref = entry.meta.fileReference(),
-              let url = entry.connection.session.resolveArtifactHTTPURL(for: ref) else {
-            entry.connection.session.toast = L("无法打开内容：服务端地址未就绪", "Can't open content: server address unavailable")
-            return
-        }
-        let title = entry.meta.title
-        let session = entry.connection.session
-        let serverId = entry.serverId
-        Task { @MainActor in
-            guard let localURL = await ArtifactMediaCache.localURL(for: url, serverId: serverId) else {
-                session.toast = L("无法打开「\(title)」", "Can't open \"\(title)\"")
-                return
-            }
-            RemoteMedia.previewLocal(localURL, displayName: title)
-        }
+        ArtifactPreviewPresenter.presentFileFallback(
+            reference: ArtifactReference(id: entry.meta.id),
+            meta: entry.meta,
+            serverId: entry.serverId,
+            session: entry.connection.session
+        )
     }
 
     // MARK: - 长按菜单

@@ -101,8 +101,8 @@ enum ArtifactPreviewPresenter {
         presenter.present(host, animated: true)
     }
 
-    /// 未知类型：下载到本地缓存后交给系统预览 / 分享
-    private static func presentFileFallback(
+    /// 未知类型：下载到本地缓存后交给系统预览 / 分享（制品网格与对话流卡片共用）
+    static func presentFileFallback(
         reference: ArtifactReference,
         meta: ArtifactMeta?,
         serverId: String,

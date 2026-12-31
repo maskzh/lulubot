@@ -317,43 +317,29 @@ struct SidebarListEmptyOverlay: View {
         return !connections.isEmpty && connections.allSatisfy { $0.session.mirror.hasLoadedSnapshot }
     }
 
+    private var emptyState: HomeListEmptyState? {
+        switch mode {
+        case .conversations:
+            guard state.filteredConversationItems.isEmpty else { return nil }
+            if state.activeServerFilterId != nil { return .filteredChats }
+            return allSnapshotsLoaded ? .emptyChats : nil
+        case .projects:
+            guard state.filteredActiveProjectItems.isEmpty && state.filteredArchivedProjectItems.isEmpty else { return nil }
+            if state.activeServerFilterId != nil { return .filteredProjects }
+            return allSnapshotsLoaded ? .emptyProjects : nil
+        case .projectWindow, .search:
+            return nil
+        }
+    }
+
     var body: some View {
         Group {
-            switch mode {
-            case .conversations:
-                if state.filteredConversationItems.isEmpty {
-                    if state.activeServerFilterId != nil {
-                        SidebarEmptyHint(
-                            symbol: "line.3.horizontal.decrease.circle",
-                            title: L("暂无对话", "No Chats"),
-                            message: L("切换筛选查看其他服务端", "Switch filter to view other servers")
-                        )
-                    } else if allSnapshotsLoaded {
-                        SidebarEmptyHint(
-                            symbol: "person.crop.circle.badge.plus",
-                            title: L("还没有 Bot", "No Bots Yet"),
-                            message: L("点右上角 + 新建一个 Bot", "Click + at the top to create a Bot")
-                        )
-                    }
-                }
-            case .projects:
-                if state.filteredActiveProjectItems.isEmpty && state.filteredArchivedProjectItems.isEmpty {
-                    if state.activeServerFilterId != nil {
-                        SidebarEmptyHint(
-                            symbol: "line.3.horizontal.decrease.circle",
-                            title: L("暂无项目", "No Projects"),
-                            message: L("切换筛选查看其他服务端", "Switch filter to view other servers")
-                        )
-                    } else if allSnapshotsLoaded {
-                        SidebarEmptyHint(
-                            symbol: "folder.badge.plus",
-                            title: L("还没有项目", "No Projects Yet"),
-                            message: L("点右上角 + 新建一个项目", "Click + at the top to create a project")
-                        )
-                    }
-                }
-            case .projectWindow, .search:
-                EmptyView()
+            if let emptyState {
+                SidebarEmptyHint(
+                    symbol: emptyState.symbolName,
+                    title: emptyState.title,
+                    message: emptyState.description
+                )
             }
         }
         .allowsHitTesting(false)

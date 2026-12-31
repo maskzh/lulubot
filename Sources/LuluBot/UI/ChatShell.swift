@@ -35,27 +35,20 @@ enum ChatShell {
     }
 }
 
-/// 主窗口：侧栏项（三支柱不透明侧栏）+ 右侧主内容区 + 引导页覆盖层
+/// 三个窗口分栏外壳（主窗口 / 独立聊天窗 / 独立项目窗）的公共基类：
+/// 统一托管无分隔线分栏、不透明侧栏项、首次默认侧栏宽度、快捷键宿主与首次进入刷新 Bot 状态。
 @MainActor
-final class MainWindowController: NSSplitViewController {
-    private let state: AppState
-    private let context: ChatWindowContext
-    private let actions: ChatWindowActions
-    private let content: MainContentController
-    private let detailItem: NSSplitViewItem
-    private var onboarding: NSHostingView<AnyView>?
+class ChatSplitWindowController: NSSplitViewController {
+    let state: AppState
+    let context: ChatWindowContext
     /// 进入窗口时是否已请求刷新 Bot 状态（每个窗口只刷新一次）
     private var didRefreshBotStates = false
     /// 是否已把侧栏初始宽度调整为默认值
     private var didSetInitialSidebarWidth = false
 
-    init(state: AppState, actions: ChatWindowActions) {
-        let context = ChatWindowContext(state: state, mode: .main)
+    init(state: AppState, context: ChatWindowContext) {
         self.state = state
         self.context = context
-        self.actions = actions
-        content = MainContentController(state: state, context: context, actions: actions)
-        detailItem = NSSplitViewItem(viewController: content)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -68,49 +61,6 @@ final class MainWindowController: NSSplitViewController {
         super.loadView()
     }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        let sidebarHost = NSHostingView(rootView: MacSidebarPane(state: state, actions: actions))
-        sidebarHost.sizingOptions = []
-        // 侧栏顶部自行按红绿灯安全区摆放，不再叠加标题栏安全区
-        sidebarHost.safeAreaRegions = []
-        sidebarHost.translatesAutoresizingMaskIntoConstraints = false
-        // 普通不透明分栏项：避免系统对 .sidebar 强制套用浮动毛玻璃透底，纯色侧栏铺满整高
-        let railController = NSViewController()
-        railController.view = NSView()
-        railController.view.addSubview(sidebarHost)
-        NSLayoutConstraint.activate([
-            sidebarHost.leadingAnchor.constraint(equalTo: railController.view.leadingAnchor),
-            sidebarHost.trailingAnchor.constraint(equalTo: railController.view.trailingAnchor),
-            sidebarHost.topAnchor.constraint(equalTo: railController.view.topAnchor),
-            sidebarHost.bottomAnchor.constraint(equalTo: railController.view.bottomAnchor),
-        ])
-        let rail = NSSplitViewItem(viewController: railController)
-        rail.minimumThickness = WindowLayout.sidebarMinWidth
-        rail.maximumThickness = WindowLayout.sidebarMaxWidth
-        rail.canCollapse = false
-        rail.titlebarSeparatorStyle = .none
-        // 保持侧栏宽度稳定，窗口缩放时优先调整右侧主区
-        rail.holdingPriority = .init(rawValue: 260)
-        addSplitViewItem(rail)
-
-        // 不画系统标题栏分隔线
-        detailItem.titlebarSeparatorStyle = .none
-        addSplitViewItem(detailItem)
-
-        let shortcuts = PassthroughHostingView(rootView: ShellShortcutsHost(state: state, context: context))
-        shortcuts.sizingOptions = []
-        shortcuts.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(shortcuts)
-        NSLayoutConstraint.activate([
-            shortcuts.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            shortcuts.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            shortcuts.topAnchor.constraint(equalTo: view.topAnchor),
-            shortcuts.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        observeOnboarding()
-    }
-
     override func viewDidAppear() {
         super.viewDidAppear()
         guard !didRefreshBotStates else { return }
@@ -121,12 +71,73 @@ final class MainWindowController: NSSplitViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        onboarding?.frame = view.bounds
-        // 首次布局把侧栏设为默认宽度，之后允许用户在最小 / 最大宽度间拖拽
+        // 首次布局把两栏窗口侧栏设为默认宽度，之后允许用户在最小 / 最大宽度间拖拽
         if !didSetInitialSidebarWidth, splitView.subviews.count >= 2, splitView.bounds.width > WindowLayout.sidebarWidth {
             didSetInitialSidebarWidth = true
             splitView.setPosition(WindowLayout.sidebarWidth, ofDividerAt: 0)
         }
+    }
+
+    /// 添加不透明侧栏分栏项（避免系统对 `.sidebar` 强制套用浮动毛玻璃透底）
+    func addOpaqueSidebarItem<Content: View>(rootView: Content) {
+        let sidebarHost = NSHostingView(rootView: rootView)
+        sidebarHost.sizingOptions = []
+        // 侧栏顶部自行按红绿灯安全区摆放，不再叠加标题栏安全区
+        sidebarHost.safeAreaRegions = []
+        let railController = NSViewController()
+        railController.view = NSView()
+        railController.view.pinFullSizeSubview(sidebarHost)
+        let rail = NSSplitViewItem(viewController: railController)
+        rail.minimumThickness = WindowLayout.sidebarMinWidth
+        rail.maximumThickness = WindowLayout.sidebarMaxWidth
+        rail.canCollapse = false
+        rail.titlebarSeparatorStyle = .none
+        // 保持侧栏宽度稳定，窗口缩放时优先调整右侧主区
+        rail.holdingPriority = .init(rawValue: 260)
+        addSplitViewItem(rail)
+    }
+
+    /// 挂载透明穿透的快捷键宿主
+    func installShortcutsHost() {
+        let shortcuts = PassthroughHostingView(rootView: ShellShortcutsHost(state: state, context: context))
+        shortcuts.sizingOptions = []
+        view.pinFullSizeSubview(shortcuts)
+    }
+}
+
+/// 主窗口：侧栏项（三支柱不透明侧栏）+ 右侧主内容区 + 引导页覆盖层
+@MainActor
+final class MainWindowController: ChatSplitWindowController {
+    private let actions: ChatWindowActions
+    private let content: MainContentController
+    private let detailItem: NSSplitViewItem
+    private var onboarding: NSHostingView<AnyView>?
+
+    init(state: AppState, actions: ChatWindowActions) {
+        let context = ChatWindowContext(state: state, mode: .main)
+        self.actions = actions
+        content = MainContentController(state: state, context: context, actions: actions)
+        detailItem = NSSplitViewItem(viewController: content)
+        super.init(state: state, context: context)
+    }
+
+    required init?(coder _: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addOpaqueSidebarItem(rootView: MacSidebarPane(state: state, actions: actions))
+
+        // 不画系统标题栏分隔线
+        detailItem.titlebarSeparatorStyle = .none
+        addSplitViewItem(detailItem)
+
+        installShortcutsHost()
+        observeOnboarding()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        onboarding?.frame = view.bounds
     }
 
     /// 首次启动引导页盖在整个窗口上（完成引导后移除）
@@ -154,27 +165,15 @@ final class MainWindowController: NSSplitViewController {
 
 /// 独立窗口外壳：单栏 `NSSplitViewController` 承载对话面板，上下柔化由对话面板自绘渐隐层负责
 @MainActor
-final class StandaloneWindowController: NSSplitViewController {
-    private let state: AppState
-    private let context: ChatWindowContext
+final class StandaloneWindowController: ChatSplitWindowController {
     private let pane: ConversationPaneController
-    /// 进入窗口时是否已请求刷新 Bot 状态（每个窗口只刷新一次）
-    private var didRefreshBotStates = false
 
     init(state: AppState, context: ChatWindowContext, pane: ConversationPaneController) {
-        self.state = state
-        self.context = context
         self.pane = pane
-        super.init(nibName: nil, bundle: nil)
+        super.init(state: state, context: context)
     }
 
     required init?(coder _: NSCoder) { nil }
-
-    override func loadView() {
-        splitView = BorderlessSplitView()
-        splitView.isVertical = true
-        super.loadView()
-    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -182,25 +181,21 @@ final class StandaloneWindowController: NSSplitViewController {
         // 不画系统标题栏分隔线
         detail.titlebarSeparatorStyle = .none
         addSplitViewItem(detail)
-
-        let shortcuts = PassthroughHostingView(rootView: ShellShortcutsHost(state: state, context: context))
-        shortcuts.sizingOptions = []
-        shortcuts.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(shortcuts)
-        NSLayoutConstraint.activate([
-            shortcuts.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            shortcuts.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            shortcuts.topAnchor.constraint(equalTo: view.topAnchor),
-            shortcuts.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
+        installShortcutsHost()
     }
+}
 
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        guard !didRefreshBotStates else { return }
-        didRefreshBotStates = true
-        let connection = context.connection
-        Task { await state.refreshBotStates(on: connection) }
+extension NSView {
+    /// 将子视图铺满当前容器四边（窗口外壳多处复用）
+    func pinFullSizeSubview(_ subview: NSView) {
+        subview.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(subview)
+        NSLayoutConstraint.activate([
+            subview.leadingAnchor.constraint(equalTo: leadingAnchor),
+            subview.trailingAnchor.constraint(equalTo: trailingAnchor),
+            subview.topAnchor.constraint(equalTo: topAnchor),
+            subview.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
     }
 }
 

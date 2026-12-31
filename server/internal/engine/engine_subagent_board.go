@@ -577,24 +577,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 				if hasInfo && finalTurn > watch.LastReportedTurn && finalTurn > watch.AwaitTurnAfter {
 					// 已退出但有投递凭据/最终结果：先按去重键补报最终结果并唤醒，再回滚启动登记
 					label, summary, modNano := e.subagentReportSummary(ctx, rootID, watch)
-					headline := "已退出"
-					if finalInfo.Status.ExitCode != nil && *finalInfo.Status.ExitCode != 0 {
-						headline = fmt.Sprintf("异常退出（exit=%d）", *finalInfo.Status.ExitCode)
-					} else if finalInfo.Reason != nil && strings.TrimSpace(*finalInfo.Reason) != "" {
-						headline = fmt.Sprintf("已退出（%s）", strings.TrimSpace(*finalInfo.Reason))
-					}
-					text := formatSubagentBoardReport(finalInfo, headline, label, summary)
-					entry := store.BoardEntry{
-						Timestamp:    protocol.NewTimestamp(e.clock().UTC()),
-						Kind:         store.BoardEntryKindSubagent,
-						TaskID:       subagentID,
-						ParentTaskID: watch.ParentTaskID,
-						FromName:     subagentBoardSenderPrefix + subagentID,
-						TargetBotID:  watch.OwnerBotID,
-						TargetName:   e.botNameByID(watch.OwnerBotID),
-						Text:         text,
-						DedupKey:     "subagent-exit:" + subagentID,
-					}
+					entry := e.buildSubagentExitEntry(watch, finalInfo, label, summary)
 					_, _, updateErr := e.submitSubagentReportWithWakeTx(rootID, entry, func(state *store.BoardState) bool {
 						w, exists := state.Subagents[subagentID]
 						if !exists || w.Completed || w.Stopping || !w.Starting {
@@ -780,24 +763,7 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			continue
 		}
 
-		headline := "已退出"
-		if finalInfo.Status.ExitCode != nil && *finalInfo.Status.ExitCode != 0 {
-			headline = fmt.Sprintf("异常退出（exit=%d）", *finalInfo.Status.ExitCode)
-		} else if finalInfo.Reason != nil && strings.TrimSpace(*finalInfo.Reason) != "" {
-			headline = fmt.Sprintf("已退出（%s）", strings.TrimSpace(*finalInfo.Reason))
-		}
-		text := formatSubagentBoardReport(finalInfo, headline, label, summary)
-		entry := store.BoardEntry{
-			Timestamp:    protocol.NewTimestamp(e.clock().UTC()),
-			Kind:         store.BoardEntryKindSubagent,
-			TaskID:       subagentID,
-			ParentTaskID: watch.ParentTaskID,
-			FromName:     subagentBoardSenderPrefix + subagentID,
-			TargetBotID:  watch.OwnerBotID,
-			TargetName:   e.botNameByID(watch.OwnerBotID),
-			Text:         text,
-			DedupKey:     "subagent-exit:" + subagentID,
-		}
+		entry := e.buildSubagentExitEntry(watch, finalInfo, label, summary)
 		_, _, updateErr := e.submitSubagentReportWithWakeTx(rootID, entry, func(state *store.BoardState) bool {
 			w, exists := state.Subagents[subagentID]
 			if !exists || w.Completed || w.Starting || w.Stopping || w.LaunchID != watch.LaunchID {
@@ -814,6 +780,31 @@ func (e *Engine) reconcileWatchedSubagents(ctx context.Context, liveByBot map[st
 			log.Printf("[subagent] 写入子代理 %s 退出汇报失败，将继续重试：%v", subagentID, updateErr)
 			continue
 		}
+	}
+}
+
+// buildSubagentExitEntry 构造异步子代理退出汇报看板条目（启动中退出与常规退出共用）。
+func (e *Engine) buildSubagentExitEntry(
+	watch store.SubagentWatch,
+	finalInfo protocol.SubagentTerminalInfo,
+	label, summary string,
+) store.BoardEntry {
+	headline := "已退出"
+	if finalInfo.Status.ExitCode != nil && *finalInfo.Status.ExitCode != 0 {
+		headline = fmt.Sprintf("异常退出（exit=%d）", *finalInfo.Status.ExitCode)
+	} else if finalInfo.Reason != nil && strings.TrimSpace(*finalInfo.Reason) != "" {
+		headline = fmt.Sprintf("已退出（%s）", strings.TrimSpace(*finalInfo.Reason))
+	}
+	return store.BoardEntry{
+		Timestamp:    protocol.NewTimestamp(e.clock().UTC()),
+		Kind:         store.BoardEntryKindSubagent,
+		TaskID:       watch.SubagentID,
+		ParentTaskID: watch.ParentTaskID,
+		FromName:     subagentBoardSenderPrefix + watch.SubagentID,
+		TargetBotID:  watch.OwnerBotID,
+		TargetName:   e.botNameByID(watch.OwnerBotID),
+		Text:         formatSubagentBoardReport(finalInfo, headline, label, summary),
+		DedupKey:     "subagent-exit:" + watch.SubagentID,
 	}
 }
 

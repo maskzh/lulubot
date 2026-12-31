@@ -325,7 +325,7 @@ struct ProjectWindowThreadRow: View, Equatable {
                         .fixedSize()
                 }
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
-                    detailLine
+                    row.detailLine
                         .fixedPreviewLines(SidebarMetrics.projectTreePreviewLineLimit, font: .subheadline)
                     if row.unreadCount > 0 {
                         UnreadCountBadge(count: row.unreadCount)
@@ -341,38 +341,14 @@ struct ProjectWindowThreadRow: View, Equatable {
         .contentShape(shape)
     }
 
-    /// 副标题：跨 Bot 派单前缀次要色 + 实时动态正文（等你确认橙色突出、工作中主色、空闲次要色）
-    private var detailLine: Text {
-        let detail = Text(row.detailText).foregroundStyle(detailColor)
-        guard let prefix = row.prefixText, !prefix.isEmpty else { return detail }
-        return Text("\(prefix)\(L("：", ": "))").foregroundStyle(Color.secondary) + detail
-    }
-
-    private var detailColor: Color {
-        switch row.statusLevel {
-        case .waitingConfirmation: return .orange
-        case .working: return .primary
-        case .idle, .closed: return .secondary
-        }
-    }
-
     @ViewBuilder
     private var avatar: some View {
         if let bot = row.bot {
-            BotAvatar(bot: bot, size: SidebarMetrics.projectTreeAvatarSize, status: avatarStatus)
+            BotAvatar(bot: bot, size: SidebarMetrics.projectTreeAvatarSize, status: row.avatarStatus)
         } else {
             Circle()
                 .fill(DS.Surface.avatarNeutralFill)
                 .frame(width: SidebarMetrics.projectTreeAvatarSize, height: SidebarMetrics.projectTreeAvatarSize)
-        }
-    }
-
-    /// 头像状态圆点：等你确认 / 工作中对应运行时状态，空闲与已完成不显示
-    private var avatarStatus: BotRuntimeState? {
-        switch row.statusLevel {
-        case .waitingConfirmation: return .blocked
-        case .working: return .working
-        case .idle, .closed: return nil
         }
     }
 }
