@@ -194,6 +194,7 @@
    - 对话数据经 `BotConversationModel` 后台预编译为不可变 `PreparedTranscriptItem`（Markdown 解析、附件提取、内联与附件图片头尺寸、文件可达性与属性全在后台线程完成），主线程渲染热路径（滚动、打字、悬停）严禁磁盘 I/O 与同步解析；按 Bot 细粒度隔离，后台其他 Bot 更新零联动刷新；历史轮次通过 `ReplyEntryView` / `CompletedReplyView` / `UserMessageView` / `MarkdownBlockView` 实现 `Equatable` 隔离，回复悬停态仅由叶子 `HoverReplyActionBar` 观察。内联图片与附件图片共用 `ImagePixelSize.fitSize` 确定尺寸，加载前后行高严格一致。
    - **推送与缓存（Mac 与 iOS 共用）**：server 推给客户端的任务只走每个会话最近 `EngineProtocol.historyLimitPerConversation` 条的窗口（客户端从不显示更早的）；任务变化推 `.tasksChanged(TaskDelta)` 只带改动的条目，表达不了增量时才推整个窗口，禁止再整表推送；同一台 server 重连用 `EngineClient.reconnect()` 按事件位置补发；`EngineSession` 带 `SnapshotCache` 时按 server 地址把镜像与事件位置一起存盘，冷启动先显示缓存再补发（分享扩展不缓存）。改事件格式要递增 `EngineProtocol.version`。
    - **会话视图保活（Mac 与 iOS 同构）**：两端共用 `ConversationMountPool`（LRU 容量 6）。Mac 保活的是脱离窗口的 `TranscriptTableController`（脱离窗口后行内计时与扫光自动停止，不需要额外闸门），不做空闲预挂载；iOS 驱动 `ConversationNavigationHost` 的 `ChatViewController` 复用池，快照就绪后按侧栏顺序空闲预挂载并在内存警告时释放非栈内页。
+   - **列表行与图片（Mac 与 iOS 共用）**：列表行一律拆成独立的 `View, Equatable`，只接收派生好的展示数据（如 `ConversationListItemData`），调用处加 `.equatable()`，不在父视图里现场拼行；头像与缩略图按显示尺寸解码（`BotAvatarImages.maxPixelSize`），渲染路径只查内存缓存（缓存位置用 `RemoteFiles.cacheLocation` 纯路径换算，不调 `cached` / `fileExists`）。
    - **常驻循环动画禁止用 SwiftUI 逐帧动画**（`TimelineView(.animation)`、`repeatForever`、`phaseAnimator`）：它们会让整个窗口（长对话、可交互玻璃）每帧更新，Bot 工作时主线程约 50%、滚动不跟手；改用 Core Animation（见 `LuluBotDesign/BreathingDot.swift` 与 `LayerAnimations.swift` 的 `ShimmerLabel`）。放进独立 `NSHostingView` 也无效（同窗口共用刷新周期）。
 
 6. **SwiftUI 与原生（UIKit / AppKit）的分工**
