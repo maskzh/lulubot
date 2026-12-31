@@ -381,13 +381,13 @@ public enum DS {
 
     /// 表面高亮底色（遵循 macOS 27 Liquid Glass 轻半透明中性选态）
     public enum Surface {
-        /// 全局页面底色的浅色值：微暖灰 sRGB #F7F6F3（替代刺眼的原生纯白，让纯白卡片与头像浮起，与焦糖品牌色同调）
-        private static let pageBackgroundLight = InlineTokenRGBA(247.0 / 255.0, 246.0 / 255.0, 243.0 / 255.0, 1)
-        /// 纯色侧栏底色的浅色值：柔和浅灰，与主区 #F7F6F3 形成克制层级
+        /// 全局页面底色的浅色值：纯白 sRGB #FFFFFF，与 emoji 头像 8% 黑灰底搭配最和谐
+        private static let pageBackgroundLight = InlineTokenRGBA(1, 1, 1, 1)
+        /// 纯色侧栏底色的浅色值：柔和浅灰，与主区 #FFFFFF 形成克制层级
         private static let sidebarBackgroundLight = InlineTokenRGBA(243.0 / 255.0, 243.0 / 255.0, 245.0 / 255.0, 1)
         /// 纯色侧栏底色的深色值：不透明深灰，与主区自然分层
         private static let sidebarBackgroundDark = InlineTokenRGBA(0.145, 0.145, 0.153, 1)
-        /// 全局页面底色：浅色为 sRGB #F7F6F3，深色自动回退原生系统背景（iOS systemBackground / macOS windowBackgroundColor）
+        /// 全局页面底色：浅色为 sRGB #FFFFFF，深色自动回退原生系统背景（iOS systemBackground / macOS windowBackgroundColor）
         public static let pageBackground: Color = {
             #if canImport(UIKit)
             Color(uiColor: pageBackgroundUIColor)
@@ -397,7 +397,7 @@ public enum DS {
             Color(red: pageBackgroundLight.red, green: pageBackgroundLight.green, blue: pageBackgroundLight.blue, opacity: pageBackgroundLight.alpha)
             #endif
         }()
-        /// 不透明纯色侧栏底色：浅色柔和浅灰与主区 #F7F6F3 形成克制层级，深色不透明深灰与主区自然分层
+        /// 不透明纯色侧栏底色：浅色柔和浅灰与主区 #FFFFFF 形成克制层级，深色不透明深灰与主区自然分层
         public static let sidebarBackground: Color = dynamicColor(
             light: sidebarBackgroundLight,
             dark: sidebarBackgroundDark
@@ -443,17 +443,12 @@ public enum DS {
         public static let fieldFill: Color = dynamicColor(light: fieldFillLight, dark: fieldFillDark)
         /// 代码块与 Markdown 表格表头浅灰底色（Mac / iOS List 内明暗一致）；也用于内容内卡片底（A2UI 卡片、配置面板、引导检测区）
         public static let blockFill = AnyShapeStyle(BlockFillStyle())
-        /// Emoji 头像浅色外观的圆底色值：纯白，在 #F7F6F3 页面上微微抬起（与分组卡片纯白同源）
-        private static let avatarNeutralLight = InlineTokenRGBA(1, 1, 1, 1)
+        /// Emoji 头像浅色外观的中性灰圆底色值（非 vibrant，避免在 Liquid Glass 与 popover 上被压黑）
+        private static let avatarNeutralLight = InlineTokenRGBA(0, 0, 0, 0.08)
         /// Emoji 头像深色外观的中性灰圆底色值（非 vibrant，保证侧栏、玻璃胶囊与 popover 上一致）
         private static let avatarNeutralDark = InlineTokenRGBA(1, 1, 1, 0.14)
-        /// Emoji 头像圆底（普通动态 RGBA 色，不受系统 vibrant 混合影响）：浅色纯白、深色 14% 白；须配 `avatarNeutralBorder` 描边，统一用 `AvatarNeutralCircle`
+        /// Emoji 头像中性灰圆底（普通动态 RGBA 色，不受系统 vibrant 混合影响），统一用 `AvatarNeutralCircle`
         public static let avatarNeutralFill: Color = dynamicColor(light: avatarNeutralLight, dark: avatarNeutralDark)
-        /// Emoji 头像圆底描边：浅色 8% 黑勾出纯白圆轮廓，深色 8% 白保持同一结构
-        public static let avatarNeutralBorder: Color = dynamicColor(
-            light: InlineTokenRGBA(0, 0, 0, 0.08),
-            dark: InlineTokenRGBA(1, 1, 1, 0.08)
-        )
         /// 图标方块中性灰底（服务器图标等）：浅色 8% 黑、深色 14% 白，非 vibrant
         public static let iconTileFill: Color = dynamicColor(
             light: InlineTokenRGBA(0, 0, 0, 0.08),
@@ -892,7 +887,7 @@ public extension DS.Surface {
         }
     }
 
-    /// 全局页面底色的 AppKit 取值：浅色 sRGB #F7F6F3，深色回退原生 windowBackgroundColor
+    /// 全局页面底色的 AppKit 取值：浅色 sRGB #FFFFFF，深色回退原生 windowBackgroundColor
     static var pageBackgroundNSColor: NSColor {
         NSColor(name: nil) { appearance in
             if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
@@ -938,7 +933,7 @@ public extension DS.Surface {
         }
     }
 
-    /// 全局页面底色的 UIKit 取值：浅色 sRGB #F7F6F3，深色回退原生 systemBackground
+    /// 全局页面底色的 UIKit 取值：浅色 sRGB #FFFFFF，深色回退原生 systemBackground
     static var pageBackgroundUIColor: UIColor {
         UIColor { traits in
             if traits.userInterfaceStyle == .dark {

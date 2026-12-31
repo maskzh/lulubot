@@ -126,14 +126,12 @@ public struct BotAvatarView: View {
     }
 }
 
-/// 头像中性圆底（emoji 头像、+N 溢出、无 Bot 占位共用）：底色加圆内细描边，不改变圆形直径
+/// 头像中性灰圆底（emoji 头像、+N 溢出、无 Bot 占位共用）
 public struct AvatarNeutralCircle: View {
     public init() {}
 
     public var body: some View {
-        Circle()
-            .fill(DS.Surface.avatarNeutralFill)
-            .overlay { Circle().strokeBorder(DS.Surface.avatarNeutralBorder, lineWidth: DS.Stroke.hairline) }
+        Circle().fill(DS.Surface.avatarNeutralFill)
     }
 }
 
