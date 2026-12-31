@@ -14,7 +14,7 @@ private final class RemoteMediaDecodeSignal {
 }
 
 /// iOS 端的远程文件展示与统一媒体预览：
-/// - 按 `MediaPreviewRouter` 分派：外链交由系统打开，Markdown 走 `.pageSheet` 原生 `MarkdownFilePreviewSheet`（超大或非 UTF-8 回退 QuickLook），图片走 `.pageSheet` 原生多图预览 `ImageFilePreviewSheet`，超大文本走系统分享，其余文件走 `.pageSheet` 模态原生 `QLPreviewController`（不卸载底层对话页，消除退场闪屏）
+/// - 按 `MediaPreviewRouter` 分派：外链交由系统打开，Markdown 走 `.pageSheet` 原生 `MarkdownFilePreviewSheet`（超大或非 UTF-8 回退 QuickLook），图片与其余文件走 `.pageSheet` 模态原生 `QLPreviewController`（不卸载底层对话页，消除退场闪屏）
 /// - 头像与内联图片全程走后台 ImageIO 降采样解码与有界内存缓存，主线程零磁盘 I/O
 @MainActor
 enum RemoteMedia {
@@ -25,6 +25,12 @@ enum RemoteMedia {
     private static var loadingThumbnailPaths: Set<String> = []
     /// 当前系统 QuickLook 预览控制器代理（关闭回调自动清空）
     private static var activePreview: PreviewCoordinator?
+    /// 当前展示中的系统 QuickLook 控制器（兄弟图片后台下载完成后刷新）
+    private static weak var activePreviewController: QLPreviewController?
+    /// 上一次未完成的图片预览打开任务（快速连点时取消，避免弹出两次）
+    private static var imagePreviewOpenTask: Task<Void, Never>?
+    /// 图片预览中后台下载兄弟图片的任务集合
+    private static var imagePreviewSiblingTasks: [Task<Void, Never>] = []
     /// 提示回调（按 RemoteFiles 实例精确匹配所属连接）
     static var onToast: ((RemoteFiles?, String) -> Void)?
     /// 指定连接是否处于已连接状态（按 RemoteFiles 实例精确匹配）
@@ -89,12 +95,6 @@ enum RemoteMedia {
                 return
             }
             Task { await presentMarkdownOrFallback(localURL: url, title: name) }
-        case .imagePreview:
-            guard FileManager.default.fileExists(atPath: url.path) else {
-                onToast?(nil, missingFileMessage(displayName: name, isRemote: false))
-                return
-            }
-            presentImagePreview(items: [ImagePreviewItem(url: url, title: name)], startIndex: 0)
         case .systemShare:
             guard FileManager.default.fileExists(atPath: url.path) else {
                 onToast?(nil, missingFileMessage(displayName: name, isRemote: false))
@@ -125,8 +125,6 @@ enum RemoteMedia {
             case .failed:
                 onToast?(remoteFiles, missingFileMessage(displayName: name, isRemote: true, remoteFiles: remoteFiles))
             }
-        case .imagePreview:
-            presentImagePreview(items: [ImagePreviewItem(url: url, title: name)], startIndex: 0, remoteFiles: remoteFiles)
         case .systemShare, .systemQuickLook:
             switch await remoteFiles.fetchForPresentation(url, displayName: name) {
             case .ready(let local):
@@ -144,44 +142,75 @@ enum RemoteMedia {
         }
     }
 
-    /// 打开图片预览（支持多张左右翻页与下滑关闭）；远程图片由预览页按需下载到本地缓存并后台解码
+    /// 打开图片预览：系统 Quick Look 原生支持缩放、翻页、分享与标记；目标图先落本地缓存，兄弟图后台补齐并刷新
     static func presentImagePreview(items: [ImagePreviewItem], startIndex: Int = 0, remoteFiles: RemoteFiles = fallbackRemoteFiles) {
-        guard !items.isEmpty, let presenter = topViewController() else { return }
-        dismissActiveKeyboard()
+        guard !items.isEmpty else { return }
+        imagePreviewOpenTask?.cancel()
+        imagePreviewSiblingTasks.forEach { $0.cancel() }
+        imagePreviewSiblingTasks.removeAll()
         let clampedIndex = min(max(startIndex, 0), items.count - 1)
-        let zoomTracker = ImagePreviewZoomTracker()
-        let sheet = ImageFilePreviewSheet(
-            items: items,
-            initialIndex: clampedIndex,
-            remoteFiles: remoteFiles,
-            zoomTracker: zoomTracker,
-            onClose: { [weak presenter] in
-                presenter?.dismiss(animated: true)
+        let target = items[clampedIndex]
+        let quickLookItems = items.map { QuickLookItem(title: $0.title) }
+        // 兄弟图片已命中本地缓存的先填入，避免翻页时等待下载
+        for (index, item) in items.enumerated() where index != clampedIndex {
+            quickLookItems[index].previewItemURL = cachedImageLocalURL(for: item, remoteFiles: remoteFiles)
+        }
+        imagePreviewOpenTask = Task { @MainActor in
+            guard let localURL = await resolveImageLocalURL(for: target, remoteFiles: remoteFiles) else {
+                guard !Task.isCancelled else { return }
+                onToast?(remoteFiles, missingFileMessage(displayName: imageDisplayName(target), isRemote: remoteFiles.isRemote, remoteFiles: remoteFiles))
+                return
             }
-        )
-        let host = ImagePreviewHostingController(rootView: sheet, zoomTracker: zoomTracker)
-        host.modalPresentationStyle = .pageSheet
-        host.sheetPresentationController?.prefersGrabberVisible = true
-        presenter.present(host, animated: true)
+            guard !Task.isCancelled else { return }
+            quickLookItems[clampedIndex].previewItemURL = localURL
+            presentQuickLook(items: quickLookItems, startIndex: clampedIndex)
+            downloadRemainingImages(quickLookItems, items: items, remoteFiles: remoteFiles)
+        }
     }
 
-    /// 后台解码预览用的大图：先把本地 / HTTP 内容文件取到本地缓存，再按全屏预览规格降采样解码
-    static func loadFullImage(url: URL, remoteFiles: RemoteFiles, serverId: String? = nil) async -> (image: UIImage, localURL: URL)? {
-        let localURL: URL
-        if url.isFileURL {
-            guard let fetched = await remoteFiles.fetch(url) else { return nil }
-            localURL = fetched
-        } else {
-            guard let serverId, let fetched = await ArtifactMediaCache.localURL(for: url, serverId: serverId) else { return nil }
-            localURL = fetched
+    /// 把图片解析为本地缓存文件：本机 / 远程附件走 RemoteFiles，HTTP 制品走 ArtifactMediaCache（命中缓存即刻返回）
+    private static func resolveImageLocalURL(for item: ImagePreviewItem, remoteFiles: RemoteFiles) async -> URL? {
+        if item.url.isFileURL {
+            guard let fetched = await remoteFiles.fetch(item.url),
+                  FileManager.default.fileExists(atPath: fetched.path) else { return nil }
+            return fetched
         }
-        guard !Task.isCancelled else { return nil }
-        guard let cgImage = await PreviewImageCache.shared.loadImage(
-            for: localURL,
-            maxPixelSize: PreviewImageCache.defaultPreviewMaxPixelSize,
-            priority: .userInitiated
-        ) else { return nil }
-        return (UIImage(cgImage: cgImage), localURL)
+        guard let serverId = item.serverId else { return nil }
+        return await ArtifactMediaCache.localURL(for: item.url, serverId: serverId)
+    }
+
+    /// 仅当图片已命中本地缓存时同步返回本地文件，未命中返回 nil
+    private static func cachedImageLocalURL(for item: ImagePreviewItem, remoteFiles: RemoteFiles) -> URL? {
+        if item.url.isFileURL {
+            guard let cachedPath = remoteFiles.cached(item.url.path),
+                  FileManager.default.fileExists(atPath: cachedPath) else { return nil }
+            return URL(fileURLWithPath: cachedPath)
+        }
+        guard let serverId = item.serverId else { return nil }
+        let local = ArtifactMediaCache.cachedLocalURL(for: item.url, serverId: serverId)
+        return FileManager.default.fileExists(atPath: local.path) ? local : nil
+    }
+
+    /// 后台并发下载尚未就绪的兄弟图片，每完成一张刷新一次系统预览
+    private static func downloadRemainingImages(_ quickLookItems: [QuickLookItem], items: [ImagePreviewItem], remoteFiles: RemoteFiles) {
+        for (index, item) in items.enumerated() where quickLookItems[index].previewItemURL == nil {
+            imagePreviewSiblingTasks.append(Task { @MainActor in
+                guard !Task.isCancelled,
+                      let localURL = await resolveImageLocalURL(for: item, remoteFiles: remoteFiles),
+                      !Task.isCancelled else { return }
+                quickLookItems[index].previewItemURL = localURL
+                if let controller = activePreviewController, controller.presentingViewController != nil {
+                    controller.reloadData()
+                }
+            })
+        }
+    }
+
+    /// 图片展示名称：优先标题，缺省回退文件名
+    private static func imageDisplayName(_ item: ImagePreviewItem) -> String {
+        let trimmed = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return item.url.lastPathComponent.isEmpty ? L("图片", "Image") : item.url.lastPathComponent
     }
 
     /// 缺失或断连时的统一提示文案
@@ -269,18 +298,26 @@ enum RemoteMedia {
         presenter.present(controller, animated: true)
     }
 
-    /// 以 `.pageSheet` 弹出原生 `QLPreviewController`，避免默认 `.fullScreen` 卸载底层聊天页引起关闭闪屏
+    /// 以 `.pageSheet` 弹出单文件原生 `QLPreviewController`
     private static func presentQuickLook(localURL: URL) {
-        guard let presenter = topViewController() else { return }
+        presentQuickLook(items: [QuickLookItem(url: localURL)])
+    }
+
+    /// 以 `.pageSheet` 弹出原生 `QLPreviewController`（支持多条目与起始下标），避免默认 `.fullScreen` 卸载底层聊天页引起关闭闪屏
+    private static func presentQuickLook(items: [QuickLookItem], startIndex: Int = 0) {
+        guard !items.isEmpty, let presenter = topViewController() else { return }
         dismissActiveKeyboard()
-        let coordinator = PreviewCoordinator(url: localURL) {
+        let coordinator = PreviewCoordinator(items: items) {
             activePreview = nil
+            activePreviewController = nil
         }
         activePreview = coordinator
         let controller = QLPreviewController()
         controller.modalPresentationStyle = .pageSheet
         controller.dataSource = coordinator
         controller.delegate = coordinator
+        controller.currentPreviewItemIndex = min(max(startIndex, 0), items.count - 1)
+        activePreviewController = controller
         presenter.present(controller, animated: true)
     }
 
@@ -303,23 +340,50 @@ enum RemoteMedia {
     }
 
     private final class PreviewCoordinator: NSObject, QLPreviewControllerDataSource, @MainActor QLPreviewControllerDelegate {
-        let url: URL
+        let items: [QuickLookItem]
         let onDismiss: @MainActor () -> Void
 
-        init(url: URL, onDismiss: @escaping @MainActor () -> Void) {
-            self.url = url
+        init(items: [QuickLookItem], onDismiss: @escaping @MainActor () -> Void) {
+            self.items = items
             self.onDismiss = onDismiss
         }
 
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { items.count }
 
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
-            url as NSURL
+            items[index]
         }
 
         func previewControllerDidDismiss(_ controller: QLPreviewController) {
             onDismiss()
         }
+    }
+}
+
+/// 图片预览条目（本机 / 远程附件与 HTTP 制品共用）
+struct ImagePreviewItem {
+    let id: String
+    let url: URL
+    let title: String
+    /// 制品远程图片所属服务器稳定 ID，用于缓存分区；本机文件预览为 nil
+    let serverId: String?
+
+    init(id: String? = nil, url: URL, title: String, serverId: String? = nil) {
+        self.id = id ?? url.absoluteString
+        self.url = url
+        self.title = title
+        self.serverId = serverId
+    }
+}
+
+/// 系统 Quick Look 条目：url 可在后台下载完成后原地更新，供多图预览逐张刷新
+final class QuickLookItem: NSObject, QLPreviewItem {
+    var previewItemURL: URL?
+    var previewItemTitle: String?
+
+    init(url: URL? = nil, title: String? = nil) {
+        self.previewItemURL = url
+        self.previewItemTitle = title
     }
 }
 

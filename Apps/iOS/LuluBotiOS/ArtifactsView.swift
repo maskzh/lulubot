@@ -174,7 +174,7 @@ struct ArtifactsView: View {
         webPreviewTarget = WebPreviewTarget(id: "\(entry.id)::\(version ?? 0)", serverId: entry.serverId, reference: ref, url: url)
     }
 
-    /// 图片卡：复用原生多图预览，传当前列表中同一批图片支持左右翻页
+    /// 图片卡：复用系统 Quick Look 多图预览，传当前列表中同一批图片支持左右翻页
     private func openImage(_ entry: ArtifactEntry<ConversationModels>) {
         let imageEntries = model.visibleEntries.filter {
             ArtifactPresentation(kind: $0.meta.kind) == .image

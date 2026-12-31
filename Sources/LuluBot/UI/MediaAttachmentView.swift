@@ -36,7 +36,7 @@ final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPreviewPan
             previewMarkdownFile(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles, onMissing: onMissing)
         case .systemShare:
             presentSystemShare(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles, onMissing: onMissing)
-        case .imagePreview, .systemQuickLook:
+        case .systemQuickLook:
             previewWithSystemQuickLook(url: url, isLocal: isLocal, sourceScreenRect: sourceScreenRect, remoteFiles: remoteFiles, onMissing: onMissing)
         }
     }

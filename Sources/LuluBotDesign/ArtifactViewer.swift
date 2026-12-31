@@ -241,45 +241,10 @@ public struct ArtifactNavigationChromePlan: Equatable, Sendable {
     }
 }
 
-#if os(iOS)
-/// 将预览 Sheet 根视图底色同步为网页主背景色（与 macOS 窗口底色同构），
-/// 让 Sheet 安全区留白与顶部 Liquid Glass 按钮的色彩保持一致
-private struct ArtifactSheetBackground: UIViewControllerRepresentable {
-    let color: UIColor
-
-    func makeUIViewController(context: Context) -> ArtifactSheetBackgroundController {
-        let controller = ArtifactSheetBackgroundController()
-        controller.backgroundColor = color
-        return controller
-    }
-
-    func updateUIViewController(_ controller: ArtifactSheetBackgroundController, context: Context) {
-        controller.backgroundColor = color
-        controller.apply()
-    }
-}
-
-private final class ArtifactSheetBackgroundController: UIViewController {
-    var backgroundColor: UIColor = .systemBackground
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        apply()
-    }
-
-    /// 找到 Sheet 根控制器并同步底色（仅当自身挂在宿主控制器下时才生效）
-    func apply() {
-        var root: UIViewController? = self
-        while let parent = root?.parent { root = parent }
-        guard let root, root !== self else { return }
-        root.viewIfLoaded?.backgroundColor = backgroundColor
-    }
-}
-#endif
 
 /// Mac 与 iOS 共用的沙箱 Artifact 预览视图：
 /// - Mac 端不自绘顶栏，网页忽略顶部安全区铺满窗口顶端，由外层纯透明无标题栏的原生工具栏仅承载刷新按钮；
-/// - iOS 端采用无标题纯透明顶栏，网页铺满上下安全区，仅保留关闭与刷新按钮。
+/// - iOS 端采用无标题纯透明顶栏并保留顶部安全区，网页铺满底部，仅保留关闭与刷新按钮。
 public struct ArtifactViewerContent: View {
     public let reference: ArtifactReference
     public let url: URL
@@ -342,7 +307,8 @@ public struct ArtifactViewerContent: View {
         #if os(iOS)
         NavigationStack {
             webBody
-                .ignoresSafeArea(edges: [.top, .bottom])
+                .ignoresSafeArea(edges: .bottom)
+                .background(Color(uiColor: pageTheme?.uiColor ?? .systemBackground))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbar {
@@ -366,7 +332,6 @@ public struct ArtifactViewerContent: View {
         }
         // 始终显式传入外观（无覆写时即系统外观），保持视图结构稳定不重建 WKWebView
         .environment(\.colorScheme, chromeColorScheme)
-        .background(ArtifactSheetBackground(color: pageTheme?.uiColor ?? .systemBackground))
         .onChange(of: url) { _, _ in
             pageTheme = nil
         }

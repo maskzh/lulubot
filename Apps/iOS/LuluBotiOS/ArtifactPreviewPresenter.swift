@@ -4,7 +4,7 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// iOS 制品引用统一预览分派：按 kind 选择沙箱网页 Sheet、原生多图预览、原生视频播放或缓存后系统预览
+/// iOS 制品引用统一预览分派：按 kind 选择沙箱网页 Sheet、系统 Quick Look 图片预览、原生视频播放或缓存后系统预览
 @MainActor
 enum ArtifactPreviewPresenter {
     /// 展示制品：未知或已删除元数据按通用文件兜底
@@ -54,7 +54,7 @@ enum ArtifactPreviewPresenter {
         presenter.present(host, animated: true)
     }
 
-    /// 图片：原生图片预览（远程 HTTP 地址由预览页经 ArtifactMediaCache 下载并后台解码）
+    /// 图片：系统 Quick Look 多图预览（HTTP 地址经 ArtifactMediaCache 下载到本地缓存）
     private static func presentImage(
         reference: ArtifactReference,
         meta: ArtifactMeta?,
