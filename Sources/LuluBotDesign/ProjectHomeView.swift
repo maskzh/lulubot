@@ -132,7 +132,8 @@ public struct ProjectHomeView: View {
     }
 
     private func openRow(_ row: ProjectHomeRow, isActive: Bool, isFirst: Bool) -> some View {
-        let canComplete = isActive && !row.thread.isDefault
+        let canComplete = isActive && !row.thread.isDefault && !row.thread.isDraft && !row.isClosed
+        let canRename = isActive && session.mirror.canRenameThread(row.thread)
         return projectRowChrome(
             Button {
                 onOpenThread(row.thread)
@@ -151,7 +152,7 @@ public struct ProjectHomeView: View {
                 }
             }
             .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                if isActive {
+                if canRename {
                     Button(L("重命名", "Rename")) {
                         beginRename(row.thread)
                     }

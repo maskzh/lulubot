@@ -15,7 +15,9 @@ struct BotToolGroupsSectionView: View {
         BotToolGroupsDisclosureView(
             bot: bot,
             isExpanded: $isExpanded,
-            availableGroups: BotToolGroup.availableGroups(magpieEnabled: state.serverSettings.magpieEnabled)
+            availableGroups: BotToolGroup.availableGroups(
+                magpieEnabled: connection.session.mirror.serverSettings.magpieEnabled
+            )
         ) { group, enabled in
             state.updateBot(bot.togglingToolGroup(group, enabled: enabled), on: connection)
         }

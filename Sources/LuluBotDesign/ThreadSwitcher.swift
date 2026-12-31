@@ -39,7 +39,7 @@ public enum ThreadSwitcherMenu {
             onNewThread()
         })
         let current = items.first { $0.thread.id == currentThreadId }?.thread
-        if let onRenameCurrent, current != nil {
+        if let onRenameCurrent, let current, !current.isDefault {
             elements.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
                 onRenameCurrent()
             })

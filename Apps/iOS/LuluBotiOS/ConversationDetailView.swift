@@ -66,6 +66,7 @@ struct ConversationDetailView: View {
         let status = mirror.status(of: bot)
         let schedules = mirror.schedules(for: bot)
         let toolGroups = BotToolGroup.availableGroups(magpieEnabled: mirror.serverSettings.magpieEnabled)
+        let isDisconnected = session.isRemote && session.remoteConnected != true
         return Form {
             Section {
                 VStack(spacing: DS.Spacing.md) {
@@ -105,10 +106,13 @@ struct ConversationDetailView: View {
                     }
                 }
                 LabeledContent("Agent") {
+                    let choices = mirror.switchableAgents(for: bot)
+                    let fallbackName = mirror.agent(for: bot)?.name ?? bot.agentId
                     AgentPicker(
-                        agents: mirror.agents,
+                        agents: choices,
                         selectedId: bot.agentId,
-                        fallbackName: bot.agentId
+                        fallbackName: fallbackName,
+                        isEnabled: choices.count > 1 && !isDisconnected
                     ) { agent in
                         guard agent.id != bot.agentId else { return }
                         if mirror.isBotBusy(bot) {
@@ -138,7 +142,8 @@ struct ConversationDetailView: View {
                         OptionPicker(
                             options: options,
                             selectedId: selected,
-                            fallbackTitle: selected
+                            fallbackTitle: selected,
+                            isEnabled: !isDisconnected
                         ) { nextId in
                             let normalized: String? = nextId.isEmpty ? nil : nextId
                             guard normalized != bot.model else { return }
@@ -158,6 +163,7 @@ struct ConversationDetailView: View {
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .submitLabel(.done)
+                            .disabled(isDisconnected)
                             .onSubmit { dismissKeyboard(for: bot) }
                     }
                 }
@@ -172,7 +178,8 @@ struct ConversationDetailView: View {
                         OptionPicker(
                             options: options,
                             selectedId: selected,
-                            fallbackTitle: selected
+                            fallbackTitle: selected,
+                            isEnabled: !isDisconnected
                         ) { nextId in
                             let normalized: String? = nextId.isEmpty ? nil : nextId
                             guard normalized != bot.effort else { return }
@@ -223,12 +230,14 @@ struct ConversationDetailView: View {
                 Text(L("调整后在新会话或开启新话题后生效。", "Changes take effect in a new session or after starting a new topic."))
             }
             if !schedules.isEmpty {
-                scheduleSection(for: bot, schedules: schedules)
+                scheduleSection(for: bot, schedules: schedules, isDisconnected: isDisconnected)
             }
-            Section {
-                Button(L("删除 Bot", "Delete Bot"), role: .destructive) {
-                    dismissKeyboard(for: bot)
-                    isConfirmingDelete = true
+            if !bot.isLead {
+                Section {
+                    Button(L("删除 Bot", "Delete Bot"), role: .destructive) {
+                        dismissKeyboard(for: bot)
+                        isConfirmingDelete = true
+                    }
                 }
             }
         }
@@ -258,7 +267,7 @@ struct ConversationDetailView: View {
             saveAllEditableFields(bot)
         }
         .alert(
-            L("切换 Agent？", "Switch Agent?"),
+            L("切换为 \(pendingAgent?.name ?? "")？", "Switch to \(pendingAgent?.name ?? "")?"),
             isPresented: Binding(get: { pendingAgent != nil }, set: { if !$0 { pendingAgent = nil } })
         ) {
             Button(L("切换并开启新话题", "Switch & Start New Topic")) {
@@ -293,7 +302,7 @@ struct ConversationDetailView: View {
     }
 
     /// 定时任务区块：标题左对齐；仅展示真实定时任务行，执行中/阻塞/异常状态放对应任务行右侧
-    private func scheduleSection(for bot: Bot, schedules: [BotSchedule]) -> some View {
+    private func scheduleSection(for bot: Bot, schedules: [BotSchedule], isDisconnected: Bool) -> some View {
         Section {
             ForEach(schedules) { schedule in
                 scheduleRow(schedule, activeStatus: mirror.activeRuntimeStatus(for: schedule, of: bot))
@@ -308,6 +317,7 @@ struct ConversationDetailView: View {
                         updated.scheduleAgentId = next
                         session.perform(.updateBot(updated))
                     }
+                    .disabled(isDisconnected)
                 }
             }
         }

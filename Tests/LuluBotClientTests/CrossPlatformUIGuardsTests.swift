@@ -1,0 +1,121 @@
+import Foundation
+import LuluBotClient
+import LuluBotCore
+import LuluBotDesign
+import Testing
+
+@MainActor
+@Suite("跨端 UI 守卫与状态对齐回归")
+struct CrossPlatformUIGuardsTests {
+    private static func repoFile(_ relativePath: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return try String(contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8)
+    }
+
+    @Test("ThreadSwitcherMenu 默认主会话不出现重命名和关闭，普通子会话正常出现")
+    func threadSwitcherHidesRenameForDefaultThread() {
+        let mainThread = BotThread(
+            id: "bot-1",
+            botId: "bot-1",
+            title: "主会话",
+            kind: .default,
+            status: .open
+        )
+        let subThread = BotThread(
+            id: "th-sub",
+            botId: "bot-1",
+            title: "排查会话",
+            kind: .user,
+            status: .open
+        )
+        let items = [
+            ThreadSwitchItem(thread: mainThread, unreadCount: 0, isBusy: false),
+            ThreadSwitchItem(thread: subThread, unreadCount: 0, isBusy: false),
+        ]
+
+        func actionTitles(_ model: MenuModel) -> [String] {
+            model.elements.compactMap {
+                if case .action(let action) = $0.content { return action.title }
+                return nil
+            }
+        }
+
+        let renameTitle = L("重命名", "Rename")
+        let closeTitle = L("关闭会话", "Close Session")
+
+        let mainMenu = ThreadSwitcherMenu.model(
+            items: items,
+            currentThreadId: mainThread.id,
+            onSelect: { _ in },
+            onNewThread: {},
+            onRenameCurrent: {},
+            onCloseCurrent: {}
+        )
+        #expect(!actionTitles(mainMenu).contains(renameTitle))
+        #expect(!actionTitles(mainMenu).contains(closeTitle))
+
+        let subMenu = ThreadSwitcherMenu.model(
+            items: items,
+            currentThreadId: subThread.id,
+            onSelect: { _ in },
+            onNewThread: {},
+            onRenameCurrent: {},
+            onCloseCurrent: {}
+        )
+        #expect(actionTitles(subMenu).contains(renameTitle))
+        #expect(actionTitles(subMenu).contains(closeTitle))
+    }
+
+    @Test("Mac BotToolGroupsSectionView 读取当前连接的服务端 magpieEnabled")
+    func macBotToolGroupsReadsConnectionServerSettings() throws {
+        let source = try Self.repoFile("Sources/LuluBot/UI/BotToolGroupsSectionView.swift")
+        #expect(source.contains("connection.session.mirror.serverSettings.magpieEnabled"))
+        #expect(!source.contains("state.serverSettings.magpieEnabled"))
+    }
+
+    @Test("ProjectScheduleSectionView macOS 分支按 isEditable 门控定时任务操作按钮")
+    func macProjectScheduleRespectsIsEditable() throws {
+        let source = try Self.repoFile("Sources/LuluBotDesign/ProjectScheduleSectionView.swift")
+        let parts = source.components(separatedBy: "#else")
+        #expect(parts.count >= 2)
+        let macBranch = parts[1].components(separatedBy: "#endif").first ?? ""
+        #expect(macBranch.contains("if isEditable"))
+    }
+
+    @Test("BlockedPromptCard 桌面快捷键提示仅在 macOS 编译")
+    func blockedPromptShortcutHintIsMacOnly() throws {
+        let source = try Self.repoFile("Sources/LuluBotDesign/BlockedPrompt.swift")
+        let lines = source.components(separatedBy: .newlines)
+        let hintIndex = try #require(lines.firstIndex { $0.contains("↩ 允许 · esc 拒绝") })
+        let surrounding = lines[max(0, hintIndex - 3)...min(lines.count - 1, hintIndex + 4)].joined(separator: "\n")
+        #expect(surrounding.contains("#if os(macOS)"))
+        #expect(surrounding.contains("#endif"))
+    }
+
+    @Test("ProjectHomeView 滑动重命名与完成复核统一会话守卫")
+    func projectHomeSwipeActionsMatchContextMenuGuards() throws {
+        let source = try Self.repoFile("Sources/LuluBotDesign/ProjectHomeView.swift")
+        #expect(source.contains("let canComplete = isActive && !row.thread.isDefault && !row.thread.isDraft && !row.isClosed"))
+        #expect(source.contains("let canRename = isActive && session.mirror.canRenameThread(row.thread)"))
+    }
+
+    @Test("iOS Bot 详情隐藏总管删除、过滤可切 Agent 并支持断连禁用")
+    func iosConversationDetailGuards() throws {
+        let source = try Self.repoFile("Apps/iOS/LuluBotiOS/ConversationDetailView.swift")
+        #expect(source.contains("if !bot.isLead {"))
+        #expect(source.contains("mirror.switchableAgents(for: bot)"))
+        #expect(source.contains("mirror.agent(for: bot)?.name ?? bot.agentId"))
+        #expect(source.contains("isEnabled: choices.count > 1 && !isDisconnected"))
+        #expect(source.contains("切换为 \\(pendingAgent?.name ?? \"\")？"))
+    }
+
+    @Test("iOS 聊天页区分归档状态变化并在已连接无菜单项时隐藏更多按钮")
+    func iosChatViewControllerArchiveAndTrailingMenuGuards() throws {
+        let source = try Self.repoFile("Apps/iOS/LuluBotiOS/ChatViewController.swift")
+        #expect(source.contains("lastReadOnlyProjectStatus"))
+        #expect(source.contains("if status == .connected, menuModel.isEmpty"))
+    }
+}

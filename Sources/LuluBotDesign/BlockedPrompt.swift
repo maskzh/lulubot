@@ -209,9 +209,11 @@ public struct BlockedPromptCard: View {
         switch kind {
         case .permission:
             HStack(spacing: DS.Spacing.md) {
+                #if os(macOS)
                 Text(L("↩ 允许 · esc 拒绝", "↩ Allow · esc Deny"))
                     .font(DS.Typography.shortcut)
                     .foregroundStyle(.tertiary)
+                #endif
                 Spacer(minLength: DS.Spacing.md)
                 Button { onRespond(false) } label: {
                     Text(L("拒绝", "Deny"))

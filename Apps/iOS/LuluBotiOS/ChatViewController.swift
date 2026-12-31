@@ -82,8 +82,8 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     private var lastMenuState: (showsRex: Bool, status: ServerConnectionStatus, isDefaultThread: Bool, canRename: Bool, canComplete: Bool)?
     /// 已归档项目只读提示浮层宿主（仅只读项目存在）
     private var readOnlyNoticeHost: UIHostingController<AnyView>?
-    /// 当前聊天页是否因已归档项目而只读（隐藏输入框）
-    private var lastReadOnlyProject = false
+    /// 当前聊天页只读项目的状态（区分归档中与已归档，以便文案实时刷新；活跃或非项目为 nil）
+    private var lastReadOnlyProjectStatus: ProjectStatus?
     /// 当前是否处于导航栈后台预挂载预热阶段（预热绝不可触发自动已读）
     private var isPrewarming = false
     /// 当前页面是否正处于屏幕可见状态（viewDidAppear 至 viewWillDisappear 之间）
@@ -584,11 +584,18 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
     }
 
     private func syncTargetAvailability() {
-        let exists = mirror.target(for: conversationId) != nil
-        let readOnly = mirror.isReadOnlyProjectThread(conversationId)
-        guard exists != lastTargetExisted || readOnly != lastReadOnlyProject else { return }
+        let target = mirror.target(for: conversationId)
+        let exists = target != nil
+        let project = target.flatMap { mirror.project(for: $0.thread) }
+        let readOnlyProjectStatus: ProjectStatus? = if let project, project.status != .active {
+            project.status
+        } else {
+            nil
+        }
+        let readOnly = readOnlyProjectStatus != nil
+        guard exists != lastTargetExisted || readOnlyProjectStatus != lastReadOnlyProjectStatus else { return }
         lastTargetExisted = exists
-        lastReadOnlyProject = readOnly
+        lastReadOnlyProjectStatus = readOnlyProjectStatus
         transcriptController.view.isHidden = !exists
         dockHost.view.isHidden = !exists || readOnly
         // 只读页仍保留「回到底部」用于查看历史
@@ -599,7 +606,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         view.layoutIfNeeded()
         if exists {
             contentUnavailableConfiguration = nil
-            syncReadOnlyNotice()
+            syncReadOnlyNotice(project)
         } else {
             syncReadOnlyNotice(nil)
             var config = UIContentUnavailableConfiguration.empty()
@@ -742,8 +749,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
                   mirror.project(id: projectId)?.status == .active else { return false }
             return !thread.isDefault && !thread.isDraft && thread.status == .open
         }()
-        if navigationItem.rightBarButtonItem != nil,
-           let last = lastMenuState,
+        if let last = lastMenuState,
            last.showsRex == showsRex,
            last.status == status,
            last.isDefaultThread == isDefaultThread,
@@ -788,6 +794,11 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
             title: status == .connected ? "" : status.title,
             [coreSection, openSection, finishSection]
         )
+        if status == .connected, menuModel.isEmpty {
+            navigationItem.rightBarButtonItem = nil
+            navigationItem.rightBarButtonItems = nil
+            return
+        }
         // 更多按钮兼作连接状态指示：连接中图标呼吸闪动，异常时换成空心感叹号
         let item = UIBarButtonItem(
             image: UIImage(systemName: status.isFailing ? ServerConnectionStatus.warningSymbol : "ellipsis"),

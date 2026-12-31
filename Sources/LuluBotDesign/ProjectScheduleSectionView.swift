@@ -98,30 +98,32 @@ public struct ProjectScheduleSectionView: View {
         #else
         HStack(spacing: DS.Spacing.sm) {
             scheduleRowContent(schedule, executor: executor)
-            HStack(spacing: DS.Spacing.xs) {
-                actionButton(
-                    systemName: schedule.enabled ? "pause.circle" : "play.circle",
-                    accessibilityLabel: schedule.enabled ? L("暂停定时任务", "Pause Schedule") : L("启用定时任务", "Enable Schedule"),
-                    help: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")
-                ) {
-                    session.toggleScheduleEnabled(schedule)
+            if isEditable {
+                HStack(spacing: DS.Spacing.xs) {
+                    actionButton(
+                        systemName: schedule.enabled ? "pause.circle" : "play.circle",
+                        accessibilityLabel: schedule.enabled ? L("暂停定时任务", "Pause Schedule") : L("启用定时任务", "Enable Schedule"),
+                        help: schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")
+                    ) {
+                        session.toggleScheduleEnabled(schedule)
+                    }
+                    actionButton(
+                        systemName: "bolt",
+                        accessibilityLabel: L("立即执行", "Run Now"),
+                        help: L("立即执行", "Run Now")
+                    ) {
+                        session.runScheduleNow(schedule)
+                    }
+                    actionButton(
+                        systemName: "trash",
+                        accessibilityLabel: L("删除定时任务", "Delete Schedule"),
+                        help: L("删除", "Delete")
+                    ) {
+                        pendingDelete = schedule
+                    }
                 }
-                actionButton(
-                    systemName: "bolt",
-                    accessibilityLabel: L("立即执行", "Run Now"),
-                    help: L("立即执行", "Run Now")
-                ) {
-                    session.runScheduleNow(schedule)
-                }
-                actionButton(
-                    systemName: "trash",
-                    accessibilityLabel: L("删除定时任务", "Delete Schedule"),
-                    help: L("删除", "Delete")
-                ) {
-                    pendingDelete = schedule
-                }
+                .fixedSize()
             }
-            .fixedSize()
         }
         .help(schedule.statusDetail)
         #endif
