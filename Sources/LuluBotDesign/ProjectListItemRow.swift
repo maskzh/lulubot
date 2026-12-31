@@ -115,9 +115,9 @@ public struct ProjectListItemRow: View {
         }
     }
 
-    /// 底部：左侧态势计数 + 右侧成员叠放头像组（底部对齐）
+    /// 底部：左侧态势计数 + 右侧成员头像组（上下居中对齐）
     private var metaRow: some View {
-        HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
+        HStack(alignment: .center, spacing: DS.Spacing.sm) {
             if metaSegments.isEmpty {
                 Spacer(minLength: 0)
             } else {
@@ -126,8 +126,6 @@ public struct ProjectListItemRow: View {
                     .lineLimit(1)
                     .minimumScaleFactor(DS.Typography.compactMetaMinimumScale)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    // 文本基线对齐右侧头像组可见底边（头像组外围留有描边宽度）
-                    .alignmentGuide(.bottom) { $0[.lastTextBaseline] + DS.Avatar.stackedRimWidth }
             }
             memberAvatars
         }
@@ -189,11 +187,12 @@ public struct ProjectListItemRow: View {
         return result
     }
 
-    /// 成员叠放头像组：复用共享稳定组件 `BotAvatarStack`
+    /// 成员头像组：只展示负责人（成员列表首位）头像，其余成员折叠为「+N」，复用共享稳定组件 `BotAvatarStack`
     private var memberAvatars: some View {
         BotAvatarStack(
             bots: overview.memberBots,
             avatarSize: DS.Avatar.sm,
+            maxVisible: 1,
             rimColor: DS.Surface.pageBackground
         )
     }
