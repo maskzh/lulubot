@@ -6,11 +6,16 @@
 
 ## 0. 总原则
 
-1. **组件里不写颜色值和尺寸数字**，只引用具名令牌；确实需要新值时先在 `DesignTokens.swift` 加令牌，并写中文注释说明用途。
-2. **明暗主题由令牌负责**：令牌要么基于系统语义色（`.primary`、系统分级填充、`labelColor`），要么用 `dynamicColor(light:dark:)` 给两套值；组件里**不写 `colorScheme == .dark ? … : …` 分支**。
-3. **颜色只表达语义**：品牌色表示「可推进 / 你选了它」，状态色表示运行状态，灰阶负责层级；装饰性用色只在「开始」场景出现。
-4. **尺寸按 Mac 点数书写**，iOS 在 `pt()` 里统一乘平台倍率 16/13 再取整，组件不碰倍率。
-5. `DesignTokenUsageTests` 自动守卫：裸写主按钮样式、`Color.accentColor`、内联系统填充、字面量透明度灰值、倍率换算、自建文本详情浮层、SwiftUI `Menu` 等写法都会被拦截。
+1. **对齐 Apple HIG**：颜色只用系统语义色（系统 red / orange / green / blue 与 label、分级填充会自动适配浅色、深色和增强对比度），系统控件保持原生表现，iOS 独立页面以 Apple 自家 App 为准。
+2. **组件里不写颜色值和尺寸数字**，只引用具名令牌；确实需要新值时先在 `DesignTokens.swift` 加令牌，并写中文注释说明用途。
+3. **明暗主题由令牌负责**：令牌要么基于系统语义色（`.primary`、系统分级填充、`labelColor`），要么用 `dynamicColor(light:dark:)` 给两套值；组件里**不写 `colorScheme == .dark ? … : …` 分支**。
+4. **颜色只表达语义**：品牌色表示「可推进 / 你选了它」，状态色表示运行状态，灰阶负责层级；装饰性用色只在「开始」场景出现。
+5. **尺寸按 Mac 点数书写**，iOS 在 `pt()` 里统一乘平台倍率 16/13 再取整，组件不碰倍率。
+6. `DesignTokenUsageTests` 自动守卫，以下写法都会被拦截：
+   - 颜色：内联系统分级填充、`Color(white:)`、字面量透明度灰值、组件直接写系统彩色（`.red` / `.orange` / `.green` / `.blue` 等）、写死 RGB、`Color.accentColor`；
+   - 控件：裸写 `.buttonStyle(.borderedProminent)` / `.tint(.gray)`、自建文本详情浮层、SwiftUI `Menu` / `.contextMenu`；
+   - 尺寸：内联间距 / 内边距 / 圆角 / 字号 / 宽高（≥ 2）/ 线宽数字、组件里换算平台倍率。
+   - 豁免只有三处：品牌插画调色板 `FawnFacePainter`、IM 来源贴纸 `UserMessageView`、iOS 按住说话浮层 `ChatVoiceInput`。
 
 ---
 
@@ -20,7 +25,7 @@
 
 | 令牌 | 值 | 用途 |
 |---|---|---|
-| `BrandTheme.accent` | sRGB `0.69 / 0.42 / 0.19`（与 `Assets.xcassets/AccentColor` 同值） | **T1 实心**：用户气泡、发送按钮、内容内主按钮、首字头像底、选中外环、确认勾选、光标、Markdown 链接 |
+| `BrandTheme.accent` | sRGB `0.69 / 0.42 / 0.19`，数值唯一来源 `BrandPalette`（LuluBotCore），AppKit `nsAccent` 与菜单栏位图同样引用；与 `Assets.xcassets/AccentColor` 同值 | **T1 实心**：用户气泡、发送按钮、内容内主按钮、首字头像底、选中外环、确认勾选、光标、Markdown 链接 |
 | `BrandTheme.onAccent` | 白 | 品牌实心底上的前景 |
 | `BrandTheme.userBubbleFill` | = `accent` | 用户消息气泡 |
 | `BrandTheme.subtleTintFill` | `accent.quaternary` | **T2 浅色**：Lead 身份标签底、激活的筛选 / 搜索 / 更多按钮、新动态高亮 |
@@ -57,6 +62,8 @@
 | 内容块 | `DS.Surface.blockFill` | 浅色黑 3.5% / 深色白 6% | 代码块、Markdown 表头、内容内卡片（A2UI 卡片、IM 配置面板、引导检测区）。这是唯一的固定 RGBA 填充：iOS List 单元格里的系统填充会被抬深，所以这里不用系统样式 |
 | 抬起 | `DS.Surface.fieldFill` | 浅色白 76% / 深色白 5.5% | 卡片内输入框（A2UI 文本框） |
 
+原生侧（UIKit / AppKit 视图）：文字与图标直接用系统 `label` / `secondaryLabel` / `tertiaryLabel` / `quaternaryLabel`（与 SwiftUI 前景四档同源）；浅容器底用 `DS.Surface.subtleFillUIColor`；细描边用 `label` × `DS.Stroke.subtleBorderOpacity`；页面底用 `pageBackgroundNSColor` / `pageBackgroundUIColor`。
+
 **描边：四档**
 
 | 令牌 | 值 | 用途 |
@@ -90,17 +97,27 @@
 
 **豁免**：只有两处自绘拟物材质可以写自定义灰值：IM 来源贴纸（`UserMessageView`）、iOS 按住说话浮层（`ChatVoiceInput`）。投影色不受灰阶守卫约束。
 
-### 1.3 状态色
+### 1.3 状态与提示色（`DS.StatusColor`，对齐 HIG）
 
-| 令牌 | 值 | 用途 |
+色相只表达一种意思：**蓝 = 进行中 / 提示，绿 = 可用 / 成功，橙 = 需要注意，红 = 错误 / 破坏 / 通知**。组件禁止直接写系统彩色。
+
+| 令牌 | 系统色 | 用途 |
 |---|---|---|
-| `DS.StatusColor.working` | green | 工作中 / 执行中 |
-| `DS.StatusColor.idle` | green | 空闲在线 |
-| `DS.StatusColor.blocked` | orange | 阻塞 / 等你处理 |
-| `DS.StatusColor.error` | red | 异常 / 失败 |
-| `DS.StatusColor.offline` | `.secondary` | 离线、未配置、未启用、未连接、暂停 |
+| `working` | blue（配呼吸动画） | 工作中、执行中、运行中、多会话忙碌点 |
+| `idle` | green | 空闲、在线可用（静态圆点）、定时任务已启用 |
+| `success` | green | 已连接、操作成功、下载完成 |
+| `blocked` | orange | 等你处理：等待确认、权限请求、子 Agent 阻塞、项目待确认圆点 |
+| `connecting` | orange | 连接中 / 重连中（与已连接绿、失败红构成三态） |
+| `warning` | orange | 可恢复的警告：保存 / 测试失败提示、未找到 Agent、断开、权限警示、定时任务失败汇总、谨慎操作（归档项目） |
+| `error` | red | 失败、异常、被拒绝、表单校验错误、快捷键冲突 |
+| `destructive` | red | 破坏性操作的图标与文字（删除、取消录音）；系统按钮与菜单优先用 `role: .destructive` |
+| `notificationBadge` | red | 未读数量角标（对齐系统 App 图标角标） |
+| `recording` | red | 正在录音指示 |
+| `info` | blue | 提示信息（登录 / 认证类引导） |
+| `offline` | `.secondary` | 离线、未配置、未启用、未连接、暂停 |
+| `leadStarTop` / `leadStarBottom` | 金黄渐变 | Lead 星标（仿 ⭐，不用品牌色） |
 
-> 待治理：目前仍有约 50 处直接写 `.red` / `.orange` / `.green`（错误文案、等待确认、断连、定时任务失败、删除确认、录音中）。下一步统一收进 `DS.StatusColor` 的「成功 / 警告 / 错误 / 待确认」语义档，届时更新本节。
+原生例外（保持 Apple 原生表现）：侧栏右键目标描边用系统 `controlAccentColor`（同 Finder）；`NSMenu` 破坏性菜单项用 `NSColor.systemRed`。
 
 ### 1.4 语义暖色（内联标签）
 
@@ -113,7 +130,7 @@
 | `context` 上下文 | 文件、图片、视频、音频、链接、截图、选区、引用 | 暖石 | 暖米灰 |
 | `composerPillSpec` 输入框胶囊 | 输入框里所有内联胶囊 | 中性灰（靠 SF Symbol 区分类型） | 中性浅灰 |
 
-其他专用色：列表左右滑 `DS.SwipeAction`（`primary` 品牌色 / `toggle` 靛蓝 / `neutral` 灰，删除用系统 `role: .destructive`）；主动推送 Callout `DS.Proactive.barColor`（品牌色 + 不透明度）；Lead 星标金黄渐变（`StatusBadge`，待收成具名令牌）。
+其他专用色：列表左右滑 `DS.SwipeAction`（`primary` 品牌色 / `toggle` 靛蓝 / `neutral` 灰，删除用系统 `role: .destructive`）；主动推送 Callout `DS.Proactive.barColor`（品牌色 + 不透明度）。
 
 ---
 
@@ -123,17 +140,20 @@
 |---|---|---|
 | 间距 | `DS.Spacing` | `xxs 2 / xs 4 / sm 6 / md 8 / lg 10 / xl 12 / xxl 16 / section 20 / xxxl 24` |
 | 对话流间距 | `DS.TranscriptGap` | 块内 10、同一发言人 6、换发言人 / 跨任务 16、分隔 16；只能通过 `TranscriptSpacing.gap(prev, next)` 取 |
-| 圆角 | `DS.Radius` | `xs 6 / sm 8 / md 10 / lg 12 / xl 14 / popover 16 / panel 20 / bubble 18（胶囊高 36 的一半）` |
-| 字号 | `DS.FontSize` | `xs 11 / sm 11.5 / md 12.5 / base 13 / lg 14 / xl 16`；其余用系统语义字号 |
+| 圆角 | `DS.Radius` | `xs 6 / sm 8 / md 10 / lg 12 / xl 14 / xxl 16 / panel 20 / bubble 18（胶囊高 36 的一半）`；浮动菜单外框另见 `DS.Popover.cornerRadius` |
+| 字号 | `DS.FontSize` | `xs 11 / md 12.5 / base 13 / lg 14 / xl 16`（iOS 换算为 14 / 15 / 16 / 17 / 20，原 11.5 档已并入 xs）；正文、标题、列表等一律用系统语义字号（支持动态字体），只有卡片、角标、键帽等需要精确对齐的紧凑元素才用 `DS.FontSize` |
 | 行距 | `DS.Typography` | `lineSpacing 3`、`codeLineSpacing 2`；`shortcut` 为等宽数字的键帽字体 |
 | 头像 | `DS.Avatar` | `xs 16 / sm 20 / md 24 / lg 28 / xl 36 / chatList 39 / sheet 48 / empty 56 / detail 88` |
-| 控件 | `DS.Control` | 胶囊高 36、发送按钮 26、行内图标按钮 22、回复操作 20、页签 40×28、未读角标高 16 |
+| 控件 | `DS.Control` | 胶囊高 36、发送按钮 26、行内图标按钮 22、回复操作 20、页签 40×28、未读角标高 16、状态圆点 7、设置图标容器 24、设置 Agent 图标 20、节点图标 32、状态小胶囊高 26 |
+| 描边线宽 | `DS.Stroke` | `thin 0.5 / hairline 0.75 / dividerWidth 1 / focus 1.5 / selectionRing 2 / dropRing 3` |
 | 气泡 | `DS.Bubble` | 内边距 13×9 |
 | 浮层 | `DS.Popover` | 外框圆角 12（iOS 34）、内边距 6，行圆角 = 外框 − 内边距（同心） |
 | 布局 | `DS.Layout` | 卡片宽 260–460、图片最大 360×260（iOS 宽 276）、Sheet 宽高比例与上下限 |
 | 动效 | `DS.Motion` | `quick 0.18`、`standard 0.22`、`popover` / `morph` 弹簧、`hover 0.12`、`jumpFlash 0.9s`；都要经过 `DS.Motion.resolve(_:reduceMotion:)` |
 
-不在档位上的值就近取档（3→2、5→4）。
+- 不在档位上的值就近取档（3→2、5→4）；组件里的具名常量（如 `A2UIMetrics`）取值也要来自 DS。
+- **同心圆角**（HIG）：嵌套形状的内圆角 = 外圆角 − 内边距，例如浮动菜单行 `DS.Popover.rowCornerRadius = cornerRadius − containerPadding`、输入胶囊 18 = 发送按钮半径 13 + 边距 5、`@` 菜单空态内边距 = `containerPadding + rowHorizontalPadding`。
+- iOS 独立页面（对话列表、服务器设置）里对齐 Apple 自家 App 的列表边距与行距保留 iOS 原生点数（如 `BotListRowMetrics`），不强行套 Mac 档位。
 
 ---
 
@@ -144,6 +164,7 @@
 | 组件 | 规范 |
 |---|---|
 | `.brandProminentButtonStyle()` | 内容内唯一的主按钮样式（品牌实心）；系统默认按钮仍跟随用户的系统强调色 |
+| `.neutralBorderedButtonStyle()` | 中性次要按钮（拒绝、退出登录）：系统 bordered 灰底，标签文字用 `.primary` |
 | `RoleBadge(title:kind:)` | 身份标签：lead = `accent` + `subtleTintFill`；member = `.secondary` + `infoBadgeFill` |
 | `ServerIconTile(icon:isSelected:)` | 服务器图标格子：选中 = `accent` + `selectionTintFill`，不加描边；未选中为中性 |
 | `UnreadCountBadge(count:)` | 未读数角标，上限 99+；当前激活的 Tab / 分段 / 展开的项目不显示 |
@@ -154,7 +175,7 @@
 | `ToastCapsule` | 轻提示胶囊，从顶栏下方居中滑入 |
 | `NoticeBanner` | 卡片内的提示条 |
 | `BlockedPromptCard` / `BlockedPromptDock` | 等待处理浮层：选项行用 `subtleFill` |
-| `InlineA2UISurfaceCard` | A2UI 交互卡片：`blockFill` 底 + `subtleBorder` + `divider` 分割；角标用 `infoBadgeFill` |
+| `InlineA2UISurfaceCard` | A2UI 交互卡片：`blockFill` 底 + `subtleBorder` + `divider` 分割；状态角标无描边（「已提交」`accent` + `subtleTintFill`，其余 `.secondary` + `infoBadgeFill`）；校验错误用 `StatusColor.error` |
 | `MediaCards` / `ArtifactCards` | 媒体 / 文件 / 制品卡片：默认 `subtleBorder`，悬停 `hoverBorder`，占位 `placeholderFill`，压图文字用 `mediaScrim` |
 | `MentionMenuView` | `@` 菜单，唯一保留的自绘浮层（同心圆角 + `menuHighlightFill`） |
 | `BotSessionHeader` / `GroupSessionHeader` | 顶部 Liquid Glass 胶囊会话标题 |
@@ -178,5 +199,5 @@
 ### 3.3 平台约定
 
 - **Mac**：长列表用 `NSTableView` 承载 SwiftUI 行；菜单一律用原生 `NSMenu`；浮层用 `.anchoredPanel`；窗口滚动边缘柔化用 `EdgeFade`。
-- **iOS**：独立页面以 Apple 自家 App 为准；原生分组表单保持系统灰底；通栏 `.plain` 列表配 `pageBackground`。
+- **iOS**：独立页面以 Apple 自家 App 为准；原生分组表单（`Form` / `.insetGrouped`）保持系统分组灰底；通栏 `.plain` 列表用 `.scrollContentBackground(.hidden)` + `.background(DS.Surface.pageBackground)` + 行 `.listRowBackground(...)`。
 - **Liquid Glass**：输入框 `+` 按钮与输入胶囊不放进同一个 `GlassEffectContainer`；浮层修饰符不挂在容器里面。

@@ -67,26 +67,10 @@
 **尺寸令牌与平台倍率（类似 Tailwind 的档位表）**：
 - 令牌一律按 Mac 点数书写，iOS 的平台倍率（`ChatFontSize.platformScale`，16/13）只在 `DesignTokens.swift` 的私有 `pt()` 里换算一次并四舍五入取整（macOS 原样保留精确点数）。局部尺寸按倍率缩放取整，视口容器宽度（`popoverWidth` / `imageMaxWidth` / `tableCellMaxWidth` 等）按 iOS 可用屏宽封顶（通过 `#if os(iOS)` 收敛基准点值，保证不撑破 375pt iPhone 屏宽）。组件（`LuluBotDesign`、`Sources/LuluBot/UI`、`Apps/iOS`）**禁止**引用 `platformScale`，也不写 `数字 * 倍率` 或手写 `16 / 13`。`DesignTokenUsageTests` 会扫描源码拦截违规。
 - 组件只引用具名令牌与共享原语：
-  - 间距用 `DS.Spacing`（2/4/6/8/10/12/16/20/24）；
+  - 间距 `DS.Spacing`、圆角 `DS.Radius`、头像 `DS.Avatar`、字号 `DS.FontSize`（仅精确字号场景，其余用系统语义字号）、行距 `DS.Typography`、气泡 `DS.Bubble`、控件 `DS.Control`、布局 `DS.Layout`、主动推送 `DS.Proactive`；档位与用途见 `docs/design-system.md` 第 2 节。嵌套圆角保持同心（内圆角 = 外圆角 − 内边距，如 `DS.Popover.rowCornerRadius`）。
   - 对话流块间距只由 `TranscriptSpacing.gap(prev, next)`（档位 `DS.TranscriptGap`：块内 / 同一发言人连续 / 消息之间（换发言人、跨任务统一）/ 分隔）给出，两端共用，采用「内容块零内边距、间距全用外补」模型：Builder 把相邻块间距按 `splitTop` / `splitBottom` 对半写入上行 `bottomPadding` 与下行 `topPadding`（总和恒等于原间距），首行顶部取列表顶部留白一半，末行下外补由两端列表按尾部上下文（尾行 / 操作栏 / 列表底）用 `splitBottom(listBottomInset)` 补齐，剩余一半作为列表外边距；尾行与列表首尾留白由两端列表调用同一组函数（测量与显示共用）；回复长按预览与定位高亮只框内容块容器（块 + 自身上下外补，不含列表首尾外边距）；Mac 悬停操作栏行计入其后的间距；
-  - 圆角用 `DS.Radius`（浮动菜单行圆角 `DS.Popover.rowCornerRadius` 由 `cornerRadius - containerPadding` 派生，保证双端数学同心）；
-  - 头像用 `DS.Avatar`（16/20/24/28/36/39/48/56/88）；
-  - 全局页面底色用 `DS.Surface.pageBackground`（`#if canImport(UIKit)` 取 `pageBackgroundUIColor`，`#if canImport(AppKit)` 取 `pageBackgroundNSColor`）：浅色为 sRGB `#FCFCFC`（替代刺眼纯白），深色自动回退原生 `.systemBackground` / `.windowBackgroundColor`；iOS 通栏 `.plain` 列表须配合 `.scrollContentBackground(.hidden)` + `.background(...)` + 行 `.listRowBackground(...)`，原生分组表单（`Form` / `.insetGrouped`）保持系统原生分组灰底不动；
-  - 卡片、角标等需要精确字号的地方用 `DS.FontSize`（11/11.5/12.5/13/14/16），其余用系统语义字号；
-  - 行距用 `DS.Typography.lineSpacing` / `codeLineSpacing`；
-  - 气泡用 `DS.Bubble`；
-  - 控件尺寸用 `DS.Control`；
-  - 内容宽高上限与少量专用尺寸用 `DS.Layout`；
-  - 主动推送 / 定时任务 Callout 样式用 `DS.Proactive`；
-  - 内联标签三大暖色语义层级（协作 / 能力 / 上下文）的跨平台明暗色板统一用 `DS.SemanticColor`；
-  - **灰阶（中性色）只走一条梯度**，不在组件里调透明度、不按 `colorScheme` 手写明暗分支（`.primary` 与系统分级填充已自带明暗适配），`DesignTokenUsageTests` 守卫（禁止内联 `.fill.primary…quinary`、`Color(white:)`、以字面量调透明度的 `primary` / `secondary` / `white` / `black` / `gray`；具名常量与投影色除外，自绘拟物材质只豁免 IM 来源贴纸 `UserMessageView` 与 iOS 按住说话浮层 `ChatVoiceInput`）：
-    - 前景只用系统四档 `.primary` / `.secondary` / `.tertiary` / `.quaternary`（正文 / 次要说明与未选中图标 / 占位图标与未勾选框 / 极弱提示），不写 `.primary.opacity(x)`；
-    - 填充分三档（系统分级填充，Mac / iOS、浅色 / 深色各自由系统给值，层级恒定）：最浅 `subtleFill` / `hoverFill`（`.fill.quaternary`，内容内静态浅容器与悬停）→ 中 `infoBadgeFill` / `placeholderFill` / `iconHoverFill` / `pressedFill` / `menuHighlightFill`（`.fill.tertiary`，信息徽标与快捷键键帽、加载占位与骨架、图标按钮悬停、按下、菜单高亮）→ 深 `sidebarSelectionFill`（`.fill.secondary`，侧栏选中）；
-    - 内容块底 `DS.Surface.blockFill`（代码块、表头、内容内卡片：A2UI 卡片、配置面板、引导检测区）是唯一的固定 RGBA 填充（浅色黑 3.5% / 深色白 6%，避免 iOS List 单元格里系统填充被抬升变深），与最浅档同属一级，不要在其上再叠中档徽标以外的灰底；卡片内输入框抬起底用 `fieldFill`（浅色白 76% / 深色白 5.5%）；
-    - 不透明中性面：`pageBackground` / `sidebarBackground` / `sidebarSegmentTrackFill` / `sidebarSegmentFill` / `groupedCardBackground` / `artifactCoverFill`；
-    - 描边由浅到深：`DS.Stroke.divider`（0.06，卡片 Header 分割、侧栏分割 `sidebarSeparator`）→ `subtleBorder`（0.10，卡片 / 徽标 / 键帽细描边）→ `controlBorder`（0.12，输入框、搜索框、未选中 chips）→ `hoverBorder`（0.22，悬停描边）；
-    - 压在图片 / 视频上的深色蒙层统一 `DS.Surface.mediaScrim`（黑 55%，明暗一致）；非运行态圆点（未配置 / 未启用 / 未连接 / 暂停）统一 `DS.StatusColor.offline`；
-    - 新场景先就近归入上述档位，确实不够再在 `DesignTokens.swift` 加具名令牌（附中文用途注释），不要在组件里新造灰值。
+  - **颜色只走令牌、明暗由令牌负责**（对齐 Apple HIG，只用系统语义色与 `dynamicColor` 双值令牌，组件里不写 `colorScheme` 分支）：品牌色走 `BrandTheme`（数值唯一来源 `BrandPalette`）；灰阶前景只用系统四档 `.primary/.secondary/.tertiary/.quaternary`，填充 / 描边 / 蒙层走 `DS.Surface` / `DS.Stroke` 梯度；状态与提示色走 `DS.StatusColor`（工作中 = 系统蓝、空闲 / 成功 = 绿、等你处理 / 警告 = 橙、错误 / 破坏 / 通知角标 = 红、提示 = 蓝、离线 = secondary）；内联标签走 `DS.SemanticColor`。完整色板与场景见 `docs/design-system.md` 第 1 节。
+  - `DesignTokenUsageTests` 守卫：禁止内联系统分级填充、`Color(white:)`、字面量透明度灰值、组件直接写系统彩色、写死 RGB（品牌插画 `FawnFacePainter` 除外）、裸写 `.tint(.gray)` / `.borderedProminent` / `Color.accentColor`，以及内联间距 / 内边距 / 圆角 / 字号 / 宽高 / 线宽数字；自绘拟物材质只豁免 IM 来源贴纸 `UserMessageView` 与 iOS 按住说话浮层 `ChatVoiceInput`。
   - 「点击查看原文 / 全文」类文本详情弹窗只能用统一入口（`TextDetailPopover.swift`）：SwiftUI 视图用 `.textDetailPopover(isPresented:text:header:)` / `.textDetailPopover(token:)`（Mac 经窗口级 `MacSheetPresenter` 呈现居中原生 Sheet，iOS 可拖动高度的 sheet），Mac 气泡 / 输入框 NSTextView 里的胶囊用 `MacTextDetailSheet.present(...)`（同一个 `MacSheetPresenter` 与内容视图）；Mac Sheet 顶部关闭按钮与拷贝按钮同排并支持 Esc，禁止自建 NSPanel 浮层或在其它文件直接构造 `TextDetailPopover`（`DesignTokenUsageTests` 守卫）。拷贝图标按钮统一复用 `CopyIconButton`（文案统一用「拷贝 / 已拷贝」，拷贝后同色打勾）。
   - 对话里「点开看详情」（过程步骤、已提交卡片）统一用 `.transcriptDetail(...)`：Mac 经窗口级 `MacSheetPresenter` 呈现居中 Sheet（不挂到 NSTableView cell 的 NSHostingView 上），iOS sheet，**不在对话里原地展开**（原地改行高会与贴底、行高测量、列表动画打架）；已提交卡片在对话里只显示标题与提交内容摘要（`BotSurface.submissionSummary`）。
   - **Mac 居中弹窗统一用原生 Sheet**：Bot 详情（`BotInfoSheet`）、项目信息（`ProjectInfoSheet`）、新建项目、快捷键一览与对话内 / 文本详情 Sheet 均走 `.macSheet` / `MacSheetPresenter`；支持点击 Sheet 外遮罩关闭（共享 `MacSheetBackdropDismissMonitor`，仅在 Sheet 可见、`attachedSheet == nil`、事件命中父窗口且落点在 Sheet 外时关闭并吞掉事件，不误拦菜单与嵌套确认框），尺寸按 `MacSheetSizing` 三档（`.detail` / `.form` / `.compact`）随父窗口尺寸等比伸缩，受上下限与安全边距封顶，呈现期间父窗口缩放时实时跟随（`MacSheetPresenter` / `MacSheetLayout`）。仅设置页「更换服务端图标」小网格 `.popover` 与 `@` 提及 `AnchoredPanel` 保留。
@@ -95,11 +79,7 @@
 - **Mac 可滚动长列表统一用原生 `NSTableView` 承载，单元格托管轻量响应式 SwiftUI 行**（如侧栏统一表格 `SidebarTableController`、对话流 `TranscriptTableController`）：表格只观察行序列结构并做增量更新，行内容由各自单元格自行订阅，行高按行种类确定 / 缓存；`ScrollView + LazyVStack` 只用于短列表或不滚动的内容。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
-   - 品牌色只通过 `BrandTheme` 的语义令牌使用，界面里不直接写颜色值；分三档（**T1 主操作 / T2 选中与身份 / 禁区**），品牌色出现的地方要么能点了推进任务（T1），要么表示「你选了它」（T2）。浅色变体用系统分级样式从 `accent` 派生（`quaternary` / `secondary`，与系统带色控件同一算法），不写死不透明度：
-     - **T1 实心** `accent` / `onAccent`：用户消息气泡、发送按钮、内容内主按钮（统一用 `.brandProminentButtonStyle()`，禁止裸写 `.buttonStyle(.borderedProminent)` 与 `Color.accentColor`，`DesignTokenUsageTests` 守卫）、首字头像底色、选中外环、勾选/已授权等确认图标、光标、Markdown 链接；
-     - **T2 浅色** `subtleTintFill`（`accent.quaternary`，与系统带色按钮底色一致）、`selectionTintFill`（浅色外观为 `quaternary`，深色外观为 `tertiary`，保证暗色下的辨识度）、`tabPillFill`（`DS.Surface.tabPillFill`）、前景 `accent`：选中（列表选项、设置页签、服务器图标格子）、激活（筛选 / 搜索 / 更多按钮）、Lead / 负责人身份标签（共享 `RoleBadge`：lead 用 `accent` + `subtleTintFill`，member 用 `.secondary` + `DS.Surface.infoBadgeFill`）、新动态提醒（`BotThreadBadge` 有动态时的高亮、会话切换器未读数与当前项勾选）；
-     - `focusRing`（`accent.secondary`）：自绘控件（如问卷「其他」行）的聚焦描边；
-     - **禁区（一律移出品牌色）**：① 运行状态（工作中 / 执行中 / 忙碌 / 阻塞 / 异常 / 空闲 / 离线）统一走 `DS.StatusColor`（`working` / `blocked` / `error` / `idle` / `offline`）；② 数量 / 信息类徽标（定时任务数、子代理数、多话题数默认态）用 `.secondary` + `DS.Surface.infoBadgeFill`；③ 制品类型图标与视频 / 网页 / 图片封面占位一律中性占位（`artifactCoverFill` / `infoBadgeFill` + `.secondary`）；④ 悬停态用 `DS.Surface.hoverFill`（中性 `.fill.quaternary`）；⑤ 大面积装饰填充（斑点只出现在「开始」场景，这条不变）。
+   - 品牌色只通过 `BrandTheme` 语义令牌使用，分 **T1 主操作（实心 `accent`）/ T2 选中与身份（`subtleTintFill` / `selectionTintFill` / `tabPillFill`）/ 禁区**：运行状态、数量与信息徽标、制品类型图标与封面占位、悬停态、大面积装饰一律不用品牌色。浅色变体用系统分级样式从 `accent` 派生，不写死不透明度。各档具体用在哪里见 `docs/design-system.md` 1.1。
    - 共享组件与跨端对齐：服务器图标选择格子统一用 `ServerIconTile`（选中 = `accent` 图标与文字 + `selectionTintFill`，**不加描边**；未选中 = 中性图标与文字 + 中性浅底）；身份标签统一用 `RoleBadge`；内容内主按钮统一用 `.brandProminentButtonStyle()`；引用跳转高亮双端统一为「框住内容块容器，用品牌浅底短闪并按 `DS.Motion.jumpFlash` / `jumpFlashDuration` 淡出」。
    - **系统控件的聚焦环 / 开关 / 默认按钮颜色由 App 强调色统一**：`AppBundle/Assets.xcassets` 的 `AccentColor`（Info.plist `NSAccentColorName`，`build-app.sh` 用 actool 编译）与 `BrandTheme.accent` 同值。输入框直接用系统 `.roundedBorder`，不要自绘聚焦环；开启键盘导航时所有可聚焦控件的系统焦点环也随之为品牌色。我们自己的内容内主操作按钮固定用 `.brandProminentButtonStyle()`（Mac 系统控件默认按钮仍尊重用户系统强调色）。
    - **严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件；需要品牌色的控件单独使用上述令牌。
@@ -139,17 +119,7 @@
    - 悬停浅底：整行 / 胶囊 / 标签 / 头像 / 侧栏行统一 `DS.Surface.hoverFill`（`.fill.quaternary` 中性浅灰，与侧栏悬停统一，深浅色自适应），过渡 `DS.Motion.hover`（0.12s 淡入淡出）；图标按钮同系统用中性 `DS.Surface.iconHoverFill`（`.fill.tertiary`），即时出现不做淡入。只在 SwiftUI 里用，不要转成 `CGColor` 塞进 CALayer。共享入口在 `DesignModifiers.swift`，新增可点击元素按类套用，禁止内联 `@State isHovering` 重写。
    - 通用：按下、禁用沿用 `.buttonStyle(.plain)` / 系统样式自带表现（禁用时不显示悬停）；键盘焦点用系统焦点环（品牌色，见第 1 条）；光标保持箭头，只有链接类用链接光标（SwiftUI 用 `.pointerStyle(.link)`；气泡里可打开的微胶囊是原生 `InlinePillView`，用 cursor rect）。
 
-   | 类别 | 示例 | 悬停 | 选中 | 共享入口 |
-   | --- | --- | --- | --- | --- |
-   | 图标按钮 | 侧栏快捷键 / 设置、卡片与面板的终端 / 停止 / 拷贝、文件卡片「在访达中显示」、Bot 信息浮层的编辑 / 完成 / 定时任务操作、子 Agent 行操作、回复悬停栏「查看过程」、重试 | 圆形中性灰底（即时）+ 前景 secondary→primary（标签显式前景色优先）；标签须有固定方形热区，行内小图标统一 `DS.Control.smallIconButtonSize`（22pt），侧栏、卡片等大场景 24–36pt | — | `.hoverIconButton()` |
-   | 文字按钮 / 行内小图标 | 「查看终端内容」、「不回答」、代码块复制、嵌在输入框内的小图标（显示密码、快捷键槽位清除）、弹窗关闭 | 只提亮前景 secondary→primary，不加底 | — | `.hoverTextButton()` |
-   | 可点击整行 / 胶囊 / 标签 / 头像 | 问卷选项行（`DS.Radius.sm`）、引导页 Agent 行、设置分页标签（`Capsule`）、Bot 间消息胶囊、「加载更早消息」、侧栏 Bot 头像与项目 / 会话行（`Circle` / 胶囊） | 按元素自身形状铺中性浅灰底（`DS.Surface.hoverFill`），不改前景 | 选中用各自既有样式（`selectionTintFill` / `tabPillFill` / 品牌色外环），选中时不叠加悬停底 | `.hoverRow(in:isSelected:)` |
-   | 自绘浮动浮层行（`@` 提及） | `@` 菜单 | 悬停即移动高亮（与键盘选中同一态） | 中性浅灰 `DS.Surface.menuHighlightFill` | `.popoverRowSurface(isSelected:)` |
-   | Liquid Glass 按钮 | 侧栏 `+`、输入框 `+` / 停止、顶栏返回 / 权限警示 / 会话·更多、独立窗口顶栏置顶 / 更多（玻璃胶囊内）、回到底部 | 玻璃按钮（含放在玻璃胶囊 / 容器里的按钮）不加自绘悬停，只用 `.glassEffect(.regular.interactive())` 的按下反馈 | — | — |
-   | 输入胶囊 | 底部输入框 `field` | 交互玻璃（见第 2 条），按下放大反馈，不加自绘悬停；聚焦只由文字光标体现 | — | — |
-   | 媒体 / 文件卡片 | 图片、视频、文件、音频卡片 | 描边 `DS.Stroke.hoverBorder`，按需浮现操作图标 | — | `.hairlineBorder(color:)` |
-   | 链接 | 已发送气泡里的附件 / 链接微胶囊 | 底色加深 + 链接光标 | — | `InlinePillActions`（原生 `InlinePillView` 执行） |
-   | 系统控件 | 默认 / bordered 按钮、`Menu`、`Toggle`、`Picker`、菜单栏菜单 | 系统自带，不改 | 系统自带 | — |
+   - 各类可点击元素（图标按钮 / 文字按钮 / 整行与胶囊 / 浮层行 / Liquid Glass / 媒体卡片 / 链接 / 系统控件）的悬停与选中表现、共享入口（`.hoverIconButton()` / `.hoverTextButton()` / `.hoverRow(in:isSelected:)` / `.popoverRowSurface(isSelected:)` / `.hairlineBorder(color:)`）见 `docs/design-system.md` 3.2，新增可点击元素按类套用。
 
 9. **iOS 独立页面（对话列表、服务器设置）以 Apple 自家 App 为准，不自创样式**
    - **先找参照再动手**：对话列表对照「信息」，状态提示对照「邮件」，设置对照「设置」。系统已有的控件和写法直接用，不自己拼一个「差不多」的。改完在模拟器截图，和参照 App 并排对比。
