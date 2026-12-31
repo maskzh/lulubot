@@ -8,6 +8,13 @@ public struct ProjectListItemRow: View, Equatable {
     let data: ProjectListItemData
     /// 多服务器且未按单服筛选时展示在元信息末尾的服务器名
     let serverName: String?
+    /// 项目名字号：介于 headline（17pt）与 title3（20pt）之间，随动态字号按 headline 等比缩放
+    @ScaledMetric(relativeTo: .headline) private var titleFontSize: CGFloat = 18.5
+
+    /// 只按展示数据判等（动态字号变化由环境触发重建，不参与判等）
+    nonisolated public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.data == rhs.data && lhs.serverName == rhs.serverName
+    }
 
     public init(data: ProjectListItemData, serverName: String? = nil) {
         self.data = data
@@ -44,11 +51,11 @@ public struct ProjectListItemRow: View, Equatable {
         .contentShape(Rectangle())
     }
 
-    /// 头部：项目名 + 最近活跃时间；项目名用大一档字号，与下方同为主色的工作中动态拉开层级
+    /// 头部：项目名 + 最近活跃时间；项目名比 headline 略大，与下方同为主色的工作中动态拉开层级
     private var headerRow: some View {
         HStack(alignment: .center, spacing: DS.Spacing.md) {
             Text(project.name)
-                .font(.title3.weight(.semibold))
+                .font(.system(size: titleFontSize, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .layoutPriority(1)
