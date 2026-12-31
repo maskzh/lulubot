@@ -119,11 +119,11 @@ public struct ProjectInfoView: View {
                             Button {
                                 pendingLeadChange = member
                             } label: {
-                                Text(L("设为负责人", "Make Lead"))
-                                    .font(.caption)
+                                Image(systemName: "star")
+                                    .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.borderless)
-                            .tint(BrandTheme.accent)
+                            .tint(.secondary)
                             .accessibilityLabel(L("将「\(member.bot.name)」设为负责人", "Make \(member.bot.name) Lead"))
                         }
                         if member.role == .invited, project.status == .active {
