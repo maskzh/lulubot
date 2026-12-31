@@ -43,7 +43,7 @@ struct SidebarConversationRow: View, Equatable {
         .buttonStyle(.plain)
         .help(help)
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
-        .hoverSidebarRow(in: shape, isSelected: isSelected)
+        .hoverRow(in: shape, isSelected: isSelected)
     }
 
     private var rowContent: some View {
@@ -132,7 +132,7 @@ struct SidebarProjectRow: View, Equatable {
         .buttonStyle(.plain)
         .help(helpText)
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
-        .hoverSidebarRow(in: shape, isSelected: isSelected)
+        .hoverRow(in: shape, isSelected: isSelected)
     }
 
     private var helpText: String {
@@ -215,7 +215,7 @@ struct SidebarFilterRow: View {
         }
         .buttonStyle(.plain)
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
-        .hoverSidebarRow(in: shape, isSelected: isSelected)
+        .hoverRow(in: shape, isSelected: isSelected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

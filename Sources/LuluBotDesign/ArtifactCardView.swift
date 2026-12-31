@@ -50,15 +50,10 @@ private struct ArtifactLinkCard: View {
     private var leadingVisual: some View {
         if presentation == .video {
             ZStack {
-                LinearGradient(
-                    colors: [BrandTheme.accent, BrandTheme.accent.opacity(0.55)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                Image(systemName: "play.circle.fill")
+                DS.Surface.artifactCoverFill
+                Image(systemName: "play.fill")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(BrandTheme.onAccent)
-                    .shadow(radius: DS.Spacing.xs)
+                    .foregroundStyle(.secondary)
             }
             .frame(width: Self.videoCoverSize, height: Self.videoCoverSize)
             .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
@@ -76,9 +71,9 @@ private struct ArtifactLinkCard: View {
         } else {
             Image(systemName: presentation.symbolName)
                 .font(.body.weight(.medium))
-                .foregroundStyle(BrandTheme.accent)
+                .foregroundStyle(.secondary)
                 .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
-                .background(BrandTheme.subtleTintFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+                .background(DS.Surface.artifactCoverFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
         }
     }
 

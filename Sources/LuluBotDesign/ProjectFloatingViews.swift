@@ -126,7 +126,7 @@ public struct ProjectInfoView: View {
                         Text(member.bot.name)
                             .lineLimit(1)
                         Spacer(minLength: DS.Spacing.sm)
-                        ProjectRoleBadge(role: member.role)
+                        RoleBadge(title: RoleBadge.projectTitle(for: member.role), kind: member.role == .lead ? .lead : .member)
                         if project.status == .active, member.role != .lead {
                             Button {
                                 pendingLeadChange = member

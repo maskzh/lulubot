@@ -224,8 +224,7 @@ public struct BlockedPromptCard: View {
                 .keyboardShortcut(.cancelAction)
                 .controlSize(.large)
                 Button(L("允许", "Allow")) { onRespond(true) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(BrandTheme.accent)
+                    .brandProminentButtonStyle()
                     .keyboardShortcut(.defaultAction)
                     .controlSize(.large)
             }
@@ -236,8 +235,7 @@ public struct BlockedPromptCard: View {
                     .controlSize(.large)
                     .onSubmit(sendAnswer)
                 Button(L("发送", "Send"), action: sendAnswer)
-                    .buttonStyle(.borderedProminent)
-                    .tint(BrandTheme.accent)
+                    .brandProminentButtonStyle()
                     .controlSize(.large)
                     .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -246,8 +244,7 @@ public struct BlockedPromptCard: View {
                 HStack {
                     Spacer(minLength: 0)
                     Button(terminalAction.handleTitle, systemImage: terminalAction.symbolName, action: terminalAction.action)
-                        .buttonStyle(.borderedProminent)
-                        .tint(BrandTheme.accent)
+                        .brandProminentButtonStyle()
                         .keyboardShortcut(.defaultAction)
                         .controlSize(.large)
                 }

@@ -78,18 +78,13 @@ public struct ArtifactCard: View {
         }
     }
 
-    /// 视频封面：品牌色渐变占位 + 中央播放图标 + 右下角时长
+    /// 视频封面：中性占位 + 中央播放图标 + 右下角时长
     private var videoCover: some View {
         ZStack {
-            LinearGradient(
-                colors: [BrandTheme.accent, BrandTheme.accent.opacity(0.55)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            Image(systemName: "play.circle.fill")
+            DS.Surface.artifactCoverFill
+            Image(systemName: "play.fill")
                 .font(.largeTitle)
-                .foregroundStyle(BrandTheme.onAccent)
-                .shadow(radius: DS.Spacing.xs)
+                .foregroundStyle(.secondary)
         }
         .overlay(alignment: .bottomTrailing) {
             if let durationMs = meta.currentVersionInfo?.durationMs, durationMs > 0 {
@@ -451,7 +446,7 @@ public struct ArtifactEmptyStateView: View {
             } actions: {
                 if let onConnectServer {
                     Button(L("连接服务端", "Connect Server"), action: onConnectServer)
-                        .buttonStyle(.borderedProminent)
+                        .brandProminentButtonStyle()
                 }
             }
         } else if activeServerFilterId != nil {
@@ -576,7 +571,7 @@ public struct ArtifactSearchRow: View {
         HStack(spacing: DS.Spacing.lg) {
             Image(systemName: ArtifactPresentation(kind: kind).symbolName)
                 .font(.callout.weight(.medium))
-                .foregroundStyle(BrandTheme.accent)
+                .foregroundStyle(.secondary)
                 .frame(width: DS.Avatar.md, height: DS.Avatar.md)
                 .background(DS.Surface.artifactCoverFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {

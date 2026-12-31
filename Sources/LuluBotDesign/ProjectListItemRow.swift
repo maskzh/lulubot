@@ -137,7 +137,7 @@ public struct ProjectListItemRow: View {
         HStack(alignment: .center, spacing: DS.Spacing.sm) {
             HStack(alignment: .center, spacing: DS.Spacing.xs) {
                 if isWorking {
-                    BreathingDot.standard(color: BrandTheme.accent)
+                    BreathingDot.standard(color: DS.StatusColor.working)
                         .frame(width: DS.Control.projectWorkingDotSize, height: DS.Control.projectWorkingDotSize)
                 }
                 metaSummary

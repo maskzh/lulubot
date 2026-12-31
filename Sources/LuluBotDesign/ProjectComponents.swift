@@ -94,24 +94,6 @@ public struct ProjectWaitingDot: View {
     }
 }
 
-/// 项目成员身份标签（负责人 / 成员）
-public struct ProjectRoleBadge: View {
-    let role: ProjectMemberKind
-    public init(role: ProjectMemberKind) { self.role = role }
-    public var body: some View {
-        Text(Self.title(for: role)).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            .padding(.horizontal, DS.Spacing.sm).padding(.vertical, DS.Spacing.xxs)
-            .background(role == .lead ? BrandTheme.subtleTintFill : AnyShapeStyle(.fill.tertiary), in: Capsule()).fixedSize()
-    }
-    /// 成员身份展示文案
-    public static func title(for role: ProjectMemberKind) -> String {
-        switch role {
-        case .lead: return L("负责人", "Lead")
-        case .projectRole, .invited: return L("成员", "Member")
-        }
-    }
-}
-
 /// 已归档项目顶部只读提示胶囊
 public struct ProjectReadOnlyNotice: View {
     let project: Project

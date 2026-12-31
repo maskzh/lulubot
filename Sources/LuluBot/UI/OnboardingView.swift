@@ -119,9 +119,8 @@ struct OnboardingView: View {
             Text(L("开始使用", "Get Started"))
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .brandProminentButtonStyle()
         .controlSize(.extraLarge)
-        .tint(BrandTheme.accent)
         .keyboardShortcut(.defaultAction)
         .disabled(selectedAgent == nil)
     }

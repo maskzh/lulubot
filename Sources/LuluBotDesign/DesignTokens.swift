@@ -21,7 +21,7 @@ public enum BrandTheme {
     public static let onAccent: Color = .white
     /// 用户消息气泡：实心品牌色
     public static let userBubbleFill = accent
-    /// 浅品牌色底：悬停高亮、页签选中、Lead 标签底衬（与系统带色按钮底色一致）。
+    /// 浅品牌色底：页签选中、Lead / 负责人身份标签底衬、选中与激活态（与系统带色按钮底色一致）。
     /// 用系统分级样式从品牌色派生（与系统带色按钮底色同一算法），随浅色 / 深色外观自动适配
     public static let subtleTintFill = AnyShapeStyle(accent.quaternary)
     /// 列表 / 浮动菜单行选中底：按外观取不同系统分级——浅色用 quaternary，
@@ -29,10 +29,8 @@ public enum BrandTheme {
     public static let selectionTintFill = AnyShapeStyle(SelectionTintStyle())
     /// 输入框聚焦描边（系统分级样式派生，与系统聚焦环同为半透明强调色）
     public static let focusRing = AnyShapeStyle(accent.secondary)
-    /// 问卷/强调卡片细描边
-    public static let cardAccentBorder = accent.opacity(0.40)
-    /// 卡片图表的系列配色：首个系列用品牌色，其余取与之协调的系统色（系统色自动适配深色外观）
-    public static let chartPalette: [Color] = [accent, .teal, .indigo, .orange, .pink, .mint, .gray]
+    /// 卡片图表的系列配色：首个系列用品牌色，其余取与之协调的系统色（系统色自动适配深色外观；避开与品牌焦糖撞色的橙色）
+    public static let chartPalette: [Color] = [accent, .teal, .indigo, .blue, .pink, .mint, .gray]
 }
 
 /// 列表选中底的外观自适应样式（见 BrandTheme.selectionTintFill）
@@ -69,6 +67,20 @@ private func pt(_ macPoints: CGFloat) -> CGFloat {
 }
 
 public enum DS {
+    /// 运行状态语义色：状态圆点、呼吸点与状态徽标专用（不占用品牌色）
+    public enum StatusColor {
+        /// 工作中 / 执行中 / 运行中：绿色（与服务器「已连接」绿点同义，表示活着、在跑）
+        public static let working: Color = .green
+        /// 阻塞等待用户处理或告警：橙色
+        public static let blocked: Color = .orange
+        /// 失败 / 异常：红色
+        public static let error: Color = .red
+        /// 空闲：绿色（静态绿点，与带呼吸动画的工作态区分）
+        public static let idle: Color = .green
+        /// 离线 / 未启动：次要文字灰
+        public static let offline: Color = .secondary
+    }
+
     /// 连续圆角阶梯（所有圆角均使用 `.continuous` 曲率，满足外圆角 = 内圆角 + 内边距的同心关系）
     public enum Radius {
         /// 键帽、微标签
@@ -335,8 +347,8 @@ public enum DS {
     public enum SwipeAction {
         /// 主操作：置顶、立即执行
         public static let primary: Color = BrandTheme.accent
-        /// 状态切换：暂停 / 启用
-        public static let toggle: Color = .orange
+        /// 状态切换：暂停 / 启用（靛蓝，避开右滑主操作的品牌焦糖色）
+        public static let toggle: Color = .indigo
         /// 中性操作：取消置顶、重命名、完成 / 关闭会话
         public static let neutral: Color = .gray
     }
@@ -366,8 +378,6 @@ public enum DS {
         )
         /// 侧栏列表选中态底色（系统中性灰，明暗自适应，不叠品牌暖色）
         public static let sidebarSelectionFill = AnyShapeStyle(.fill.secondary)
-        /// 侧栏列表悬停态浅底（系统中性浅灰，轻于选中态）
-        public static let sidebarHoverFill = AnyShapeStyle(.fill.quaternary)
         /// 侧栏顶部三段切换器外轨底色（不透明中性灰，浮动于滚动列表之上不透底）
         public static let sidebarSegmentTrackFill: Color = dynamicColor(
             light: InlineTokenRGBA(232.0 / 255.0, 232.0 / 255.0, 235.0 / 255.0, 1),
@@ -381,10 +391,12 @@ public enum DS {
         /// 浮动菜单行高亮（新建 Bot、⌘K、+、@）：中性浅灰，删除行也一样
         public static let menuHighlightFill = AnyShapeStyle(.fill.tertiary)
         public static let tabPillFill = BrandTheme.subtleTintFill
-        /// 可点击元素悬停浅底（整行、胶囊、标签、头像）
-        public static let hoverFill = BrandTheme.subtleTintFill
+        /// 可点击元素悬停浅底（整行、胶囊、标签、头像）：中性浅灰，与侧栏悬停统一
+        public static let hoverFill = AnyShapeStyle(.fill.quaternary)
         /// 图标按钮悬停浅底：中性灰，同系统图标按钮
         public static let iconHoverFill = AnyShapeStyle(.fill.tertiary)
+        /// 信息类徽标底色（定时任务数、子代理数、多话题数默认态、类型图标等）：中性浅灰，不占用品牌色
+        public static let infoBadgeFill = AnyShapeStyle(.fill.tertiary)
         /// 代码块与 Markdown 表格表头浅灰底色（Mac / iOS List 内明暗一致）
         public static let blockFill = AnyShapeStyle(BlockFillStyle())
         /// Emoji 头像浅色外观的中性灰圆底色值（非 vibrant，避免在 Liquid Glass 与 popover 上被压黑）
@@ -472,6 +484,10 @@ public enum DS {
         public static let morph: Animation = .spring(response: 0.32, dampingFraction: 0.68)
         /// 悬停反馈的短淡入淡出
         public static let hover: Animation = .easeOut(duration: 0.12)
+        /// 引用跳转高亮的淡出总时长（秒）：Mac 与 iOS 统一
+        public static let jumpFlashDuration: TimeInterval = 0.9
+        /// 引用跳转高亮淡出动画（双端统一时长与曲线）
+        public static let jumpFlash: Animation = .easeOut(duration: jumpFlashDuration)
 
         public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation {
             reduceMotion ? .easeInOut(duration: 0.15) : animation
@@ -617,8 +633,10 @@ public enum DS {
         public static let barWidth: CGFloat = pt(2.5)
         /// 左侧竖条首尾端帽圆角半径
         public static let barCornerRadius: CGFloat = barWidth / 2
+        /// 左侧竖条填充不透明度（跨平台转 NSColor / UIColor 需固定 Color 常量，无法用分级样式）
+        private static let barOpacity: Double = 0.40
         /// 左侧竖条填充色（克制的半透明品牌色）
-        public static let barColor: Color = BrandTheme.accent.opacity(0.40)
+        public static let barColor: Color = BrandTheme.accent.opacity(barOpacity)
         /// 主动推送内容相对左缘的缩进（含竖条宽度与间距）
         public static let contentIndent: CGFloat = Spacing.xl
         /// 顶部来源标签图标不透明度（略柔和，避免喧宾夺主）
@@ -815,8 +833,12 @@ public extension DS.SemanticColor {
 
 #if canImport(UIKit)
 public extension BrandTheme {
+    /// 系统 `.quaternary` 分级强调色解析出的不透明度（与 SwiftUI `accent.quaternary` 实测一致）
+    private static let subtleTintFillAlpha: CGFloat = 0.18
     /// 品牌主色的 UIKit 取值（与 `BrandTheme.accent` 同源，供 UITextView 光标与内联微胶囊绘制使用）
     static var uiAccent: UIColor { UIColor(red: 0.69, green: 0.42, blue: 0.19, alpha: 1) }
+    /// 浅品牌色底的 UIKit 取值（与 SwiftUI `subtleTintFill` 的 `.quaternary` 分级同义，供 UIKit 层绘制高亮使用）
+    static var subtleTintFillUIColor: UIColor { uiAccent.withAlphaComponent(subtleTintFillAlpha) }
 }
 
 public extension DS.Surface {

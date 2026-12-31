@@ -213,7 +213,7 @@ struct SidebarSearchArtifactCell: View {
                 .padding(.vertical, SidebarMetrics.rowVerticalPadding)
             }
             .buttonStyle(.plain)
-            .hoverSidebarRow(in: shape, isSelected: false)
+            .hoverRow(in: shape, isSelected: false)
         } else {
             Color.clear
         }
@@ -261,7 +261,7 @@ struct SidebarSearchMessageHitCell: View {
             }
             .buttonStyle(.plain)
             .disabled(!canOpen)
-            .hoverSidebarRow(in: shape, isSelected: false)
+            .hoverRow(in: shape, isSelected: false)
         } else {
             Color.clear
         }

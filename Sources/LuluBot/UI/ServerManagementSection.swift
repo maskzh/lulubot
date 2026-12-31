@@ -193,20 +193,7 @@ struct ServerManagementSection: View {
                     }
                     editingIconServerId = nil
                 } label: {
-                    VStack(spacing: DS.Spacing.xxs) {
-                        Image(systemName: icon.symbolName)
-                            .font(.system(size: DS.FontSize.base, weight: .medium))
-                        Text(icon.label)
-                            .font(.caption2)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                    .frame(width: Self.iconOptionCellWidth)
-                    .padding(.vertical, DS.Spacing.sm)
-                    .background(
-                        RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
-                            .fill(isSelected ? Color.accentColor.opacity(0.16) : DS.Surface.avatarNeutralFill)
-                    )
+                    ServerIconTile(icon: icon, isSelected: isSelected)
                 }
                 .buttonStyle(.plain)
                 .help(icon.label)

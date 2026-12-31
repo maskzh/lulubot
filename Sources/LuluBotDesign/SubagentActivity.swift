@@ -128,7 +128,7 @@ public struct SubagentActivityPanel<Actions: View>: View {
             HStack(spacing: SubagentPanelMetrics.leadingColumnSpacing) {
                 Image(systemName: "cpu")
                     .font(.system(size: SubagentPanelMetrics.headerIconFontSize, weight: .semibold))
-                    .foregroundStyle(BrandTheme.accent)
+                    .foregroundStyle(.secondary)
                     .frame(width: SubagentPanelMetrics.leadingIconSize, alignment: .center)
                 Text(L("子代理", "Subagents"))
                     .font(DS.Typography.sectionHeader)
@@ -137,14 +137,14 @@ public struct SubagentActivityPanel<Actions: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("\(subagents.count)")
                     .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(BrandTheme.accent)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .padding(.horizontal, subagents.count < 10 ? 0 : SubagentPanelMetrics.countBadgeHorizontalPadding)
                     .frame(
                         minWidth: SubagentPanelMetrics.countBadgeSize,
                         minHeight: SubagentPanelMetrics.countBadgeSize
                     )
-                    .background(BrandTheme.subtleTintFill, in: Capsule())
+                    .background(DS.Surface.infoBadgeFill, in: Capsule())
                     .fixedSize()
             }
             .padding(.horizontal, SubagentPanelMetrics.horizontalPadding)

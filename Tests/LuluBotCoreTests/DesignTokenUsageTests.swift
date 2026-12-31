@@ -62,11 +62,17 @@ struct DesignTokenUsageTests {
     private static let swipeForbiddenIconTokens = ["Label(", "systemImage:", "Image("]
     /// 列表左右滑抽屉按钮允许的 tint 来源前缀
     private static let swipeAllowedTintPrefix = "DS.SwipeAction."
+    /// 品牌色与主按钮守卫的扫描目录（SwiftPM 全部源码 + iOS App）
+    private static let brandColorScanDirectories = ["Sources", "Apps"]
+    /// 唯一允许裸写 `.buttonStyle(.borderedProminent)` 的定义文件
+    private static let brandProminentButtonDefinitionFile = "Sources/LuluBotDesign/DesignModifiers.swift"
+    /// 禁止出现的系统强调色写法
+    private static let forbiddenAccentColorToken = "Color.accentColor"
 
-    /// 枚举 UI 目录下所有 Swift 源码文件（返回相对路径与 URL）
-    private static func uiSwiftFiles() -> [(relativePath: String, url: URL)] {
+    /// 枚举指定目录下所有 Swift 源码文件（返回相对路径与 URL）
+    private static func swiftFiles(in directories: [String]) -> [(relativePath: String, url: URL)] {
         var result: [(String, URL)] = []
-        for directory in Self.uiDirectories {
+        for directory in directories {
             let base = Self.repoRoot.appendingPathComponent(directory)
             guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
             for case let url as URL in files where url.pathExtension == "swift" {
@@ -75,6 +81,11 @@ struct DesignTokenUsageTests {
             }
         }
         return result
+    }
+
+    /// 枚举 UI 目录下所有 Swift 源码文件（返回相对路径与 URL）
+    private static func uiSwiftFiles() -> [(relativePath: String, url: URL)] {
+        swiftFiles(in: Self.uiDirectories)
     }
 
     /// 剥离单行中的 `//` 行尾注释，避免注释说明触发误报
@@ -231,16 +242,7 @@ struct DesignTokenUsageTests {
 
     /// 枚举菜单检查目录下的全部 Swift 源码
     private static func menuScanFiles() -> [(relativePath: String, url: URL)] {
-        var result: [(String, URL)] = []
-        for directory in Self.menuScanDirectories {
-            let base = Self.repoRoot.appendingPathComponent(directory)
-            guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
-            for case let url as URL in files where url.pathExtension == "swift" {
-                let relative = String(url.path.dropFirst(Self.repoRoot.path.count + 1))
-                result.append((relative, url))
-            }
-        }
-        return result
+        swiftFiles(in: Self.menuScanDirectories)
     }
 
     @Test("原生分组项目卡片所需令牌集中定义在 DesignTokens（卡片底色与叠放头像描边）")
@@ -328,5 +330,29 @@ struct DesignTokenUsageTests {
             }
         }
         #expect(offenders.isEmpty, "列表左右滑抽屉按钮请用纯文字 Button 与 DS.SwipeAction / role: .destructive：\(offenders)")
+    }
+    @Test("内容内主按钮统一用 .brandProminentButtonStyle()，禁止裸写 .buttonStyle(.borderedProminent)")
+    func brandProminentButtonsUseSharedEntry() throws {
+        var offenders: [String] = []
+        for (relative, url) in Self.swiftFiles(in: Self.brandColorScanDirectories)
+            where relative != Self.brandProminentButtonDefinitionFile {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() where Self.stripLineComment(line).contains(".buttonStyle(.borderedProminent)") {
+                offenders.append("\(relative):\(index + 1)")
+            }
+        }
+        #expect(offenders.isEmpty, "内容内主按钮请改用 .brandProminentButtonStyle()：\(offenders)")
+    }
+
+    @Test("禁止使用系统强调色 Color.accentColor，品牌色只走 BrandTheme 语义令牌")
+    func noSystemAccentColor() throws {
+        var offenders: [String] = []
+        for (relative, url) in Self.swiftFiles(in: Self.brandColorScanDirectories) {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() where Self.stripLineComment(line).contains(Self.forbiddenAccentColorToken) {
+                offenders.append("\(relative):\(index + 1)")
+            }
+        }
+        #expect(offenders.isEmpty, "禁止使用 Color.accentColor，请改用 BrandTheme 语义令牌：\(offenders)")
     }
 }

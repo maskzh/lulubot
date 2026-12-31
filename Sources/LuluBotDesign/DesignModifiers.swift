@@ -95,7 +95,7 @@ private struct FixedPreviewLinesModifier: ViewModifier {
 
 // MARK: - 统一悬停反馈（以侧边栏底部「快捷键 / 应用设置」按钮为准）
 
-/// 悬停反馈：悬停时铺浅品牌色底，可选把前景由 secondary 提亮为 primary（标签内显式指定的前景色优先）
+/// 悬停反馈：悬停时铺中性浅灰底，可选把前景由 secondary 提亮为 primary（标签内显式指定的前景色优先）
 struct HoverHighlightModifier: ViewModifier {
     /// 悬停底色形状，nil 表示只提亮前景
     let shape: AnyShape?
@@ -168,25 +168,14 @@ extension View {
         modifier(HoverHighlightModifier(shape: nil, brightensForeground: true, isActive: true))
     }
 
-    /// 可点击整行、胶囊、标签、头像：悬停按给定形状铺浅底，不改前景；已选中时不叠加悬停底
+    /// 可点击整行、胶囊、标签、头像（含侧栏行）：悬停按给定形状铺中性浅灰底，不改前景；已选中时不叠加悬停底
     public func hoverRow(in shape: some Shape, isSelected: Bool = false) -> some View {
         modifier(HoverHighlightModifier(shape: AnyShape(shape), brightensForeground: false, isActive: !isSelected))
     }
 
-    /// 卡片内可点击区块（如卡片标题栏）：悬停即时铺中性灰底（同系统），不用品牌色、不做淡入
-    public func hoverNeutralRow(in shape: some Shape) -> some View {
-        modifier(HoverHighlightModifier(
-            shape: AnyShape(shape), brightensForeground: false, isActive: true,
-            fill: DS.Surface.iconHoverFill, animated: false
-        ))
-    }
-
-    /// 侧栏可点击行：悬停铺系统中性浅灰底，已选中时不叠加悬停底
-    public func hoverSidebarRow(in shape: some Shape, isSelected: Bool = false) -> some View {
-        modifier(HoverHighlightModifier(
-            shape: AnyShape(shape), brightensForeground: false, isActive: !isSelected,
-            fill: DS.Surface.sidebarHoverFill, animated: true
-        ))
+    /// 内容内主操作按钮：实心品牌色主按钮（全仓库唯一允许使用 `.borderedProminent` 的入口）
+    public func brandProminentButtonStyle() -> some View {
+        buttonStyle(.borderedProminent).tint(BrandTheme.accent)
     }
 }
 

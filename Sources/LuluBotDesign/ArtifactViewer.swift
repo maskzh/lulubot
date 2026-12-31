@@ -361,8 +361,7 @@ public struct ArtifactViewerContent: View {
                         self.errorMessage = nil
                         localReloadToken += 1
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(BrandTheme.accent)
+                    .brandProminentButtonStyle()
                 }
                 .padding(DS.Spacing.xxl)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

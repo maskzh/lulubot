@@ -144,7 +144,7 @@ struct ProjectWindowSidebar: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .hoverSidebarRow(in: shape, isSelected: false)
+        .hoverRow(in: shape, isSelected: false)
         // 与下方列表共用 listHorizontalPadding，悬停底块上下等宽齐平
         .padding(.horizontal, SidebarMetrics.listHorizontalPadding)
         .macSheet(isPresented: $isProjectInfoPresented, sizing: .form) { size in
@@ -254,7 +254,7 @@ struct ProjectWindowThreadRow: View, Equatable {
         rowInteractiveBody
             .help(row.previewText)
             .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
-            .hoverSidebarRow(in: shape, isSelected: isSelected)
+            .hoverRow(in: shape, isSelected: isSelected)
             .onHover { isHovering = $0 }
     }
 

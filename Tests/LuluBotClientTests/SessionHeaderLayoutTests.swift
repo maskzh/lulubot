@@ -300,5 +300,13 @@ struct SessionHeaderLayoutTests {
         let capsuleFrame = try #require(store.frames["capsule"])
         #expect(abs(headerFrame.midY - capsuleFrame.midY) < 0.5, "顶栏内容应在胶囊内垂直居中：header.midY=\(headerFrame.midY), capsule.midY=\(capsuleFrame.midY)")
     }
+
+    @Test("共享 RoleBadge：Lead 与成员两档均可渲染且保持紧凑")
+    func roleBadgeFitsBothKinds() {
+        let lead = fittingSize(RoleBadge(title: L("负责人", "Lead"), kind: .lead))
+        let member = fittingSize(RoleBadge(title: L("成员", "Member"), kind: .member))
+        #expect(lead.width > 0 && lead.height > 0)
+        #expect(member.width > 0 && member.height > 0)
+    }
 }
 #endif

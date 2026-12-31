@@ -20,24 +20,15 @@ public struct BotScheduleBadge: View {
     public var body: some View {
         if enabledCount > 0 || alertLevel != nil {
             HStack(spacing: DS.Spacing.xxs) {
-                if enabledCount > 0 {
-                    Image(systemName: "clock.fill")
-                        .font(.caption2.weight(.semibold))
-                        .frame(height: DS.FontSize.xs)
-                } else {
-                    // 感叹号用错误红，和时钟区分开（时钟为红时退回品牌色）
-                    Image(systemName: "clock.badge.exclamationmark.fill")
-                        .font(.caption2.weight(.semibold))
-                        .frame(height: DS.FontSize.xs)
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.red, alertLevel == .error ? BrandTheme.accent : foregroundColor)
-                }
+                Image(systemName: enabledCount > 0 ? "clock.fill" : "clock.badge.exclamationmark.fill")
+                    .font(.caption2.weight(.semibold))
+                    .frame(height: DS.FontSize.xs)
                 if enabledCount > 0 {
                     Text("\(enabledCount)")
                         .font(.caption2.weight(.semibold).monospacedDigit())
                 }
             }
-            .foregroundStyle(foregroundColor)
+            .foregroundStyle(foregroundStyle)
             .padding(.horizontal, DS.Spacing.sm)
             .padding(.vertical, DS.Control.modelTagVerticalPadding)
             .background(backgroundStyle, in: Capsule())
@@ -45,19 +36,20 @@ public struct BotScheduleBadge: View {
         }
     }
 
-    private var foregroundColor: Color {
+    /// 正常态为信息中性灰，告警态整枚单色（error 红、warning 橙）
+    private var foregroundStyle: AnyShapeStyle {
         switch alertLevel {
-        case .error: return .red
-        case .warning: return .orange
-        case nil: return BrandTheme.accent
+        case .error: return AnyShapeStyle(DS.StatusColor.error)
+        case .warning: return AnyShapeStyle(DS.StatusColor.blocked)
+        case nil: return AnyShapeStyle(.secondary)
         }
     }
 
     private var backgroundStyle: AnyShapeStyle {
         switch alertLevel {
-        case .error: return AnyShapeStyle(Color.red.opacity(Self.alertBadgeFillOpacity))
-        case .warning: return AnyShapeStyle(Color.orange.opacity(Self.alertBadgeFillOpacity))
-        case nil: return AnyShapeStyle(BrandTheme.subtleTintFill)
+        case .error: return AnyShapeStyle(DS.StatusColor.error.opacity(Self.alertBadgeFillOpacity))
+        case .warning: return AnyShapeStyle(DS.StatusColor.blocked.opacity(Self.alertBadgeFillOpacity))
+        case nil: return DS.Surface.infoBadgeFill
         }
     }
 }
@@ -85,7 +77,7 @@ public struct BotThreadBadge: View {
             .foregroundStyle(hasOtherActivity ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.secondary))
             .padding(.horizontal, DS.Spacing.sm)
             .padding(.vertical, DS.Control.modelTagVerticalPadding)
-            .background(hasOtherActivity ? BrandTheme.subtleTintFill : AnyShapeStyle(.fill.tertiary), in: Capsule())
+            .background(hasOtherActivity ? BrandTheme.subtleTintFill : DS.Surface.infoBadgeFill, in: Capsule())
             .fixedSize()
             .accessibilityLabel(
                 hasOtherActivity

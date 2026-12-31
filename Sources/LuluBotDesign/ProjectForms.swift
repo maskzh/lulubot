@@ -76,7 +76,7 @@ public struct ProjectCreateForm: View {
         .interactiveDismissDisabled(isSubmitting)
     }
     #else
-    /// macOS：系统分组表单（与 iOS 同字段结构）+ 底部标准 bordered / borderedProminent 按钮
+    /// macOS：系统分组表单（与 iOS 同字段结构）+ 底部标准 bordered / 品牌主按钮
     private var macOSForm: some View {
         VStack(spacing: 0) {
             Form {
@@ -93,7 +93,7 @@ public struct ProjectCreateForm: View {
                     .keyboardShortcut(.cancelAction)
                     .disabled(isSubmitting)
                 Button(L("创建", "Create")) { submit() }
-                    .buttonStyle(.borderedProminent)
+                    .brandProminentButtonStyle()
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSubmit)
             }

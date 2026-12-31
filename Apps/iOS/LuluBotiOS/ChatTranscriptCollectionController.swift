@@ -147,10 +147,6 @@ final class ChatTranscriptCollectionController: UIViewController {
     private var pendingJumpTarget: TranscriptJumpTarget?
     /// 跨页回拉历史后定位的任务
     private var jumpTask: Task<Void, Never>?
-    /// 定位闪烁遮罩淡出时长（秒）
-    private static let jumpFlashDuration: TimeInterval = 0.9
-    /// 定位闪烁遮罩初始不透明度
-    private static let jumpFlashOpacity: CGFloat = 0.22
     /// 等待跳转滚动动画结束后再叠加闪烁遮罩的时长
     private static let jumpFlashDelay: Duration = .milliseconds(320)
 
@@ -441,10 +437,10 @@ final class ChatTranscriptCollectionController: UIViewController {
         let targetView = Self.markdownBlockView(in: cell) ?? cell.contentView
         let overlay = UIView(frame: targetView.convert(targetView.bounds, to: cell.contentView))
         overlay.isUserInteractionEnabled = false
-        overlay.backgroundColor = UIColor(BrandTheme.accent).withAlphaComponent(Self.jumpFlashOpacity)
+        overlay.backgroundColor = BrandTheme.subtleTintFillUIColor
         overlay.layer.cornerRadius = DS.Radius.lg
         cell.contentView.addSubview(overlay)
-        UIView.animate(withDuration: Self.jumpFlashDuration, delay: 0, options: [.curveEaseOut]) {
+        UIView.animate(withDuration: DS.Motion.jumpFlashDuration, delay: 0, options: [.curveEaseOut]) {
             overlay.alpha = 0
         } completion: { _ in
             overlay.removeFromSuperview()

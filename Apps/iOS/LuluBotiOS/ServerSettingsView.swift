@@ -227,10 +227,6 @@ private struct ServerEditorSheet: View {
 
     /// 网格列数
     private static let columnCount = 4
-    /// 图标格子内图形尺寸
-    private static let iconSize: CGFloat = 22
-    /// 图标格子高度
-    private static let tileHeight: CGFloat = 64
 
     init(
         defaultName: String,
@@ -288,30 +284,7 @@ private struct ServerEditorSheet: View {
                                 selectedIcon = icon
                                 onSelectIcon(icon)
                             } label: {
-                                VStack(spacing: DS.Spacing.xs) {
-                                    Image(systemName: icon.symbolName)
-                                        .font(.system(size: Self.iconSize, weight: .medium))
-                                        .foregroundStyle(isSelected ? BrandTheme.accent : Color.primary)
-                                    Text(icon.label)
-                                        .font(.caption2)
-                                        .fontWeight(isSelected ? .semibold : .regular)
-                                        .foregroundStyle(isSelected ? BrandTheme.accent : Color.secondary)
-                                        .lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .frame(height: Self.tileHeight)
-                                .background(
-                                    RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
-                                        .fill(isSelected ? BrandTheme.selectionTintFill : AnyShapeStyle(.clear))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
-                                        .strokeBorder(
-                                            isSelected ? BrandTheme.focusRing : AnyShapeStyle(.clear),
-                                            lineWidth: DS.Stroke.focus
-                                        )
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+                                ServerIconTile(icon: icon, isSelected: isSelected)
                             }
                             .buttonStyle(.plain)
                         }

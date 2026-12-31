@@ -54,7 +54,7 @@ struct SidebarProjectParentRow: View {
             trailingAccessories
         }
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
-        .hoverSidebarRow(in: shape, isSelected: isSelected)
+        .hoverRow(in: shape, isSelected: isSelected)
         .onHover { isHovering = $0 }
     }
 

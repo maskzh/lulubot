@@ -204,8 +204,10 @@ struct HomeFilterSearchParityTests {
         // B: Mac 服务端编辑细节 + 双端统一连接状态徽标
         let macServers = try Self.repoFile("Sources/LuluBot/UI/ServerManagementSection.swift")
         #expect(macServers.contains("if hasCustomName {"))
-        #expect(macServers.contains("Text(icon.label)"))
+        #expect(macServers.contains("ServerIconTile(icon: icon, isSelected: isSelected)"))
         #expect(macServers.contains("ServerConnectionStatusBadge(status:"))
+        let serverIconTile = try Self.repoFile("Sources/LuluBotDesign/ServerIconTile.swift")
+        #expect(serverIconTile.contains("Text(icon.label)"))
         let macSidebarChrome = try Self.repoFile("Sources/LuluBot/UI/SidebarChrome.swift")
         #expect(!macSidebarChrome.contains("enum SidebarConnectionStatus"))
         let iosStatusFile = try Self.repoFile("Apps/iOS/LuluBotiOS/ServerConnectionStatus.swift")

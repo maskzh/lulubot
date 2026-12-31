@@ -231,7 +231,7 @@ struct UnreadClientAndUITests {
         #expect(conversationItems[2].badge?.itemCount == 12)
     }
 
-    @Test("MenuBarMenuBuilder：活跃项目排在 Bot 列表之后，带圆角项目图标与状态 / 未读徽标，无项目时不画多余分割线")
+    @Test("MenuBarMenuBuilder：活跃项目排在 Bot 列表之后，带单色模板项目图标与状态 / 未读徽标，无项目时不画多余分割线")
     func menuBarMenuBuilderRendersProjectSection() {
         final class DummyTarget: NSObject {
             @objc func onOpenChat() {}
@@ -275,13 +275,13 @@ struct UnreadClientAndUITests {
         // 菜单栏 Helper 的「退出」不绑定 ⌘Q，避免与应用内 ⌘Q（收起窗口回菜单栏）产生歧义
         #expect(menu.items[8].keyEquivalent.isEmpty)
 
-        // 项目图标：16×16pt @2x 非模板位图；状态徽标优先于未读数
+        // 项目图标：16×16pt @2x 单色模板 folder（系统菜单随外观着色）；状态徽标优先于未读数
         let icon = menu.items[4].image
         #expect(icon != nil)
-        #expect(icon?.isTemplate == false)
-        #expect(icon?.size == NSSize(width: MenuBarMenuBuilder.itemIconSize, height: MenuBarMenuBuilder.itemIconSize))
+        #expect(icon?.isTemplate == true)
+        #expect(icon?.size == NSSize(width: MenuBarMenuBuilder.projectIconSize, height: MenuBarMenuBuilder.projectIconSize))
         let rep = icon?.representations.first as? NSBitmapImageRep
-        #expect(rep?.pixelsWide == Int(MenuBarMenuBuilder.itemIconSize * 2))
+        #expect(rep?.pixelsWide == Int(MenuBarMenuBuilder.projectIconSize * 2))
         #expect(menu.items[4].badge?.itemCount == 3)
         #expect(menu.items[5].badge?.stringValue == L("待处理", "Needs Action"))
 

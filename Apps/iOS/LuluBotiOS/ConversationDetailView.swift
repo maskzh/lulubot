@@ -67,12 +67,7 @@ struct ConversationDetailView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         if bot.isLead {
-                            Text(L("总管", "Lead"))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(BrandTheme.accent)
-                                .padding(.horizontal, DS.Spacing.sm)
-                                .padding(.vertical, DS.Spacing.xxs)
-                                .background(BrandTheme.subtleTintFill, in: Capsule())
+                            RoleBadge(title: L("总管", "Lead"), kind: .lead)
                         }
                     }
                 }

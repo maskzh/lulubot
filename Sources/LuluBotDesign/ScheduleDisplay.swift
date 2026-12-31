@@ -12,10 +12,10 @@ extension BotSchedule {
     /// 已暂停定时任务左侧状态圆点的不透明度
     private static let pausedDotOpacity: Double = 0.45
 
-    /// 状态圆点颜色：上次失败红色警示，已启用绿色，已暂停浅灰（与右侧「执行中」焦糖/橙色徽标区分，避免撞色）
+    /// 状态圆点颜色：上次失败红色警示，已启用绿色，已暂停浅灰
     public var statusColor: Color {
-        if isFailed { return .red }
-        return enabled ? .green : Color.secondary.opacity(Self.pausedDotOpacity)
+        if isFailed { return DS.StatusColor.error }
+        return enabled ? DS.StatusColor.idle : Color.secondary.opacity(Self.pausedDotOpacity)
     }
 
     /// 单行副标题：失败 · 周期或时间 · 会话模式 · 下次 / 已暂停
@@ -101,26 +101,26 @@ public struct ScheduleSessionBadge {
         if status.state == .blocked {
             return ScheduleSessionBadge(
                 label: L("需确认", "Needs Input"),
-                dotColor: .orange,
-                textColor: .orange,
-                fillColor: AnyShapeStyle(Color.orange.opacity(fillOpacity))
+                dotColor: DS.StatusColor.blocked,
+                textColor: DS.StatusColor.blocked,
+                fillColor: AnyShapeStyle(DS.StatusColor.blocked.opacity(fillOpacity))
             )
         }
         if ScheduleAlertTracker.normalizedErrorMessage(from: status) != nil {
             return ScheduleSessionBadge(
                 label: L("异常", "Error"),
-                dotColor: .red,
-                textColor: .red,
-                fillColor: AnyShapeStyle(Color.red.opacity(fillOpacity))
+                dotColor: DS.StatusColor.error,
+                textColor: DS.StatusColor.error,
+                fillColor: AnyShapeStyle(DS.StatusColor.error.opacity(fillOpacity))
             )
         }
         switch status.state {
         case .working, .running:
             return ScheduleSessionBadge(
                 label: L("执行中", "Running"),
-                dotColor: BrandTheme.accent,
-                textColor: BrandTheme.accent,
-                fillColor: AnyShapeStyle(BrandTheme.subtleTintFill)
+                dotColor: DS.StatusColor.working,
+                textColor: DS.StatusColor.working,
+                fillColor: AnyShapeStyle(DS.StatusColor.working.opacity(fillOpacity))
             )
         case .idle, .blocked, .offline:
             return nil

@@ -85,13 +85,13 @@
 - **Mac 可滚动长列表统一用原生 `NSTableView` 承载，单元格托管轻量响应式 SwiftUI 行**（如侧栏统一表格 `SidebarTableController`、对话流 `TranscriptTableController`）：表格只观察行序列结构并做增量更新，行内容由各自单元格自行订阅，行高按行种类确定 / 缓存；`ScrollView + LazyVStack` 只用于短列表或不滚动的内容。
 
 1. **品牌色克制，禁止全局 `.tint()` 污染聊天根视图**
-   - 品牌色只通过 `BrandTheme` 的语义令牌使用，界面里不直接写颜色值；浅色变体用系统分级样式从 `accent` 派生（`quaternary` / `secondary`，与系统带色控件同一算法），不写死不透明度：
-     - `accent`（实心品牌色）：主按钮、用户消息气泡、选中外环、首字头像底色、勾选/已授权等确认图标、光标；
-     - `onAccent`：实心品牌色上的文字与图标（白色）；
-     - `subtleTintFill`（浅品牌色，`accent.quaternary`，与系统带色按钮底色一致）：悬停高亮与页签选中底（`DS.Surface.tabPillFill`）、Lead 标签底衬；
-     - `selectionTintFill`（浅色外观为 `quaternary`，深色外观为 `tertiary`，保证暗色下的辨识度）：列表选项的选中态（引导页 Agent 行）；
-     - `focusRing`（`accent.secondary`）：自绘控件（如问卷「其他」行）的聚焦描边。
-   - **系统控件的聚焦环 / 开关 / 默认按钮颜色由 App 强调色统一**：`AppBundle/Assets.xcassets` 的 `AccentColor`（Info.plist `NSAccentColorName`，`build-app.sh` 用 actool 编译）与 `BrandTheme.accent` 同值。输入框直接用系统 `.roundedBorder`，不要自绘聚焦环；开启键盘导航时所有可聚焦控件的系统焦点环也随之为品牌色。
+   - 品牌色只通过 `BrandTheme` 的语义令牌使用，界面里不直接写颜色值；分三档（**T1 主操作 / T2 选中与身份 / 禁区**），品牌色出现的地方要么能点了推进任务（T1），要么表示「你选了它」（T2）。浅色变体用系统分级样式从 `accent` 派生（`quaternary` / `secondary`，与系统带色控件同一算法），不写死不透明度：
+     - **T1 实心** `accent` / `onAccent`：用户消息气泡、发送按钮、内容内主按钮（统一用 `.brandProminentButtonStyle()`，禁止裸写 `.buttonStyle(.borderedProminent)` 与 `Color.accentColor`，`DesignTokenUsageTests` 守卫）、首字头像底色、选中外环、勾选/已授权等确认图标、光标、Markdown 链接；
+     - **T2 浅色** `subtleTintFill`（`accent.quaternary`，与系统带色按钮底色一致）、`selectionTintFill`（浅色外观为 `quaternary`，深色外观为 `tertiary`，保证暗色下的辨识度）、`tabPillFill`（`DS.Surface.tabPillFill`）、前景 `accent`：选中（列表选项、设置页签、服务器图标格子）、激活（筛选 / 搜索 / 更多按钮）、Lead / 负责人身份标签（共享 `RoleBadge`：lead 用 `accent` + `subtleTintFill`，member 用 `.secondary` + `DS.Surface.infoBadgeFill`）、新动态提醒（`BotThreadBadge` 有动态时的高亮、会话切换器未读数与当前项勾选）；
+     - `focusRing`（`accent.secondary`）：自绘控件（如问卷「其他」行）的聚焦描边；
+     - **禁区（一律移出品牌色）**：① 运行状态（工作中 / 执行中 / 忙碌 / 阻塞 / 异常 / 空闲 / 离线）统一走 `DS.StatusColor`（`working` / `blocked` / `error` / `idle` / `offline`）；② 数量 / 信息类徽标（定时任务数、子代理数、多话题数默认态）用 `.secondary` + `DS.Surface.infoBadgeFill`；③ 制品类型图标与视频 / 网页 / 图片封面占位一律中性占位（`artifactCoverFill` / `infoBadgeFill` + `.secondary`）；④ 悬停态用 `DS.Surface.hoverFill`（中性 `.fill.quaternary`）；⑤ 大面积装饰填充（斑点只出现在「开始」场景，这条不变）。
+   - 共享组件与跨端对齐：服务器图标选择格子统一用 `ServerIconTile`（选中 = `accent` 图标与文字 + `selectionTintFill`，**不加描边**；未选中 = 中性图标与文字 + 中性浅底）；身份标签统一用 `RoleBadge`；内容内主按钮统一用 `.brandProminentButtonStyle()`；引用跳转高亮双端统一为「框住内容块容器，用品牌浅底短闪并按 `DS.Motion.jumpFlash` / `jumpFlashDuration` 淡出」。
+   - **系统控件的聚焦环 / 开关 / 默认按钮颜色由 App 强调色统一**：`AppBundle/Assets.xcassets` 的 `AccentColor`（Info.plist `NSAccentColorName`，`build-app.sh` 用 actool 编译）与 `BrandTheme.accent` 同值。输入框直接用系统 `.roundedBorder`，不要自绘聚焦环；开启键盘导航时所有可聚焦控件的系统焦点环也随之为品牌色。我们自己的内容内主操作按钮固定用 `.brandProminentButtonStyle()`（Mac 系统控件默认按钮仍尊重用户系统强调色）。
    - **严禁**对 `QuickEntryView` / `BotStandaloneView` 根视图加 `.tint(BrandTheme.accent)`，以免污染中性 Liquid Glass 控件；需要品牌色的控件单独使用上述令牌。
    - 梅花鹿品牌元素分三层，各管一件事，不随手添加：焦糖品牌色（鹿皮色）是主识别；鹿角是 Lulu 角色自带的，不作为 Lead 标记贴到其他头像上（Lead 身份由头像右下角仿 ⭐ 的金黄色圆角五角星标记，不用品牌色，与运行状态圆点共用同一位置：工作中 / 待处理时显示状态点，其余时候显示星标。头像与徽标只有一套实现：`BotAvatar(bot:size:status:)` / `BotAvatarStack(bots:avatarSize:rimColor:)` / `GroupAvatar(members:size:isBusy:)` 传状态即带徽标，徽标从头像上真镂空一圈；只有侧栏（徽标压在选中环上）与子 Agent 行（Agent 品牌图标）直接用 `.botStatusBadge`；`BotAvatarView.emojiScale(for:)` 已按尺寸自动对齐首页圆形背景与 emoji 的留白比例——小头像 `<= DS.Avatar.md` 取 `0.44`、大头像 `>= DS.Avatar.xl` 取 `0.56`、中间线性过渡，调用方禁止再散落手调 `emojiScale`；叠放头像一律复用 `BotAvatarStack`，分隔描边画在圆形底外侧，禁止给 `BotAvatar` 叠加 `.strokeBorder` 内缩吃掉圆形背景）；斑点（`FawnSpots`，呼应应用图标上的斑点：大小深浅不一、左右不对称的散落斑点，配淡焦糖光晕）只出现在没有内容的「开始」场景（首次启动引导页、空对话页），聊天记录、设置、浮层、菜单、卡片一律不加。
    - Lulu 形象（像素风侧脸小鹿：鹿角、耳朵、大眼、腮红、脖子，看向右；26×28 像素网格，逐格硬边绘制、不做插值与抗锯齿）唯一图形定义在 `FawnFacePainter.swift`，App 内 Lulu 角色头像（`LuluAvatar`，`Bot.luluAvatar` 标识，与其他 Bot 同尺寸的浅品牌色 `subtleTintFill` 圆底，焦糖鹿脖子底边落在圆底下沿；整只按底边略缩，鹿角不伸出头像位也不被裁，玻璃控件、群头像、位图里都同一画法）、应用图标（焦糖底白鹿配奶白斑点）与菜单栏模板图标（`MenuBarIcon`，@2x 一格一像素、@1x 手工简化，眼睛镂空）共用；`scripts/make-app-icon.sh` 编译 `scripts/app-icon/main.swift` 绘制图标并生成 `.icns`。
@@ -126,15 +126,14 @@
    - 窗口与通用：`⌘/` 快捷键一览；`⌘,` 应用设置（设置页 `⌘1–4` 切换通用 / Agent / 能力 / 集成）；`⌘W` 关闭当前窗口；`⌘Q` 收起窗口回菜单栏；`⌘1–3` 主窗口切换对话 / 项目 / 制品；`⌘F` 聚焦侧栏搜索；`⌃Tab` / `⌃⇧Tab` / `⌘⇧[` / `⌘⇧]` 切换对话或会话（主窗口与项目窗口通用）；`⌃⌘F` 全屏；`⌘+` / `⌘-` / `⌘0` 调整对话字号；`⌘R` 仅网页制品预览窗刷新网页。
    - 作用域收口：`AppShortcutScope` 区分 `mainChat` / `mainProjectsEmpty` / `mainArtifacts` / `standaloneBot` / `standaloneProject` / `artifactWeb` / `settings` / `other`；主窗口非对话页只保留导航、搜索、新建项目 / Bot 与窗口通用快捷键，独立窗口只保留当前会话可用动作；`AppMainMenu` 菜单项与按键共用同一执行入口。
 8. **交互状态规范（悬停 / 按下 / 禁用 / 焦点 / 选中）**
-   - 悬停浅底：整行 / 胶囊 / 标签 / 头像统一 `DS.Surface.hoverFill`（= `subtleTintFill`，系统分级样式，深浅色自适应），过渡 `DS.Motion.hover`（0.12s 淡入淡出）；图标按钮同系统用中性 `DS.Surface.iconHoverFill`（`.fill.tertiary`），即时出现不做淡入。只在 SwiftUI 里用，不要转成 `CGColor` 塞进 CALayer。共享入口在 `DesignSystem.swift`，新增可点击元素按类套用，禁止内联 `@State isHovering` 重写。
+   - 悬停浅底：整行 / 胶囊 / 标签 / 头像 / 侧栏行统一 `DS.Surface.hoverFill`（`.fill.quaternary` 中性浅灰，与侧栏悬停统一，深浅色自适应），过渡 `DS.Motion.hover`（0.12s 淡入淡出）；图标按钮同系统用中性 `DS.Surface.iconHoverFill`（`.fill.tertiary`），即时出现不做淡入。只在 SwiftUI 里用，不要转成 `CGColor` 塞进 CALayer。共享入口在 `DesignModifiers.swift`，新增可点击元素按类套用，禁止内联 `@State isHovering` 重写。
    - 通用：按下、禁用沿用 `.buttonStyle(.plain)` / 系统样式自带表现（禁用时不显示悬停）；键盘焦点用系统焦点环（品牌色，见第 1 条）；光标保持箭头，只有链接类用链接光标（SwiftUI 用 `.pointerStyle(.link)`；气泡里可打开的微胶囊是原生 `InlinePillView`，用 cursor rect）。
 
    | 类别 | 示例 | 悬停 | 选中 | 共享入口 |
    | --- | --- | --- | --- | --- |
    | 图标按钮 | 侧栏快捷键 / 设置、卡片与面板的终端 / 停止 / 拷贝、文件卡片「在访达中显示」、Bot 信息浮层的编辑 / 完成 / 定时任务操作、子 Agent 行操作、回复悬停栏「查看过程」、重试 | 圆形中性灰底（即时）+ 前景 secondary→primary（标签显式前景色优先）；标签须有固定方形热区，行内小图标统一 `DS.Control.smallIconButtonSize`（22pt），侧栏、卡片等大场景 24–36pt | — | `.hoverIconButton()` |
    | 文字按钮 / 行内小图标 | 「查看终端内容」、「不回答」、代码块复制、嵌在输入框内的小图标（显示密码、快捷键槽位清除）、弹窗关闭 | 只提亮前景 secondary→primary，不加底 | — | `.hoverTextButton()` |
-   | 可点击整行 / 胶囊 / 标签 / 头像 | 问卷选项行（`DS.Radius.sm`）、引导页 Agent 行、设置分页标签（`Capsule`）、Bot 间消息胶囊、「加载更早消息」、侧栏 Bot 头像（`Circle`） | 按元素自身形状铺浅底，不改前景 | 选中用各自既有样式（`selectionTintFill` / `tabPillFill` / 品牌色外环），选中时不叠加悬停底 | `.hoverRow(in:isSelected:)` |
-   | 卡片内可点击区块 | A2UI 卡片可折叠标题栏 | 内缩圆角块铺中性灰底 `DS.Surface.iconHoverFill`（即时，不用品牌色、不淡入），不改前景 | — | `.hoverNeutralRow(in:)` |
+   | 可点击整行 / 胶囊 / 标签 / 头像 | 问卷选项行（`DS.Radius.sm`）、引导页 Agent 行、设置分页标签（`Capsule`）、Bot 间消息胶囊、「加载更早消息」、侧栏 Bot 头像与项目 / 会话行（`Circle` / 胶囊） | 按元素自身形状铺中性浅灰底（`DS.Surface.hoverFill`），不改前景 | 选中用各自既有样式（`selectionTintFill` / `tabPillFill` / 品牌色外环），选中时不叠加悬停底 | `.hoverRow(in:isSelected:)` |
    | 自绘浮动浮层行（`@` 提及） | `@` 菜单 | 悬停即移动高亮（与键盘选中同一态） | 中性浅灰 `DS.Surface.menuHighlightFill` | `.popoverRowSurface(isSelected:)` |
    | Liquid Glass 按钮 | 侧栏 `+`、输入框 `+` / 停止、顶栏返回 / 权限警示 / 会话·更多、独立窗口顶栏置顶 / 更多（玻璃胶囊内）、回到底部 | 玻璃按钮（含放在玻璃胶囊 / 容器里的按钮）不加自绘悬停，只用 `.glassEffect(.regular.interactive())` 的按下反馈 | — | — |
    | 输入胶囊 | 底部输入框 `field` | 交互玻璃（见第 2 条），按下放大反馈，不加自绘悬停；聚焦只由文字光标体现 | — | — |
@@ -172,7 +171,7 @@
      - 服务端列表：每行标题是完整 tailnet 地址（系统文字色），第二行是「系统 · 地址 · 直连 / 经某中继」；当前那台右侧用一个实心图标同时表示选中与连接状态（绿勾已连接、转圈连接中、橙色感叹号重连中、红色感叹号被拒绝且第二行写原因），不再另写状态文字，也不把状态做成单独的行；
      - 查找手动触发：分组标题右侧放灰色刷新图标（`.borderless`），查找中换成小号转圈；进入页面、回到前台都不自动查找，只在从未选过服务端时自动找一次。
    - **说明文字**（分组脚注、确认框）：一句话写清结果或下一步，不解释实现细节（VPN、HTTPS、节点机制）；中英文意思一致、长度相当。
-   - **列表左右滑（Swipe Actions）**：抽屉按钮一律纯文字 `Button(L(...))`，禁止带图标（`Label` / `systemImage:` / `Image`）；背景色唯一取自 `DS.SwipeAction`（主操作 `primary`、状态切换 `toggle`、中性操作 `neutral`），破坏性删除走系统 `Button(..., role: .destructive)`，不另写红色 tint（`DesignTokenUsageTests` 守卫）。
+   - **列表左右滑（Swipe Actions）**：抽屉按钮一律纯文字 `Button(L(...))`，禁止带图标（`Label` / `systemImage:` / `Image`）；背景色唯一取自 `DS.SwipeAction`（主操作 `primary` 品牌焦糖、状态切换 `toggle` 靛蓝、中性操作 `neutral` 灰），破坏性删除走系统 `Button(..., role: .destructive)`，不另写红色 tint（`DesignTokenUsageTests` 守卫）。
 
 10. **项目信息架构（Mac 与 iOS 同构，对齐 Claude Projects）**
    - 项目主页只平铺本项目全部未关闭且有消息的会话（不按成员分组，排除后台会话，不再展示底部「已完成」分组），排序「等你确认 > 工作中 > 最近活跃」；行展示成员大头像（状态点随实时状态）+ 标题 + 相对时间 + 具体会话实时动态（阻塞消息 / 卡片标题、工具活动、自报状态、前台命令、思考中）或最新回复摘要 + 未读数，只有跨 Bot 派单会话在第二行保留 `<派单方> → <成员>：` 前缀（普通会话、定时任务、自己派单与本地草稿不显示前缀）；项目列表行只展示项目级汇总信息（负责人、成员数、开放会话与运行态计数），不展示具体单个会话动态；点击会话回调 `onOpenThread` 进入对应会话聊天页；空项目用原生 `ContentUnavailableView`；列表遵循原生分组样式，不自绘厚框阴影，项目相关界面绝不出现「卡片」二字，菜单一律 `nativeContextActions` + `MenuModel`。

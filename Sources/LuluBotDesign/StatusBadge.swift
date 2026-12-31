@@ -173,10 +173,10 @@ struct BotStatusBadge: View {
 
     private var dotColor: Color? {
         switch kind {
-        case .working: return BrandTheme.accent
-        case .blocked: return .orange
-        case .idle: return .green
-        case .offline: return .secondary
+        case .working: return DS.StatusColor.working
+        case .blocked: return DS.StatusColor.blocked
+        case .idle: return DS.StatusColor.idle
+        case .offline: return DS.StatusColor.offline
         case .unread, .lead, .none: return nil
         }
     }
@@ -308,11 +308,10 @@ extension BotRuntimeState {
     /// 状态圆点颜色
     public var color: Color {
         switch self {
-        case .idle: return .green
-        case .working: return BrandTheme.accent
-        case .blocked: return .orange
-        case .running: return BrandTheme.accent
-        case .offline: return .secondary
+        case .idle: return DS.StatusColor.idle
+        case .working, .running: return DS.StatusColor.working
+        case .blocked: return DS.StatusColor.blocked
+        case .offline: return DS.StatusColor.offline
         }
     }
 }

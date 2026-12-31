@@ -131,7 +131,7 @@ struct SidebarSectionSwitcher: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: SidebarMetrics.switcherItemHeight)
                     // 同原生分段控件：未选中分段悬停铺中性浅灰，选中分段由滑块承载不叠加悬停底
-                    .hoverSidebarRow(in: segmentShape, isSelected: isSelected)
+                    .hoverRow(in: segmentShape, isSelected: isSelected)
                     .overlay(alignment: .topTrailing) {
                         if unreadCount > 0 {
                             UnreadCountBadge(count: unreadCount)

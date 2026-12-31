@@ -215,8 +215,7 @@ struct BotIMSectionView: View {
                     saveConfig()
                 }
                 .controlSize(.small)
-                .buttonStyle(.borderedProminent)
-                .tint(BrandTheme.accent)
+                .brandProminentButtonStyle()
                 .disabled(!draftFeishuConfig.isConfigured)
             }
         }

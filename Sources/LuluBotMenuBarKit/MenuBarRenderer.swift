@@ -131,12 +131,10 @@ public enum MenuBarMenuBuilder {
     private static let emojiFontRatio: CGFloat = 0.44
     /// 首字母头像字号占头像直径比例（对齐 `BotAvatarView`）
     private static let initialFontRatio: CGFloat = 0.42
-    /// 项目图标圆角方形底（浅焦糖）
-    private static let projectIconBackgroundColor = CGColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 0.16)
-    /// 项目图标圆角半径占图标边长比例
-    private static let projectIconCornerRatio: CGFloat = 0.24
-    /// 项目图标文件夹符号占图标边长比例
-    private static let projectIconSymbolRatio: CGFloat = 0.46
+    /// 项目图标占位边长（pt，与 Bot 头像列对齐）
+    public static let projectIconSize: CGFloat = 16
+    /// 项目图标文件夹符号点尺寸（pt，缩放进占位后视觉与 Bot 头像等重）
+    private static let projectIconPointSize: CGFloat = 16
 
     private static var symbolCache: [String: NSImage] = [:]
     private static var avatarCache: [String: NSImage] = [:]
@@ -249,18 +247,12 @@ public enum MenuBarMenuBuilder {
         return image
     }
 
-    /// 绘制统一的 18×18pt @2x 圆角方形项目图标（浅焦糖底 + 焦糖 `folder.fill`，所有项目共用同一张）
+    /// 绘制统一的 16pt 单色模板项目图标（`folder`，所有项目共用同一张；系统菜单自动随外观着色）
     public static func projectIcon() -> NSImage {
         if let cached = projectIconCache { return cached }
-        let image = renderAvatarBitmap(size: itemIconSize) { _, bounds in
-            let radius = bounds.width * projectIconCornerRatio
-            NSColor(cgColor: projectIconBackgroundColor)?.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-            let config = NSImage.SymbolConfiguration(
-                pointSize: bounds.width * projectIconSymbolRatio,
-                weight: .semibold
-            ).applying(NSImage.SymbolConfiguration(paletteColors: [brandAccentColor]))
-            guard let glyph = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil)?
+        let image = renderAvatarBitmap(size: projectIconSize) { _, bounds in
+            let config = NSImage.SymbolConfiguration(pointSize: projectIconPointSize, weight: .regular)
+            guard let glyph = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)?
                 .withSymbolConfiguration(config) else { return }
             // 按符号自然尺寸居中绘制，超界才等比收缩
             let src = glyph.size
@@ -274,6 +266,7 @@ public enum MenuBarMenuBuilder {
             )
             glyph.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
         }
+        image.isTemplate = true
         projectIconCache = image
         return image
     }

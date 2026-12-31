@@ -206,7 +206,7 @@ public struct ThreadSwitcherList: View {
     private func row(for item: ThreadSwitchItem) -> some View {
         HStack(spacing: DS.Spacing.md) {
             Circle()
-                .fill(item.isBusy ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(Color.secondary))
+                .fill(item.isBusy ? AnyShapeStyle(DS.StatusColor.working) : AnyShapeStyle(Color.secondary))
                 .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {

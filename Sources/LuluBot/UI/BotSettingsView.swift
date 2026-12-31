@@ -93,12 +93,7 @@ struct BotInfoSheet: View {
                                 .font(.headline)
                                 .lineLimit(1)
                             if bot.isLead {
-                                Text(L("总管", "Lead"))
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(BrandTheme.accent)
-                                    .padding(.horizontal, DS.Spacing.sm)
-                                    .padding(.vertical, 1)
-                                    .background(BrandTheme.subtleTintFill, in: Capsule())
+                                RoleBadge(title: L("总管", "Lead"), kind: .lead)
                             }
                         }
                         HStack(spacing: 4) {
