@@ -211,6 +211,20 @@ extension BotListRowMetrics {
         bottom: DS.Spacing.xs,
         trailing: DS.Spacing.lg
     )
+    /// 展开的项目父行内边距（亲近原则）：上方加大留白与上一组拉开，下方收掉，让项目名贴近自己的会话
+    static let projectTreeExpandedParentInsets = EdgeInsets(
+        top: DS.Spacing.lg,
+        leading: rowHorizontalInset,
+        bottom: 0,
+        trailing: DS.Spacing.lg
+    )
+    /// 项目下首条会话行内边距：顶部收紧贴近项目名，其余同普通会话行
+    static let projectFirstThreadRowInsets = EdgeInsets(
+        top: DS.Spacing.xs,
+        leading: rowHorizontalInset,
+        bottom: DS.Spacing.xl,
+        trailing: rowHorizontalInset
+    )
     /// 「暂无会话」占位行内边距：紧贴项目父行，只留底部呼吸
     static let projectTreeEmptyRowInsets = EdgeInsets(
         top: 0,

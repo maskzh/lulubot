@@ -313,7 +313,11 @@ struct BotListView: View {
         )
         .id(home.compositeKey)
         .environment(\.remoteFiles, session.remoteFiles)
-        .projectTreeRowChrome(isFirst: isFirst, hidesBottomSeparator: isExpanded)
+        .projectTreeRowChrome(
+            isFirst: isFirst,
+            hidesBottomSeparator: isExpanded,
+            insets: isExpanded ? BotListRowMetrics.projectTreeExpandedParentInsets : BotListRowMetrics.projectTreeRowInsets
+        )
         .nativeContextActions {
             projectContextMenu(connection: connection, project: item.project)
         }
@@ -340,7 +344,11 @@ struct BotListView: View {
                     .environment(\.remoteFiles, session.remoteFiles)
                     // 项目内最后一条会话的分隔线通栏，作为项目分组线；其余会话线缩进到正文
                     .modifier(ProjectTreeGroupSeparator(isEnabled: row.id == rows.last?.id))
-                    .listRowInsets(BotListRowMetrics.projectThreadRowInsets)
+                    .listRowInsets(
+                        row.id == rows.first?.id
+                            ? BotListRowMetrics.projectFirstThreadRowInsets
+                            : BotListRowMetrics.projectThreadRowInsets
+                    )
                     .listRowBackground(DS.Surface.pageBackground)
                 }
             }
