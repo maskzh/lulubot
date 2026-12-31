@@ -121,10 +121,25 @@ public final class ArtifactModel<Models: ServerConversationModels> {
     public var searchText = ""
     /// 当前选中的类型筛选
     public var selectedKind: ArtifactKindFilter = .all
+    /// 当前排序方式（相等写入不触发观察通知）
+    public var sortOrder: ArtifactSortOrder {
+        get { storedSortOrder }
+        set {
+            guard storedSortOrder != newValue else { return }
+            storedSortOrder = newValue
+        }
+    }
+    /// 排序方式的实际存储（由 sortOrder 去重写入）
+    private var storedSortOrder: ArtifactSortOrder
 
-    public init(pool: ServerConnectionPool<Models>, selectedServerId: String? = nil) {
+    public init(
+        pool: ServerConnectionPool<Models>,
+        selectedServerId: String? = nil,
+        sortOrder: ArtifactSortOrder = .recentUpdated
+    ) {
         self.pool = pool
         storedSelectedServerId = selectedServerId
+        storedSortOrder = sortOrder
     }
 
     /// 当前全部服务器连接
@@ -146,9 +161,9 @@ public final class ArtifactModel<Models: ServerConversationModels> {
         return connections.contains { !$0.session.mirror.hasLoadedSnapshot }
     }
 
-    /// 跨服务器汇总后的全量制品（按最近更新时间倒序，条目 id 以 `serverId::artifactId` 区分）
+    /// 跨服务器汇总后的全量制品（复用共享排序算法，条目 id 以 `serverId::artifactId` 区分）
     public var allEntries: [ArtifactEntry<Models>] {
-        connections.flatMap { connection in
+        let rawEntries = connections.flatMap { connection in
             if let selectedServerId, connection.id != selectedServerId { return [ArtifactEntry<Models>]() }
             let serverName = connection.displayName
             return connection.session.mirror.artifacts.map { meta in
@@ -161,7 +176,19 @@ public final class ArtifactModel<Models: ServerConversationModels> {
                 )
             }
         }
-        .sorted { $0.meta.updatedAt > $1.meta.updatedAt }
+        let mappedOrder: ProjectSortOrder = switch sortOrder {
+        case .recentUpdated: .recentActivity
+        case .createdAt: .createdAt
+        case .name: .name
+        }
+        return ProjectSorting.sort(rawEntries, order: mappedOrder) { entry in
+            ProjectSorting.SortKey(
+                id: entry.id,
+                name: entry.meta.title,
+                createdAt: entry.meta.createdAt,
+                lastActiveAt: entry.meta.updatedAt
+            )
+        }
     }
 
     /// 去除首尾空白后的搜索词（空态判定用）

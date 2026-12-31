@@ -301,6 +301,15 @@ final class MobileState {
         preferencesStore.save(updated)
     }
 
+    /// 切换制品列表排序方式并持久化到本地偏好
+    func setArtifactSortOrder(_ order: ArtifactSortOrder) {
+        guard clientPreferences.artifactSortOrder != order else { return }
+        var updated = clientPreferences
+        updated.artifactSortOrder = order
+        clientPreferences = updated
+        preferencesStore.save(updated)
+    }
+
     /// 收到 `willEnterForegroundNotification`：按各连接独立状态机决定重连，仅回前台时重置一次 tailnet 转发口
     func handleWillEnterForeground() {
         var targets: [ServerConnection<ConversationModels>] = []

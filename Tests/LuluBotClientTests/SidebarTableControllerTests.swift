@@ -1435,9 +1435,13 @@ struct SidebarTableControllerTests {
         #expect(iosProjectCollectionSource.contains("NativeMenuBuilder.uiMenu(model)"))
 
         let macSidebarSource = try Self.codeLines("Sources/LuluBot/UI/SidebarView.swift")
-        #expect(macSidebarSource.contains("ProjectSortMenu.model"))
+        #expect(macSidebarSource.contains("ProjectMoreMenu.model"))
+        #expect(macSidebarSource.contains("ArtifactMoreMenu.model"))
         let iosToolbarSource = try Self.codeLines("Apps/iOS/LuluBotiOS/BotListToolbarBridge.swift")
-        #expect(iosToolbarSource.contains("ProjectSortMenu.symbolName"))
+        #expect(iosToolbarSource.contains("ListMoreMenu.symbolName"))
+        let iosArtifactsSource = try Self.codeLines("Apps/iOS/LuluBotiOS/ArtifactsViewController.swift")
+        #expect(iosArtifactsSource.contains("ListMoreMenu.symbolName"))
+        #expect(iosArtifactsSource.contains("ArtifactMoreMenu.model"))
     }
 }
 #endif

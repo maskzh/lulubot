@@ -105,6 +105,15 @@ extension AppState {
         artifactModel.selectedServerId = homeFilter.activeServerId(in: sortedConnections)
     }
 
+    /// 切换制品列表排序方式并持久化到本地偏好
+    func setArtifactSortOrder(_ order: ArtifactSortOrder) {
+        guard clientPreferences.artifactSortOrder != order else { return }
+        var updated = clientPreferences
+        updated.artifactSortOrder = order
+        updateClientPreferences(updated)
+        artifactModel.sortOrder = order
+    }
+
     /// 从全局搜索命中打开会话消息：切换会话并发出定位请求
     func locateMessage(in ref: ConversationRef, target: TranscriptJumpTarget) {
         selectConversation(ref)

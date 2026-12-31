@@ -11,7 +11,7 @@ struct MacSidebarPane: View {
 
     @State private var pendingDeleteBot: SidebarPendingBotDelete?
     @State private var newMenuAnchor = NativeMenuAnchorBox()
-    @State private var sortMenuAnchor = NativeMenuAnchorBox()
+    @State private var moreMenuAnchor = NativeMenuAnchorBox()
     /// 正在新建项目的服务器连接（驱动新建项目 sheet）
     @State private var newProjectConnection: MacConnection?
     /// 表格行弹窗状态宿主：托管在父视图，避免滚动复用表格 cell 时丢状态
@@ -60,11 +60,12 @@ struct MacSidebarPane: View {
                     SidebarHeader(
                         state: state,
                         newMenuAnchor: newMenuAnchor,
-                        sortMenuAnchor: sortMenuAnchor,
+                        moreMenuAnchor: moreMenuAnchor,
                         isSearchVisible: isSearchVisible,
+                        isMoreFilterActive: isMoreFilterActive,
                         onToggleSearch: { toggleSearch() },
-                        onSortAction: { presentProjectSortMenu() },
-                        onNewAction: { presentNewMenu() }
+                        onNewAction: { presentNewMenu() },
+                        onMoreAction: { presentMoreMenu() }
                     )
                     if isSearchVisible {
                         SidebarSearchBar(
@@ -254,12 +255,57 @@ struct MacSidebarPane: View {
         }
     }
 
-    /// 项目排序下拉菜单（仅项目入口展示，与 iOS 共用 ProjectSortMenu）
-    private func presentProjectSortMenu() {
-        let model = ProjectSortMenu.model(selected: state.clientPreferences.projectSortOrder) { order in
-            state.setProjectSortOrder(order)
+    /// 当前「更多」菜单中是否有激活的筛选条件（用于高亮按钮图标）
+    private var isMoreFilterActive: Bool {
+        switch state.mainNavigation.section {
+        case .projects:
+            return state.activeServerFilterId != nil
+        case .artifacts:
+            return state.activeServerFilterId != nil || state.artifactModel.selectedKind != .all
+        case .chats:
+            return false
         }
-        NativeMenuPresenter.present(model, from: sortMenuAnchor, placement: .belowTrailing)
+    }
+
+    /// 供「更多」菜单复用的服务器筛选条目
+    private var serverFilterItems: [ServerFilterMenuItem] {
+        state.sortedConnections.map { connection in
+            ServerFilterMenuItem(
+                id: connection.id,
+                title: state.serverTitle(for: connection.id),
+                symbolName: state.serverIcon(for: connection.id).symbolName
+            )
+        }
+    }
+
+    /// 项目 / 制品「更多」菜单（排序与筛选统一收口，与 iOS 共用 ProjectMoreMenu / ArtifactMoreMenu）
+    private func presentMoreMenu() {
+        let model: MenuModel
+        switch state.mainNavigation.section {
+        case .projects:
+            model = ProjectMoreMenu.model(
+                selectedSort: state.clientPreferences.projectSortOrder,
+                onSelectSort: { state.setProjectSortOrder($0) },
+                servers: serverFilterItems,
+                selectedServerId: state.activeServerFilterId,
+                onSelectServer: { state.setServerFilter($0) }
+            )
+        case .artifacts:
+            let artifactModel = state.artifactModel
+            model = ArtifactMoreMenu.model(
+                selectedSort: state.clientPreferences.artifactSortOrder,
+                onSelectSort: { state.setArtifactSortOrder($0) },
+                selectedKind: artifactModel.selectedKind,
+                countForKind: { artifactModel.count(for: $0) },
+                onSelectKind: { artifactModel.selectedKind = $0 },
+                servers: serverFilterItems,
+                selectedServerId: state.activeServerFilterId,
+                onSelectServer: { state.setServerFilter($0) }
+            )
+        case .chats:
+            return
+        }
+        NativeMenuPresenter.present(model, from: moreMenuAnchor, placement: .belowTrailing)
     }
 
     /// 上下文「+」新建：对话只建 Bot，项目只建项目（单服直接弹表单，多服未筛选先选服务器），制品隐藏
@@ -315,15 +361,16 @@ struct MacSidebarPane: View {
     }
 }
 
-/// 侧栏顶部：红绿灯同行右侧的排序（项目入口）、搜索与上下文「+」新建按钮 + 三段入口切换器（置于红绿灯下方）
+/// 侧栏顶部：红绿灯同行右侧的搜索、上下文「+」新建与「更多」（项目/制品排序与筛选）按钮 + 三段入口切换器
 private struct SidebarHeader: View {
     @Bindable var state: AppState
     let newMenuAnchor: NativeMenuAnchorBox
-    let sortMenuAnchor: NativeMenuAnchorBox
+    let moreMenuAnchor: NativeMenuAnchorBox
     let isSearchVisible: Bool
+    let isMoreFilterActive: Bool
     let onToggleSearch: () -> Void
-    let onSortAction: () -> Void
     let onNewAction: () -> Void
+    let onMoreAction: () -> Void
 
     private var section: MainSection { state.mainNavigation.section }
 
@@ -337,17 +384,17 @@ private struct SidebarHeader: View {
 
     var body: some View {
         VStack(spacing: DS.Spacing.md) {
-            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧放项目排序、搜索与上下文新建按钮
+            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧放搜索、上下文新建与更多按钮（更多固定在最右）
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 GlassEffectContainer(spacing: DS.Spacing.sm) {
                     HStack(spacing: DS.Spacing.sm) {
-                        if section == .projects {
-                            sortButton
-                        }
                         searchButton
                         if section != .artifacts {
                             createButton
+                        }
+                        if section == .projects || section == .artifacts {
+                            moreButton
                         }
                     }
                 }
@@ -359,20 +406,20 @@ private struct SidebarHeader: View {
         .padding(.horizontal, SidebarMetrics.horizontalPadding)
     }
 
-    /// 项目排序按钮（仅项目入口显示）：与搜索 / 新建同尺寸同玻璃样式
-    private var sortButton: some View {
-        Button(action: onSortAction) {
-            Image(systemName: ProjectSortMenu.symbolName)
+    /// 「更多」按钮（项目与制品入口显示，收口排序与筛选；存在激活筛选时品牌色高亮）
+    private var moreButton: some View {
+        Button(action: onMoreAction) {
+            Image(systemName: ListMoreMenu.symbolName)
                 .font(.system(size: DS.FontSize.lg, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(isMoreFilterActive ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.primary))
                 .frame(width: SidebarMetrics.createButtonSize, height: SidebarMetrics.createButtonSize)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
-        .nativeMenuAnchor(sortMenuAnchor)
-        .accessibilityLabel(ProjectSortMenu.buttonTitle)
-        .help(ProjectSortMenu.buttonTitle)
+        .nativeMenuAnchor(moreMenuAnchor)
+        .accessibilityLabel(ListMoreMenu.buttonTitle)
+        .help(ListMoreMenu.buttonTitle)
     }
 
     /// 搜索按钮：与新建按钮同尺寸同样式，展开态图标用品牌色

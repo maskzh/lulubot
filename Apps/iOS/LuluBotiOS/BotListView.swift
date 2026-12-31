@@ -112,7 +112,7 @@ struct BotListView: View {
                 status: toolbarStatus,
                 showsCreate: true,
                 canCreate: canCreate,
-                showsFilter: isMultiServer,
+                showsFilter: section == .chats && isMultiServer,
                 isFilterActive: activeServerFilterId != nil,
                 onOpenSettings: onOpenSettings,
                 createAction: projectCreateAction,
@@ -122,8 +122,9 @@ struct BotListView: View {
                 createMenu: toolbarCreateMenu,
                 filterMenu: toolbarFilterMenu,
                 showsServerStatus: section == .chats,
-                showsSort: section == .projects,
-                sortMenu: section == .projects ? toolbarSortMenu : nil
+                showsMore: section == .projects,
+                isMoreActive: activeServerFilterId != nil,
+                moreMenu: section == .projects ? toolbarProjectMoreMenu : nil
             )
             .allowsHitTesting(false)
         )
@@ -251,11 +252,22 @@ struct BotListView: View {
         filter.activeProjectItems(in: state.pool, order: state.clientPreferences.projectSortOrder)
     }
 
-    /// 项目分区顶栏排序菜单（与 Mac 侧栏共用 ProjectSortMenu）
-    private func toolbarSortMenu() -> MenuModel {
-        ProjectSortMenu.model(selected: state.clientPreferences.projectSortOrder) { order in
-            state.setProjectSortOrder(order)
+    /// 项目分区顶栏「更多」菜单（排序与多服筛选统一收口，与 Mac 侧栏共用 ProjectMoreMenu）
+    private func toolbarProjectMoreMenu() -> MenuModel {
+        let servers = connections.map { connection in
+            ServerFilterMenuItem(
+                id: connection.id,
+                title: state.serverTitle(for: connection.id),
+                symbolName: state.icon(for: connection.address).symbolName
+            )
         }
+        return ProjectMoreMenu.model(
+            selectedSort: state.clientPreferences.projectSortOrder,
+            onSelectSort: { state.setProjectSortOrder($0) },
+            servers: servers,
+            selectedServerId: activeServerFilterId,
+            onSelectServer: { filter.selectedServerId = $0 }
+        )
     }
 
     private func filteredArchivedItems() -> [ServerProjectItem<ConversationModels>] {

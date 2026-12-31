@@ -363,7 +363,7 @@ final class AppState {
         let filter = HomeFilterState()
         homeFilter = filter
         homeSearch = HomeSearchModel(pool: createdPool, filter: filter)
-        artifactModel = ArtifactModel(pool: createdPool)
+        artifactModel = ArtifactModel(pool: createdPool, sortOrder: prefs.artifactSortOrder)
 
         if let raw = UserDefaults.standard.string(forKey: Self.selectedConversationDefaultsKey),
            let ref = ConversationRef(rawValue: raw) {

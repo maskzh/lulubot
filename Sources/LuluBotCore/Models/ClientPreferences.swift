@@ -136,6 +136,36 @@ public enum ProjectSortOrder: String, Codable, CaseIterable, Identifiable, Senda
     }
 }
 
+/// 制品列表排序方式（Mac 与 iOS 共用）
+public enum ArtifactSortOrder: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// 最近更新（按最新更新时间倒序）
+    case recentUpdated
+    /// 创建时间（最新创建在前）
+    case createdAt
+    /// 名称（按本地化自然序升序）
+    case name
+
+    public var id: String { rawValue }
+
+    /// 排序选项菜单展示文案
+    public var title: String {
+        switch self {
+        case .recentUpdated: return L("最近更新", "Recently Updated")
+        case .createdAt: return L("创建时间", "Date Created")
+        case .name: return L("名称", "Name")
+        }
+    }
+
+    /// 排序选项菜单图标
+    public var symbolName: String {
+        switch self {
+        case .recentUpdated: return "clock"
+        case .createdAt: return "calendar"
+        case .name: return "textformat.abc"
+        }
+    }
+}
+
 /// 划词浮条单个目标（Bot）的显示偏好，数组顺序即浮条展示顺序
 public struct SelectionPopupTargetPreference: Codable, Equatable, Sendable {
     public var serverId: String
@@ -181,6 +211,8 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
     public var notificationOpensIn: NotificationOpenTarget
     /// 项目列表排序方式（默认按最近活跃）
     public var projectSortOrder: ProjectSortOrder
+    /// 制品列表排序方式（默认按最近更新）
+    public var artifactSortOrder: ArtifactSortOrder
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -199,7 +231,8 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
         language: AppLanguage = .system,
         chatFontSize: ChatFontSize = .medium,
         notificationOpensIn: NotificationOpenTarget = .mainWindow,
-        projectSortOrder: ProjectSortOrder = .recentActivity
+        projectSortOrder: ProjectSortOrder = .recentActivity,
+        artifactSortOrder: ArtifactSortOrder = .recentUpdated
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableSelectionPopup = enableSelectionPopup
@@ -218,6 +251,7 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
         self.chatFontSize = chatFontSize
         self.notificationOpensIn = notificationOpensIn
         self.projectSortOrder = projectSortOrder
+        self.artifactSortOrder = artifactSortOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -239,6 +273,7 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
         chatFontSize = try c.decodeIfPresent(ChatFontSize.self, forKey: .chatFontSize) ?? .medium
         notificationOpensIn = try c.decodeIfPresent(NotificationOpenTarget.self, forKey: .notificationOpensIn) ?? .mainWindow
         projectSortOrder = try c.decodeIfPresent(ProjectSortOrder.self, forKey: .projectSortOrder) ?? .recentActivity
+        artifactSortOrder = try c.decodeIfPresent(ArtifactSortOrder.self, forKey: .artifactSortOrder) ?? .recentUpdated
     }
 }
 
