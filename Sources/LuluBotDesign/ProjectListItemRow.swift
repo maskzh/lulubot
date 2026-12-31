@@ -55,7 +55,7 @@ public struct ProjectListItemRow: View {
             if let latestActivity = data.latestActivity {
                 Text(ChatTimeFormat.listStamp(latestActivity))
                     .font(.subheadline)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize()
             }
