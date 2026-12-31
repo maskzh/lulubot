@@ -177,10 +177,7 @@ public enum MenuBarMenuBuilder {
                 item.target = target
                 item.tag = index
                 item.image = conversationAvatar(for: conversation)
-                // macOS 27 起菜单图片默认隐藏，头像要始终显示
-                if #available(macOS 27.0, *) {
-                    item.preferredImageVisibility = .visible
-                }
+                item.alwaysShowImage()
                 // 工作状态优先占用徽标位，不在工作时显示未读数
                 if let activity = conversation.activity {
                     item.badge = NSMenuItemBadge(string: activity)
@@ -203,10 +200,7 @@ public enum MenuBarMenuBuilder {
                 item.target = target
                 item.tag = index
                 item.image = projectIcon()
-                // macOS 27 起菜单图片默认隐藏，项目图标要始终显示
-                if #available(macOS 27.0, *) {
-                    item.preferredImageVisibility = .visible
-                }
+                item.alwaysShowImage()
                 // 工作状态优先占用徽标位，不在工作时显示未读数
                 if let activity = project.activity {
                     item.badge = NSMenuItemBadge(string: activity)
@@ -480,6 +474,21 @@ private extension HotKeyCombo {
             let stripped = display.trimmingCharacters(in: CharacterSet(charactersIn: "⌃⌥⇧⌘"))
             guard stripped.count == 1, let ch = stripped.lowercased().first else { return nil }
             return String(ch)
+        }
+    }
+}
+private extension NSMenuItem {
+    /// macOS 27 `NSMenuItem.preferredImageVisibility` 的 KVC 键名
+    static let preferredImageVisibilityKey = "preferredImageVisibility"
+    /// macOS 27 `NSMenuItem.preferredImageVisibility` 的 setter 选择子
+    static let preferredImageVisibilitySetter = NSSelectorFromString("setPreferredImageVisibility:")
+    /// `NSMenuItem.ImageVisibility.visible` 枚举原始值（动态设置，兼容 macOS 26 SDK 编译）
+    static let visibleImageVisibilityRawValue = 1
+
+    /// macOS 27 起菜单图片默认隐藏，显式要求始终显示；兼容 macOS 26 SDK 编译
+    func alwaysShowImage() {
+        if #available(macOS 27.0, *), responds(to: Self.preferredImageVisibilitySetter) {
+            setValue(Self.visibleImageVisibilityRawValue, forKey: Self.preferredImageVisibilityKey)
         }
     }
 }

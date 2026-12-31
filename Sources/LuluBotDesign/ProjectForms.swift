@@ -239,10 +239,7 @@ public enum ProjectLeadPopUpMenu {
             let item = NSMenuItem(title: bot.name, action: nil, keyEquivalent: "")
             item.representedObject = bot.id
             item.image = MenuIcon.botAvatar(bot, isLead: false).nsImage(remoteFiles: remoteFiles)
-            // macOS 27 起菜单图片默认隐藏，负责人下拉选项头像须始终显示
-            if #available(macOS 27.0, *) {
-                item.preferredImageVisibility = .visible
-            }
+            item.alwaysShowImage()
             button.menu?.addItem(item)
         }
         if let selectedLeadId,

@@ -188,10 +188,7 @@ private struct AgentPickerRepresentable: NSViewRepresentable {
             let item = NSMenuItem(title: agent.name, action: nil, keyEquivalent: "")
             item.representedObject = agent.id
             item.image = MenuIcon.assetImage(AgentBrandIcon.imageName(for: agent)).nsImage()
-            // macOS 27 起菜单图片默认隐藏，Agent 图标要始终显示
-            if #available(macOS 27.0, *) {
-                item.preferredImageVisibility = .visible
-            }
+            item.alwaysShowImage()
             button.menu?.addItem(item)
         }
         if let index = button.itemArray.firstIndex(where: { ($0.representedObject as? String) == selectedId }) {

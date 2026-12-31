@@ -157,9 +157,7 @@ public enum NativeMenuBuilder {
             image = tinted
         }
         item.image = image
-        if #available(macOS 27.0, *) {
-            item.preferredImageVisibility = .visible
-        }
+        item.alwaysShowImage()
     }
     #endif
 
@@ -300,6 +298,22 @@ extension MenuIcon {
             return image
         case .botAvatar(let bot, let isLead):
             return NativeMenuBuilder.avatarImage(bot: bot, isLead: isLead, remoteFiles: remoteFiles)
+        }
+    }
+}
+
+extension NSMenuItem {
+    /// macOS 27 `NSMenuItem.preferredImageVisibility` 的 KVC 键名
+    private static let preferredImageVisibilityKey = "preferredImageVisibility"
+    /// macOS 27 `NSMenuItem.preferredImageVisibility` 的 setter 选择子
+    private static let preferredImageVisibilitySetter = NSSelectorFromString("setPreferredImageVisibility:")
+    /// `NSMenuItem.ImageVisibility.visible` 枚举原始值（动态设置，兼容 macOS 26 SDK 编译）
+    private static let visibleImageVisibilityRawValue = 1
+
+    /// macOS 27 起菜单项图片默认隐藏，显式要求始终显示；macOS 26 SDK 编译时不直接引用 macOS 27 符号
+    func alwaysShowImage() {
+        if #available(macOS 27.0, *), responds(to: Self.preferredImageVisibilitySetter) {
+            setValue(Self.visibleImageVisibilityRawValue, forKey: Self.preferredImageVisibilityKey)
         }
     }
 }
