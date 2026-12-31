@@ -70,8 +70,8 @@ private struct AgentPickerRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIButton {
         var config = UIButton.Configuration.plain()
-        // 玻璃胶囊左右为半圆，留出水平内边距避免文本与指示图标被圆角裁切
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: DS.Spacing.sm, bottom: 0, trailing: DS.Spacing.sm)
+        // 表单行内值右对齐：尾部不留内边距，指示图标与其它行的值同一右边缘
+        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: DS.Spacing.sm, bottom: 0, trailing: 0)
         config.imagePadding = DS.Spacing.xs
         config.indicator = .popup
         config.baseForegroundColor = .secondaryLabel
