@@ -25,6 +25,8 @@ struct BotListView: View {
     let onNewProjectThread: (ServerConnection<ConversationModels>, String, Bot) -> Void
     let onOpenProjectThread: (ServerConnection<ConversationModels>, String, String) -> Void
     let onOpenSettings: () -> Void
+    /// 在当前页顶栏原地展开搜索框
+    let onOpenSearch: () -> Void
     @State private var didOpenDebugInitialBot = false
     @State private var didOpenDebugProject = false
     @State private var didPresentDebugCreateProject = false
@@ -129,7 +131,8 @@ struct BotListView: View {
                 showsServerStatus: section == .chats,
                 showsMore: section == .projects,
                 isMoreActive: activeServerFilterId != nil,
-                moreMenu: section == .projects ? toolbarProjectMoreMenu : nil
+                moreMenu: section == .projects ? toolbarProjectMoreMenu : nil,
+                onOpenSearch: onOpenSearch
             )
             .allowsHitTesting(false)
         )

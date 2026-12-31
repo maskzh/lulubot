@@ -40,8 +40,6 @@ private enum HomeTabID: String {
     case projects
     /// 制品 Tab
     case artifacts
-    /// 全局搜索 Tab
-    case search
 }
 
 /// Tab 图标栅格化使用的符号字号（与系统 Tab Bar 图标视觉大小一致）
@@ -119,22 +117,11 @@ final class ConversationStackContainerController: UIViewController {
     private var projectsUnreadCount = 0
     /// 首页 Tab 注册表（顺序即底部 Tab Bar 顺序；导航栈遍历、选中识别与字号刷新都只读这里）
     private var tabEntries: [HomeTabEntry] = []
-    /// 搜索 Tab 的原生搜索控制器（在 setupTabs 阶段就挂到搜索根页，首次点搜索即可激活）
-    private var searchController: UISearchController?
-    /// 搜索 Tab 顶栏多服筛选按钮（仅多服时挂载，幂等更新选中与着色避免触发 UIKit 刷新循环）
-    private lazy var searchFilterBarItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(
-            image: UIImage(systemName: ToolbarFilterButtonStyle.symbolName),
-            menu: makeDeferredToolbarMenu { [weak self] in
-                self?.buildSearchFilterMenu() ?? MenuModel(elements: [])
-            }
-        )
-        item.accessibilityLabel = L("筛选服务端", "Filter Server")
-        return item
-    }()
+    /// 首页原生搜索控制器（点顶栏搜索按钮时临时挂到当前根页，原地展开搜索框，结果盖在当前页上；收起后摘下）
+    private lazy var searchController: UISearchController = makeSearchController()
     /// 所有 Tab 共用的服务器筛选状态
     private let filterState: HomeFilterState
-    /// 搜索 Tab 共享搜索聚合模型（项目 / 制品 / 对话消息）
+    /// 首页搜索共享聚合模型（项目 / 制品 / 对话消息）
     private let searchModel: HomeSearchModel<ConversationModels>
     /// 调试构建：环境变量 LULUBOT_DEBUG_SEARCH_QUERY 指定初始搜索词（截图验收用）
     private static var debugInitialQuery: String {
@@ -180,7 +167,7 @@ final class ConversationStackContainerController: UIViewController {
         startObservingNavigationRequest()
     }
 
-    /// 搭建原生 Tab Bar：对话、项目、制品三个内容 Tab 与独立原生搜索角色，全部登记进 Tab 注册表
+    /// 搭建原生 Tab Bar：对话、项目、制品三个内容 Tab，全部登记进 Tab 注册表（搜索入口在各页顶栏）
     private func setupTabs() {
         let chats = registerHostingTab(
             id: .chats,
@@ -209,19 +196,7 @@ final class ConversationStackContainerController: UIViewController {
             makeRoot: { [weak self] in self?.makeRootView(section: .projects) ?? AnyView(EmptyView()) }
         )
         let artifacts = registerArtifactsTab()
-        let search = registerHostingTab(
-            id: .search,
-            rootTitle: L("搜索", "Search"),
-            makeTab: { nav in
-                let tab = UISearchTab { _ in nav }
-                // 点击独立搜索按钮自动展开并聚焦搜索框，取消搜索自动回到之前选中的 Tab
-                tab.automaticallyActivatesSearch = true
-                return tab
-            },
-            makeRoot: { [weak self] in self?.makeSearchRootView() ?? AnyView(EmptyView()) }
-        )
-        tabEntries = [chats, projects, artifacts, search]
-        configureSearchController()
+        tabEntries = [chats, projects, artifacts]
         homeTabs.tabs = tabEntries.map(\.tab)
         // 固定为底部 Tab Bar 模式，避免 iPad 上自动切换成侧栏
         homeTabs.mode = .tabBar
@@ -235,8 +210,6 @@ final class ConversationStackContainerController: UIViewController {
             homeTabs.selectedTab = projects.tab
         case HomeTabID.artifacts.rawValue:
             homeTabs.selectedTab = artifacts.tab
-        case HomeTabID.search.rawValue:
-            homeTabs.selectedTab = search.tab
         default:
             break
         }
@@ -279,7 +252,8 @@ final class ConversationStackContainerController: UIViewController {
             state: state,
             filter: filterState,
             dynamicTypeSize: dynamicTypeSize,
-            onOpenSettings: onOpenSettings
+            onOpenSettings: onOpenSettings,
+            onOpenSearch: { [weak self] in self?.openSearch() }
         )
         let nav = UINavigationController(rootViewController: controller)
         configureHomeRoot(controller, title: L("制品", "Artifacts"), navigationBar: nav.navigationBar)
@@ -317,20 +291,46 @@ final class ConversationStackContainerController: UIViewController {
         controller.navigationItem.backButtonDisplayMode = .minimal
     }
 
-    /// 在 setupTabs 阶段就把搜索控制器挂到搜索 Tab 根页导航项，保证首次点击独立搜索按钮即可激活搜索框
-    private func configureSearchController() {
-        guard let host = tabEntry(.search)?.rootController as? UIHostingController<AnyView> else { return }
-        let controller = UISearchController(searchResultsController: nil)
+    /// 顶栏搜索按钮：把搜索控制器挂到当前 Tab 根页并激活，搜索框在底栏（键盘上方）展开，结果原地覆盖当前页（不推入新页面）
+    private func openSearch() {
+        let nav = activeNavigationController
+        guard let page = nav.viewControllers.first, !searchController.isActive else { return }
+        if page.navigationItem.searchController !== searchController {
+            detachSearch()
+            page.navigationItem.preferredSearchBarPlacement = .integrated
+            page.definesPresentationContext = true
+            page.navigationItem.searchController = searchController
+            // 搜索框放进导航栈底部工具栏，由系统在激活时贴到键盘上方
+            page.toolbarItems = [page.navigationItem.searchBarPlacementBarButtonItem]
+        }
+        nav.setToolbarHidden(false, animated: false)
+        searchController.isActive = true
+    }
+
+    /// 从根页摘下搜索控制器与底栏搜索框，页面恢复原样
+    private func detachSearch() {
+        for nav in allNavigationControllers {
+            guard let root = nav.viewControllers.first, root.navigationItem.searchController === searchController else { continue }
+            root.toolbarItems = nil
+            root.navigationItem.searchController = nil
+            nav.setToolbarHidden(true, animated: false)
+        }
+    }
+
+    /// 首页搜索控制器：结果页复用 `HomeSearchView`，查询词与共享 `searchModel` 双向同步
+    private func makeSearchController() -> UISearchController {
+        let results = UIHostingController(rootView: makeSearchRootView())
+        results.view.backgroundColor = DS.Surface.pageBackgroundUIColor
+        let controller = UISearchController(searchResultsController: results)
         controller.searchResultsUpdater = self
         controller.delegate = self
         controller.obscuresBackgroundDuringPresentation = false
+        // 搜索时保留顶栏标题与按钮，只在底栏展开搜索框
+        controller.hidesNavigationBarDuringPresentation = false
         controller.searchBar.autocapitalizationType = .none
         controller.searchBar.autocorrectionType = .no
         controller.searchBar.placeholder = HomeSearchView.placeholder
-        controller.searchBar.text = searchModel.query
-        host.navigationItem.searchController = controller
-        host.navigationItem.hidesSearchBarWhenScrolling = false
-        searchController = controller
+        return controller
     }
 
     /// 仅给首页导航项设置更大的标题字体（复制当前导航栏外观，避免影响二级页面）
@@ -419,7 +419,7 @@ final class ConversationStackContainerController: UIViewController {
             projects: filterState.projectUnreadCount(in: state.connections)
         )
         installDraftThreadCallbacks()
-        if let searchController, searchController.searchBar.text != searchModel.query {
+        if searchController.isActive, searchController.searchBar.text != searchModel.query {
             searchController.searchBar.text = searchModel.query
         }
 
@@ -427,6 +427,7 @@ final class ConversationStackContainerController: UIViewController {
             for entry in tabEntries {
                 entry.updateDynamicTypeSize(dynamicTypeSize)
             }
+            (searchController.searchResultsController as? UIHostingController<AnyView>)?.rootView = makeSearchRootView()
             for vc in cachedControllers.values where isInNavigationStack(vc) {
                 vc.updateDynamicTypeSize(dynamicTypeSize)
             }
@@ -639,15 +640,13 @@ final class ConversationStackContainerController: UIViewController {
         }
     }
 
-    /// 监听对话与活跃项目未读总数（跟随当前服务器筛选）并同步到底部原生 Tab 角标及搜索页筛选按钮
+    /// 监听对话与活跃项目未读总数（跟随当前服务器筛选）并同步到底部原生 Tab 角标
     private func startObservingTabBadges() {
-        let (chatsCount, projectsCount, connectionCount, activeServerId) = withObservationTracking {
+        let (chatsCount, projectsCount) = withObservationTracking {
             let connections = state.connections
             return (
                 filterState.chatUnreadCount(in: connections),
-                filterState.projectUnreadCount(in: connections),
-                connections.count,
-                filterState.activeServerId(in: connections)
+                filterState.projectUnreadCount(in: connections)
             )
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -655,39 +654,6 @@ final class ConversationStackContainerController: UIViewController {
             }
         }
         applyTabBadges(chats: chatsCount, projects: projectsCount)
-        syncSearchFilterButton(isMultiServer: connectionCount >= 2, activeServerId: activeServerId)
-    }
-
-    /// 同步搜索 Tab 顶栏多服筛选按钮（仅多服时显示，单服筛选态高亮品牌色）
-    private func syncSearchFilterButton(isMultiServer: Bool, activeServerId: String?) {
-        guard let searchRoot = tabEntry(.search)?.rootController else { return }
-        guard isMultiServer else {
-            searchRoot.navigationItem.setRightBarButtonItemsIfChanged([])
-            return
-        }
-        let isFiltered = activeServerId != nil
-        let label = activeServerId.map {
-            L("已筛选：\(state.serverTitle(for: $0))", "Filtered: \(state.serverTitle(for: $0))")
-        } ?? L("筛选服务端", "Filter Server")
-        searchFilterBarItem.setSelectedIfChanged(isFiltered, tint: isFiltered ? ToolbarFilterButtonStyle.activeTintColor : nil)
-        searchFilterBarItem.setAccessibilityLabelIfChanged(label)
-        searchRoot.navigationItem.setRightBarButtonItemsIfChanged([searchFilterBarItem])
-    }
-
-    /// 搜索 Tab 顶栏多服筛选菜单（与对话 / 项目 / 制品共享 `filterState` 与 `ListMoreMenu.serverFilterMenu`）
-    private func buildSearchFilterMenu() -> MenuModel {
-        let servers = state.connections.map { connection in
-            ServerFilterMenuItem(
-                id: connection.id,
-                title: state.serverTitle(for: connection.id),
-                symbolName: state.icon(for: connection.address).symbolName
-            )
-        }
-        return ListMoreMenu.serverFilterMenu(
-            servers: servers,
-            selectedServerId: filterState.activeServerId(in: state.connections),
-            onSelectServer: { [weak self] in self?.filterState.selectedServerId = $0 }
-        )
     }
 
     /// 把未读计数写入「对话 / 项目」原生 UITab 角标（已激活的 Tab 不显示；值未变时跳过，避免无谓触碰 UIKit TabBar 布局）
@@ -883,6 +849,9 @@ final class ConversationStackContainerController: UIViewController {
                 },
                 onOpenSettings: { [weak self] in
                     self?.onOpenSettings()
+                },
+                onOpenSearch: { [weak self] in
+                    self?.openSearch()
                 }
             )
             .dynamicTypeSize(dynamicTypeSize)
@@ -1102,6 +1071,13 @@ final class ConversationStackContainerController: UIViewController {
 }
 
 extension ConversationStackContainerController: UINavigationControllerDelegate {
+    /// 底部工具栏只给挂着底栏搜索框的根页显示，从搜索结果推入的二级页不带空工具栏
+    func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+        let hidesToolbar = viewController.toolbarItems?.isEmpty ?? true
+        guard navigationController.isToolbarHidden != hidesToolbar else { return }
+        navigationController.setToolbarHidden(hidesToolbar, animated: animated)
+    }
+
     /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话，并清理已退出导航栈的失效缓存控制器
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         syncVisibleConversation()
@@ -1128,9 +1104,14 @@ extension ConversationStackContainerController: UISearchResultsUpdating, UISearc
         searchModel.query = text
     }
 
-    /// 取消搜索时清空查询词，回到未搜索的空态
+    /// 搜索框展开后再聚焦，保证点顶栏按钮后键盘稳定弹出
+    func didPresentSearchController(_ searchController: UISearchController) {
+        DispatchQueue.main.async { searchController.searchBar.becomeFirstResponder() }
+    }
+
+    /// 收起搜索时清空查询词并摘下搜索框，顶栏恢复原有按钮
     func didDismissSearchController(_ searchController: UISearchController) {
-        guard !searchModel.query.isEmpty else { return }
-        searchModel.query = ""
+        if !searchModel.query.isEmpty { searchModel.query = "" }
+        detachSearch()
     }
 }
