@@ -875,6 +875,23 @@ struct SidebarTableControllerTests {
         #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(mainThread), isProjectActive: true))
         #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(draftThread), isProjectActive: true))
         #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(closedThread, isClosed: true), isProjectActive: true))
+
+        // ⌥⌘D 与菜单共用的完成资格：活跃项目、非主会话、非草稿且开放状态
+        let state = AppState()
+        let connection = state.localConnection
+        connection.session.mirror.apply(.bots([Bot(id: "bot-a", name: "Bot A", agentId: "codex", workspacePath: "/tmp/a")]))
+        connection.session.mirror.apply(.projects([activeProject, archivedProject]))
+        connection.session.mirror.apply(.threads(ThreadDelta(
+            upserted: [mainThread, dmUserThread, activeProjectThread, archivedProjectThread, closedThread],
+            removedIds: []
+        )))
+        #expect(ProjectThreadCompletion.canComplete(activeProjectThread, on: connection))
+        #expect(!ProjectThreadCompletion.canComplete(mainThread, on: connection))
+        #expect(!ProjectThreadCompletion.canComplete(dmUserThread, on: connection))
+        #expect(!ProjectThreadCompletion.canComplete(archivedProjectThread, on: connection))
+        #expect(!ProjectThreadCompletion.canComplete(closedThread, on: connection))
+        #expect(!ProjectThreadCompletion.canComplete(draftThread, on: connection))
+        #expect(!ProjectThreadCompletion.canComplete(activeProjectThread, on: nil))
     }
 
     // MARK: - 项目会话列表动画与项目独立窗口复用
@@ -1394,6 +1411,26 @@ struct SidebarTableControllerTests {
             onRename: {}
         )
         #expect(titles(of: archivedProjectChatMore) == titles(of: archivedThreadMenu))
+
+        // 6.1 重命名与完成菜单项展示与快捷键一致的键位提示
+        func actionItems(of model: MenuModel) -> [MenuAction] {
+            model.elements.compactMap { element in
+                if case .action(let action) = element.content { return action }
+                return nil
+            }
+        }
+        let renameAction = try #require(actionItems(of: botSubMore).first { $0.title == renameTitle })
+        #expect(renameAction.keyEquivalent == "r")
+        #expect(renameAction.keyEquivalentModifiers == [.command, .shift])
+        let completeActions = [projectChatMore, mainThreadMenu].compactMap { model in
+            actionItems(of: model).first { $0.title == completeTitle }
+        }
+        #expect(completeActions.count == 2)
+        for completeAction in completeActions {
+            #expect(completeAction.keyEquivalent == "d")
+            #expect(completeAction.keyEquivalentModifiers == [.command, .option])
+        }
+        #expect(actionItems(of: archivedProjectChatMore).allSatisfy { $0.title != completeTitle })
 
         // 7. ThreadSwitcherMenu 文案规范：新建会话、重命名（无省略号）
         let switcher = ThreadSwitcherMenu.model(

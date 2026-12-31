@@ -69,7 +69,7 @@ struct SidebarProjectParentRow: View {
                     .hoverIconButton()
                     .nativeMenuAnchor(newThreadMenuAnchor)
                     .accessibilityLabel(L("新建会话", "New Session"))
-                    .help(L("新建会话", "New Session"))
+                    .help(L("新建会话 (⌘N)", "New Session (⌘N)"))
                 }
                 Button(action: onShowInfo) {
                     Image(systemName: "info.circle")

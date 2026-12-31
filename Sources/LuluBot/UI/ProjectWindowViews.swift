@@ -82,7 +82,7 @@ struct ProjectWindowSidebar: View {
                     .glassEffect(.regular.interactive(), in: .circle)
                     .nativeMenuAnchor(newThreadMenuAnchor)
                     .accessibilityLabel(L("新建会话", "New Session"))
-                    .help(L("新建会话", "New Session"))
+                    .help(L("新建会话 (⌘N)", "New Session (⌘N)"))
                 }
             }
             .frame(height: WindowLayout.controlHeight)
@@ -279,7 +279,7 @@ struct ProjectWindowThreadRow: View, Equatable {
                 .hoverIconButton()
                 .padding(.trailing, SidebarMetrics.rowHorizontalPadding)
                 .accessibilityLabel(L("完成", "Complete"))
-                .help(L("完成", "Complete"))
+                .help(L("完成 (⌥⌘D)", "Complete (⌥⌘D)"))
             }
         }
         .animation(DS.Motion.hover, value: showsCompleteAction)
@@ -420,7 +420,12 @@ enum ProjectThreadRowMenu {
     ) -> MenuModel {
         var editSection: [MenuElement] = []
         if isProjectActive, connection.session.mirror.canRenameThread(row.thread) {
-            editSection.append(.action(title: L("重命名", "Rename"), icon: .systemImage("pencil")) {
+            editSection.append(.action(
+                title: L("重命名", "Rename"),
+                icon: .systemImage("pencil"),
+                keyEquivalent: "r",
+                keyEquivalentModifiers: [.command, .shift]
+            ) {
                 onRename(row.thread)
             })
         }
@@ -436,8 +441,13 @@ enum ProjectThreadRowMenu {
         }
         var finishSection: [MenuElement] = []
         if ProjectWindowThreadRow.supportsQuickComplete(row: row, isProjectActive: isProjectActive) {
-            finishSection.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark")) {
-                Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
+            finishSection.append(.action(
+                title: L("完成", "Complete"),
+                icon: .systemImage("checkmark"),
+                keyEquivalent: "d",
+                keyEquivalentModifiers: [.command, .option]
+            ) {
+                ProjectThreadCompletion.complete(row.thread, on: connection)
             })
         }
         return MenuModel.sectioned([editSection, openSection, finishSection])

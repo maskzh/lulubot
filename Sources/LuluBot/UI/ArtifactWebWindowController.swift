@@ -35,6 +35,14 @@ final class ArtifactWebWindowController: NSObject, NSToolbarDelegate {
         super.init()
     }
 
+    /// 当前网页预览窗口（未打开过时为 nil，供快捷键作用域识别）
+    var activeWindow: NSWindow? { window }
+
+    /// 刷新当前网页制品（⌘R 与工具栏刷新按钮共用）
+    func reload() {
+        viewerState.reloadToken += 1
+    }
+
     func open(reference: ArtifactReference, url: URL, serverId: String) {
         viewerState.serverId = serverId
         viewerState.reference = reference
@@ -127,7 +135,7 @@ final class ArtifactWebWindowController: NSObject, NSToolbarDelegate {
     }
 
     @objc private func handleReload() {
-        viewerState.reloadToken += 1
+        reload()
     }
 
     // MARK: - NSToolbarDelegate

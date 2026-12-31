@@ -3,6 +3,26 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
+/// 项目会话「完成」动作的统一资格与执行（聊天顶栏更多菜单、项目会话行菜单与 ⌥⌘D 快捷键共用）
+@MainActor
+enum ProjectThreadCompletion {
+    /// 是否可完成：活跃项目内、非主会话、非本地草稿且仍为开放状态的会话
+    static func canComplete(_ thread: BotThread, on connection: MacConnection?) -> Bool {
+        guard let connection,
+              let projectId = thread.projectId,
+              connection.session.mirror.project(id: projectId)?.status == .active,
+              !thread.isDefault,
+              !thread.isDraft,
+              thread.status == .open else { return false }
+        return true
+    }
+
+    /// 标记完成（关闭会话）
+    static func complete(_ thread: BotThread, on connection: MacConnection) {
+        Task { @MainActor in _ = await connection.session.closeThread(threadId: thread.id) }
+    }
+}
+
 /// 顶栏共用尺寸与按钮宽度
 enum ChatTopBarMetrics {
     /// 顶栏总高度：上边距 + 胶囊高度（与 unified 标题栏同高）
@@ -100,6 +120,17 @@ struct ConversationTopBar: View {
             }
             .onChange(of: context.moreMenuToggle) { _, _ in presentMoreMenu() }
             .onChange(of: context.botInfoToggle) { _, _ in isBotInfoPresented.toggle() }
+            .onChange(of: context.renameThreadToggle) { _, _ in presentRenameIfAllowed() }
+    }
+
+    /// ⇧⌘R 重命名当前非主会话（与「更多」菜单重命名项共用同一弹窗与资格判断）
+    private func presentRenameIfAllowed() {
+        guard let target = context.target,
+              let mirror = context.connection?.session.mirror,
+              !target.thread.isDefault,
+              mirror.canRenameThread(target.thread) else { return }
+        renameThreadTitle = target.thread.title
+        pendingRenameThread = target.thread
     }
 
     /// 无底色标题 + 两侧玻璃控件，三栏左右等宽侧槽保证短标题居中、长标题截断且不重叠
@@ -157,6 +188,7 @@ struct ConversationTopBar: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
+        .help(L("Bot 详情 (⌘I)", "Bot Details (⌘I)"))
         .macSheet(isPresented: $isBotInfoPresented, sizing: .form) { size in
             if let connection {
                 BotInfoSheet(
@@ -346,6 +378,8 @@ struct ConversationTopBar: View {
             primarySection.append(.action(
                 title: L("重命名", "Rename"),
                 icon: .systemImage("pencil"),
+                keyEquivalent: "r",
+                keyEquivalentModifiers: [.command, .shift],
                 handler: onRename
             ))
         }
@@ -382,17 +416,14 @@ struct ConversationTopBar: View {
         })
 
         var finishSection: [MenuElement] = []
-        if let connection,
-           let projectId = target.thread.projectId,
-           connection.session.mirror.project(id: projectId)?.status == .active,
-           !target.thread.isDefault,
-           !target.thread.isDraft,
-           target.thread.status == .open {
+        if ProjectThreadCompletion.canComplete(target.thread, on: connection), let connection {
             finishSection.append(.action(
                 title: L("完成", "Complete"),
-                icon: .systemImage("checkmark")
+                icon: .systemImage("checkmark"),
+                keyEquivalent: "d",
+                keyEquivalentModifiers: [.command, .option]
             ) {
-                Task { @MainActor in _ = await connection.session.closeThread(threadId: target.thread.id) }
+                ProjectThreadCompletion.complete(target.thread, on: connection)
             })
         }
 

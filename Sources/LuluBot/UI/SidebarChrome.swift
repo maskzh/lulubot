@@ -109,7 +109,7 @@ struct SidebarSectionSwitcher: View {
         let selectedIndex = sections.firstIndex(of: current) ?? 0
         let segmentShape = RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
         HStack(spacing: 0) {
-            ForEach(sections, id: \.self) { section in
+            ForEach(Array(sections.enumerated()), id: \.element) { index, section in
                 let isSelected = section == current
                 let unreadCount = state.sectionUnreadCount(for: section)
                 Button {
@@ -146,6 +146,7 @@ struct SidebarSectionSwitcher: View {
                         : ""
                 )
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .help("\(section.sidebarTitle) (⌘\(index + 1))")
             }
         }
         .background {

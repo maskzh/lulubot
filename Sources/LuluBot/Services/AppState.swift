@@ -159,8 +159,16 @@ final class AppState {
     var moreMenuToggleRevision: Int = 0
     var moreMenuToggleByBot: [String: Int] = [:]
     var botInfoToggleRevision: Int = 0
-    /// 调试路由触发新建项目弹窗（LULUBOT_DEBUG_UI=1）
+    /// 各独立窗口 Bot 详情开合触发计数（键为窗口隔离键：会话复合键 / 项目窗口键）
+    var botInfoToggleByBot: [String: Int] = [:]
+    /// ⇧⌘R 重命名当前会话触发计数（主窗口）
+    var renameThreadToggleRevision: Int = 0
+    /// 各独立窗口重命名当前会话触发计数（键为窗口隔离键）
+    var renameThreadToggleByBot: [String: Int] = [:]
+    /// ⇧⌘N / 调试路由触发的「新建项目」计数（侧栏项目「+」同源流程）
     var newProjectToggleRevision: Int = 0
+    /// ⌃⌘N 触发的「新建 Bot」计数（侧栏对话「+」同源菜单）
+    var newBotToggleRevision: Int = 0
     var addMenuToggleRevision: Int = 0
     var addMenuToggleByBot: [String: Int] = [:]
     var shortcutsToggleRevision: Int = 0

@@ -272,6 +272,8 @@ struct UnreadClientAndUITests {
         #expect(!menu.items[0].isSeparatorItem)
         #expect(menu.items[7].title == L("设置", "Settings"))
         #expect(menu.items[8].title == L("退出 \(L10n.appName)", "Quit \(L10n.appName)"))
+        // 菜单栏 Helper 的「退出」不绑定 ⌘Q，避免与应用内 ⌘Q（收起窗口回菜单栏）产生歧义
+        #expect(menu.items[8].keyEquivalent.isEmpty)
 
         // 项目图标：16×16pt @2x 非模板位图；状态徽标优先于未读数
         let icon = menu.items[4].image

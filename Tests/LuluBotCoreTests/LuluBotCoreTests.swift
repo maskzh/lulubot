@@ -275,7 +275,7 @@ struct LuluBotCoreTests {
     }
 
     @Test("KeyboardShortcutMatcher 统一处理 ⌃N/⌃P 导航、⌃J/⌃W/⌃U 编辑、⌘U/⌘K/⌘L/⌘./⌘W 窗口快捷键与中文标点")
-    func keyboardShortcutGovernance() {
+    func keyboardShortcutGovernance() throws {
         let K = KeyboardShortcutMatcher.KeyCode.self
 
         // 列表导航：方向键 + macOS ⌃P / ⌃N / ⌃[ + Return / Tab / ←→
@@ -325,6 +325,33 @@ struct LuluBotCoreTests {
         // 窗口与全局分组包含项目独立窗口 ⌘1–9 切换会话
         let windowItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first { $0.id == "window" }?.items ?? []
         #expect(windowItems.first { $0.id == "switch-project-thread" }?.shortcuts == ["⌘1–9"])
+        let switchBotItem = windowItems.first { $0.id == "switch-bot" }
+        #expect(switchBotItem?.title == L("切换对话 / 会话", "Switch Chat / Session"))
+        #expect(switchBotItem?.shortcuts == ["⌃Tab", "⌃⇧Tab", "⌘⇧[", "⌘⇧]"])
+        #expect(!windowItems.contains { $0.id == "switch-chat-session" })
+        #expect(windowItems.first { $0.id == "fullscreen" }?.shortcuts == ["⌃⌘F"])
+        #expect(windowItems.first { $0.id == "settings-tab" }?.shortcuts == ["⌘1–4"])
+        #expect(windowItems.first { $0.id == "new-project" }?.shortcuts == ["⇧⌘N"])
+        #expect(windowItems.first { $0.id == "new-bot" }?.shortcuts == ["⌃⌘N"])
+        #expect(windowItems.first { $0.id == "reload-artifact-web" }?.shortcuts == ["⌘R"])
+        #expect(windowItems.first { $0.id == "bot-hotkey" } != nil)
+        // 当前 Bot 分组补齐 Bot 详情、重命名当前会话与完成项目会话
+        #expect(botItems.first { $0.id == "bot-info" }?.shortcuts == ["⌘I"])
+        #expect(botItems.first { $0.id == "rename-thread" }?.shortcuts == ["⇧⌘R"])
+        #expect(botItems.first { $0.id == "complete-project-thread" }?.shortcuts == ["⌥⌘D"])
+        let composerItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space").first { $0.id == "composer" }?.items ?? []
+        #expect(composerItems.first { $0.id == "send" }?.shortcuts == ["↩", "⌘↩"])
+        let sendNowItem = composerItems.first { $0.id == "send-now" }
+        #expect(sendNowItem?.title == L("立即发送（回复进行中）", "Send Now (While Replying)"))
+        #expect(sendNowItem?.shortcuts == ["⌃↩"])
+        let sendIndex = try #require(composerItems.firstIndex { $0.id == "send" })
+        let sendNowIndex = try #require(composerItems.firstIndex { $0.id == "send-now" })
+        #expect(sendNowIndex == sendIndex + 1)
+        #expect(composerItems.first { $0.id == "newline" }?.shortcuts == ["⇧↩", "⌥↩", "⌃J"])
+        let mentionNav = composerItems.first { $0.id == "mention-nav" }
+        #expect(mentionNav?.title == L("@ 提及菜单导航", "Mention Menu Navigation"))
+        #expect(mentionNav?.shortcuts == ["↑ ↓", "⌃P ⌃N", "Tab", "Esc"])
+        #expect(!composerItems.contains { $0.title.contains("菜单上下选择") })
         // 未安装 Rex：不出现 Rex 入口，终端入口同样只标注 ⌥⌘T
         let noRexItems = KeyboardShortcutMatcher.referenceSections(quickEntryDisplay: "⌥Space", rexInstalled: false)
             .first { $0.id == "bot-actions" }?.items ?? []
@@ -366,7 +393,9 @@ struct LuluBotCoreTests {
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiF, characters: "f", modifiers: .command, scope: .standaloneBot) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: K.ansiF, characters: "f", modifiers: .command, scope: .settings) == nil)
         #expect(KeyboardShortcutMatcher.appAction(keyCode: 20, characters: "3", modifiers: .command, scope: .settings) == .selectSettingsTab(2))
-        #expect(KeyboardShortcutMatcher.appAction(keyCode: 21, characters: "4", modifiers: .command, scope: .settings) == nil)
+        // 设置页 4 个标签（通用 / Agent / 能力 / 集成）：⌘4 选中第 4 个标签，⌘5 不响应
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 21, characters: "4", modifiers: .command, scope: .settings) == .selectSettingsTab(3))
+        #expect(KeyboardShortcutMatcher.appAction(keyCode: 23, characters: "5", modifiers: .command, scope: .settings) == nil)
     }
 
     @Test("输入框右侧按钮形态：发送中优先，其次停止/发送，空内容且语音可用时显示语音，否则灰色箭头")

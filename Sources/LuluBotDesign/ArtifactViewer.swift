@@ -194,7 +194,7 @@ public enum ArtifactWindowChrome {
         guard identifier == reloadItemIdentifier else { return nil }
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = L("刷新", "Reload")
-        item.toolTip = L("刷新页面", "Reload")
+        item.toolTip = L("刷新页面 (⌘R)", "Reload (⌘R)")
         item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: item.label)
         item.target = target
         item.action = reloadAction

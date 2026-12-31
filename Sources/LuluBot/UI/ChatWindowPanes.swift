@@ -139,5 +139,13 @@ struct ChatWindowContext {
         return state.shortcutsToggleByBot[key] ?? 0
     }
 
-    var botInfoToggle: Int { isMain ? state.botInfoToggleRevision : 0 }
+    var botInfoToggle: Int {
+        guard let key = windowKey else { return state.botInfoToggleRevision }
+        return state.botInfoToggleByBot[key] ?? 0
+    }
+
+    var renameThreadToggle: Int {
+        guard let key = windowKey else { return state.renameThreadToggleRevision }
+        return state.renameThreadToggleByBot[key] ?? 0
+    }
 }

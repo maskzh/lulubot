@@ -217,35 +217,83 @@ struct SidebarQuickWinTests {
         #expect(working == plain)
     }
 
-    @Test("标准原生主菜单栏接通设置、⌃⌘F / 🌐F 全屏与窗口菜单，不再存在占位空白 Settings 场景")
-    func standardMainMenuWiresSettingsAndFullScreen() throws {
+    @Test("标准原生主菜单栏补齐文件 / 显示 / 帮助菜单，所有命令项绑定统一执行入口")
+    func standardMainMenuWiresCommandsAndFullScreen() throws {
         let appSource = try Self.source("Sources/LuluBot/LuluBotApp.swift")
         #expect(!appSource.contains("Settings { EmptyView() }"))
 
         final class MenuTarget: NSObject {
-            var openedSettings = false
-            @objc func openSettings(_ sender: Any?) { openedSettings = true }
+            @objc func handleCommand(_ sender: NSMenuItem) {}
         }
 
         let app = NSApplication.shared
         let target = MenuTarget()
+        let selector = #selector(MenuTarget.handleCommand(_:))
         let menu = AppMainMenu.makeMainMenu(
             app: app,
-            settingsTarget: target,
-            settingsAction: #selector(MenuTarget.openSettings(_:))
+            commandTarget: target,
+            commandAction: selector
         )
 
-        let allItems = menu.items.flatMap { $0.submenu?.items ?? [] }
-        let settingsItem = try #require(allItems.first(where: { $0.action == #selector(MenuTarget.openSettings(_:)) }))
-        #expect(settingsItem.keyEquivalent == ",")
-        #expect(settingsItem.target === target)
+        func shortcutAction(_ item: NSMenuItem) -> AppShortcutAction? {
+            (item.representedObject as? AppMenuCommand)?.action
+        }
 
-        let fullScreenItem = try #require(allItems.first(where: { $0.action == #selector(NSWindow.toggleFullScreen(_:)) }))
+        // App 菜单：设置走统一执行入口
+        let appMenu = try #require(menu.items.first?.submenu)
+        let settingsItem = try #require(appMenu.items.first(where: { shortcutAction($0) == .openSettings }))
+        #expect(settingsItem.keyEquivalent == ",")
+        #expect(settingsItem.keyEquivalentModifierMask == [.command])
+        #expect(settingsItem.target === target)
+        #expect(settingsItem.action == selector)
+
+        // 文件菜单：新建会话 / 开启新话题 / 新建项目 / 新建 Bot，不重复定义 ⌘W
+        let fileMenu = try #require(menu.items.first(where: { $0.submenu?.title == L("文件", "File") })?.submenu)
+        let fileItems = fileMenu.items
+        #expect(fileItems.count == 5)
+        #expect(fileItems[2].isSeparatorItem)
+        #expect(shortcutAction(fileItems[0]) == .newThread)
+        #expect(fileItems[0].keyEquivalent == "n")
+        #expect(fileItems[0].keyEquivalentModifierMask == [.command])
+        #expect(shortcutAction(fileItems[1]) == .newTopic)
+        #expect(fileItems[1].keyEquivalent == "n")
+        #expect(fileItems[1].keyEquivalentModifierMask == [.command, .option])
+        #expect(shortcutAction(fileItems[3]) == .newProject)
+        #expect(fileItems[3].keyEquivalent == "n")
+        #expect(fileItems[3].keyEquivalentModifierMask == [.command, .shift])
+        #expect(shortcutAction(fileItems[4]) == .newBot)
+        #expect(fileItems[4].keyEquivalent == "n")
+        #expect(fileItems[4].keyEquivalentModifierMask == [.command, .control])
+        #expect(!fileItems.contains(where: { $0.keyEquivalent == "w" }))
+        for item in fileItems where !item.isSeparatorItem {
+            #expect(item.target === target)
+            #expect(item.action == selector)
+        }
+
+        // 显示菜单：放大 / 缩小 / 实际大小 + 分隔线 + 原生全屏
+        let viewMenu = try #require(menu.items.first(where: { $0.submenu?.title == L("显示", "View") })?.submenu)
+        let zoomIn = try #require(viewMenu.items.first { shortcutAction($0) == .increaseFontSize })
+        #expect(zoomIn.keyEquivalent == "+")
+        #expect(zoomIn.keyEquivalentModifierMask == [.command])
+        let zoomOut = try #require(viewMenu.items.first { shortcutAction($0) == .decreaseFontSize })
+        #expect(zoomOut.keyEquivalent == "-")
+        let actualSize = try #require(viewMenu.items.first { shortcutAction($0) == .resetFontSize })
+        #expect(actualSize.keyEquivalent == "0")
+        let fullScreenItem = try #require(viewMenu.items.first(where: { $0.action == #selector(NSWindow.toggleFullScreen(_:)) }))
         #expect(fullScreenItem.keyEquivalent == "f")
+        #expect(fullScreenItem.keyEquivalentModifierMask == [.command, .control])
+        #expect(viewMenu.items.contains { $0.isSeparatorItem })
+
+        // 帮助菜单：快捷键一览
+        let helpMenu = try #require(app.helpMenu)
+        let shortcutsItem = try #require(helpMenu.items.first { shortcutAction($0) == .showShortcuts })
+        #expect(shortcutsItem.keyEquivalent == "/")
+        #expect(shortcutsItem.keyEquivalentModifierMask == [.command])
+        #expect(shortcutsItem.target === target)
+        #expect(shortcutsItem.action == selector)
 
         // 确认 Help 菜单不含 SwiftUI 误塞的 Toggle Sidebar，且标准系统菜单已注册
-        let helpItems = app.helpMenu?.items ?? []
-        #expect(!helpItems.contains(where: { $0.action == Selector(("toggleSidebar:")) }))
+        #expect(!helpMenu.items.contains(where: { $0.action == Selector(("toggleSidebar:")) }))
         #expect(app.windowsMenu != nil)
         #expect(app.servicesMenu != nil)
     }

@@ -31,7 +31,7 @@ enum LuluBotEntryPoint {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let appState = AppState()
     private let hotKeyManager = HotKeyManager()
     /// 全局划词浮条控制器（依赖辅助功能权限与「划词浮条」开关）
@@ -550,27 +550,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 集中处理应用内所有窗口级快捷键（由 `KeyboardShortcutMatcher` 统一解析）
     private func handleAppShortcut(_ event: NSEvent) -> Bool {
         let window = event.window ?? NSApp.keyWindow
+        let scope = shortcutScope(for: window)
+        guard let action = KeyboardShortcutMatcher.appAction(for: event, scope: scope) else {
+            return false
+        }
+        return performShortcut(action, window: window, scope: scope)
+    }
+
+    /// 按聚焦窗口与主窗口目的地推导精确快捷键作用域
+    private func shortcutScope(for window: NSWindow?) -> AppShortcutScope {
+        guard let window else { return .other }
+        if window === chatWindow {
+            switch appState.mainDestination {
+            case .conversation: return .mainChat
+            case .projectsEmpty: return .mainProjectsEmpty
+            case .artifacts: return .mainArtifacts
+            }
+        }
+        if botPanels.contains(where: { $0.value === window }) { return .standaloneBot }
+        if projectPanels.contains(where: { $0.value.panel === window }) { return .standaloneProject }
+        if window === ArtifactWebWindowController.shared.activeWindow { return .artifactWeb }
+        if window === settingsWindow.window { return .settings }
+        return .other
+    }
+
+    /// 写入窗口级快捷键触发计数：主窗口用全局修订号，独立窗口按窗口隔离键写入字典
+    private func bumpWindowToggle(
+        main: ReferenceWritableKeyPath<AppState, Int>,
+        byBot: ReferenceWritableKeyPath<AppState, [String: Int]>,
+        scope: AppShortcutScope,
+        windowToggleKey: String?
+    ) -> Bool {
+        if KeyboardShortcutMatcher.isMainWindowScope(scope) {
+            appState[keyPath: main] += 1
+            return true
+        }
+        guard let windowToggleKey else { return false }
+        appState[keyPath: byBot][windowToggleKey, default: 0] += 1
+        return true
+    }
+
+    /// 主菜单栏与窗口快捷键共用的执行入口
+    private func performShortcut(_ action: AppShortcutAction, window: NSWindow?, scope: AppShortcutScope) -> Bool {
         let standaloneKey = botPanels.first(where: { $0.value === window })?.key
         let standaloneRef = standaloneKey.flatMap { ConversationRef(rawValue: $0) }
         let projectKey = projectPanels.first(where: { $0.value.panel === window })?.key
         let projectWindowState = projectKey.flatMap { projectPanels[$0]?.state }
-        let scope: AppShortcutScope
-        if window === chatWindow {
-            scope = .mainChat
-        } else if standaloneKey != nil {
-            scope = .standaloneBot
-        } else if projectKey != nil {
-            scope = .standaloneProject
-        } else if window === settingsWindow.window {
-            scope = .settings
-        } else {
-            scope = .other
-        }
-
-        guard let action = KeyboardShortcutMatcher.appAction(for: event, scope: scope) else {
-            return false
-        }
-
         let windowToggleKey = standaloneKey ?? projectWindowState?.windowKey
 
         switch action {
@@ -600,35 +625,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             retreatToMenuBar()
             return true
         case .toggleMoreMenu:
-            if scope == .mainChat {
-                appState.moreMenuToggleRevision += 1
-                return true
-            }
-            if let windowToggleKey {
-                appState.moreMenuToggleByBot[windowToggleKey, default: 0] += 1
-                return true
-            }
-            return false
+            return bumpWindowToggle(
+                main: \.moreMenuToggleRevision,
+                byBot: \.moreMenuToggleByBot,
+                scope: scope,
+                windowToggleKey: windowToggleKey
+            )
         case .toggleAddMenu:
-            if scope == .mainChat {
-                appState.addMenuToggleRevision += 1
-                return true
-            }
-            if let windowToggleKey {
-                appState.addMenuToggleByBot[windowToggleKey, default: 0] += 1
-                return true
-            }
-            return false
+            return bumpWindowToggle(
+                main: \.addMenuToggleRevision,
+                byBot: \.addMenuToggleByBot,
+                scope: scope,
+                windowToggleKey: windowToggleKey
+            )
         case .showShortcuts:
-            if scope == .mainChat {
-                appState.shortcutsToggleRevision += 1
-                return true
+            return bumpWindowToggle(
+                main: \.shortcutsToggleRevision,
+                byBot: \.shortcutsToggleByBot,
+                scope: scope,
+                windowToggleKey: windowToggleKey
+            )
+        case .toggleBotInfo:
+            return bumpWindowToggle(
+                main: \.botInfoToggleRevision,
+                byBot: \.botInfoToggleByBot,
+                scope: scope,
+                windowToggleKey: windowToggleKey
+            )
+        case .renameCurrentThread:
+            return bumpWindowToggle(
+                main: \.renameThreadToggleRevision,
+                byBot: \.renameThreadToggleByBot,
+                scope: scope,
+                windowToggleKey: windowToggleKey
+            )
+        case .completeProjectThread:
+            let targetRef = projectWindowState?.selectedConversationRef
+                ?? (scope == .mainChat ? appState.selectedConversationRef : nil)
+            guard let targetRef,
+                  let target = appState.target(for: targetRef),
+                  let connection = appState.connection(for: targetRef),
+                  ProjectThreadCompletion.canComplete(target.thread, on: connection) else { return false }
+            ProjectThreadCompletion.complete(target.thread, on: connection)
+            return true
+        case .newProject:
+            if appState.filteredConnections.count != 1 {
+                appState.selectSection(.projects)
             }
-            if let windowToggleKey {
-                appState.shortcutsToggleByBot[windowToggleKey, default: 0] += 1
-                return true
+            appState.newProjectToggleRevision += 1
+            return true
+        case .newBot:
+            if appState.mainNavigation.section == .artifacts {
+                appState.selectSection(.chats)
             }
-            return false
+            appState.newBotToggleRevision += 1
+            return true
+        case .reloadArtifactWeb:
+            ArtifactWebWindowController.shared.reload()
+            return true
         case .togglePopoutWindow:
             if let projectWindowState {
                 focusProjectInMainWindow(projectWindowState.projectRef, conversationRef: projectWindowState.selectedConversationRef)
@@ -640,7 +694,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return true
             }
             // 主窗口位于项目入口（项目空态或项目会话）时打开项目独立窗口；否则打开 Bot 独立窗口
-            if scope == .mainChat, let home = appState.mainProjectHome {
+            if scope == .mainChat || scope == .mainProjectsEmpty, let home = appState.mainProjectHome {
                 let conversationRef = appState.selectedConversationRef.flatMap { candidate -> ConversationRef? in
                     appState.target(for: candidate)?.thread.projectId == home.projectId ? candidate : nil
                 }
@@ -786,9 +840,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// 在主窗口项目会话树的开放会话间循环切换（当前为草稿或未选中时跳到首条 / 末条开放会话）
+    /// 在主窗口项目会话树的会话间循环切换（含未发送本地草稿，与 ⌘1–9 一致；当前未选中时跳到首条 / 末条）
     private func cycleProjectConversation(projectId: String, on connection: MacConnection, delta: Int) -> Bool {
-        let ids = connection.session.mirror.projectHomeRows(projectId: projectId).map(\.id)
+        let ids = connection.session.mirror.projectWindowRows(projectId: projectId).map(\.id)
         guard !ids.isEmpty else { return false }
         let nextId: String
         if let currentId = appState.selectedConversationRef?.conversationId,
@@ -802,10 +856,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// 在项目独立窗口的开放会话间循环切换（当前为草稿时跳到首条 / 末条开放会话）
+    /// 在项目独立窗口的会话间循环切换（含未发送本地草稿，与 ⌘1–9 一致；当前未选中时跳到首条 / 末条）
     private func cycleSelectedProjectThread(_ windowState: ProjectWindowState, delta: Int) -> Bool {
         guard let connection = appState.pool.connection(for: windowState.projectRef.serverId) else { return false }
-        let ids = connection.session.mirror.projectHomeRows(projectId: windowState.projectRef.projectId).map(\.id)
+        let ids = connection.session.mirror.projectWindowRows(projectId: windowState.projectRef.projectId).map(\.id)
         guard !ids.isEmpty else { return false }
         let nextId: String
         if let currentId = windowState.selectedThreadId, let index = ids.firstIndex(of: currentId) {
@@ -991,8 +1045,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc func openSettingsFromMenu(_ sender: Any?) {
-        showSettings()
+    /// 主菜单栏可用态：与快捷键共用同一作用域判定，不可用项由 AppKit 原生灰显
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let command = menuItem.representedObject as? AppMenuCommand else { return true }
+        return KeyboardShortcutMatcher.allows(command.action, scope: shortcutScope(for: NSApp.keyWindow))
+    }
+
+    /// 主菜单栏菜单项：与窗口快捷键共用同一 `performShortcut` 执行入口
+    @objc func handleMainMenuShortcut(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? AppMenuCommand else { return }
+        let window = NSApp.keyWindow
+        let scope = shortcutScope(for: window)
+        guard KeyboardShortcutMatcher.allows(command.action, scope: scope) else { return }
+        _ = performShortcut(command.action, window: window, scope: scope)
     }
 
     /// 挂载并随语言设置刷新原生 macOS 主菜单栏
@@ -1000,8 +1065,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         withObservationTracking {
             let _ = appState.clientPreferences.language
             AppMainMenu.install(
-                settingsTarget: self,
-                settingsAction: #selector(openSettingsFromMenu(_:))
+                commandTarget: self,
+                commandAction: #selector(handleMainMenuShortcut(_:))
             )
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeMainMenu() }

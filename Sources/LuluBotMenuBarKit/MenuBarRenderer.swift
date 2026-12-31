@@ -223,12 +223,12 @@ public enum MenuBarMenuBuilder {
         settingsItem.image = symbol("gearshape")
         menu.addItem(settingsItem)
 
+        // 不绑定 ⌘Q：应用内 ⌘Q 只收起窗口，菜单栏 Helper 的彻底退出避免与主菜单 Quit 产生键位歧义
         let quitItem = NSMenuItem(
             title: L("退出 \(L10n.appName)", "Quit \(L10n.appName)"),
             action: quitAction,
-            keyEquivalent: "q"
+            keyEquivalent: ""
         )
-        quitItem.keyEquivalentModifierMask = [.command]
         quitItem.target = target
         quitItem.image = symbol("power")
         menu.addItem(quitItem)

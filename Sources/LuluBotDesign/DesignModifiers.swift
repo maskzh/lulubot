@@ -16,6 +16,8 @@ public struct ShortcutKeycap: View {
             .font(DS.Typography.shortcut)
             .tracking(DS.Typography.shortcutTracking)
             .foregroundStyle(.primary.opacity(0.82))
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous))

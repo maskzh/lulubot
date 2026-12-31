@@ -58,6 +58,18 @@ public enum AppShortcutAction: Equatable, Sendable {
     case decreaseFontSize
     /// 恢复默认对话字号（⌘0）
     case resetFontSize
+    /// 新建项目（⇧⌘N，主窗口对话 / 项目空态 / 制品三个目的地可用）
+    case newProject
+    /// 新建 Bot（⌃⌘N，主窗口三个目的地可用）
+    case newBot
+    /// 完成当前项目会话（⌥⌘D）
+    case completeProjectThread
+    /// 打开 / 关闭当前 Bot 详情（⌘I）
+    case toggleBotInfo
+    /// 重命名当前非主会话（⇧⌘R）
+    case renameCurrentThread
+    /// 刷新网页制品预览窗（⌘R，仅网页制品预览窗生效）
+    case reloadArtifactWeb
 }
 
 /// 输入框标准编辑增强动作（补齐 NSTextView 默认未绑定的终端/Emacs 常用控制键）
@@ -72,10 +84,17 @@ public enum ComposerEditAction: Equatable, Sendable {
 
 /// 窗口类型上下文，决定同一快捷键（如 `⌘1`–`⌘3`、`⌘K`）在不同窗口的归属
 public enum AppShortcutScope: Equatable, Sendable {
+    /// 主窗口对话态（含主窗口项目会话）
     case mainChat
+    /// 主窗口项目入口空态（选中项目暂无会话或没有任何项目）
+    case mainProjectsEmpty
+    /// 主窗口制品页
+    case mainArtifacts
     case standaloneBot
     /// 项目独立窗口（左侧项目会话列表 + 右侧聊天区）
     case standaloneProject
+    /// 网页制品独立预览窗
+    case artifactWeb
     case settings
     case other
 }
@@ -110,8 +129,10 @@ public struct ShortcutReferenceSection: Identifiable, Equatable, Sendable {
 public enum KeyboardShortcutMatcher {
     /// 常用 macOS 虚拟键码（与 Carbon HIToolbox kVK_* 保持一致）
     public enum KeyCode {
+        public static let ansiD: UInt16 = 2
         public static let ansiW: UInt16 = 13
         public static let ansiR: UInt16 = 15
+        public static let ansiI: UInt16 = 34
         public static let ansiF: UInt16 = 3
         public static let ansiT: UInt16 = 17
         public static let ansiEqual: UInt16 = 24
@@ -201,15 +222,56 @@ public enum KeyboardShortcutMatcher {
         }
     }
 
-    /// 解析应用内窗口级快捷键（`⌘,`、`⌘W`、`⌘Q`、`⌘K`、`⌘L`、`⌘.`、`⌘1`–`⌘9`、`⌃Tab`/`⌘⇧[`/`⌘⇧]` 等，兼容中文输入法标点）
-    /// 是否为聊天类窗口作用域（主窗口 / Bot 独立窗口 / 项目独立窗口）
-    private static func isChatWindowScope(_ scope: AppShortcutScope) -> Bool {
+    /// 聊天类窗口作用域（主窗口对话态 / Bot 独立窗口 / 项目独立窗口）
+    private static func isChatScope(_ scope: AppShortcutScope) -> Bool {
         switch scope {
         case .mainChat, .standaloneBot, .standaloneProject: return true
-        case .settings, .other: return false
+        default: return false
         }
     }
 
+    /// 主窗口作用域（对话 / 项目空态 / 制品）：主窗口导航、搜索与顶层新建动作可用
+    public static func isMainWindowScope(_ scope: AppShortcutScope) -> Bool {
+        switch scope {
+        case .mainChat, .mainProjectsEmpty, .mainArtifacts: return true
+        default: return false
+        }
+    }
+
+    /// 指定作用域是否允许执行该语义动作（快捷键解析与主菜单栏共用同一作用域判定）
+    public static func allows(_ action: AppShortcutAction, scope: AppShortcutScope) -> Bool {
+        switch action {
+        case .openSettings, .closeWindow, .quitApp:
+            return true
+        case .toggleMoreMenu, .toggleAddMenu, .openSessionTerminal, .focusComposer, .stopRunningTask,
+             .toggleBotInfo, .renameCurrentThread, .increaseFontSize, .decreaseFontSize, .resetFontSize:
+            return isChatScope(scope)
+        case .showShortcuts:
+            return isChatScope(scope) || scope == .mainProjectsEmpty || scope == .mainArtifacts
+        case .togglePopoutWindow:
+            return isChatScope(scope) || scope == .mainProjectsEmpty
+        case .newTopic:
+            return scope == .mainChat || scope == .standaloneBot
+        case .newThread:
+            return isChatScope(scope) || scope == .mainProjectsEmpty
+        case .toggleWindowPin:
+            return scope == .standaloneBot || scope == .standaloneProject
+        case .focusSidebarSearch, .selectMainSection, .newProject, .newBot:
+            return isMainWindowScope(scope)
+        case .selectProjectThreadIndex:
+            return scope == .standaloneProject
+        case .selectPreviousBot, .selectNextBot:
+            return scope == .mainChat || scope == .standaloneProject
+        case .selectSettingsTab:
+            return scope == .settings
+        case .completeProjectThread:
+            return scope == .mainChat || scope == .standaloneProject
+        case .reloadArtifactWeb:
+            return scope == .artifactWeb
+        }
+    }
+
+    /// 解析应用内窗口级快捷键（`⌘,`、`⌘W`、`⌘Q`、`⌘K`、`⌘L`、`⌘.`、`⌘1`–`⌘9`、`⌃Tab`/`⌘⇧[`/`⌘⇧]` 等，兼容中文输入法标点）
     public static func appAction(
         keyCode: UInt16,
         characters: String?,
@@ -217,109 +279,106 @@ public enum KeyboardShortcutMatcher {
         scope: AppShortcutScope
     ) -> AppShortcutAction? {
         let lower = characters?.lowercased()
-        let isChatScope = isChatWindowScope(scope)
+        let action: AppShortcutAction?
 
-        // 主窗口与项目独立窗口切换上一个 / 下一个会话：⌃Tab / ⌃⇧Tab 或 ⌘⇧[ / ⌘⇧]
-        if scope == .mainChat || scope == .standaloneProject {
+        switch modifiers {
+        case [.command, .option]:
+            if lower == "o" || keyCode == KeyCode.ansiO {
+                action = .togglePopoutWindow
+            } else if lower == "t" || keyCode == KeyCode.ansiT {
+                action = .openSessionTerminal
+            } else if lower == "n" || keyCode == KeyCode.ansiN {
+                action = .newTopic
+            } else if lower == "p" || keyCode == KeyCode.ansiP {
+                action = .toggleWindowPin
+            } else if lower == "d" || keyCode == KeyCode.ansiD {
+                action = .completeProjectThread
+            } else {
+                action = nil
+            }
+        case [.command, .control]:
+            if lower == "n" || keyCode == KeyCode.ansiN {
+                action = .newBot
+            } else {
+                action = nil
+            }
+        case [.command, .shift]:
+            if lower == "[" || lower == "{" || lower == "【" || keyCode == KeyCode.ansiLeftBracket {
+                action = .selectPreviousBot
+            } else if lower == "]" || lower == "}" || lower == "】" || keyCode == KeyCode.ansiRightBracket {
+                action = .selectNextBot
+            } else if lower == "n" || keyCode == KeyCode.ansiN {
+                action = .newProject
+            } else if lower == "r" || keyCode == KeyCode.ansiR {
+                action = .renameCurrentThread
+            } else if lower == "+" || lower == "=" || keyCode == KeyCode.ansiEqual || keyCode == KeyCode.keypadPlus {
+                action = .increaseFontSize
+            } else {
+                action = nil
+            }
+        case .control:
             if keyCode == KeyCode.tab {
-                if modifiers == .control { return .selectNextBot }
-                if modifiers == [.control, .shift] { return .selectPreviousBot }
+                action = .selectNextBot
+            } else {
+                action = nil
             }
-            if modifiers == [.command, .shift] {
-                if lower == "[" || lower == "{" || lower == "【" || keyCode == KeyCode.ansiLeftBracket {
-                    return .selectPreviousBot
-                }
-                if lower == "]" || lower == "}" || lower == "】" || keyCode == KeyCode.ansiRightBracket {
-                    return .selectNextBot
-                }
+        case [.control, .shift]:
+            if keyCode == KeyCode.tab {
+                action = .selectPreviousBot
+            } else {
+                action = nil
             }
+        case .command:
+            if lower == "," || lower == "，" || keyCode == KeyCode.ansiComma {
+                action = .openSettings
+            } else if lower == "w" {
+                action = .closeWindow
+            } else if lower == "q" {
+                action = .quitApp
+            } else if lower == "n" || keyCode == KeyCode.ansiN {
+                action = .newThread
+            } else if lower == "k" {
+                action = .toggleMoreMenu
+            } else if lower == "u" {
+                action = .toggleAddMenu
+            } else if lower == "/" || lower == "、" || keyCode == KeyCode.ansiSlash {
+                action = .showShortcuts
+            } else if lower == "l" {
+                action = .focusComposer
+            } else if lower == "f" || keyCode == KeyCode.ansiF {
+                action = .focusSidebarSearch
+            } else if lower == "." || lower == "。" || keyCode == KeyCode.ansiPeriod {
+                action = .stopRunningTask
+            } else if lower == "i" || keyCode == KeyCode.ansiI {
+                action = .toggleBotInfo
+            } else if lower == "r" || keyCode == KeyCode.ansiR {
+                action = .reloadArtifactWeb
+            } else if lower == "+" || lower == "=" || keyCode == KeyCode.ansiEqual || keyCode == KeyCode.keypadPlus {
+                action = .increaseFontSize
+            } else if lower == "-" || keyCode == KeyCode.ansiMinus || keyCode == KeyCode.keypadMinus {
+                action = .decreaseFontSize
+            } else if lower == "0" || keyCode == KeyCode.ansi0 || keyCode == KeyCode.keypad0 {
+                action = .resetFontSize
+            } else if let lower, let digit = Int(lower), (1...9).contains(digit) {
+                switch scope {
+                case .mainChat, .mainProjectsEmpty, .mainArtifacts:
+                    action = (1...3).contains(digit) ? .selectMainSection(digit - 1) : nil
+                case .standaloneProject:
+                    action = .selectProjectThreadIndex(digit - 1)
+                case .settings:
+                    action = (1...4).contains(digit) ? .selectSettingsTab(digit - 1) : nil
+                default:
+                    action = nil
+                }
+            } else {
+                action = nil
+            }
+        default:
+            action = nil
         }
 
-        // 聊天窗口（主窗口 / 独立窗口）当前 Bot 快捷动作：⌥⌘O 独立/主窗口、⌥⌘T 打开会话终端、⌥⌘N 开启新话题、⌘N 新建会话
-        if isChatScope {
-            if modifiers == [.command, .option] {
-                if lower == "o" || keyCode == KeyCode.ansiO {
-                    return .togglePopoutWindow
-                }
-                if lower == "t" || keyCode == KeyCode.ansiT {
-                    return .openSessionTerminal
-                }
-                if lower == "n" || keyCode == KeyCode.ansiN {
-                    return .newTopic
-                }
-            }
-            if modifiers == .command, lower == "n" || keyCode == KeyCode.ansiN {
-                return .newThread
-            }
-        }
-
-        // 独立窗口（Bot / 项目）置顶：⌥⌘P（主窗口没有置顶，不响应）
-        if scope == .standaloneBot || scope == .standaloneProject, modifiers == [.command, .option],
-           lower == "p" || keyCode == KeyCode.ansiP {
-            return .toggleWindowPin
-        }
-
-        // 聊天窗口（主窗口 / 独立窗口）字号缩放：⌘+（含 ⌘= 与 ⌘⇧=）、⌘-、⌘0
-        if isChatScope {
-            if modifiers == .command || modifiers == [.command, .shift] {
-                if lower == "+" || lower == "=" || keyCode == KeyCode.ansiEqual || keyCode == KeyCode.keypadPlus {
-                    return .increaseFontSize
-                }
-            }
-            if modifiers == .command {
-                if lower == "-" || keyCode == KeyCode.ansiMinus || keyCode == KeyCode.keypadMinus {
-                    return .decreaseFontSize
-                }
-                if lower == "0" || keyCode == KeyCode.ansi0 || keyCode == KeyCode.keypad0 {
-                    return .resetFontSize
-                }
-            }
-        }
-
-        guard modifiers == .command else { return nil }
-
-        if lower == "," || lower == "，" || keyCode == KeyCode.ansiComma {
-            return .openSettings
-        }
-        if lower == "w" {
-            return .closeWindow
-        }
-        if lower == "q" {
-            return .quitApp
-        }
-        if lower == "k", isChatScope {
-            return .toggleMoreMenu
-        }
-        if lower == "u", isChatScope {
-            return .toggleAddMenu
-        }
-        if (lower == "/" || lower == "、" || keyCode == KeyCode.ansiSlash), isChatScope {
-            return .showShortcuts
-        }
-        if lower == "l", isChatScope {
-            return .focusComposer
-        }
-        if lower == "f" || keyCode == KeyCode.ansiF, scope == .mainChat {
-            return .focusSidebarSearch
-        }
-        if (lower == "." || lower == "。" || keyCode == KeyCode.ansiPeriod), isChatScope {
-            return .stopRunningTask
-        }
-
-        if let lower, let digit = Int(lower), (1...9).contains(digit) {
-            switch scope {
-            case .mainChat where (1...3).contains(digit):
-                return .selectMainSection(digit - 1)
-            case .standaloneProject:
-                return .selectProjectThreadIndex(digit - 1)
-            case .settings where (1...3).contains(digit):
-                return .selectSettingsTab(digit - 1)
-            default:
-                return nil
-            }
-        }
-
-        return nil
+        guard let action, allows(action, scope: scope) else { return nil }
+        return action
     }
 
     /// 快捷键一览表分组（供「更多 → 快捷键」纯展示面板使用）
@@ -340,6 +399,9 @@ public enum KeyboardShortcutMatcher {
         }
         botActionItems.append(ShortcutReferenceItem(id: "new-topic", title: L("开启新话题", "New Topic"), shortcuts: ["⌥⌘N"]))
         botActionItems.append(ShortcutReferenceItem(id: "new-thread", title: L("新建会话", "New Session"), shortcuts: ["⌘N"]))
+        botActionItems.append(ShortcutReferenceItem(id: "bot-info", title: L("打开 / 关闭 Bot 详情", "Open / Close Bot Details"), shortcuts: ["⌘I"]))
+        botActionItems.append(ShortcutReferenceItem(id: "rename-thread", title: L("重命名当前会话", "Rename Current Session"), shortcuts: ["⇧⌘R"]))
+        botActionItems.append(ShortcutReferenceItem(id: "complete-project-thread", title: L("完成当前项目会话", "Complete Current Project Session"), shortcuts: ["⌥⌘D"]))
         botActionItems.append(ShortcutReferenceItem(id: "pin", title: L("置于最前 / 取消置顶（独立窗口）", "Pin on Top / Unpin (Standalone Window)"), shortcuts: ["⌥⌘P"]))
         return [
             ShortcutReferenceSection(
@@ -348,12 +410,18 @@ public enum KeyboardShortcutMatcher {
                 items: [
                     ShortcutReferenceItem(id: "global-open", title: L("打开 / 隐藏主窗口", "Toggle Main Window"), shortcuts: [quickEntryDisplay]),
                     ShortcutReferenceItem(id: "switch-section", title: L("切换入口：对话 / 项目 / 制品", "Switch Section: Chats / Projects / Artifacts"), shortcuts: ["⌘1", "⌘2", "⌘3"]),
-                    ShortcutReferenceItem(id: "switch-bot", title: L("切换对话（主窗口）", "Switch Chat (Main Window)"), shortcuts: ["⌃Tab", "⌃⇧Tab"]),
+                    ShortcutReferenceItem(id: "switch-bot", title: L("切换对话 / 会话", "Switch Chat / Session"), shortcuts: ["⌃Tab", "⌃⇧Tab", "⌘⇧[", "⌘⇧]"]),
                     ShortcutReferenceItem(id: "switch-project-thread", title: L("切换会话（项目窗口）", "Switch Session (Project Window)"), shortcuts: ["⌘1–9"]),
                     ShortcutReferenceItem(id: "search", title: L("全局搜索（聚焦侧栏搜索框）", "Search (Focus Sidebar Search)"), shortcuts: ["⌘F"]),
+                    ShortcutReferenceItem(id: "fullscreen", title: L("进入全屏幕", "Enter Full Screen"), shortcuts: ["⌃⌘F"]),
                     ShortcutReferenceItem(id: "more", title: L("展开「更多」菜单", "Open More Menu"), shortcuts: ["⌘K"]),
                     ShortcutReferenceItem(id: "shortcuts", title: L("快捷键一览", "Keyboard Shortcuts"), shortcuts: ["⌘/"]),
                     ShortcutReferenceItem(id: "settings", title: L("应用设置", "Settings"), shortcuts: ["⌘,"]),
+                    ShortcutReferenceItem(id: "settings-tab", title: L("切换设置页：通用 / Agent / 能力 / 集成", "Switch Settings Tab: General / Agent / Capabilities / Integrations"), shortcuts: ["⌘1–4"]),
+                    ShortcutReferenceItem(id: "new-project", title: L("新建项目", "New Project"), shortcuts: ["⇧⌘N"]),
+                    ShortcutReferenceItem(id: "new-bot", title: L("新建 Bot", "New Bot"), shortcuts: ["⌃⌘N"]),
+                    ShortcutReferenceItem(id: "reload-artifact-web", title: L("刷新网页制品（网页预览窗）", "Reload Web Page (Web Preview Window)"), shortcuts: ["⌘R"]),
+                    ShortcutReferenceItem(id: "bot-hotkey", title: L("Bot 专属全局快捷键（在 Bot 详情中录制）", "Per-Bot Global Hotkey (Record in Bot Details)"), shortcuts: [L("自定义", "Custom")]),
                     ShortcutReferenceItem(id: "close", title: L("关闭当前窗口", "Close Window"), shortcuts: ["⌘W"])
                 ]
             ),
@@ -367,9 +435,10 @@ public enum KeyboardShortcutMatcher {
                 title: L("对话与菜单", "Chat & Menus"),
                 items: [
                     ShortcutReferenceItem(id: "send", title: L("发送消息", "Send Message"), shortcuts: ["↩", "⌘↩"]),
-                    ShortcutReferenceItem(id: "newline", title: L("换行", "New Line"), shortcuts: ["⇧↩", "⌃J"]),
+                    ShortcutReferenceItem(id: "send-now", title: L("立即发送（回复进行中）", "Send Now (While Replying)"), shortcuts: ["⌃↩"]),
+                    ShortcutReferenceItem(id: "newline", title: L("换行", "New Line"), shortcuts: ["⇧↩", "⌥↩", "⌃J"]),
                     ShortcutReferenceItem(id: "add-menu", title: L("添加内容（+ 菜单）", "Add Content (+ Menu)"), shortcuts: ["⌘U"]),
-                    ShortcutReferenceItem(id: "list-nav", title: L("菜单上下选择（@ / + / 更多）", "Navigate Menu (@ / + / More)"), shortcuts: ["↑ ↓", "⌃P ⌃N"]),
+                    ShortcutReferenceItem(id: "mention-nav", title: L("@ 提及菜单导航", "Mention Menu Navigation"), shortcuts: ["↑ ↓", "⌃P ⌃N", "Tab", "Esc"]),
                     ShortcutReferenceItem(id: "focus", title: L("聚焦输入框", "Focus Input"), shortcuts: ["⌘L"]),
                     ShortcutReferenceItem(id: "font-size", title: L("放大 / 缩小 / 重置字号", "Zoom Text In / Out / Reset"), shortcuts: ["⌘+", "⌘-", "⌘0"]),
                     ShortcutReferenceItem(id: "stop", title: L("停止当前回复", "Stop Current Reply"), shortcuts: ["⌘."])

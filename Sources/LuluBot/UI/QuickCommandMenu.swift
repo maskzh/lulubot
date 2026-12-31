@@ -47,6 +47,7 @@ struct ShortcutsReferenceSheet: View {
                                                 ShortcutKeycap(text: key)
                                             }
                                         }
+                                        .fixedSize(horizontal: true, vertical: false)
                                     }
                                     .padding(.horizontal, DS.Spacing.xl)
                                     .padding(.vertical, DS.Spacing.md)

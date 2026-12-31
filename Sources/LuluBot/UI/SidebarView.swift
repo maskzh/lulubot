@@ -20,6 +20,8 @@ struct MacSidebarPane: View {
     @State private var sidebarTreeState = SidebarTreeStateModel()
     /// 搜索框按需展开 / 收起状态机
     @State private var searchPresentation = SidebarSearchPresentation()
+    /// 快捷键唤起新建菜单前等待入口切换完成、锚点挂载的延迟
+    private static let shortcutMenuPresentationDelay: Duration = .milliseconds(50)
 
     private struct SidebarPendingBotDelete: Identifiable {
         let bot: Bot
@@ -128,7 +130,10 @@ struct MacSidebarPane: View {
             Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
         }
         .onChange(of: state.newProjectToggleRevision) { _, _ in
-            newProjectConnection = state.filteredConnections.first ?? state.localConnection
+            handleNewProjectTrigger()
+        }
+        .onChange(of: state.newBotToggleRevision) { _, _ in
+            handleNewBotTrigger()
         }
         .macSheet(item: $newProjectConnection, sizing: .compact) { connection, size in
             // 固定顶栏与底部取消/创建按钮，仅中间表单区随窗口矮小时滚动（复用 SheetHeader）
@@ -296,6 +301,32 @@ struct MacSidebarPane: View {
         NativeMenuPresenter.present(model, from: moreMenuAnchor, placement: .belowTrailing)
     }
 
+    /// ⇧⌘N 新建项目：与点击项目入口「+」一致（单服直接弹表单，多服未筛选切到项目入口并弹出服务器选择菜单）
+    private func handleNewProjectTrigger() {
+        if state.filteredConnections.count == 1, let connection = state.filteredConnections.first {
+            newProjectConnection = connection
+            return
+        }
+        if state.mainNavigation.section != .projects {
+            state.selectSection(.projects)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: Self.shortcutMenuPresentationDelay)
+            NativeMenuPresenter.present(projectCreateMenu(), from: newMenuAnchor, placement: .belowTrailing)
+        }
+    }
+
+    /// ⌃⌘N 新建 Bot：与点击对话入口「+」一致；制品入口侧栏「+」隐藏时先切回对话入口再弹出菜单
+    private func handleNewBotTrigger() {
+        if state.mainNavigation.section == .artifacts {
+            state.selectSection(.chats)
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: Self.shortcutMenuPresentationDelay)
+            NativeMenuPresenter.present(botCreateMenu(), from: newMenuAnchor, placement: .belowTrailing)
+        }
+    }
+
     /// 上下文「+」新建：对话只建 Bot，项目只建项目（单服直接弹表单，多服未筛选先选服务器），制品隐藏
     private func presentNewMenu() {
         switch state.mainNavigation.section {
@@ -370,6 +401,14 @@ private struct SidebarHeader: View {
         }
     }
 
+    private var createHelp: String {
+        switch section {
+        case .chats: return L("新建 Bot (⌃⌘N)", "New Bot (⌃⌘N)")
+        case .projects: return L("新建项目 (⇧⌘N)", "New Project (⇧⌘N)")
+        case .artifacts: return createLabel
+        }
+    }
+
     var body: some View {
         VStack(spacing: DS.Spacing.md) {
             // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧放搜索、上下文新建与更多按钮（更多固定在最右）
@@ -438,7 +477,7 @@ private struct SidebarHeader: View {
         .glassEffect(.regular.interactive(), in: .circle)
         .nativeMenuAnchor(newMenuAnchor)
         .accessibilityLabel(createLabel)
-        .help(createLabel)
+        .help(createHelp)
     }
 }
 
