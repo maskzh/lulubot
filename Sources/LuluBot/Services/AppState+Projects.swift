@@ -37,23 +37,21 @@ extension AppState {
         return home
     }
 
-    /// 项目在侧栏项目树中是否展开（活跃项目默认展开，只受用户手动折叠集合约束）
+    /// 项目在侧栏项目树中是否展开（用户手动切换过则以用户为准，否则有会话才默认展开）
     func isProjectExpanded(_ home: ProjectHomeRef) -> Bool {
-        !collapsedProjectKeys.contains(home.compositeKey)
+        if let override = projectExpansionOverrides[home.compositeKey] { return override }
+        guard let connection = pool.connection(for: home.serverId) else { return false }
+        return !connection.session.mirror.projectWindowRows(projectId: home.projectId).isEmpty
     }
 
     /// 切换项目在侧栏项目树中的展开 / 折叠
     func toggleProjectExpanded(_ home: ProjectHomeRef) {
-        if collapsedProjectKeys.contains(home.compositeKey) {
-            collapsedProjectKeys.remove(home.compositeKey)
-        } else {
-            collapsedProjectKeys.insert(home.compositeKey)
-        }
+        projectExpansionOverrides[home.compositeKey] = !isProjectExpanded(home)
     }
 
     /// 确保项目在侧栏项目树中展开
     func expandProject(_ home: ProjectHomeRef) {
-        collapsedProjectKeys.remove(home.compositeKey)
+        projectExpansionOverrides[home.compositeKey] = true
     }
 
     /// 切到项目入口并展开该项目：有开放会话则选中指定会话（或首条会话），暂无会话则显示项目空态

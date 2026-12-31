@@ -894,6 +894,32 @@ struct SidebarTableControllerTests {
         #expect(!ProjectThreadCompletion.canComplete(activeProjectThread, on: nil))
     }
 
+    @Test("项目树默认展开：有会话的项目展开、没会话的项目折叠，手动切换后以用户为准")
+    func projectExpansionDefaultsByHavingSessions() {
+        let state = AppState()
+        let session = state.localConnection.session
+        session.mirror.apply(.bots([Bot(id: "bot-a", name: "Bot A", agentId: "codex", workspacePath: "/tmp/a")]))
+        session.mirror.apply(.projects([
+            Project(id: "prj-empty", name: "空项目", dir: "/tmp/e", leadBotId: "bot-a", memberBotIds: ["bot-a"], status: .active),
+            Project(id: "prj-busy", name: "有会话项目", dir: "/tmp/b", leadBotId: "bot-a", memberBotIds: ["bot-a"], status: .active),
+        ]))
+        _ = session.beginProjectDraft(projectId: "prj-busy")
+        let empty = home("prj-empty")
+        let busy = home("prj-busy")
+
+        #expect(!state.isProjectExpanded(empty))
+        #expect(state.isProjectExpanded(busy))
+
+        // 手动切换后以用户选择为准
+        state.toggleProjectExpanded(empty)
+        state.toggleProjectExpanded(busy)
+        #expect(state.isProjectExpanded(empty))
+        #expect(!state.isProjectExpanded(busy))
+
+        state.expandProject(busy)
+        #expect(state.isProjectExpanded(busy))
+    }
+
     // MARK: - 项目会话列表动画与项目独立窗口复用
 
     @Test("项目会话新建 / 完成动画策略：草稿转正静默交接，减弱动态仅淡入淡出，对话与搜索即时更新")

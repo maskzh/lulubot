@@ -83,8 +83,8 @@ final class AppState {
     var selectedConversation: ConversationRef? { mainNavigation.activeConversationRef }
     /// 主窗口主区导航状态（当前入口与三入口记忆位点）
     var mainNavigation = MainNavigationState()
-    /// 侧栏项目会话树中用户手动折叠的项目键（`ProjectHomeRef.compositeKey`；默认全部展开）
-    var collapsedProjectKeys: Set<String> = []
+    /// 侧栏项目会话树中用户手动切换过的展开状态（键为 `ProjectHomeRef.compositeKey`；未切换过的项目有会话才默认展开）
+    var projectExpansionOverrides: [String: Bool] = [:]
     /// 首页共享服务器筛选状态（对话 / 项目 / 制品 / 搜索共用）
     @ObservationIgnored let homeFilter: HomeFilterState
     /// 全局搜索聚合模型（侧栏搜索框）
@@ -672,7 +672,7 @@ final class AppState {
         let previous = mainNavigation.activeConversationRef
         discardMainWindowDraftIfLeaving(previous, to: ref)
         if let projectId {
-            collapsedProjectKeys.remove(ProjectHomeRef(serverId: ref.serverId, projectId: projectId).compositeKey)
+            projectExpansionOverrides[ProjectHomeRef(serverId: ref.serverId, projectId: projectId).compositeKey] = true
         }
         mainNavigation.selectConversation(ref, projectId: projectId)
         guard previous != ref else { return }

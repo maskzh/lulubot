@@ -422,7 +422,7 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
             return SidebarRowBuilder.projectRows(
                 active: active,
                 archived: archived,
-                collapsedActiveKeys: state.collapsedProjectKeys,
+                collapsedActiveKeys: Set(active.map(\.home).filter { !state.isProjectExpanded($0) }.map(\.compositeKey)),
                 showsArchived: treeState?.showsArchived ?? false,
                 expandedArchivedKeys: treeState?.expandedArchivedKeys ?? []
             )
