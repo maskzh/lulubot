@@ -485,7 +485,7 @@ public struct FileAttachmentCard: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.subheadline)
                             .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, Color.green)
+                            .foregroundStyle(.white, DS.StatusColor.success)
                             .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
                             .accessibilityLabel(L("已下载", "Downloaded"))
                     }

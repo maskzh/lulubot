@@ -77,6 +77,8 @@ struct DesignTokenUsageTests {
         #"Color\(white:"#,
         #"\b(primary|secondary|white|black|gray)\.opacity\((?!\s*(Self\.|[A-Za-z0-9]+Metrics\.|DS\.))"#
     ]
+    /// 禁止在组件里直接写的系统彩色字面量（状态色只走 DS.StatusColor，图表色板走 BrandTheme.chartPalette）
+    private static let forbiddenSystemHuePattern = #"(Color\.|[(:?,]\s*\.|return\s+\.)(red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown)\b"#
     /// 禁止出现的系统强调色写法
     private static let forbiddenAccentColorToken = "Color.accentColor"
 
@@ -373,6 +375,22 @@ struct DesignTokenUsageTests {
             }
         }
         #expect(offenders.isEmpty, "灰阶请改用 DS.Surface / DS.Stroke 令牌或系统前景 .secondary/.tertiary/.quaternary：\(offenders)")
+    }
+
+    @Test("状态与提示色只走 DS.StatusColor，禁止直接写系统彩色")
+    func systemHuesUseStatusTokens() throws {
+        let regex = try NSRegularExpression(pattern: Self.forbiddenSystemHuePattern)
+        var offenders: [String] = []
+        for (relative, url) in Self.uiSwiftFiles() where relative != Self.tokenFile {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                if regex.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil {
+                    offenders.append("\(relative):\(index + 1)")
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "状态 / 提示色请改用 DS.StatusColor（success / warning / error / info / destructive / notificationBadge 等）：\(offenders)")
     }
 
     @Test("禁止使用系统强调色 Color.accentColor，品牌色只走 BrandTheme 语义令牌")

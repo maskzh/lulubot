@@ -126,7 +126,7 @@ public struct ProjectListItemRow: View {
     /// 状态正文颜色：等你确认橙色突出，工作中主色，空闲与已完成次要色（与项目主页行一致）
     private func statusColor(_ level: ProjectHomeRowStatus) -> Color {
         switch level {
-        case .waitingConfirmation: return .orange
+        case .waitingConfirmation: return DS.StatusColor.blocked
         case .working: return .primary
         case .idle, .closed: return .secondary
         }
@@ -166,7 +166,7 @@ public struct ProjectListItemRow: View {
         }
         if overview.waitingConfirmationCount > 0 {
             let count = overview.waitingConfirmationCount
-            segments.append(MetaSegment(symbol: "exclamationmark.triangle.fill", text: L("\(count) 待确认", "\(count) needs input"), color: .orange))
+            segments.append(MetaSegment(symbol: "exclamationmark.triangle.fill", text: L("\(count) 待确认", "\(count) needs input"), color: DS.StatusColor.blocked))
         }
         if overview.openThreadCount > 0 {
             let count = overview.openThreadCount
@@ -176,7 +176,7 @@ public struct ProjectListItemRow: View {
             segments.append(MetaSegment(
                 symbol: "clock",
                 text: "\(overview.enabledScheduleCount)",
-                color: overview.hasFailedSchedule ? .orange : .secondary
+                color: overview.hasFailedSchedule ? DS.StatusColor.warning : .secondary
             ))
         }
         if let serverName, !serverName.isEmpty {

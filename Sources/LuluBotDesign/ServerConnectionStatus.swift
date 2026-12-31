@@ -100,10 +100,10 @@ public enum ServerConnectionStatus: Equatable, Sendable {
     /// 服务器图标角标圆点颜色
     public var badgeColor: Color {
         switch self {
-        case .connected: .green
+        case .connected: DS.StatusColor.success
         case .connecting: .secondary
-        case .disconnected: .orange
-        case .rejected: .red
+        case .disconnected: DS.StatusColor.warning
+        case .rejected: DS.StatusColor.error
         }
     }
 
@@ -163,7 +163,7 @@ public struct ServerConnectionStatusBadge: View {
             }
             Text(status.badgeLabel)
                 .font(.caption)
-                .foregroundStyle(status.isRejected ? Color.red : Color.secondary)
+                .foregroundStyle(status.isRejected ? DS.StatusColor.error : Color.secondary)
         }
         .fixedSize()
         .help(status.title)

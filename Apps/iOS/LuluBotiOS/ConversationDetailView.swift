@@ -298,7 +298,7 @@ struct ConversationDetailView: View {
                         .lineLimit(1)
                     Text(schedule.statusSubtitle)
                         .font(.footnote)
-                        .foregroundStyle(schedule.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(schedule.isFailed ? AnyShapeStyle(DS.StatusColor.error) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                 }
                 Spacer(minLength: DS.Spacing.sm)

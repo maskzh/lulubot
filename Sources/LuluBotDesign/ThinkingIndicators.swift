@@ -61,7 +61,7 @@ public struct ThinkingStatusLine: View {
         if isWaitingForUser {
             Text(label)
                 .font(.callout.weight(.medium))
-                .foregroundStyle(.orange)
+                .foregroundStyle(DS.StatusColor.blocked)
                 .lineLimit(1)
                 .truncationMode(.tail)
         } else {

@@ -128,7 +128,7 @@ struct BarkPushSettingsSection: View {
                 case .failure(let message):
                     Text(message)
                         .font(.subheadline)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(DS.StatusColor.warning)
                 }
             }
         } header: {

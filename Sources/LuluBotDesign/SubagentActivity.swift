@@ -222,7 +222,7 @@ private struct SubagentActivityRow<Actions: View>: View {
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
                     Text(statusText)
                         .font(.subheadline)
-                        .foregroundStyle(subagent.status.state == .blocked || subagent.status.errorMessage != nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(subagent.status.state == .blocked || subagent.status.errorMessage != nil ? AnyShapeStyle(DS.StatusColor.blocked) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                     if let cmd = subagent.status.foregroundCommand, subagent.status.message != nil {
                         Text(cmd)

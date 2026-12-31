@@ -35,7 +35,7 @@ struct BuiltInTailnetSection: View {
                 if let subtitle = tailnet.status.subtitle {
                     Text(subtitle)
                         .font(.subheadline)
-                        .foregroundStyle(isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(isFailed ? AnyShapeStyle(DS.StatusColor.error) : AnyShapeStyle(.secondary))
                         // 域名较长时缩小字号，保证整行显示完整
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)

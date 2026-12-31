@@ -166,7 +166,7 @@ public struct ProjectScheduleSectionView: View {
                 }
                 Text(schedule.statusSubtitle)
                     .font(.caption)
-                    .foregroundStyle(schedule.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(schedule.isFailed ? AnyShapeStyle(DS.StatusColor.error) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
             }
         }

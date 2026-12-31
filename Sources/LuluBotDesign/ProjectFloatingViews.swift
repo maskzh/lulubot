@@ -211,10 +211,10 @@ public struct ProjectInfoView: View {
             Section {
                 Button { requestArchive() } label: {
                     Label(L("归档项目", "Archive Project"), systemImage: "archivebox")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(DS.StatusColor.warning)
                 }
                 .buttonStyle(.plain)
-                .tint(.orange)
+                .tint(DS.StatusColor.warning)
                 .disabled(isPrechecking)
             } footer: {
                 Text(L("归档前会先预检运行中的会话，确认后才执行。", "Archiving first checks running sessions, then asks you to confirm."))
@@ -225,10 +225,10 @@ public struct ProjectInfoView: View {
                     .foregroundStyle(.secondary)
                 Button { requestArchive() } label: {
                     Label(L("重试归档", "Retry Archive"), systemImage: "arrow.clockwise")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(DS.StatusColor.warning)
                 }
                 .buttonStyle(.plain)
-                .tint(.orange)
+                .tint(DS.StatusColor.warning)
                 .disabled(isPrechecking)
             }
         case .archived:

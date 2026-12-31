@@ -293,8 +293,8 @@ public struct BlockedPromptCard: View {
     private var accentColor: Color {
         switch kind {
         case .question: return BrandTheme.accent
-        case .permission, .unknown: return .orange
-        case .auth: return .blue
+        case .permission, .unknown: return DS.StatusColor.blocked
+        case .auth: return DS.StatusColor.info
         }
     }
 

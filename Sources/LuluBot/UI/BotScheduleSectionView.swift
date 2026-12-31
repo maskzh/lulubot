@@ -83,7 +83,7 @@ struct BotScheduleSectionView: View {
 
                 Text(schedule.statusSubtitle)
                     .font(.caption2)
-                    .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(failed ? AnyShapeStyle(DS.StatusColor.error) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
             }
             .help(schedule.statusDetail)

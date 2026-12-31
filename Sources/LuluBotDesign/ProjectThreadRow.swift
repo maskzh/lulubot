@@ -62,7 +62,7 @@ public extension ProjectHomeRow {
     /// 第二行正文颜色：等你确认橙色突出，工作中主色清晰可读，空闲与已完成使用次要色
     var detailColor: Color {
         switch statusLevel {
-        case .waitingConfirmation: return .orange
+        case .waitingConfirmation: return DS.StatusColor.blocked
         case .working: return .primary
         case .idle, .closed: return .secondary
         }

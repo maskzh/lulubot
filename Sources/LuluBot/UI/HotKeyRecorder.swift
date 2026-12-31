@@ -74,7 +74,7 @@ private struct HotKeyRecorderControl: View {
 
     private var borderColor: Color {
         if isRecording { return BrandTheme.accent }
-        if isUnavailable || conflictTarget != nil { return .red.opacity(0.6) }
+        if isUnavailable || conflictTarget != nil { return DS.StatusColor.error }
         return isHovering ? DS.Stroke.hoverBorder : DS.Stroke.controlBorder
     }
 
@@ -83,12 +83,12 @@ private struct HotKeyRecorderControl: View {
             if let conflictTarget, !isRecording {
                 Text(L("与「\(conflictTarget)」冲突", "Conflicts with \"\(conflictTarget)\""))
                     .font(.subheadline)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(DS.StatusColor.error)
                     .lineLimit(1)
             } else if isUnavailable, !isRecording {
                 Text(L("已被占用", "In use"))
                     .font(.subheadline)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(DS.StatusColor.error)
             }
 
             HStack(spacing: DS.Spacing.xs) {

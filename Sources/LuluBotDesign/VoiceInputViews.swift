@@ -21,7 +21,7 @@ public struct VoiceToggleButton: View {
                     .foregroundStyle(.white)
                     .symbolEffect(.pulse, isActive: true)
                     .frame(width: size, height: size)
-                    .background(Color.red, in: Circle())
+                    .background(DS.StatusColor.recording, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -70,9 +70,9 @@ public struct VoiceRecordingHUD: View {
             }
             HStack(spacing: DS.Spacing.lg) {
                 Image(systemName: iconName)
-                    .foregroundStyle(isCancelling ? Color.red : BrandTheme.accent)
+                    .foregroundStyle(isCancelling ? DS.StatusColor.destructive : BrandTheme.accent)
                 Text(statusText)
-                    .foregroundStyle(isCancelling ? Color.red : Color.primary)
+                    .foregroundStyle(isCancelling ? DS.StatusColor.destructive : Color.primary)
                 VoiceLevelWave(levels: levels)
                     .opacity(isCancelling ? 0.3 : 1)
                 Text(timerInterval: hold.startedAt...hold.deadline, countsDown: true)

@@ -92,9 +92,9 @@ struct BotIMSectionView: View {
         }
         guard channel.enabled else { return DS.StatusColor.offline }
         switch connectionState {
-        case .connected: return .green
-        case .connecting: return .orange
-        case .failed: return .red
+        case .connected: return DS.StatusColor.success
+        case .connecting: return DS.StatusColor.connecting
+        case .failed: return DS.StatusColor.error
         case .disconnected: return DS.StatusColor.offline
         }
     }
@@ -175,12 +175,12 @@ struct BotIMSectionView: View {
             if let feedback = testFeedback {
                 Text(feedback.message)
                     .font(.caption)
-                    .foregroundStyle(feedback.isSuccess ? .green : .red)
+                    .foregroundStyle(feedback.isSuccess ? DS.StatusColor.success : DS.StatusColor.error)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let err = connectionState.errorMessage, savedChannel?.enabled == true {
                 Text(err)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(DS.StatusColor.error)
                     .fixedSize(horizontal: false, vertical: true)
             }
 

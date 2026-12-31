@@ -157,7 +157,7 @@ struct ServerSettingsView: View {
                         if let refusal = session.flatMap({ ServerConnectionStatus(session: $0).rejectionDetail }) {
                             Text(refusal)
                                 .font(.subheadline)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(DS.StatusColor.error)
                         } else if let detail = detailText(
                             isOfflineSaved: isOfflineSaved,
                             peerDetail: peer?.detail,

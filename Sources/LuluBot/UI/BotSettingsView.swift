@@ -137,7 +137,7 @@ struct BotInfoSheet: View {
                         } label: {
                             Image(systemName: "trash")
                                 .font(.subheadline)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(DS.StatusColor.destructive)
                                 .frame(width: DS.Control.smallIconButtonSize, height: DS.Control.smallIconButtonSize)
                                 .contentShape(Circle())
                         }

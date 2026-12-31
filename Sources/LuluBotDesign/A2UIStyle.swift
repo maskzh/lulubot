@@ -155,7 +155,7 @@ private struct LuluA2UITextFieldBody: View {
             if let label = configuration.label {
                 label
                     .font(.system(size: A2UIMetrics.fieldLabelFontSize, weight: .medium))
-                    .foregroundStyle(configuration.hasError ? Color.red : Color.secondary)
+                    .foregroundStyle(configuration.hasError ? DS.StatusColor.error : Color.secondary)
             }
 
             configuration.field
@@ -174,7 +174,7 @@ private struct LuluA2UITextFieldBody: View {
                 }
                 .overlay {
                     if configuration.hasError {
-                        shape.strokeBorder(Color.red, lineWidth: Self.errorBorderWidth)
+                        shape.strokeBorder(DS.StatusColor.error, lineWidth: Self.errorBorderWidth)
                     } else if isFocused {
                         shape.strokeBorder(BrandTheme.focusRing, lineWidth: DS.Stroke.focus)
                     } else {
@@ -579,7 +579,7 @@ private struct LuluA2UIChoicePicker: View {
             if !labelText.isEmpty {
                 Text(labelText)
                     .font(.system(size: A2UIMetrics.fieldLabelFontSize, weight: .medium))
-                    .foregroundStyle(hasError ? Color.red : Color.secondary)
+                    .foregroundStyle(hasError ? DS.StatusColor.error : Color.secondary)
             }
 
             if isFilterable {
@@ -773,7 +773,7 @@ private struct LuluA2UICheckBox: View {
                     if !labelText.isEmpty {
                         Text(labelText)
                             .font(.system(size: A2UIMetrics.bodyFontSize))
-                            .foregroundStyle(!node.isValid ? Color.red : Color.primary)
+                            .foregroundStyle(!node.isValid ? DS.StatusColor.error : Color.primary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

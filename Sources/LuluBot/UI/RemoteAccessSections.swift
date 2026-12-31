@@ -61,7 +61,7 @@ struct RemoteAccessSections: View {
                 if let subtitle = cardSubtitle {
                     Text(subtitle)
                         .font(.callout)
-                        .foregroundStyle(isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(isFailed ? AnyShapeStyle(DS.StatusColor.error) : AnyShapeStyle(.secondary))
                         .textSelection(.enabled)
                 }
             }

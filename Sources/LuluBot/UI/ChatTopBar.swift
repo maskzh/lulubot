@@ -74,7 +74,7 @@ struct TopBarPermissionButton: View {
         Button(action: action) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.body.weight(.medium))
-                .foregroundStyle(.orange)
+                .foregroundStyle(DS.StatusColor.warning)
                 .frame(width: WindowLayout.controlHeight, height: WindowLayout.controlHeight)
                 .contentShape(Circle())
         }

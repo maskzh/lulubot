@@ -34,7 +34,7 @@ struct ServerManagementSection: View {
             if let errorMessage {
                 Text(errorMessage)
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(DS.StatusColor.warning)
             }
         } header: {
             HStack {
@@ -147,7 +147,7 @@ struct ServerManagementSection: View {
                 if let rejection = status?.rejectionDetail {
                     Text(rejection)
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(DS.StatusColor.error)
                         .lineLimit(1)
                         .minimumScaleFactor(Self.detailMinimumScale)
                         .help(rejection)

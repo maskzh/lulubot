@@ -88,7 +88,7 @@ public struct ProjectWaitingDot: View {
     public init() {}
     public var body: some View {
         Circle()
-            .fill(Color.orange)
+            .fill(DS.StatusColor.blocked)
             .frame(width: DS.Control.projectWaitingDotSize, height: DS.Control.projectWaitingDotSize)
             .accessibilityLabel(L("有等你确认的会话", "Needs your confirmation"))
     }

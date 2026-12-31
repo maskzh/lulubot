@@ -324,7 +324,7 @@ private struct LaunchAtLoginRow: View {
         )) {
             Text(L("登录时自动启动", "Launch at Login"))
             if let errorMessage {
-                Text(errorMessage).foregroundStyle(.orange)
+                Text(errorMessage).foregroundStyle(DS.StatusColor.warning)
             }
         }
         .onAppear { enabled = systemService.isLaunchAtLoginEnabled }
@@ -528,7 +528,7 @@ private struct ExternalAgentSection: View {
                 let isInstalled = state.isAgentInstalled(agent)
                 Text(version ?? (isInstalled ? L("已安装", "Installed") : L("未找到 \(agent.executableName)", "\(agent.executableName) not found")))
                     .font(.subheadline)
-                    .foregroundStyle(isInstalled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.orange))
+                    .foregroundStyle(isInstalled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(DS.StatusColor.warning))
             }
         } footer: {
             Text(resumeNote + L("命令在你的登录 shell 中运行，可使用 alias 与函数。", "Commands run in your login shell, so aliases and functions work."))

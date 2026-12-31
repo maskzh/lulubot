@@ -67,7 +67,7 @@ private func pt(_ macPoints: CGFloat) -> CGFloat {
 }
 
 public enum DS {
-    /// 运行状态语义色：状态圆点、呼吸点与状态徽标专用（不占用品牌色）
+    /// 状态语义色（对齐 Apple HIG：只用系统色，自动适配明暗与增强对比度；红 = 错误 / 破坏 / 通知，橙 = 警告 / 需要注意，绿 = 成功 / 在线，蓝 = 提示信息）
     public enum StatusColor {
         /// 工作中 / 执行中 / 运行中：绿色（与服务器「已连接」绿点同义，表示活着、在跑）
         public static let working: Color = .green
@@ -79,6 +79,20 @@ public enum DS {
         public static let idle: Color = .green
         /// 离线 / 未启动：次要文字灰
         public static let offline: Color = .secondary
+        /// 成功 / 已连接 / 已完成：系统绿
+        public static let success: Color = .green
+        /// 进行中的连接（连接中、重连中）：系统橙，与「已连接」绿、「失败」红形成三态
+        public static let connecting: Color = .orange
+        /// 可恢复的警告（保存 / 测试失败提示、未找到 Agent、需要授权、谨慎操作）：系统橙
+        public static let warning: Color = .orange
+        /// 提示信息（登录 / 认证类引导）：系统蓝
+        public static let info: Color = .blue
+        /// 破坏性操作的图标与文字（删除、取消录音）；系统按钮与菜单优先用 `role: .destructive`
+        public static let destructive: Color = .red
+        /// 通知数量角标底色（对齐系统 App 图标角标）：系统红
+        public static let notificationBadge: Color = .red
+        /// 正在录音指示（对齐系统录音红点）：系统红
+        public static let recording: Color = .red
     }
 
     /// 连续圆角阶梯（所有圆角均使用 `.continuous` 曲率，满足外圆角 = 内圆角 + 内边距的同心关系）

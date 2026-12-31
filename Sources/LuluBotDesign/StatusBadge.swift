@@ -70,7 +70,7 @@ public struct UnreadCountBadge: View {
             .fixedSize()
             .padding(.horizontal, isSingleDigit ? 0 : DS.Control.unreadBadgeHorizontalPadding)
             .frame(minWidth: DS.Control.unreadBadgeHeight, minHeight: DS.Control.unreadBadgeHeight)
-            .background(Color.red, in: Capsule())
+            .background(DS.StatusColor.notificationBadge, in: Capsule())
             .fixedSize()
             .accessibilityLabel(L("\(text) 条未读消息", "\(text) unread messages"))
     }
@@ -229,7 +229,7 @@ struct BotStatusBadge: View {
             .fixedSize()
             .padding(.horizontal, isSingleDigit ? 0 : unreadInnerHeight * Self.unreadHorizontalPaddingRatio)
             .frame(minWidth: unreadInnerHeight, minHeight: unreadInnerHeight)
-            .background(Color.red, in: Capsule())
+            .background(DS.StatusColor.notificationBadge, in: Capsule())
             .padding(cutoutWidth)
             .accessibilityLabel(L("\(text) 条未读消息", "\(text) unread messages"))
     }

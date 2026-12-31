@@ -239,7 +239,7 @@ public struct TaskStatusFooter: View {
         let message = failed ? (task.errorMessage ?? L("投递失败", "Delivery failed")) : L("已停止", "Stopped")
         HStack(spacing: DS.Spacing.sm) {
             // 图标作为行内图片与文案放进同一个 Text：缩小字号时一起缩放，基线天然对齐
-            let iconStyle = failed ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary)
+            let iconStyle = failed ? AnyShapeStyle(DS.StatusColor.error) : AnyShapeStyle(.tertiary)
             // 状态行固定一行：过长时先缩小字号，仍放不下再截断，Mac 悬停 / iOS 点击可看全文
             let statusLabel = (
                 Text(Image(systemName: failed ? "exclamationmark.circle" : "stop.circle")).foregroundStyle(iconStyle)
@@ -261,7 +261,7 @@ public struct TaskStatusFooter: View {
                 .textDetailPopover(isPresented: $isErrorDetailPresented, text: message) {
                     Label(L("失败详情", "Error Details"), systemImage: "exclamationmark.circle")
                         .font(.headline)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(DS.StatusColor.error)
                 }
             } else {
                 statusLabel
