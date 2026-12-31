@@ -281,11 +281,11 @@ func ToolGroupTitle(group string) string {
 	case protocol.ToolGroupArtifacts:
 		return "生成制品"
 	case protocol.ToolGroupCollaboration:
-		return "Bot 协作"
+		return "协作"
 	case protocol.ToolGroupSchedules:
 		return "定时任务"
 	case protocol.ToolGroupSubagents:
-		return "编码子代理"
+		return "子代理"
 	case protocol.ToolGroupMemory:
 		return "记忆"
 	case protocol.ToolGroupAppleServices:
