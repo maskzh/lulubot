@@ -100,12 +100,16 @@ extension MainSection {
 /// 侧栏顶部三段入口切换器：对话 / 项目 / 制品，互切保留各自停留位点
 struct SidebarSectionSwitcher: View {
     @Bindable var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = state.clientPreferences.language
         let current = state.mainNavigation.section
+        let sections = MainSection.allCases
+        let selectedIndex = sections.firstIndex(of: current) ?? 0
+        let segmentShape = RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
         HStack(spacing: 0) {
-            ForEach(MainSection.allCases, id: \.self) { section in
+            ForEach(sections, id: \.self) { section in
                 let isSelected = section == current
                 let unreadCount = state.sectionUnreadCount(for: section)
                 Button {
@@ -121,16 +125,8 @@ struct SidebarSectionSwitcher: View {
                     .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .frame(maxWidth: .infinity)
                     .frame(height: SidebarMetrics.switcherItemHeight)
-                    .background {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                                .fill(DS.Surface.sidebarSegmentFill)
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous)
-                                        .strokeBorder(DS.Stroke.sidebarSeparator, lineWidth: DS.Stroke.thin)
-                                }
-                        }
-                    }
+                    // 同原生分段控件：未选中分段悬停铺中性浅灰，选中分段由滑块承载不叠加悬停底
+                    .hoverSidebarRow(in: segmentShape, isSelected: isSelected)
                     .overlay(alignment: .topTrailing) {
                         if unreadCount > 0 {
                             UnreadCountBadge(count: unreadCount)
@@ -140,7 +136,7 @@ struct SidebarSectionSwitcher: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SidebarSegmentButtonStyle(shape: segmentShape))
                 // 带未读角标的分段抬高层级，避免相邻分段选中底色遮挡右上角微探出的角标
                 .zIndex(unreadCount > 0 ? 1 : 0)
                 .accessibilityLabel(section.sidebarTitle)
@@ -152,8 +148,35 @@ struct SidebarSectionSwitcher: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .background {
+            // 选中滑块独立于各分段绘制，切换时平滑滑到目标分段（同原生分段控件）
+            GeometryReader { proxy in
+                let segmentWidth = proxy.size.width / CGFloat(sections.count)
+                segmentShape
+                    .fill(DS.Surface.sidebarSegmentFill)
+                    .overlay {
+                        segmentShape.strokeBorder(DS.Stroke.sidebarSeparator, lineWidth: DS.Stroke.thin)
+                    }
+                    .frame(width: segmentWidth)
+                    .offset(x: segmentWidth * CGFloat(selectedIndex))
+                    .animation(DS.Motion.resolve(DS.Motion.standard, reduceMotion: reduceMotion), value: selectedIndex)
+            }
+        }
         .padding(SidebarMetrics.switcherTrackPadding)
         .background(DS.Surface.sidebarSegmentTrackFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+    }
+}
+
+/// 分段按下态：按住时在分段上叠一层中性灰，未选中分段在悬停底上继续加深、选中滑块微微压暗（同原生分段控件）
+private struct SidebarSegmentButtonStyle: ButtonStyle {
+    let shape: RoundedRectangle
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                shape.fill(.fill.tertiary)
+                    .opacity(configuration.isPressed ? 1 : 0)
+            }
     }
 }
 
