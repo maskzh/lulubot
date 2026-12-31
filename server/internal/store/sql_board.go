@@ -86,6 +86,9 @@ func ensureBoardStateSQL(st *BoardState, boardKey string) {
 	if st.WakeCountByTurn == nil {
 		st.WakeCountByTurn = map[string]int{}
 	}
+	if st.DispatchCountByTurn == nil {
+		st.DispatchCountByTurn = map[string]int{}
+	}
 	if st.CircuitBrokenByTurn == nil {
 		st.CircuitBrokenByTurn = map[string]bool{}
 	}
@@ -98,6 +101,7 @@ func cloneBoardStateSQL(src BoardState, boardKey string) BoardState {
 	out.RootTaskID = boardKey
 	out.ReadSeqByThread = maps.Clone(src.ReadSeqByThread)
 	out.WakeCountByTurn = maps.Clone(src.WakeCountByTurn)
+	out.DispatchCountByTurn = maps.Clone(src.DispatchCountByTurn)
 	out.CircuitBrokenByTurn = maps.Clone(src.CircuitBrokenByTurn)
 	out.Subagents = maps.Clone(src.Subagents)
 	ensureBoardStateSQL(&out, boardKey)
@@ -127,6 +131,11 @@ func foldBoardEntrySQL(state *BoardState, entry BoardEntry, boardKey string) {
 	case BoardEntryKindWake:
 		if entry.TurnID != "" && IsProjectBoardKey(boardKey) && !isSubagentWakeEntry(entry) {
 			state.WakeCountByTurn[entry.TurnID]++
+		}
+	case BoardEntryKindDispatch:
+		// 仅统计项目看板中带目标 Bot 的派单条目，异步子代理派发（TurnID 与 TargetBotID 均为空）不计入
+		if entry.TurnID != "" && IsProjectBoardKey(boardKey) && strings.TrimSpace(entry.TargetBotID) != "" {
+			state.DispatchCountByTurn[entry.TurnID]++
 		}
 	case BoardEntryKindSystem:
 		if IsProjectBoardKey(boardKey) && strings.HasPrefix(entry.DedupKey, protocol.BoardCircuitBreakDedupPrefix) {

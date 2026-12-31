@@ -563,6 +563,19 @@ func TestStageAEngineStoreErrorsPropagateAtomically(t *testing.T) {
 		if err != nil || !strings.Contains(string(raw), "深度超限") {
 			t.Fatalf("熔断后 board.jsonl 派生副本应可见: %q err=%v", string(raw), err)
 		}
+		if _, updated, err := fault.UpsertBoardState(projectID, func(state *store.BoardState) bool {
+			state.DispatchCountByTurn["turn-budget"] = e.maxBoardWakes
+			return true
+		}); err != nil || !updated {
+			t.Fatalf("写入派单预算状态失败: updated=%v err=%v", updated, err)
+		}
+		fault.setFail("append_board", 1)
+		if err := e.guardProjectDispatchLocked(created.Project, "turn-budget", lead.ID, "parent", 1, "Worker"); err == nil || !strings.Contains(err.Error(), "熔断") {
+			t.Fatalf("预算超限熔断失败时派单入口必须透传写盘错误: %v", err)
+		}
+		if err := e.guardProjectDispatchLocked(created.Project, "turn-budget", lead.ID, "parent", 1, "Worker"); err == nil || !strings.Contains(err.Error(), "已达上限") || !strings.Contains(err.Error(), "请 lead 收口处理") {
+			t.Fatalf("预算超限应拒绝派单并返回原因: %v", err)
+		}
 	})
 
 	t.Run("subagent report", func(t *testing.T) {

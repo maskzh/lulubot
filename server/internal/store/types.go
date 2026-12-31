@@ -133,6 +133,7 @@ type BoardState struct {
 	WakeCount           int                      `json:"wakeCount"`
 	CircuitBroken       bool                     `json:"circuitBroken,omitempty"`
 	WakeCountByTurn     map[string]int           `json:"wakeCountByTurn,omitempty"`
+	DispatchCountByTurn map[string]int           `json:"dispatchCountByTurn,omitempty"`
 	CircuitBrokenByTurn map[string]bool          `json:"circuitBrokenByTurn,omitempty"`
 	ReadSeqByThread     map[string]int           `json:"readSeqByThread"`
 	Subagents           map[string]SubagentWatch `json:"subagents,omitempty"`

@@ -430,3 +430,51 @@ func TestP2InactiveProjectThreadRejectsRenameAndClose(t *testing.T) {
 		})
 	}
 }
+
+func TestP2MemberDispatchDeniedMessage(t *testing.T) {
+	e, _ := newAuditEngine(t)
+	lead, err := e.createLead(protocol.BuiltinAgents()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream, err := e.createBotRecord("UpstreamA", nil, protocol.BuiltinAgents()[0].ID, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.doSync(func() { e.reloadLocked(false) })
+
+	project := protocol.Project{ID: "prj-member-deny", Name: "成员转派", LeadBotID: lead.ID, Status: protocol.ProjectStatusActive}
+	projectNoLead := project
+	projectNoLead.LeadBotID = ""
+	upstreamID := upstream.ID
+	threadFromA := protocol.Thread{ID: "th-from-a", BotID: upstream.ID, DispatchedByBotID: &upstreamID}
+	threadFromLead := protocol.Thread{ID: "th-from-lead", DispatchedByBotID: &lead.ID}
+	threadNoUpstream := protocol.Thread{ID: "th-no-upstream"}
+	parentFromA := &protocol.DispatchTask{ID: "t-parent-a", FromBotID: &upstreamID}
+	parentFromLead := &protocol.DispatchTask{ID: "t-parent-lead", FromBotID: &lead.ID}
+	wantUpstreamA := fmt.Sprintf("当前派单任务不能直接转派给其他成员，请回传给「%s」或联系项目负责人「%s」", upstream.Name, lead.Name)
+	wantLead := fmt.Sprintf("当前派单任务不能直接转派给其他成员，请回传给项目负责人「%s」", lead.Name)
+	wantNoUpstream := fmt.Sprintf("非用户直接发起的任务不能直接向其他成员派单，请联系项目负责人「%s」", lead.Name)
+
+	cases := []struct {
+		name    string
+		project protocol.Project
+		thread  protocol.Thread
+		parent  *protocol.DispatchTask
+		want    string
+	}{
+		{"父任务上游为成员", project, threadFromA, parentFromA, wantUpstreamA},
+		{"派单会话回退上游为成员", project, threadFromA, nil, wantUpstreamA},
+		{"父任务上游为负责人", project, threadNoUpstream, parentFromLead, wantLead},
+		{"派单会话回退上游为负责人", project, threadFromLead, nil, wantLead},
+		{"无上游上下文", project, threadNoUpstream, nil, wantNoUpstream},
+		{"负责人名称缺失回退", projectNoLead, threadNoUpstream, nil, "非用户直接发起的任务不能直接向其他成员派单，请联系项目负责人「lead」"},
+	}
+	e.doSync(func() {
+		for _, tc := range cases {
+			if got := e.memberDispatchDeniedMessageLocked(tc.project, tc.thread, tc.parent); got != tc.want {
+				t.Errorf("%s: 被拒提示不符，期望 %q，实际 %q", tc.name, tc.want, got)
+			}
+		}
+	})
+}

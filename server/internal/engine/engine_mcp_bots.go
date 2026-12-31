@@ -255,15 +255,18 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 				actionErr = mcp.ToolError{Message: fmt.Sprintf("「%s」不是项目「%s」成员，不能派单", target.Name, targetProject.Name)}
 				return
 			}
-			if callerBot.ID != targetProject.LeadBotID && target.ID != targetProject.LeadBotID && callerBot.ID != target.ID {
-				actionErr = mcp.ToolError{Message: "成员之间不能直接派单，请经 lead"}
-				return
-			}
 		} else if callerInProject {
 			actionErr = mcp.ToolError{Message: fmt.Sprintf("会话 %s 不属于项目「%s」", threadSpec, callerProject.Name)}
 			return
 		}
 		parent := b.eng.resolveParentTaskForBotSend(callerBot.ID, callerThreadID, parentTaskID)
+		// 成员仅允许在用户直接发起的任务中单跳直派，他人派单任务里的二次转派一律拒绝
+		if targetInProject && callerBot.ID != targetProject.LeadBotID && target.ID != targetProject.LeadBotID && callerBot.ID != target.ID {
+			if parent == nil || parent.FromBotID != nil {
+				actionErr = mcp.ToolError{Message: b.eng.memberDispatchDeniedMessageLocked(targetProject, callerThread, parent)}
+				return
+			}
+		}
 		currentParentID, turnID, relayDepth := "", "", 0
 		if parent != nil {
 			currentParentID, turnID, relayDepth = parent.ID, parent.TurnID, parent.RelayDepth+1
@@ -429,6 +432,29 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 	return string(payload), nil
 }
 
+// memberDispatchDeniedMessageLocked 生成成员二次转派被拒的提示，点名上游派单方与项目负责人。
+func (e *Engine) memberDispatchDeniedMessageLocked(project protocol.Project, callerThread protocol.Thread, parent *protocol.DispatchTask) string {
+	leadName := e.botNameMirrorLocked(project.LeadBotID)
+	if strings.TrimSpace(leadName) == "" {
+		leadName = "lead"
+	}
+	upstreamID := ""
+	if parent != nil {
+		upstreamID = ptrValue(parent.FromBotID)
+	}
+	if upstreamID == "" {
+		upstreamID = ptrValue(callerThread.DispatchedByBotID)
+	}
+	if upstreamID != "" {
+		if upstreamID == project.LeadBotID {
+			return fmt.Sprintf("当前派单任务不能直接转派给其他成员，请回传给项目负责人「%s」", leadName)
+		}
+		upstreamName := e.botNameMirrorLocked(upstreamID)
+		return fmt.Sprintf("当前派单任务不能直接转派给其他成员，请回传给「%s」或联系项目负责人「%s」", upstreamName, leadName)
+	}
+	return fmt.Sprintf("非用户直接发起的任务不能直接向其他成员派单，请联系项目负责人「%s」", leadName)
+}
+
 func (e *Engine) guardProjectDispatchLocked(project protocol.Project, turnID, senderID, parentTaskID string, relayDepth int, targetName string) error {
 	if relayDepth > e.maxBoardRelayDepth {
 		reason := fmt.Sprintf("协作接力深度已达上限（%d），已停止继续唤醒「%s」，请 lead 收口处理。", e.maxBoardRelayDepth, targetName)
@@ -443,6 +469,17 @@ func (e *Engine) guardProjectDispatchLocked(project protocol.Project, turnID, se
 	}
 	if state.CircuitBrokenByTurn[turnID] {
 		return mcp.ToolError{Message: "当前回合项目协作已熔断，不能继续派单"}
+	}
+	// 同回合派单预算与自动唤醒预算共用上限，超限即熔断交 lead 收口
+	if state.DispatchCountByTurn[turnID] >= e.maxBoardWakes || state.WakeCountByTurn[turnID] >= e.maxBoardWakes {
+		reason := fmt.Sprintf("协作派单次数已达上限（%d），已停止继续派单给「%s」，请 lead 收口处理。", e.maxBoardWakes, targetName)
+		if state.DispatchCountByTurn[turnID] < e.maxBoardWakes {
+			reason = fmt.Sprintf("协作自动唤醒次数已达上限（%d），已停止继续派单给「%s」，请 lead 收口处理。", e.maxBoardWakes, targetName)
+		}
+		if err := e.triggerBoardCircuitBreakLocked(project.ID, senderID, parentTaskID, turnID, relayDepth, reason); err != nil {
+			return fmt.Errorf("触发看板熔断失败：%w", err)
+		}
+		return mcp.ToolError{Message: reason}
 	}
 	return nil
 }

@@ -529,3 +529,53 @@ func TestPurgeBotStateForOverwritePreservesOtherTopicArchivedHistory(t *testing.
 		t.Fatalf("仅应保留其他话题归档卡片，实际 %v", remaining)
 	}
 }
+
+func TestBoardDispatchCountByTurnFold(t *testing.T) {
+	st := openFreshSQLStoreForTest(t, t.TempDir())
+	projectID := "prj-dispatch-count"
+	entries := []BoardEntry{
+		{Kind: BoardEntryKindDispatch, TurnID: "turn-1", TargetBotID: "bot-b", FromBotID: "bot-a", DedupKey: "dispatch:1"},
+		{Kind: BoardEntryKindDispatch, TurnID: "turn-1", TargetBotID: "bot-b", FromBotID: "bot-a", DedupKey: "dispatch:2"},
+		// 异步子代理派发：TurnID 与 TargetBotID 均为空，不计入同回合派单预算
+		{Kind: BoardEntryKindDispatch, FromBotID: "bot-a", TargetName: "Subagent/sub-1", DedupKey: "subagent-start:sub-1"},
+		// 缺少 TargetBotID 的派单条目不计入
+		{Kind: BoardEntryKindDispatch, TurnID: "turn-1", FromBotID: "bot-a", DedupKey: "dispatch:no-target"},
+	}
+	for _, entry := range entries {
+		if _, _, err := st.AppendBoardEntry(projectID, entry); err != nil {
+			t.Fatalf("追加看板条目失败: %v", err)
+		}
+	}
+	if _, inserted, err := st.AppendBoardEntry(projectID, entries[0]); err != nil || inserted {
+		t.Fatalf("重复去重键应幂等不新增: inserted=%v err=%v", inserted, err)
+	}
+	rootBoard := "root-dispatch-count"
+	if _, _, err := st.AppendBoardEntry(rootBoard, BoardEntry{
+		Kind: BoardEntryKindDispatch, TurnID: "turn-1", TargetBotID: "bot-b", FromBotID: "bot-a", DedupKey: "dispatch:1",
+	}); err != nil {
+		t.Fatalf("追加非项目看板条目失败: %v", err)
+	}
+	state, err := st.LoadBoardState(projectID)
+	if err != nil {
+		t.Fatalf("加载项目看板状态失败: %v", err)
+	}
+	if state.DispatchCountByTurn["turn-1"] != 2 {
+		t.Fatalf("项目看板同回合派单计数应为 2: %+v", state.DispatchCountByTurn)
+	}
+	rootState, err := st.LoadBoardState(rootBoard)
+	if err != nil {
+		t.Fatalf("加载非项目看板状态失败: %v", err)
+	}
+	if len(rootState.DispatchCountByTurn) != 0 {
+		t.Fatalf("非项目看板不应统计派单预算: %+v", rootState.DispatchCountByTurn)
+	}
+	// 返回状态为深拷贝，外部改动不得污染持久状态
+	state.DispatchCountByTurn["turn-1"] = 99
+	again, err := st.LoadBoardState(projectID)
+	if err != nil {
+		t.Fatalf("再次加载看板状态失败: %v", err)
+	}
+	if again.DispatchCountByTurn["turn-1"] != 2 {
+		t.Fatalf("看板状态深拷贝失效: %+v", again.DispatchCountByTurn)
+	}
+}

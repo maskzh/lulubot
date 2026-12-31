@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -144,10 +145,11 @@ func findProjectInStore(t *testing.T, h *testHarness, id string) protocol.Projec
 }
 
 func boardState(t *testing.T, h *testHarness, projectID string) (state struct {
-	LastSeq         int
-	ReadSeqByThread map[string]int
-	WakeCountByTurn map[string]int
-	CircuitBroken   map[string]bool
+	LastSeq             int
+	ReadSeqByThread     map[string]int
+	WakeCountByTurn     map[string]int
+	DispatchCountByTurn map[string]int
+	CircuitBroken       map[string]bool
 }) {
 	t.Helper()
 	st, err := h.store.LoadBoardState(projectID)
@@ -157,6 +159,7 @@ func boardState(t *testing.T, h *testHarness, projectID string) (state struct {
 	state.LastSeq = st.LastSeq
 	state.ReadSeqByThread = st.ReadSeqByThread
 	state.WakeCountByTurn = st.WakeCountByTurn
+	state.DispatchCountByTurn = st.DispatchCountByTurn
 	state.CircuitBroken = st.CircuitBrokenByTurn
 	return state
 }
@@ -467,72 +470,268 @@ func TestP2ProjectRoleTemplateAndArchiveReadOnly(t *testing.T) {
 	}
 }
 
-func TestP2StarTopology(t *testing.T) {
-	h := newShortTestHarness(t)
+func TestP2SingleHopDispatch(t *testing.T) {
+	h := newBoardTestHarness(t, 10, 12)
 	c := h.dialUnix(protocol.ClientKindTool)
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
 	memberA := createNamedBot(t, h, c, lead, "MemberA")
 	memberB := createNamedBot(t, h, c, lead, "MemberB")
-	project := createProjectRPC(t, c, "星型项目", nil, lead.ID)
-	inviteProjectRPC(t, c, project.ID, memberA.ID)
-	inviteProjectRPC(t, c, project.ID, memberB.ID)
+	memberC := createNamedBot(t, h, c, lead, "MemberC")
+	project := createProjectRPC(t, c, "单跳直派项目", nil, lead.ID)
+	for _, id := range []string{memberA.ID, memberB.ID, memberC.ID} {
+		inviteProjectRPC(t, c, project.ID, id)
+	}
 	threadLead := createProjectThread(t, c, lead.ID, "lead-话题", &project.ID, nil)
 	threadA := createProjectThread(t, c, memberA.ID, "A-话题", &project.ID, nil)
-	threadB := createProjectThread(t, c, memberB.ID, "B-话题", &project.ID, nil)
+	threadC := createProjectThread(t, c, memberC.ID, "C-话题", &project.ID, nil)
 
-	for _, th := range []protocol.Thread{threadLead, threadA, threadB} {
-		if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": th.ID, "prompt": "开工", "displayPrompt": "开工"}); r.Kind != protocol.ReplyKindOK {
-			t.Fatalf("投递话题 %s 失败: %+v", th.ID, r)
+	taskLead := startThreadTask(t, h, c, threadLead.ID, "lead 开工")
+	taskA := startThreadTask(t, h, c, threadA.ID, "A 开工")
+	if taskA.FromBotID != nil {
+		t.Fatalf("A 的任务应由用户直接发起: %+v", taskA)
+	}
+
+	// 场景 1：成员 A 在用户直接发起的任务中直派成员 B 成功
+	sendAB := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
+		"bot": memberB.Name, "message": "A 单跳直派给 B", "task_id": taskA.ID,
+	})
+	taskABID, threadAB := parseBotSendReply(t, sendAB)
+	waitUntil(t, 2*time.Second, "B 收到 A 的派单并运行", func() bool {
+		tk, ok := runningTaskOnThread(h, threadAB)
+		return ok && tk.ID == taskABID
+	})
+	// B 回复后正常唤醒 A；正文 @名字 仍是文本，不触发唤醒
+	beforeC := len(threadMessages(h, h.runner, threadC.ID))
+	replyB := mcpCallInThread(t, h, c, memberB.ID, threadAB, "reply", map[string]any{
+		"task_id": taskABID, "text": "B 完成，@MemberC 仅作文本不唤醒",
+	})
+	if replyB.Error != nil {
+		t.Fatalf("B reply 失败: %+v", replyB)
+	}
+	waitUntil(t, 2*time.Second, "B 回复唤醒 A", func() bool {
+		return boardState(t, h, project.ID).WakeCountByTurn[taskA.TurnID] == 1
+	})
+	entries, _ := h.store.LoadBoardEntries(project.ID)
+	wokeA := false
+	for _, entry := range entries {
+		if entry.Kind == store.BoardEntryKindWake && entry.TargetBotID == memberA.ID && entry.TurnID == taskA.TurnID {
+			wokeA = true
 		}
-		waitUntil(t, 2*time.Second, "话题收到消息 "+th.Title, func() bool { return len(threadMessages(h, h.runner, th.ID)) >= 1 })
 	}
-	taskA, _ := runningTaskOnThread(h, threadA.ID)
-	taskB, _ := runningTaskOnThread(h, threadB.ID)
-	taskLead, _ := runningTaskOnThread(h, threadLead.ID)
-
-	// 成员之间直派被拒并提示请经 lead
-	deny := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
-		"bot": memberB.Name, "message": "越级直派", "task_id": taskA.ID,
-	})
-	if deny.Error == nil || !strings.Contains(deny.Error.Message, "请经 lead") {
-		t.Fatalf("成员间直接派单应被拒绝并提示请经 lead: %+v", deny)
+	if !wokeA {
+		t.Fatalf("B 回复应写入唤醒 A 的 wake 条目")
 	}
-	// lead -> 成员畅通
-	okLeadToA := mcpCallInThread(t, h, c, lead.ID, threadLead.ID, "bot_message_send", map[string]any{
-		"bot": memberA.Name, "message": "lead 派单给 A", "task_id": taskLead.ID,
-	})
-	if okLeadToA.Error != nil {
-		t.Fatalf("lead 到成员应允许: %+v", okLeadToA)
+	if len(threadMessages(h, h.runner, threadC.ID)) != beforeC {
+		t.Fatalf("@MemberC 仅作文本不应唤醒 C: %v", threadMessages(h, h.runner, threadC.ID))
 	}
-	// 成员 -> lead 畅通
-	okAToLead := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
-		"bot": lead.Name, "message": "成员回报 lead", "task_id": taskA.ID,
-	})
-	if okAToLead.Error != nil {
-		t.Fatalf("成员到 lead 应允许: %+v", okAToLead)
-	}
-	// 成员间 @ 名字仅作文本不触发唤醒：A 回复 @MemberB 交棒，B 不应额外收到新任务
-	beforeBMessages := len(threadMessages(h, h.runner, threadB.ID))
-	replyA := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "reply", map[string]any{"task_id": taskA.ID, "text": "@MemberB 仅作文本不唤醒"})
-	if replyA.Error != nil {
-		t.Fatalf("A reply 失败: %+v", replyA)
-	}
-	time.Sleep(200 * time.Millisecond)
-	waitUntil(t, 2*time.Second, "A 的派单任务送达 B", func() bool {
-		// 只应收到上面显式 memberA -> lead / lead -> memberA 的派单，不应因 @MemberB 收到消息到 B 话题
-		return len(threadMessages(h, h.runner, threadB.ID)) == beforeBMessages
-	})
-	// B 不应有来自 A @交棒 的排队任务
 	for _, tk := range h.store.LoadTasks() {
-		if tk.ThreadID == threadB.ID && strings.Contains(tk.Prompt, "仅作文本不唤醒") {
-			t.Fatalf("正文 @名字 不应触发唤醒: %+v", tk)
+		if tk.BotID == memberC.ID && strings.Contains(tk.Prompt, "仅作文本不唤醒") {
+			t.Fatalf("正文 @名字 不应为 C 创建任务: %+v", tk)
 		}
 	}
-	_ = taskB
+
+	// Lead 权限不变：lead -> 成员、成员 -> lead、成员 -> 自己均畅通
+	if r := mcpCallInThread(t, h, c, lead.ID, threadLead.ID, "bot_message_send", map[string]any{
+		"bot": memberA.Name, "message": "lead 派单给 A", "task_id": taskLead.ID,
+	}); r.Error != nil {
+		t.Fatalf("lead 到成员应允许: %+v", r)
+	}
+	if r := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
+		"bot": lead.Name, "message": "成员回报 lead", "task_id": taskA.ID,
+	}); r.Error != nil {
+		t.Fatalf("成员到 lead 应允许: %+v", r)
+	}
+	if r := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
+		"bot": memberA.Name, "message": "给自己开并行话题", "task_id": taskA.ID, "thread": "new",
+	}); r.Error != nil {
+		t.Fatalf("成员派单给自己应允许: %+v", r)
+	}
+}
+
+func TestP2RelayDeniedNames(t *testing.T) {
+	h := newBoardTestHarness(t, 10, 12)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	memberA := createNamedBot(t, h, c, lead, "RelayA")
+	memberB := createNamedBot(t, h, c, lead, "RelayB")
+	memberC := createNamedBot(t, h, c, lead, "RelayC")
+	project := createProjectRPC(t, c, "二次转派项目", nil, lead.ID)
+	for _, id := range []string{memberA.ID, memberB.ID, memberC.ID} {
+		inviteProjectRPC(t, c, project.ID, id)
+	}
+	threadLead := createProjectThread(t, c, lead.ID, "lead-转派", &project.ID, nil)
+	threadA := createProjectThread(t, c, memberA.ID, "A-转派", &project.ID, nil)
+	taskLead := startThreadTask(t, h, c, threadLead.ID, "lead 开工")
+	taskA := startThreadTask(t, h, c, threadA.ID, "A 开工")
+
+	wantUpstreamA := fmt.Sprintf("当前派单任务不能直接转派给其他成员，请回传给「%s」或联系项目负责人「%s」", memberA.Name, lead.Name)
+	wantLead := fmt.Sprintf("当前派单任务不能直接转派给其他成员，请回传给项目负责人「%s」", lead.Name)
+
+	// 场景 2a：A 派单给 B，B 在 A 派来的派单任务中二次转派 C 被拒，点名上游 A 与负责人
+	sendAB := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
+		"bot": memberB.Name, "message": "A 派单给 B", "task_id": taskA.ID,
+	})
+	taskABID, threadAB := parseBotSendReply(t, sendAB)
+	waitUntil(t, 2*time.Second, "B 收到 A 的派单", func() bool {
+		tk, ok := runningTaskOnThread(h, threadAB)
+		return ok && tk.ID == taskABID
+	})
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"显式 task_id", map[string]any{"bot": memberC.Name, "message": "B 二次转派", "task_id": taskABID}},
+		{"省略 task_id", map[string]any{"bot": memberC.Name, "message": "B 二次转派"}},
+		{"伪造 task_id", map[string]any{"bot": memberC.Name, "message": "B 二次转派", "task_id": "task-forged"}},
+	} {
+		r := mcpCallInThread(t, h, c, memberB.ID, threadAB, "bot_message_send", tc.args)
+		if r.Error == nil || r.Error.Message != wantUpstreamA {
+			t.Fatalf("%s: B 二次转派应被拒并点名上游 A 与负责人，期望 %q，实际 %+v", tc.name, wantUpstreamA, r)
+		}
+	}
+
+	// 场景 2b：Lead 派来的派单任务中 B 转派 C 被拒，点名项目负责人
+	sendLeadB := mcpCallInThread(t, h, c, lead.ID, threadLead.ID, "bot_message_send", map[string]any{
+		"bot": memberB.Name, "message": "lead 派单给 B", "task_id": taskLead.ID,
+	})
+	taskLBID, threadLB := parseBotSendReply(t, sendLeadB)
+	waitUntil(t, 2*time.Second, "B 收到 lead 的派单", func() bool {
+		tk, ok := runningTaskOnThread(h, threadLB)
+		return ok && tk.ID == taskLBID
+	})
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"显式 task_id", map[string]any{"bot": memberC.Name, "message": "B 转派 lead 的派单", "task_id": taskLBID}},
+		{"伪造 task_id", map[string]any{"bot": memberC.Name, "message": "B 转派 lead 的派单", "task_id": "task-forged"}},
+	} {
+		r := mcpCallInThread(t, h, c, memberB.ID, threadLB, "bot_message_send", tc.args)
+		if r.Error == nil || r.Error.Message != wantLead {
+			t.Fatalf("%s: B 转派 lead 的派单应被拒并点名负责人，期望 %q，实际 %+v", tc.name, wantLead, r)
+		}
+	}
+}
+
+func TestP2DispatchBudget(t *testing.T) {
+	const maxWakes = 2
+	h := newBoardTestHarness(t, 10, maxWakes)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	memberA := createNamedBot(t, h, c, lead, "FanoutA")
+	memberB := createNamedBot(t, h, c, lead, "FanoutB")
+	project := createProjectRPC(t, c, "扇出预算项目", nil, lead.ID)
+	inviteProjectRPC(t, c, project.ID, memberA.ID)
+	inviteProjectRPC(t, c, project.ID, memberB.ID)
+	threadLead := createProjectThread(t, c, lead.ID, "lead-预算", &project.ID, nil)
+	_ = threadLead
+	threadA := createProjectThread(t, c, memberA.ID, "A-预算", &project.ID, nil)
+	taskA := startThreadTask(t, h, c, threadA.ID, "A 开始扇出")
+	turnID := taskA.TurnID
+	if turnID == "" {
+		t.Fatalf("用户任务应带 TurnID: %+v", taskA)
+	}
+
+	// 场景 3：无任何回复（WakeCountByTurn == 0），同回合连续派单 maxBoardWakes 次成功
+	for i := 1; i <= maxWakes; i++ {
+		r := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
+			"bot": memberB.Name, "message": fmt.Sprintf("扇出派单 %d", i), "task_id": taskA.ID,
+		})
+		if r.Error != nil {
+			t.Fatalf("第 %d 次同回合派单应成功: %+v", i, r)
+		}
+	}
+	st := boardState(t, h, project.ID)
+	if st.DispatchCountByTurn[turnID] != maxWakes {
+		t.Fatalf("同回合派单计数应为 %d: %+v", maxWakes, st.DispatchCountByTurn)
+	}
+	if st.WakeCountByTurn[turnID] != 0 {
+		t.Fatalf("无回复时唤醒预算应保持 0: %+v", st.WakeCountByTurn)
+	}
+
+	// 第 maxBoardWakes+1 次当场被拒并触发熔断
+	wantReason := fmt.Sprintf("协作派单次数已达上限（%d），已停止继续派单给「%s」，请 lead 收口处理。", maxWakes, memberB.Name)
+	denied := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
+		"bot": memberB.Name, "message": "扇出派单 超限", "task_id": taskA.ID,
+	})
+	if denied.Error == nil || denied.Error.Message != wantReason {
+		t.Fatalf("超限派单应被拒并返回原因 %q，实际 %+v", wantReason, denied)
+	}
+	st = boardState(t, h, project.ID)
+	if !st.CircuitBroken[turnID] {
+		t.Fatalf("超限应置 CircuitBrokenByTurn[%s]=true", turnID)
+	}
+	if st.DispatchCountByTurn[turnID] != maxWakes {
+		t.Fatalf("被拒派单不得计入预算: %+v", st.DispatchCountByTurn)
+	}
+	entries, _ := h.store.LoadBoardEntries(project.ID)
+	sysCount := 0
+	for _, entry := range entries {
+		if entry.Kind == store.BoardEntryKindSystem && strings.HasPrefix(entry.DedupKey, protocol.BoardCircuitBreakDedupPrefix) {
+			sysCount++
+			if entry.Text != wantReason {
+				t.Fatalf("熔断系统条目应写明原因: %+v", entry)
+			}
+		}
+		if entry.Kind == store.BoardEntryKindDispatch && strings.Contains(entry.Text, "超限") {
+			t.Fatalf("被拒派单不得写入看板: %+v", entry)
+		}
+	}
+	if sysCount != 1 {
+		t.Fatalf("熔断应写入唯一 system 条目: count=%d", sysCount)
+	}
+	notified := false
+	for _, tk := range h.store.LoadTasks() {
+		if tk.BotID == lead.ID && tk.ThreadID == threadLead.ID && tk.Prompt == wantReason {
+			notified = true
+		}
+		if tk.BotID == memberB.ID && strings.Contains(tk.Prompt, "超限") {
+			t.Fatalf("被拒派单不得创建任务: %+v", tk)
+		}
+	}
+	if !notified {
+		t.Fatalf("熔断应通知 Lead 并生成通知任务")
+	}
+	foundSurface := false
+	for _, sf := range h.store.LoadSurfaces() {
+		if sf.BotID == lead.ID && sf.Mode == protocol.SurfaceModeBlocking && sf.Status == protocol.SurfaceStatusActive &&
+			sf.Title != nil && *sf.Title == "项目协作已熔断" && sf.Data["reason"].Str == wantReason {
+			foundSurface = true
+		}
+	}
+	if !foundSurface {
+		t.Fatalf("熔断应生成阻塞卡片")
+	}
+
+	// 用户新发言重置 turnId 后恢复可派单
+	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": threadA.ID, "prompt": "新回合", "displayPrompt": "新回合"}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("用户新发言失败: %+v", r)
+	}
+	var newTask protocol.DispatchTask
+	waitUntil(t, 2*time.Second, "A 任务切到新 turnId", func() bool {
+		tk, ok := runningTaskOnThread(h, threadA.ID)
+		if !ok || tk.TurnID == "" || tk.TurnID == turnID {
+			return false
+		}
+		newTask = tk
+		return true
+	})
+	if boardState(t, h, project.ID).CircuitBroken[newTask.TurnID] {
+		t.Fatalf("新用户回合不应继承旧回合熔断")
+	}
+	if r := mcpCallInThread(t, h, c, memberA.ID, threadA.ID, "bot_message_send", map[string]any{
+		"bot": memberB.Name, "message": "新回合派单", "task_id": newTask.ID,
+	}); r.Error != nil {
+		t.Fatalf("新回合应恢复可派单: %+v", r)
+	}
+	if got := boardState(t, h, project.ID).DispatchCountByTurn[newTask.TurnID]; got != 1 {
+		t.Fatalf("新回合派单计数应为 1: %d", got)
+	}
 }
 
 func TestP2WakeBudgetResetAndReplay(t *testing.T) {
-	h := newBoardTestHarness(t, 10, 2)
+	const maxWakes = 2
+	h := newBoardTestHarness(t, 10, maxWakes)
 	c := h.dialUnix(protocol.ClientKindTool)
 	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
 	member := createNamedBot(t, h, c, lead, "BudgetMember")
@@ -551,15 +750,14 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 	}
 	firstTurn := leadTask.TurnID
 
-	driveMemberTask := func(seq int) protocol.DispatchTask {
+	dispatchMember := func(seq int) (protocol.EngineReply, protocol.DispatchTask) {
 		before := len(botMessages(h, h.runner, member.ID))
 		r := mcpCallInThread(t, h, c, lead.ID, threadLead.ID, "bot_message_send", map[string]any{
-			"bot": member.Name, "message": "成员干活", "task_id": leadTask.ID,
+			"bot": member.Name, "message": fmt.Sprintf("成员干活 %d", seq), "task_id": leadTask.ID,
 		})
 		if r.Error != nil {
-			t.Fatalf("lead 派单失败: %+v", r)
+			return r, protocol.DispatchTask{}
 		}
-		// 等成员收到新的派单
 		waitUntil(t, 2*time.Second, "成员收到派单", func() bool { return len(botMessages(h, h.runner, member.ID)) > before })
 		var pending protocol.DispatchTask
 		for _, tk := range h.store.LoadTasks() {
@@ -575,14 +773,20 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 		if pending.TurnID != leadTask.TurnID {
 			t.Fatalf("派单应继承同一 turnId: got=%s want=%s", pending.TurnID, leadTask.TurnID)
 		}
-		return pending
+		return r, pending
 	}
 	replyMember := func(task protocol.DispatchTask) protocol.EngineReply {
 		return mcpCallInThread(t, h, c, member.ID, task.ThreadID, "reply", map[string]any{"task_id": task.ID, "text": "完成"})
 	}
 
-	// 第 1 次唤醒
-	task1 := driveMemberTask(1)
+	// 第 1 次派单 + 回传唤醒
+	r1, task1 := dispatchMember(1)
+	if r1.Error != nil {
+		t.Fatalf("lead 第 1 次派单失败: %+v", r1)
+	}
+	if got := boardState(t, h, project.ID).DispatchCountByTurn[firstTurn]; got != 1 {
+		t.Fatalf("第 1 次派单计数应为 1: %d", got)
+	}
 	if r := replyMember(task1); r.Error != nil {
 		t.Fatalf("成员第 1 次 reply 失败: %+v", r)
 	}
@@ -608,25 +812,30 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 		t.Fatalf("重复 wake 不应重复扣次: %d", got)
 	}
 
-	// 第 2 次唤醒（同一 turnId 预算应累计到 2，而不是因删除状态重置为 1）
-	task2 := driveMemberTask(2)
+	// 第 2 次派单 + 回传唤醒：同一 turnId 两项预算均累计到 2
+	r2, task2 := dispatchMember(2)
+	if r2.Error != nil {
+		t.Fatalf("lead 第 2 次派单失败: %+v", r2)
+	}
 	if r := replyMember(task2); r.Error != nil {
 		t.Fatalf("成员第 2 次 reply 失败: %+v", r)
 	}
 	waitUntil(t, 2*time.Second, "第 2 次唤醒计数", func() bool {
 		return boardState(t, h, project.ID).WakeCountByTurn[firstTurn] == 2
 	})
-	// 第 3 次自动唤醒超限熔断
-	task3 := driveMemberTask(3)
-	if r := replyMember(task3); r.Error != nil {
-		t.Fatalf("成员第 3 次 reply 失败: %+v", r)
+
+	// 第 3 次派单：同回合派单预算超限，当场拒绝并熔断
+	wantDispatchReason := fmt.Sprintf("协作派单次数已达上限（%d），已停止继续派单给「%s」，请 lead 收口处理。", maxWakes, member.Name)
+	r3, _ := dispatchMember(3)
+	if r3.Error == nil || r3.Error.Message != wantDispatchReason {
+		t.Fatalf("第 3 次派单应被预算门禁拒绝并返回原因 %q，实际 %+v", wantDispatchReason, r3)
 	}
-	waitUntil(t, 2*time.Second, "超限熔断", func() bool {
+	waitUntil(t, 2*time.Second, "派单超限熔断", func() bool {
 		return boardState(t, h, project.ID).CircuitBroken[firstTurn]
 	})
 	st := boardState(t, h, project.ID)
-	if st.WakeCountByTurn[firstTurn] != 2 {
-		t.Fatalf("超限后不应继续扣次: %+v", st.WakeCountByTurn)
+	if st.WakeCountByTurn[firstTurn] != 2 || st.DispatchCountByTurn[firstTurn] != 2 {
+		t.Fatalf("超限后预算计数不应继续增加: wakes=%+v dispatches=%+v", st.WakeCountByTurn, st.DispatchCountByTurn)
 	}
 	foundSystem := false
 	sysCount := 0
@@ -641,7 +850,7 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 		t.Fatalf("熔断应写入唯一 system 条目: count=%d", sysCount)
 	}
 
-	// 用户再次发言生成新 turnId，自动重置唤醒预算
+	// 用户再次发言生成新 turnId，重置派单与唤醒预算
 	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": threadLead.ID, "prompt": "新一轮", "displayPrompt": "新一轮"}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("用户新发言失败: %+v", r)
 	}
@@ -651,15 +860,74 @@ func TestP2WakeBudgetResetAndReplay(t *testing.T) {
 	})
 	leadTask, _ = runningTaskOnThread(h, threadLead.ID)
 	newTurn := leadTask.TurnID
-	task4 := driveMemberTask(4)
+	if boardState(t, h, project.ID).CircuitBroken[newTurn] {
+		t.Fatalf("新用户回合不应继承旧回合熔断")
+	}
+	r4, task4 := dispatchMember(4)
+	if r4.Error != nil {
+		t.Fatalf("新回合派单应恢复: %+v", r4)
+	}
 	if r := replyMember(task4); r.Error != nil {
 		t.Fatalf("新回合成员 reply 失败: %+v", r)
 	}
-	waitUntil(t, 2*time.Second, "新 turnId 唤醒预算重新计数", func() bool {
-		return boardState(t, h, project.ID).WakeCountByTurn[newTurn] == 1
+	waitUntil(t, 2*time.Second, "新 turnId 预算重新计数", func() bool {
+		bs := boardState(t, h, project.ID)
+		return bs.DispatchCountByTurn[newTurn] == 1 && bs.WakeCountByTurn[newTurn] == 1
 	})
 	if boardState(t, h, project.ID).CircuitBroken[newTurn] {
-		t.Fatalf("新用户回合不应继承旧回合熔断")
+		t.Fatalf("新用户回合不应熔断")
+	}
+
+	// 回传唤醒超限熔断：派单预算还剩 1 次，补足唤醒预算后回传触发唤醒熔断
+	r5, task5 := dispatchMember(5)
+	if r5.Error != nil {
+		t.Fatalf("新回合第 2 次派单应成功: %+v", r5)
+	}
+	if _, _, err := h.store.AppendBoardEntry(project.ID, store.BoardEntry{
+		Kind: store.BoardEntryKindWake, TurnID: newTurn, TargetBotID: lead.ID,
+		FromBotID: member.ID, FromName: member.Name, Text: "预算补足", DedupKey: "wake:budget-seed:" + newTurn,
+	}); err != nil {
+		t.Fatalf("补充唤醒预算条目失败: %v", err)
+	}
+	if got := boardState(t, h, project.ID).WakeCountByTurn[newTurn]; got != maxWakes {
+		t.Fatalf("唤醒预算应达到上限 %d: %d", maxWakes, got)
+	}
+	if r := replyMember(task5); r.Error != nil {
+		t.Fatalf("超限回传 reply 应照常成功: %+v", r)
+	}
+	waitUntil(t, 2*time.Second, "回传唤醒超限熔断", func() bool {
+		return boardState(t, h, project.ID).CircuitBroken[newTurn]
+	})
+	st = boardState(t, h, project.ID)
+	if st.WakeCountByTurn[newTurn] != maxWakes {
+		t.Fatalf("唤醒超限后不应继续扣次: %+v", st.WakeCountByTurn)
+	}
+	entries, _ = h.store.LoadBoardEntries(project.ID)
+	foundWakeReason := false
+	for _, entry := range entries {
+		if entry.Kind == store.BoardEntryKindSystem && entry.TurnID == newTurn && strings.Contains(entry.Text, "协作自动唤醒次数已达上限") {
+			foundWakeReason = true
+		}
+	}
+	if !foundWakeReason {
+		t.Fatalf("回传唤醒超限应写入自动唤醒达上限的系统条目")
+	}
+
+	// 再次新用户发言仍能重置熔断
+	if r := c.call(protocol.MethodDispatchUserMessage, map[string]any{"threadId": threadLead.ID, "prompt": "再新一轮", "displayPrompt": "再新一轮"}); r.Kind != protocol.ReplyKindOK {
+		t.Fatalf("用户再次新发言失败: %+v", r)
+	}
+	waitUntil(t, 2*time.Second, "lead 任务再次切到新 turnId", func() bool {
+		tk, ok := runningTaskOnThread(h, threadLead.ID)
+		return ok && tk.TurnID != "" && tk.TurnID != newTurn
+	})
+	leadTask, _ = runningTaskOnThread(h, threadLead.ID)
+	latestTurn := leadTask.TurnID
+	if boardState(t, h, project.ID).CircuitBroken[latestTurn] {
+		t.Fatalf("再次新回合不应继承熔断")
+	}
+	if r6, _ := dispatchMember(6); r6.Error != nil {
+		t.Fatalf("再次新回合应恢复可派单: %+v", r6)
 	}
 }
 
