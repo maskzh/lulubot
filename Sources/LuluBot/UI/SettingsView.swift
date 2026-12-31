@@ -121,7 +121,7 @@ struct SettingsView: View {
                 } label: {
                     Image(systemName: isSelected ? section.selectedSymbol : section.symbol)
                         .font(.callout.weight(isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? BrandTheme.accent : .primary.opacity(0.7))
+                        .foregroundStyle(isSelected ? BrandTheme.accent : .secondary)
                         .frame(width: DS.Control.tabItemWidth, height: DS.Control.tabItemHeight)
                         .background {
                             if isSelected {

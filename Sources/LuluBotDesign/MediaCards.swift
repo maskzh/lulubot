@@ -141,8 +141,6 @@ private struct ImageThumbnailCard: View {
     private static let compactDecodePixels = 360
     /// 单图解码的最长边像素
     private static let singleDecodePixels = 640
-    /// 悬停角标底色不透明度
-    private static let badgeOpacity: Double = 0.55
     /// 悬停角标内边距
     private static let badgePadding: CGFloat = 6
 
@@ -193,7 +191,7 @@ private struct ImageThumbnailCard: View {
                     }
                 } else {
                     ZStack {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(.fill.tertiary)
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(DS.Surface.placeholderFill)
                         Image(systemName: "photo").font(.title3).foregroundStyle(.tertiary)
                     }
                     .frame(
@@ -212,7 +210,7 @@ private struct ImageThumbnailCard: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(Self.badgePadding)
-                        .background(.black.opacity(Self.badgeOpacity), in: Circle())
+                        .background(DS.Surface.mediaScrim, in: Circle())
                         .padding(DS.Spacing.md)
                 }
             }
@@ -514,7 +512,7 @@ public struct FileAttachmentCard: View {
         .padding(.horizontal, DS.Spacing.lg)
         .padding(.vertical, DS.Spacing.md)
         .frame(width: DS.Layout.fileCardWidth, alignment: .leading)
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+        .background(DS.Surface.subtleFill, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
         .hairlineBorder(cornerRadius: DS.Radius.lg, color: isHovering ? DS.Stroke.hoverBorder : DS.Stroke.subtleBorder)
         .onHover { isHovering = $0 }
         .task(id: item.url) { remoteFiles.checkDownloaded(item.url.path) }
@@ -592,7 +590,7 @@ public struct URLAttachmentList: View {
                         .lineLimit(1)
                         .padding(.horizontal, DS.Spacing.xl)
                         .padding(.vertical, DS.Spacing.md)
-                        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+                        .background(DS.Surface.infoBadgeFill, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
                         .hairlineBorder(cornerRadius: DS.Radius.lg, color: DS.Stroke.subtleBorder)
                 }
                 .buttonStyle(.plain)

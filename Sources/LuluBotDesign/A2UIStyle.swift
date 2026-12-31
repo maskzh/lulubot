@@ -14,8 +14,6 @@ enum A2UIMetrics {
     static let headerTitleSize: CGFloat = DS.FontSize.lg
     /// 卡片 Header 副标题字号
     static let headerSubtitleSize: CGFloat = DS.FontSize.sm
-    /// 卡片 Header 与 Body 之间的极淡分割线颜色
-    static let headerDividerColor: Color = .primary.opacity(0.07)
     /// 卡片内联最小宽度（确保短卡片紧凑且标题与角标不拥挤）
     static let inlineCardMinWidth: CGFloat = DS.Layout.cardMinWidth
     /// 卡片内联最大宽度（长文本与表单优雅延展至上限，告别右侧大面积留白）
@@ -146,7 +144,6 @@ struct LuluA2UITextFieldStyle: A2UITextFieldStyle {
 
 private struct LuluA2UITextFieldBody: View {
     let configuration: A2UITextFieldStyleConfiguration
-    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isFocused: Bool
 
     /// 校验失败时的描边宽度
@@ -189,15 +186,9 @@ private struct LuluA2UITextFieldBody: View {
         }
     }
 
-    private var fieldBackground: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.055)
-            : Color.white.opacity(0.76)
-    }
+    private var fieldBackground: Color { DS.Surface.fieldFill }
 
-    private var borderColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.14) : Color.primary.opacity(0.13)
-    }
+    private var borderColor: Color { DS.Stroke.controlBorder }
 }
 
 /// LuluBot macOS 内嵌 Card 子组件样式（通过官方 `.a2uiCardStyle` 注入）
@@ -209,21 +200,14 @@ struct LuluA2UICardStyle: A2UICardStyle {
 
 private struct LuluA2UICardBody: View {
     let configuration: A2UICardStyleConfiguration
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
         configuration.content
             .padding(DS.Spacing.xl)
-            .background(
-                colorScheme == .dark ? Color.white.opacity(0.04) : Color.primary.opacity(0.025),
-                in: shape
-            )
+            .background(DS.Surface.blockFill, in: shape)
             .overlay {
-                shape.strokeBorder(
-                    colorScheme == .dark ? Color.white.opacity(0.09) : DS.Stroke.subtleBorder,
-                    lineWidth: DS.Stroke.hairline
-                )
+                shape.strokeBorder(DS.Stroke.subtleBorder, lineWidth: DS.Stroke.hairline)
             }
     }
 }
@@ -475,7 +459,6 @@ private struct LuluA2UIText: View {
 private struct LuluA2UIChoicePicker: View {
     let node: Node
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.luluA2UIFitContentWidth) private var fitContentWidth
     @State private var filterText = ""
     @State private var fallbackSelections: [String] = []
@@ -611,15 +594,9 @@ private struct LuluA2UIChoicePicker: View {
                 }
                 .padding(.horizontal, A2UIMetrics.textFieldPaddingH)
                 .padding(.vertical, DS.Spacing.xs)
-                .background(
-                    Color.primary.opacity(0.06),
-                    in: searchShape
-                )
+                .background(DS.Surface.subtleFill, in: searchShape)
                 .overlay {
-                    searchShape.strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.14) : Color.primary.opacity(0.14),
-                        lineWidth: DS.Stroke.hairline
-                    )
+                    searchShape.strokeBorder(DS.Stroke.controlBorder, lineWidth: DS.Stroke.hairline)
                 }
                 .accessibilityIdentifier("A2UIChoicePicker_Search_\(node.id)")
             }
@@ -648,12 +625,12 @@ private struct LuluA2UIChoicePicker: View {
                                 : (isSelected ? "checkmark.square.fill" : "square")
                         )
                         .font(.system(size: A2UIMetrics.choiceIconSize, weight: .regular))
-                        .foregroundStyle(isSelected ? BrandTheme.accent : Color.secondary.opacity(0.65))
+                        .foregroundStyle(isSelected ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.tertiary))
                         .accessibilityHidden(true)
 
                         Text(option.label)
                             .font(.system(size: A2UIMetrics.bodyFontSize))
-                            .foregroundStyle(.primary.opacity(0.90))
+                            .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
 
                         if !fitContentWidth {
@@ -690,18 +667,13 @@ private struct LuluA2UIChoicePicker: View {
                         .padding(.horizontal, DS.Spacing.lg)
                         .padding(.vertical, DS.Spacing.xs)
                         .background(
-                            isSelected
-                                ? BrandTheme.accent
-                                : (colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.05)),
+                            isSelected ? AnyShapeStyle(BrandTheme.accent) : DS.Surface.subtleFill,
                             in: Capsule()
                         )
                         .foregroundStyle(isSelected ? BrandTheme.onAccent : .primary)
                         .overlay {
                             if !isSelected {
-                                Capsule().strokeBorder(
-                                    colorScheme == .dark ? Color.white.opacity(0.12) : Color.primary.opacity(0.12),
-                                    lineWidth: DS.Stroke.hairline
-                                )
+                                Capsule().strokeBorder(DS.Stroke.controlBorder, lineWidth: DS.Stroke.hairline)
                             }
                         }
                 }
@@ -795,13 +767,13 @@ private struct LuluA2UICheckBox: View {
                 HStack(alignment: .firstTextBaseline, spacing: A2UIMetrics.choiceIconTextSpacing) {
                     Image(systemName: isOn.wrappedValue ? "checkmark.square.fill" : "square")
                         .font(.system(size: A2UIMetrics.choiceIconSize, weight: .regular))
-                        .foregroundStyle(isOn.wrappedValue ? BrandTheme.accent : Color.secondary.opacity(0.65))
+                        .foregroundStyle(isOn.wrappedValue ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.tertiary))
                         .accessibilityHidden(true)
 
                     if !labelText.isEmpty {
                         Text(labelText)
                             .font(.system(size: A2UIMetrics.bodyFontSize))
-                            .foregroundStyle(!node.isValid ? Color.red : Color.primary.opacity(0.90))
+                            .foregroundStyle(!node.isValid ? Color.red : Color.primary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -948,11 +920,11 @@ private struct LuluA2UIDivider: View {
     var body: some View {
         if axis == "vertical" {
             Rectangle()
-                .fill(A2UIMetrics.headerDividerColor)
+                .fill(DS.Stroke.divider)
                 .frame(width: 1)
         } else {
             Rectangle()
-                .fill(A2UIMetrics.headerDividerColor)
+                .fill(DS.Stroke.divider)
                 .frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)
                 .padding(.vertical, DS.Spacing.xxs)
         }

@@ -141,7 +141,7 @@ public struct ProjectListRow: View {
                 if isArchived {
                     Text(L("已归档", "Archived")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                         .padding(.horizontal, DS.Spacing.sm).padding(.vertical, DS.Spacing.xxs)
-                        .background(.fill.tertiary, in: Capsule()).fixedSize()
+                        .background(DS.Surface.infoBadgeFill, in: Capsule()).fixedSize()
                 }
                 Spacer(minLength: DS.Spacing.xs)
                 if let date {

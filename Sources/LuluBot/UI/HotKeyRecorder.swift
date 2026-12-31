@@ -150,7 +150,7 @@ private struct HotKeyRecorderControl: View {
                 minHeight: DS.Control.hotKeyHeight,
                 maxHeight: DS.Control.hotKeyHeight
             )
-            .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+            .background(DS.Surface.infoBadgeFill, in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
             .hairlineBorder(
                 cornerRadius: DS.Radius.sm,
                 color: borderColor,

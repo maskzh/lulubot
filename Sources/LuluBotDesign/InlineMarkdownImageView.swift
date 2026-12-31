@@ -181,7 +181,7 @@ public struct InlineMarkdownImageView: View {
                     placeholderView(isMissing: true, expectedSize: nil)
                 default:
                     RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
-                        .fill(.fill.tertiary)
+                        .fill(DS.Surface.placeholderFill)
                         .frame(maxWidth: DS.Layout.imageMaxWidth)
                         .frame(height: DS.Layout.imagePlaceholderHeight)
                         .overlay { ProgressView() }
@@ -211,7 +211,7 @@ public struct InlineMarkdownImageView: View {
         .lineLimit(1)
 
         RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
-            .fill(.fill.tertiary)
+            .fill(DS.Surface.placeholderFill)
             .frame(
                 width: expectedSize?.width,
                 height: expectedSize?.height ?? DS.Layout.imagePlaceholderHeight

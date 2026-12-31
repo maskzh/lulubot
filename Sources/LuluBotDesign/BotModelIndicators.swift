@@ -276,7 +276,7 @@ public struct BotModelTag: View {
         .modelIndicatorFont(.caption, weight: .medium)
         .padding(.horizontal, DS.Control.modelTagHorizontalPadding)
         .padding(.vertical, DS.Control.modelTagVerticalPadding)
-        .background(.fill.tertiary, in: Capsule())
+        .background(DS.Surface.infoBadgeFill, in: Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(summary.detailLabel)
     }

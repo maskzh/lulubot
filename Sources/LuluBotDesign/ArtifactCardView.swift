@@ -64,7 +64,7 @@ private struct ArtifactLinkCard: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, DS.Spacing.xxs)
                         .padding(.vertical, DS.Spacing.xxs)
-                        .background(.black.opacity(0.55), in: Capsule())
+                        .background(DS.Surface.mediaScrim, in: Capsule())
                         .padding(DS.Spacing.xxs)
                 }
             }
@@ -105,7 +105,7 @@ private struct ArtifactLinkCard: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(isHovering ? .primary : .secondary)
                     .padding(DS.Spacing.sm)
-                    .background(.fill.tertiary, in: Circle())
+                    .background(DS.Surface.infoBadgeFill, in: Circle())
             }
             .padding(.horizontal, DS.Spacing.lg)
             .padding(.vertical, DS.Spacing.md)

@@ -142,7 +142,7 @@ public struct BlockedPromptCard: View {
                 .frame(maxHeight: DS.Control.interactionDetailMaxHeight)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(DS.Spacing.lg)
-                .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+                .background(DS.Surface.subtleFill, in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
             }
 
             if loadTerminalTail != nil {
@@ -199,7 +199,7 @@ public struct BlockedPromptCard: View {
                     }
                 }
                 .padding(DS.Spacing.lg)
-                .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+                .background(DS.Surface.subtleFill, in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
             }
         }
     }

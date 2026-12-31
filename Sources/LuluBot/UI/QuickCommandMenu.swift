@@ -58,7 +58,7 @@ struct ShortcutsReferenceSheet: View {
                                     }
                                 }
                             }
-                            .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+                            .background(DS.Surface.subtleFill, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
                         }
                     }
                 }

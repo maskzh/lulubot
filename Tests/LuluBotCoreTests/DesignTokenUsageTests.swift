@@ -66,6 +66,17 @@ struct DesignTokenUsageTests {
     private static let brandColorScanDirectories = ["Sources", "Apps"]
     /// 唯一允许裸写 `.buttonStyle(.borderedProminent)` 的定义文件
     private static let brandProminentButtonDefinitionFile = "Sources/LuluBotDesign/DesignModifiers.swift"
+    /// 灰阶守卫允许自绘拟物材质的文件（IM 来源贴纸、iOS 按住说话浮层）
+    private static let grayscaleMaterialFiles: Set<String> = [
+        "Sources/LuluBotDesign/UserMessageView.swift",
+        "Apps/iOS/LuluBotiOS/ChatVoiceInput.swift"
+    ]
+    /// 禁止的灰阶写法：内联系统分级填充、`Color(white:)`、以字面量调透明度的黑白 / 前景灰（具名常量除外）
+    private static let forbiddenGrayscalePatterns = [
+        #"\.fill\.(primary|secondary|tertiary|quaternary|quinary)\b"#,
+        #"Color\(white:"#,
+        #"\b(primary|secondary|white|black|gray)\.opacity\((?!\s*(Self\.|[A-Za-z0-9]+Metrics\.|DS\.))"#
+    ]
     /// 禁止出现的系统强调色写法
     private static let forbiddenAccentColorToken = "Color.accentColor"
 
@@ -342,6 +353,26 @@ struct DesignTokenUsageTests {
             }
         }
         #expect(offenders.isEmpty, "内容内主按钮请改用 .brandProminentButtonStyle()：\(offenders)")
+    }
+
+    @Test("灰阶只走 DS 令牌与系统前景四档，禁止内联分级填充和字面量透明度")
+    func grayscaleUsesTokens() throws {
+        let regexes = try Self.forbiddenGrayscalePatterns.map { try NSRegularExpression(pattern: $0) }
+        var offenders: [String] = []
+        for (relative, url) in Self.uiSwiftFiles()
+            where relative != Self.tokenFile && !Self.grayscaleMaterialFiles.contains(relative) {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                // 投影色不属于灰阶面
+                if code.contains(".shadow(") || code.contains("color: .black.opacity(") { continue }
+                let range = NSRange(code.startIndex..., in: code)
+                if regexes.contains(where: { $0.firstMatch(in: code, range: range) != nil }) {
+                    offenders.append("\(relative):\(index + 1)")
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "灰阶请改用 DS.Surface / DS.Stroke 令牌或系统前景 .secondary/.tertiary/.quaternary：\(offenders)")
     }
 
     @Test("禁止使用系统强调色 Color.accentColor，品牌色只走 BrandTheme 语义令牌")

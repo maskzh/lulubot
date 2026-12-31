@@ -109,7 +109,7 @@ struct OnboardingView: View {
             }
         }
         .padding(DS.Spacing.xs)
-        .background(.fill.quinary, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+        .background(DS.Surface.blockFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
     }
 
     private var startButton: some View {

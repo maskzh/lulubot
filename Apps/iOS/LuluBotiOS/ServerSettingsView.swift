@@ -132,7 +132,7 @@ struct ServerSettingsView: View {
                     .frame(width: Self.logoBoxSize, height: Self.logoBoxSize)
                     .background(
                         RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
-                            .fill(Color.secondary.opacity(isSelected ? 0.15 : 0.08))
+                            .fill(isSelected ? DS.Surface.infoBadgeFill : DS.Surface.subtleFill)
                     )
             }
             .buttonStyle(.plain)

@@ -163,7 +163,7 @@ public struct SubagentActivityPanel<Actions: View>: View {
                 }
             }
         }
-        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+        .background(DS.Surface.subtleFill, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
         .hairlineBorder(cornerRadius: DS.Radius.lg)
     }
 }

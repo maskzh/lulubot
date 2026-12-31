@@ -338,7 +338,9 @@ public enum DS {
         private static let subtleBorderOpacity: Double = 0.10
         public static let subtleBorder: Color = .primary.opacity(subtleBorderOpacity)
         /// 侧栏专用淡分割线：只比纯色侧栏底色微弱一层呼吸感，浅 / 深色自适应
-        public static let sidebarSeparator: Color = .primary.opacity(0.06)
+        public static let sidebarSeparator: Color = divider
+        /// 极淡分割线（卡片 Header 与正文之间、侧栏分割）：灰阶描边最浅一档
+        public static let divider: Color = .primary.opacity(0.06)
         public static let controlBorder: Color = .primary.opacity(0.12)
         public static let hoverBorder: Color = .primary.opacity(0.22)
     }
@@ -397,7 +399,21 @@ public enum DS {
         public static let iconHoverFill = AnyShapeStyle(.fill.tertiary)
         /// 信息类徽标底色（定时任务数、子代理数、多话题数默认态、类型图标等）：中性浅灰，不占用品牌色
         public static let infoBadgeFill = AnyShapeStyle(.fill.tertiary)
-        /// 代码块与 Markdown 表格表头浅灰底色（Mac / iOS List 内明暗一致）
+        /// 内容内静态浅容器底色（等待处理选项行、子 Agent 面板、文件卡片、快捷指令、输入框内搜索等）：中性浅灰，与悬停同档
+        public static let subtleFill = AnyShapeStyle(.fill.quaternary)
+        /// 加载占位与骨架底色（图片 / 媒体未就绪、制品骨架卡）：中性灰，与信息徽标同档
+        public static let placeholderFill = AnyShapeStyle(.fill.tertiary)
+        /// 按下态叠加底色（分段控件按住等）：中性灰，与图标按钮悬停同档
+        public static let pressedFill = AnyShapeStyle(.fill.tertiary)
+        /// 压在图片 / 视频封面上的深色蒙层（角标、时长、悬停打开图标），明暗外观一致
+        public static let mediaScrim: Color = .black.opacity(0.55)
+        /// 卡片内输入框底色的浅色值：在浅灰卡面上抬起的半透明白
+        private static let fieldFillLight = InlineTokenRGBA(1, 1, 1, 0.76)
+        /// 卡片内输入框底色的深色值：在深色卡面上微微抬亮
+        private static let fieldFillDark = InlineTokenRGBA(1, 1, 1, 0.055)
+        /// 卡片内输入框底色（A2UI 文本框等）：浅色抬起半透明白，深色微抬亮
+        public static let fieldFill: Color = dynamicColor(light: fieldFillLight, dark: fieldFillDark)
+        /// 代码块与 Markdown 表格表头浅灰底色（Mac / iOS List 内明暗一致）；也用于内容内卡片底（A2UI 卡片、配置面板、引导检测区）
         public static let blockFill = AnyShapeStyle(BlockFillStyle())
         /// Emoji 头像浅色外观的中性灰圆底色值（非 vibrant，避免在 Liquid Glass 与 popover 上被压黑）
         private static let avatarNeutralLight = InlineTokenRGBA(0, 0, 0, 0.08)

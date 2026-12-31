@@ -88,14 +88,14 @@ struct BotIMSectionView: View {
 
     private var statusColor: Color {
         guard let channel = savedChannel, channel.feishu?.isConfigured == true else {
-            return .secondary.opacity(0.4)
+            return DS.StatusColor.offline
         }
-        guard channel.enabled else { return .secondary.opacity(0.6) }
+        guard channel.enabled else { return DS.StatusColor.offline }
         switch connectionState {
         case .connected: return .green
         case .connecting: return .orange
         case .failed: return .red
-        case .disconnected: return .secondary.opacity(0.6)
+        case .disconnected: return DS.StatusColor.offline
         }
     }
 
@@ -220,7 +220,7 @@ struct BotIMSectionView: View {
             }
         }
         .padding(DS.Spacing.lg)
-        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
+        .background(DS.Surface.blockFill, in: RoundedRectangle(cornerRadius: DS.Radius.sm, style: .continuous))
     }
 
     private var draftFeishuConfig: FeishuChannelConfig {

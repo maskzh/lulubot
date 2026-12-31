@@ -15,15 +15,15 @@ public struct ShortcutKeycap: View {
         Text(text)
             .font(DS.Typography.shortcut)
             .tracking(DS.Typography.shortcutTracking)
-            .foregroundStyle(.primary.opacity(0.82))
+            .foregroundStyle(.secondary)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous))
+            .background(DS.Surface.infoBadgeFill, in: RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                    .strokeBorder(.primary.opacity(0.08), lineWidth: DS.Stroke.thin)
+                    .strokeBorder(DS.Stroke.subtleBorder, lineWidth: DS.Stroke.thin)
             }
     }
 }

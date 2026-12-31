@@ -180,7 +180,7 @@ private struct SidebarSegmentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
-                shape.fill(.fill.tertiary)
+                shape.fill(DS.Surface.pressedFill)
                     .opacity(configuration.isPressed ? 1 : 0)
             }
     }

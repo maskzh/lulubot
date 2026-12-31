@@ -93,7 +93,7 @@ public struct ArtifactCard: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, DS.Spacing.sm)
                     .padding(.vertical, DS.Spacing.xxs)
-                    .background(.black.opacity(0.55), in: Capsule())
+                    .background(DS.Surface.mediaScrim, in: Capsule())
                     .padding(DS.Spacing.md)
             }
         }
@@ -106,7 +106,7 @@ public struct ArtifactCard: View {
                 if let bytes = meta.currentVersionInfo?.totalBytes, bytes > 0 {
                     badge(
                         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file),
-                        background: .black.opacity(0.55),
+                        background: DS.Surface.mediaScrim,
                         foreground: .white
                     )
                 }
@@ -301,7 +301,7 @@ public struct ArtifactWebCover: View {
             .foregroundStyle(.white)
             .padding(.horizontal, DS.Spacing.sm)
             .padding(.vertical, DS.Spacing.xxs)
-            .background(.black.opacity(0.55), in: Capsule())
+            .background(DS.Surface.mediaScrim, in: Capsule())
             .padding(DS.Spacing.md)
     }
 
@@ -366,14 +366,14 @@ public struct ArtifactSkeletonCard: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-                .fill(.fill.tertiary)
+                .fill(DS.Surface.placeholderFill)
                 .aspectRatio(1, contentMode: .fit)
             RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                .fill(.fill.tertiary)
+                .fill(DS.Surface.placeholderFill)
                 .frame(height: DS.FontSize.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
             RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                .fill(.fill.quaternary)
+                .fill(DS.Surface.subtleFill)
                 .frame(width: DS.Layout.tableCellMinWidth / 2, height: DS.FontSize.xs)
         }
     }

@@ -93,7 +93,7 @@ public struct BotMessagePill: View {
             .font(.subheadline)
             .padding(.horizontal, DS.Spacing.lg)
             .padding(.vertical, DS.Spacing.xs)
-            .background(.fill.tertiary, in: Capsule())
+            .background(DS.Surface.infoBadgeFill, in: Capsule())
             .hoverRow(in: Capsule())
             .frame(maxWidth: DS.Layout.capsuleMaxWidth)
         }
@@ -379,7 +379,7 @@ public struct LoadEarlierButton: View {
             .foregroundStyle(Color.secondary)
             .padding(.horizontal, DS.Spacing.lg)
             .padding(.vertical, DS.Spacing.sm)
-            .background(.fill.tertiary, in: Capsule())
+            .background(DS.Surface.infoBadgeFill, in: Capsule())
             .hoverRow(in: Capsule())
         }
         .buttonStyle(.plain)

@@ -365,7 +365,7 @@ public struct InlineA2UISurfaceCard: View {
             if showsContent {
                 if hasHeader {
                     Rectangle()
-                        .fill(headerDividerColor)
+                        .fill(DS.Stroke.divider)
                         .frame(height: 1)
                         .padding(.horizontal, horizontalPadding)
                 }
@@ -380,26 +380,13 @@ public struct InlineA2UISurfaceCard: View {
                 .padding(.bottom, verticalPadding)
             }
         }
-        .modifier(InlineCardChrome(chrome: chrome, shape: shape, fill: cardSurfaceFill, border: cardBorderColor))
+        .modifier(InlineCardChrome(chrome: chrome, shape: shape, fill: DS.Surface.blockFill, border: DS.Stroke.subtleBorder))
         .transcriptDetail(isPresented: $isDetailPresented) {
             // 详情里的完整卡片：不画卡片底色与描边，背景由 popover / sheet 提供
             InlineA2UISurfaceCard(surface: surface, chrome: .bare, isReadOnly: isReadOnly, showsFullContent: true, onAction: onAction)
         }
     }
 
-    /// 干净轻盈的表面底色（与 SubagentActivityPanel 等原生面板统一，亮/暗双模式无灰晕）
-    private var cardSurfaceFill: Color {
-        colorScheme == .dark ? Color.white.opacity(0.045) : Color.primary.opacity(0.028)
-    }
-
-    /// 精致 1px 细描边
-    private var cardBorderColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.10) : DS.Stroke.subtleBorder
-    }
-
-    private var headerDividerColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.09) : A2UIMetrics.headerDividerColor
-    }
 
 
     @ViewBuilder
@@ -497,17 +484,17 @@ public struct InlineA2UISurfaceCard: View {
     }
 
     /// 「已提交」角标：动作名是给 Bot 看的标识，不展示给用户
-    private var submittedBadge: (label: String, symbol: String?, color: Color, background: Color, borderColor: Color) {
+    private var submittedBadge: (label: String, symbol: String?, color: Color, background: AnyShapeStyle, borderColor: Color) {
         (
             L("已提交", "Submitted"),
             "checkmark.circle.fill",
             BrandTheme.accent,
-            BrandTheme.accent.opacity(colorScheme == .dark ? 0.18 : 0.12),
+            AnyShapeStyle(BrandTheme.accent.opacity(colorScheme == .dark ? 0.18 : 0.12)),
             BrandTheme.accent.opacity(colorScheme == .dark ? 0.30 : 0.22)
         )
     }
 
-    private var statusBadge: (label: String, symbol: String?, color: Color, background: Color, borderColor: Color)? {
+    private var statusBadge: (label: String, symbol: String?, color: Color, background: AnyShapeStyle, borderColor: Color)? {
         // 折叠卡片直接列出提交内容，不再挂「已提交」角标
         if isCollapsed, surface.status != .dismissed { return nil }
         switch surface.status {
@@ -520,8 +507,8 @@ public struct InlineA2UISurfaceCard: View {
                     L("已更新", "Updated"),
                     nil,
                     .secondary,
-                    colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055),
-                    colorScheme == .dark ? Color.white.opacity(0.12) : Color.primary.opacity(0.08)
+                    DS.Surface.infoBadgeFill,
+                    DS.Stroke.subtleBorder
                 )
             }
             return nil
@@ -532,8 +519,8 @@ public struct InlineA2UISurfaceCard: View {
                 L("已取消", "Dismissed"),
                 "xmark.circle.fill",
                 .secondary,
-                colorScheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.055),
-                colorScheme == .dark ? Color.white.opacity(0.12) : Color.primary.opacity(0.08)
+                DS.Surface.infoBadgeFill,
+                DS.Stroke.subtleBorder
             )
         }
     }
@@ -643,7 +630,7 @@ private struct InlineCardSectionLayout: Layout {
 private struct InlineCardChrome: ViewModifier {
     let chrome: InlineA2UISurfaceCard.Chrome
     let shape: RoundedRectangle
-    let fill: Color
+    let fill: AnyShapeStyle
     let border: Color
 
     func body(content: Content) -> some View {

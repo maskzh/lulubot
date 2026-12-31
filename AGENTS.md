@@ -77,6 +77,14 @@
   - 内容宽高上限与少量专用尺寸用 `DS.Layout`；
   - 主动推送 / 定时任务 Callout 样式用 `DS.Proactive`；
   - 内联标签三大暖色语义层级（协作 / 能力 / 上下文）的跨平台明暗色板统一用 `DS.SemanticColor`；
+  - **灰阶（中性色）只走一条梯度**，不在组件里调透明度、不按 `colorScheme` 手写明暗分支（`.primary` 与系统分级填充已自带明暗适配），`DesignTokenUsageTests` 守卫（禁止内联 `.fill.primary…quinary`、`Color(white:)`、以字面量调透明度的 `primary` / `secondary` / `white` / `black` / `gray`；具名常量与投影色除外，自绘拟物材质只豁免 IM 来源贴纸 `UserMessageView` 与 iOS 按住说话浮层 `ChatVoiceInput`）：
+    - 前景只用系统四档 `.primary` / `.secondary` / `.tertiary` / `.quaternary`（正文 / 次要说明与未选中图标 / 占位图标与未勾选框 / 极弱提示），不写 `.primary.opacity(x)`；
+    - 填充分三档（系统分级填充，Mac / iOS、浅色 / 深色各自由系统给值，层级恒定）：最浅 `subtleFill` / `hoverFill`（`.fill.quaternary`，内容内静态浅容器与悬停）→ 中 `infoBadgeFill` / `placeholderFill` / `iconHoverFill` / `pressedFill` / `menuHighlightFill`（`.fill.tertiary`，信息徽标与快捷键键帽、加载占位与骨架、图标按钮悬停、按下、菜单高亮）→ 深 `sidebarSelectionFill`（`.fill.secondary`，侧栏选中）；
+    - 内容块底 `DS.Surface.blockFill`（代码块、表头、内容内卡片：A2UI 卡片、配置面板、引导检测区）是唯一的固定 RGBA 填充（浅色黑 3.5% / 深色白 6%，避免 iOS List 单元格里系统填充被抬升变深），与最浅档同属一级，不要在其上再叠中档徽标以外的灰底；卡片内输入框抬起底用 `fieldFill`（浅色白 76% / 深色白 5.5%）；
+    - 不透明中性面：`pageBackground` / `sidebarBackground` / `sidebarSegmentTrackFill` / `sidebarSegmentFill` / `groupedCardBackground` / `artifactCoverFill`；
+    - 描边由浅到深：`DS.Stroke.divider`（0.06，卡片 Header 分割、侧栏分割 `sidebarSeparator`）→ `subtleBorder`（0.10，卡片 / 徽标 / 键帽细描边）→ `controlBorder`（0.12，输入框、搜索框、未选中 chips）→ `hoverBorder`（0.22，悬停描边）；
+    - 压在图片 / 视频上的深色蒙层统一 `DS.Surface.mediaScrim`（黑 55%，明暗一致）；非运行态圆点（未配置 / 未启用 / 未连接 / 暂停）统一 `DS.StatusColor.offline`；
+    - 新场景先就近归入上述档位，确实不够再在 `DesignTokens.swift` 加具名令牌（附中文用途注释），不要在组件里新造灰值。
   - 「点击查看原文 / 全文」类文本详情弹窗只能用统一入口（`TextDetailPopover.swift`）：SwiftUI 视图用 `.textDetailPopover(isPresented:text:header:)` / `.textDetailPopover(token:)`（Mac 经窗口级 `MacSheetPresenter` 呈现居中原生 Sheet，iOS 可拖动高度的 sheet），Mac 气泡 / 输入框 NSTextView 里的胶囊用 `MacTextDetailSheet.present(...)`（同一个 `MacSheetPresenter` 与内容视图）；Mac Sheet 顶部关闭按钮与拷贝按钮同排并支持 Esc，禁止自建 NSPanel 浮层或在其它文件直接构造 `TextDetailPopover`（`DesignTokenUsageTests` 守卫）。拷贝图标按钮统一复用 `CopyIconButton`（文案统一用「拷贝 / 已拷贝」，拷贝后同色打勾）。
   - 对话里「点开看详情」（过程步骤、已提交卡片）统一用 `.transcriptDetail(...)`：Mac 经窗口级 `MacSheetPresenter` 呈现居中 Sheet（不挂到 NSTableView cell 的 NSHostingView 上），iOS sheet，**不在对话里原地展开**（原地改行高会与贴底、行高测量、列表动画打架）；已提交卡片在对话里只显示标题与提交内容摘要（`BotSurface.submissionSummary`）。
   - **Mac 居中弹窗统一用原生 Sheet**：Bot 详情（`BotInfoSheet`）、项目信息（`ProjectInfoSheet`）、新建项目、快捷键一览与对话内 / 文本详情 Sheet 均走 `.macSheet` / `MacSheetPresenter`；支持点击 Sheet 外遮罩关闭（共享 `MacSheetBackdropDismissMonitor`，仅在 Sheet 可见、`attachedSheet == nil`、事件命中父窗口且落点在 Sheet 外时关闭并吞掉事件，不误拦菜单与嵌套确认框），尺寸按 `MacSheetSizing` 三档（`.detail` / `.form` / `.compact`）随父窗口尺寸等比伸缩，受上下限与安全边距封顶，呈现期间父窗口缩放时实时跟随（`MacSheetPresenter` / `MacSheetLayout`）。仅设置页「更换服务端图标」小网格 `.popover` 与 `@` 提及 `AnchoredPanel` 保留。
