@@ -11,6 +11,8 @@ public struct ProjectInfoView: View {
     @State private var isPrechecking = false
     /// 添加成员列表是否展开（默认折叠）
     @State private var isAddMembersExpanded = false
+    /// 待确认的新负责人（活跃项目成员行触发）
+    @State private var pendingLeadChange: ProjectMember?
 
     public init(
         session: EngineSession,
@@ -41,6 +43,20 @@ public struct ProjectInfoView: View {
             }
             Button(L("取消", "Cancel"), role: .cancel) { pendingArchive = nil }
         } message: { Text(ProjectArchivePrompt.message(for: $0)) }
+        .alert(
+            L("更换负责人？", "Change Lead?"),
+            isPresented: Binding(get: { pendingLeadChange != nil }, set: { if !$0 { pendingLeadChange = nil } }),
+            presenting: pendingLeadChange
+        ) { member in
+            Button(L("确认", "Confirm")) {
+                let botId = member.bot.id
+                pendingLeadChange = nil
+                Task { @MainActor in _ = await session.updateProject(projectId: projectId, leadBotId: botId) }
+            }
+            Button(L("取消", "Cancel"), role: .cancel) { pendingLeadChange = nil }
+        } message: { member in
+            Text(L("将「\(member.bot.name)」设为项目负责人，原负责人将不再担任负责人。", "Make \(member.bot.name) the project Lead."))
+        }
     }
 
     /// 绑定本视图所属 EngineSession 做预检，确认时仍发往同一服务器，避免跨服串发
@@ -58,7 +74,7 @@ public struct ProjectInfoView: View {
     private func infoForm(_ project: Project) -> some View {
         Form {
             Section(L("项目信息", "Project Info")) {
-                LabeledContent(L("项目名称", "Name")) {
+                LabeledContent(L("名称", "Name")) {
                     Text(project.name)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
@@ -99,6 +115,17 @@ public struct ProjectInfoView: View {
                             .lineLimit(1)
                         Spacer(minLength: DS.Spacing.sm)
                         ProjectRoleBadge(role: member.role)
+                        if project.status == .active, member.role != .lead {
+                            Button {
+                                pendingLeadChange = member
+                            } label: {
+                                Text(L("设为负责人", "Make Lead"))
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .tint(BrandTheme.accent)
+                            .accessibilityLabel(L("将「\(member.bot.name)」设为负责人", "Make \(member.bot.name) Lead"))
+                        }
                         if member.role == .invited, project.status == .active {
                             Button {
                                 Task { _ = await session.removeProjectMember(projectId: projectId, botId: member.bot.id) }
