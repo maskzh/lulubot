@@ -111,7 +111,7 @@ public struct MarkdownBlockView: View, Equatable {
             CodeBlockView(language: language, code: code, chatFontSize: chatFontSize)
         case .blockQuote(let children):
             HStack(alignment: .top, spacing: DS.Spacing.lg) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.Layout.quoteBarWidth / 2, style: .continuous)
                     .fill(.tertiary)
                     .frame(width: DS.Layout.quoteBarWidth)
                 VStack(alignment: .leading, spacing: MarkdownCache.blockSpacing) {

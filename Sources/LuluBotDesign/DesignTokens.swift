@@ -257,6 +257,8 @@ public enum DS {
         #endif
         /// 交互卡片里图表的绘图区高度
         public static let chartHeight: CGFloat = pt(180)
+        /// 表单左侧固定标签列宽（IM 配置「状态」等短标签）
+        public static let formLabelWidth: CGFloat = pt(48)
         /// Markdown 与 A2UI 表格单元格最小宽度
         public static let tableCellMinWidth: CGFloat = pt(60)
         /// Markdown 与 A2UI 表格单元格最大宽度（macOS 320pt；iOS 收敛至 300pt，小于 375pt iPhone 整屏宽）
@@ -351,9 +353,11 @@ public enum DS {
         public static let focus: CGFloat = 1.5
         public static let selectionRing: CGFloat = 2
         public static let dropRing: CGFloat = 3
+        /// 卡片内分割线线宽（Header 与正文、并列列之间）
+        public static let dividerWidth: CGFloat = 1
 
         /// 浅细描边不透明度（SwiftUI 与 UIKit 同源复用）
-        private static let subtleBorderOpacity: Double = 0.10
+        public static let subtleBorderOpacity: Double = 0.10
         public static let subtleBorder: Color = .primary.opacity(subtleBorderOpacity)
         /// 侧栏专用淡分割线：只比纯色侧栏底色微弱一层呼吸感，浅 / 深色自适应
         public static let sidebarSeparator: Color = divider
@@ -419,6 +423,10 @@ public enum DS {
         public static let infoBadgeFill = AnyShapeStyle(.fill.tertiary)
         /// 内容内静态浅容器底色（等待处理选项行、子 Agent 面板、文件卡片、快捷指令、输入框内搜索等）：中性浅灰，与悬停同档
         public static let subtleFill = AnyShapeStyle(.fill.quaternary)
+        #if canImport(UIKit)
+        /// `subtleFill` 的 UIKit 版本（原生文件卡片等 UIView 用，与 SwiftUI `.fill.quaternary` 同源）
+        public static let subtleFillUIColor: UIColor = .quaternarySystemFill
+        #endif
         /// 加载占位与骨架底色（图片 / 媒体未就绪、制品骨架卡）：中性灰，与信息徽标同档
         public static let placeholderFill = AnyShapeStyle(.fill.tertiary)
         /// 按下态叠加底色（分段控件按住等）：中性灰，与图标按钮悬停同档
@@ -573,6 +581,16 @@ public enum DS {
     public enum Control {
         /// 项目「等你确认」橙点直径（项目名旁的静态提示点）
         public static let projectWaitingDotSize: CGFloat = pt(7)
+        /// 设置页连接状态圆点直径（IM 渠道等）
+        public static let statusDotSize: CGFloat = pt(7)
+        /// 设置页权限行 / 说明行图标容器边长（图标居中，保证各行视觉等大、标题左对齐）
+        public static let settingsIconBox: CGFloat = pt(24)
+        /// 设置页 Agent 品牌图标尺寸
+        public static let settingsAgentIconSize: CGFloat = pt(20)
+        /// 设置页节点卡片圆形图标直径（远程访问 / 内置 Tailscale 节点，iOS 换算约 40pt）
+        public static let nodeIconSize: CGFloat = pt(32)
+        /// 玻璃小胶囊高度（输入框上方「正在读取选中内容」等状态胶囊）
+        public static let statusCapsuleHeight: CGFloat = pt(26)
         /// 项目列表行「工作中」呼吸圆点直径（态势计数行首的状态点）
         public static let projectWorkingDotSize: CGFloat = pt(6)
         /// 顶部玻璃胶囊与底部输入框单行高度（严格等高）

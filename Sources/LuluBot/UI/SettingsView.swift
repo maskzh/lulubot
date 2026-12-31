@@ -339,10 +339,10 @@ private struct PermissionRowLabel: View {
     var body: some View {
         HStack(alignment: .center, spacing: DS.Spacing.md) {
             Image(systemName: systemImage)
-                .font(.system(size: 16, weight: .regular))
-                .frame(width: 24, height: 24, alignment: .center)
+                .font(.system(size: DS.FontSize.xl, weight: .regular))
+                .frame(width: DS.Control.settingsIconBox, height: DS.Control.settingsIconBox, alignment: .center)
                 .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(title)
                 Text(subtitle)
                     .font(.subheadline)
@@ -367,7 +367,7 @@ private struct PermissionRow: View {
             case .needsRelaunch:
                 Button(L("重新启动", "Relaunch")) { permissions.relaunch() }
             case .notGranted:
-                HStack(spacing: 8) {
+                HStack(spacing: DS.Spacing.md) {
                     if permission == .accessibility || permissions.requested.contains(permission) {
                         Button(L("重置", "Reset")) { permissions.resetAndRequest(permission) }
                     }
@@ -521,8 +521,8 @@ private struct ExternalAgentSection: View {
                 }
             }
         } header: {
-            HStack(spacing: 8) {
-                AgentBrandIcon(agent: agent, size: 18)
+            HStack(spacing: DS.Spacing.md) {
+                AgentBrandIcon(agent: agent, size: DS.Control.settingsAgentIconSize)
                 Text(agent.name)
                 Spacer()
                 let isInstalled = state.isAgentInstalled(agent)

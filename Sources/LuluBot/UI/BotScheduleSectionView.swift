@@ -75,7 +75,7 @@ struct BotScheduleSectionView: View {
                 .fill(schedule.statusColor)
                 .frame(width: Self.statusDotSize, height: Self.statusDotSize)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(schedule.name)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(schedule.enabled ? .primary : .secondary)

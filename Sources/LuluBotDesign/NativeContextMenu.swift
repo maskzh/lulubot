@@ -32,7 +32,7 @@ private struct NativeContextMenuModifier: ViewModifier {
 /// iOS 长按菜单预览的纯几何与模式判定（抽离为跨平台纯逻辑，便于双端单测覆盖）
 public enum NativeContextMenuPreviewGeometry {
     /// 非 cell 宿主（如整屏 ScrollView）长按抬起快照时的外扩留白，避免圆角裁切卡片下方文字
-    public static let detachedPreviewPadding: CGFloat = 8
+    public static let detachedPreviewPadding: CGFloat = DS.Spacing.md
 
     /// 是否必须改用脱离宿主的局部快照预览：
     /// 仅 cell 宿主可直接抬起 cell 自身；非 cell 整屏 `_UIHostingView` 若直接抬起会导致整页被隐藏变黑

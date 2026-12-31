@@ -112,8 +112,6 @@ final class FileAttachmentCardUIView: UIView, UIContextMenuInteractionDelegate {
     private var remoteFiles = RemoteFiles()
     private var onPreview: (() -> Void)?
 
-    /// 卡片细边框透明度（与 `DS.Stroke.subtleBorder` 一致）
-    private static let subtleBorderAlpha: CGFloat = 0.10
     /// 文件类型 SF Symbol 点号
     private static let symbolPointSize: CGFloat = 22
 
@@ -148,7 +146,7 @@ final class FileAttachmentCardUIView: UIView, UIContextMenuInteractionDelegate {
     }
 
     private func setupAppearance() {
-        backgroundColor = .quaternarySystemFill
+        backgroundColor = DS.Surface.subtleFillUIColor
         layer.cornerRadius = DS.Radius.lg
         layer.cornerCurve = .continuous
         clipsToBounds = true
@@ -165,7 +163,7 @@ final class FileAttachmentCardUIView: UIView, UIContextMenuInteractionDelegate {
         layer.borderWidth = 1 / scale
         layer.borderColor = UIColor.label
             .resolvedColor(with: traitCollection)
-            .withAlphaComponent(Self.subtleBorderAlpha)
+            .withAlphaComponent(DS.Stroke.subtleBorderOpacity)
             .cgColor
     }
 

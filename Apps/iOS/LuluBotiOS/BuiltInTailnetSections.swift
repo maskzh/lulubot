@@ -27,9 +27,9 @@ struct BuiltInTailnetSection: View {
             Image(systemName: "circle.grid.3x3.fill")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .frame(width: 40, height: 40)
-                .background(.quaternary, in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
+                .frame(width: DS.Control.nodeIconSize, height: DS.Control.nodeIconSize)
+                .background(DS.Surface.infoBadgeFill, in: Circle())
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(tailnet.status.title)
                     .font(.headline)
                 if let subtitle = tailnet.status.subtitle {

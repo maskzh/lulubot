@@ -365,7 +365,7 @@ public struct InlineA2UISurfaceCard: View {
                 if hasHeader {
                     Rectangle()
                         .fill(DS.Stroke.divider)
-                        .frame(height: 1)
+                        .frame(height: DS.Stroke.dividerWidth)
                         .padding(.horizontal, horizontalPadding)
                 }
                 A2UISurfaceView(

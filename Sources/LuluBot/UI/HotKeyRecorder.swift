@@ -143,7 +143,7 @@ private struct HotKeyRecorderControl: View {
                     .help(L("取消快捷键", "Clear Shortcut"))
                 }
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, DS.Spacing.md)
             .frame(
                 minWidth: DS.Control.hotKeyMinWidth,
                 maxWidth: DS.Control.hotKeyMaxWidth,

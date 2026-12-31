@@ -22,7 +22,7 @@ struct ShortcutsReferenceSheet: View {
             SheetHeader(title: L("快捷键", "Keyboard Shortcuts"), onClose: onClose)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: DS.Spacing.xxl) {
                     ForEach(sections) { section in
                         VStack(alignment: .leading, spacing: DS.Spacing.md) {
                             Text(section.title)
@@ -37,7 +37,7 @@ struct ShortcutsReferenceSheet: View {
                                             .font(.callout)
                                             .foregroundStyle(.primary)
                                         Spacer(minLength: DS.Spacing.xl)
-                                        HStack(spacing: 5) {
+                                        HStack(spacing: DS.Spacing.xs) {
                                             ForEach(Array(item.shortcuts.enumerated()), id: \.offset) { idx, key in
                                                 if idx > 0 {
                                                     Text("/")

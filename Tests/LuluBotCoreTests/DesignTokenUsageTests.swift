@@ -85,6 +85,15 @@ struct DesignTokenUsageTests {
     private static let brandIllustrationFiles: Set<String> = ["Sources/LuluBotCore/Support/FawnFacePainter.swift"]
     /// 唯一允许裸写 `.tint(.gray)` 的中性按钮定义文件
     private static let neutralButtonDefinitionFile = "Sources/LuluBotDesign/DesignModifiers.swift"
+    /// 禁止在组件里内联的尺寸数字（间距、内边距、圆角、字号、宽高、线宽须引用 DS 令牌或具名常量）
+    private static let forbiddenInlineSizePatterns = [
+        #"spacing: [1-9]"#,
+        #"\.padding\(((\.[a-zA-Z]+|\[[^\]]*\]), )?[1-9]"#,
+        #"cornerRadius: [1-9]"#,
+        #"size: [1-9]"#,
+        #"\.frame\((width|height|minWidth|maxWidth|minHeight|maxHeight): ([2-9]|[1-9][0-9])"#,
+        #"lineWidth: [1-9]"#
+    ]
     /// 禁止出现的系统强调色写法
     private static let forbiddenAccentColorToken = "Color.accentColor"
 
@@ -413,6 +422,24 @@ struct DesignTokenUsageTests {
             }
         }
         #expect(offenders.isEmpty, "颜色数值请放进 DesignTokens.swift / BrandPalette，中性按钮请用 .neutralBorderedButtonStyle()：\(offenders)")
+    }
+
+    @Test("间距、内边距、圆角、字号、宽高与线宽不在组件里内联数字，统一引用 DS 令牌")
+    func inlineSizesUseTokens() throws {
+        let regexes = try Self.forbiddenInlineSizePatterns.map { try NSRegularExpression(pattern: $0) }
+        var offenders: [String] = []
+        for (relative, url) in Self.uiSwiftFiles()
+            where relative != Self.tokenFile && !Self.grayscaleMaterialFiles.contains(relative) {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                let range = NSRange(code.startIndex..., in: code)
+                if regexes.contains(where: { $0.firstMatch(in: code, range: range) != nil }) {
+                    offenders.append("\(relative):\(index + 1)")
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "尺寸请引用 DS.Spacing / DS.Radius / DS.FontSize / DS.Control / DS.Layout / DS.Stroke：\(offenders)")
     }
 
     @Test("禁止使用系统强调色 Color.accentColor，品牌色只走 BrandTheme 语义令牌")

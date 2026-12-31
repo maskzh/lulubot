@@ -921,7 +921,7 @@ private struct LuluA2UIDivider: View {
         if axis == "vertical" {
             Rectangle()
                 .fill(DS.Stroke.divider)
-                .frame(width: 1)
+                .frame(width: DS.Stroke.dividerWidth)
         } else {
             Rectangle()
                 .fill(DS.Stroke.divider)

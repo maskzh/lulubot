@@ -18,8 +18,8 @@ public struct ShortcutKeycap: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, DS.Spacing.xxs)
             .background(DS.Surface.infoBadgeFill, in: RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)

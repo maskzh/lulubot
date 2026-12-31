@@ -54,12 +54,12 @@ struct BotIMSectionView: View {
             Text(IMChannelKind.feishu.displayName)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .frame(width: 48, alignment: .leading)
+                .frame(width: DS.Layout.formLabelWidth, alignment: .leading)
 
             HStack(spacing: DS.Spacing.sm) {
                 Circle()
                     .fill(statusColor)
-                    .frame(width: 7, height: 7)
+                    .frame(width: DS.Control.statusDotSize, height: DS.Control.statusDotSize)
                 Text(statusSummary)
                     .font(.subheadline)
                     .foregroundStyle(savedChannel == nil ? .tertiary : .primary)

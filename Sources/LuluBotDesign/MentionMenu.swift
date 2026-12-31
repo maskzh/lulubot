@@ -97,7 +97,7 @@ public struct MentionMenuView: View {
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, DS.Popover.containerPadding + DS.Popover.rowHorizontalPadding)
         .frame(height: min(Self.emptyStateHeight, cap > 0 ? cap : Self.emptyStateHeight))
     }
 

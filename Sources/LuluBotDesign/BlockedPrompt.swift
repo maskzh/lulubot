@@ -167,7 +167,7 @@ public struct BlockedPromptCard: View {
                 HStack(spacing: DS.Spacing.xs) {
                     Image(systemName: isShowingTerminal ? "chevron.down" : "chevron.right")
                         .font(.caption2.weight(.semibold))
-                        .frame(width: 10)
+                        .frame(width: DS.Control.disclosureChevronSize)
                     Text(isShowingTerminal ? L("收起终端内容", "Hide Terminal Output") : L("查看终端内容", "Show Terminal Output"))
                         .font(.subheadline)
                 }

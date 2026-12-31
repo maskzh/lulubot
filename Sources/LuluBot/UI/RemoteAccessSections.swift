@@ -50,13 +50,13 @@ struct RemoteAccessSections: View {
 
     /// 节点卡片：图标、状态标题与域名（或登录 / 出错信息）
     private var nodeCard: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: DS.Spacing.xl) {
             Image(systemName: "circle.grid.3x3.fill")
-                .font(.system(size: 13))
+                .font(.system(size: DS.FontSize.base))
                 .foregroundStyle(.secondary)
-                .frame(width: 32, height: 32)
-                .background(.quaternary, in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
+                .frame(width: DS.Control.nodeIconSize, height: DS.Control.nodeIconSize)
+                .background(DS.Surface.infoBadgeFill, in: Circle())
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(cardTitle)
                 if let subtitle = cardSubtitle {
                     Text(subtitle)

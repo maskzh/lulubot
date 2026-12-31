@@ -21,7 +21,7 @@ struct ChatComposerView: View {
     private static let textMinHeight: CGFloat = 18
 
     /// 读取中状态与输入框之间的间距
-    private static let bannerSpacing: CGFloat = 10
+    private static let bannerSpacing: CGFloat = DS.Spacing.lg
 
     /// 输入行整体顶边锚点（多行输入时也贴在输入框整体顶边上方，避免浮层盖住第一行文字）
     private static func anchorAboveField(in size: CGSize, leading: CGFloat) -> CGRect {
@@ -97,7 +97,7 @@ struct ChatComposerView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
             HStack(alignment: .bottom, spacing: DS.Control.composerAddButtonSpacing) {
                 addButton
                 field
@@ -110,14 +110,14 @@ struct ChatComposerView: View {
                 anchorRect: { Self.anchorAboveField(in: $0, leading: 0) }
             ) {
                 // 轻提示挂在聊天页顶部（见 ChatToastPane），这里只显示读取中的状态
-                HStack(spacing: 6) {
+                HStack(spacing: DS.Spacing.sm) {
                     ProgressView().controlSize(.mini)
                     Text(L("正在读取选中内容…", "Reading selection…"))
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .frame(height: 26)
+                .padding(.horizontal, DS.Spacing.lg)
+                .frame(height: DS.Control.statusCapsuleHeight)
                 .glassEffect(.regular, in: .capsule)
             }
             .anchoredPanel(
@@ -211,7 +211,7 @@ struct ChatComposerView: View {
         let isTranscribing = target.map { session?.transcribingConversationIds.contains($0.id) == true } ?? false
         let displayedTextHeight = max(textHeight, Self.textMinHeight)
         let verticalPadding = max(DS.Control.composerButtonInset, (Self.fieldHeight - displayedTextHeight) / 2)
-        return HStack(alignment: .bottom, spacing: 6) {
+        return HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
             ZStack(alignment: .leading) {
                 ChatComposerTextView(
                     draft: currentDraft,

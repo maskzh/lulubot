@@ -142,7 +142,7 @@ private struct ImageThumbnailCard: View {
     /// 单图解码的最长边像素
     private static let singleDecodePixels = 640
     /// 悬停角标内边距
-    private static let badgePadding: CGFloat = 6
+    private static let badgePadding: CGFloat = DS.Spacing.sm
 
     private var cornerRadius: CGFloat { compact ? DS.Radius.lg : DS.Radius.xl }
 

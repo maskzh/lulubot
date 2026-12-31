@@ -34,7 +34,7 @@ struct ChatComposerTextView: NSViewRepresentable {
     let onFocusChanged: (Bool) -> Void
 
     /// 最多显示约 7 行，超出后滚动
-    private static let maxHeight: CGFloat = 148
+    private static let maxHeight: CGFloat = DS.Control.composerMaxHeight
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// 遵循 macOS 系统字体大小设置的正文字体
@@ -356,9 +356,9 @@ final class ComposerNSTextView: NSTextView {
     }
 
     /// 输入框内联微胶囊命中检测的水平容差（pt），避免点在胶囊左右边缘或外留白上落入相邻空格
-    private static let tokenHitHorizontalSlop: CGFloat = 4
+    private static let tokenHitHorizontalSlop: CGFloat = DS.Spacing.xs
     /// 输入框内联微胶囊命中检测的垂直容差（pt），覆盖单行微偏上/偏下的点击
-    private static let tokenHitVerticalSlop: CGFloat = 4
+    private static let tokenHitVerticalSlop: CGFloat = DS.Spacing.xs
 
     private enum ComposerTokenHit {
         case url(URL, NSRect)

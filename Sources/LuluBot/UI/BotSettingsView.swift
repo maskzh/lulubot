@@ -82,7 +82,7 @@ struct BotInfoSheet: View {
         let agentName = mirror.agent(for: bot)?.name ?? bot.agentId
         let turnCount = runtimeStatus.turn ?? 0
 
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: DS.Spacing.xl) {
             // 顶部身份区：头像 + 名称 + Agent/状态/Lead 标记；非 Lead 时右侧放纯图标操作按钮
             HStack(spacing: DS.Spacing.sm) {
                 HStack(spacing: DS.Spacing.xl) {
@@ -96,7 +96,7 @@ struct BotInfoSheet: View {
                                 RoleBadge(title: L("总管", "Lead"), kind: .lead)
                             }
                         }
-                        HStack(spacing: 4) {
+                        HStack(spacing: DS.Spacing.xs) {
                             Text("\(agentName) · \(runtime.title)")
                             if turnCount > 0 {
                                 Text(L("· \(turnCount) 轮", "· \(turnCount) turns"))
@@ -205,7 +205,7 @@ struct BotInfoSheet: View {
                 }
             }
         }
-        .padding(18)
+        .padding(DS.Spacing.xxl)
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
