@@ -5,14 +5,26 @@ import SwiftUI
 // 使用 claudecode-color / antigravity-color / codex-color 彩色 SVG 转出的矢量 PDF（codex 去掉了白色底板，与另两个一致）；
 // Pi 在 lobehub 只有单色版，按其几何用 Pi 官方三色（珊瑚、蓝、黄）绘制。
 
-/// 外部 Agent 品牌图标（LobeHub Icons 官方矢量标识）
+/// 外部 Agent 品牌图标（LobeHub Icons 官方矢量标识）；未传 `size` 时作为行内图标，与 `ModelProviderIcon` 同一套尺寸规则：跟随环境 `modelIndicatorTextStyle` 与动态字号
 public struct AgentBrandIcon: View {
     let agent: ExternalAgent
-    var size: CGFloat = 22
+    private let sizeOverride: CGFloat?
 
-    public init(agent: ExternalAgent, size: CGFloat = 22) {
+    /// 行内光学补偿：Agent 图标主体约占画布 80%，按 1 / 0.8 放大后与满幅的模型厂商图标视觉等大
+    private static let inlineOpticalScale: CGFloat = 1.25
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.modelIndicatorTextStyle) private var environmentTextStyle
+
+    public init(agent: ExternalAgent, size: CGFloat? = nil) {
         self.agent = agent
-        self.size = size
+        self.sizeOverride = size
+    }
+
+    private var size: CGFloat {
+        sizeOverride
+            ?? ModelTagTypography.iconSize(for: environmentTextStyle, dynamicTypeSize: dynamicTypeSize)
+            * Self.inlineOpticalScale
     }
 
     public var body: some View {

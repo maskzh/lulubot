@@ -126,23 +126,13 @@ public struct BotSessionHeader: View {
         self.hasOtherThreadActivity = hasOtherThreadActivity
     }
 
-    /// 跟踪动态字号，使副标题行内 Agent 图标与副标题文字及模型图标保持等高
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
     private static let avatarSize: CGFloat = DS.Avatar.md
-    /// Agent 品牌图标相对语义字号大写字高的放大系数（该图标自带留白，需与模型厂商图标视觉等大）
-    private static let agentIconScale: CGFloat = 1.5
     /// 顶栏第二行副标题语义字号（使用 footnote，文字与行内图标共用同一数据源）
     private static let subtitleTextStyle: Font.TextStyle = .footnote
     /// 双行态主副标题之间的紧凑垂直间距
     private static let twoLineSpacing: CGFloat = 0
     /// 副标题行内图标与文字间距
     private static let subtitleSpacing: CGFloat = DS.Spacing.xs
-
-    /// Agent 品牌图标边长：随语义字号与动态字号同步缩放
-    private func agentIconSize(for textStyle: Font.TextStyle) -> CGFloat {
-        ModelTagTypography.iconSize(for: textStyle, dynamicTypeSize: dynamicTypeSize) * Self.agentIconScale
-    }
 
     public var body: some View {
         HStack(spacing: DS.Spacing.sm) {
@@ -174,7 +164,7 @@ public struct BotSessionHeader: View {
                     .truncationMode(.tail)
                     .layoutPriority(1)
                 if let agent {
-                    AgentBrandIcon(agent: agent, size: agentIconSize(for: Self.subtitleTextStyle))
+                    AgentBrandIcon(agent: agent)
                         .accessibilityLabel(agent.name)
                         .layoutPriority(1)
                 }
