@@ -18,11 +18,11 @@ enum WindowLayout {
     /// 顶部浮动栏（会话标题 / 设置分页 / 右上角按钮）与底部输入框共用的垂直外边距
     static let edgeVerticalInset: CGFloat = 14
     /// 顶部右侧按钮与底部输入框共用的水平外边距
-    static let edgeHorizontalInset: CGFloat = 16
+    static let edgeHorizontalInset: CGFloat = DS.Spacing.xxl
     /// 顶部玻璃胶囊与底部输入框单行高度（严格等高）
     static let controlHeight: CGFloat = DS.Control.capsuleHeight
     /// 滚动边缘渐隐层的羽化余量：渐隐层越过顶栏 / 输入框等控件边缘向内容区延伸的高度
-    static let edgeFadeFeather: CGFloat = 24
+    static let edgeFadeFeather: CGFloat = DS.Spacing.xxxl
     /// 顶部柔和渐隐遮罩高度（edgeVerticalInset + controlHeight + edgeFadeFeather，与聊天页顶部渐隐一致）
     static let topFadeHeight: CGFloat = edgeVerticalInset + controlHeight + edgeFadeFeather
     /// 浮动菜单相对触发按钮的间距（+ 菜单、@ 菜单、⌘K 更多菜单统一）
