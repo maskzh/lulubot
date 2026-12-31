@@ -418,9 +418,14 @@ public final class RemoteFiles {
         revision += 1
     }
 
+    /// 远程路径在本机缓存中的位置（纯路径换算、不读盘，渲染路径可直接调用；本机模式即原路径）
+    public func cacheLocation(for path: String) -> String {
+        isRemote ? cacheRoot.appendingPathComponent(path).path : path
+    }
+
     public func cached(_ path: String) -> String? {
-        guard isRemote else { return path }
-        let local = cacheRoot.appendingPathComponent(path).path
+        let local = cacheLocation(for: path)
+        guard isRemote else { return local }
         return FileManager.default.fileExists(atPath: local) ? local : nil
     }
 

@@ -68,11 +68,11 @@ struct NativeMenuBuilderTests {
         }
         var requested: [(path: String, files: RemoteFiles)] = []
         var fallbackCalled = false
-        BotAvatarImages.loadForFiles = { path, remoteFiles in
+        BotAvatarImages.loadForFiles = { path, remoteFiles, _ in
             requested.append((path, remoteFiles))
             return Image(nsImage: Self.solidImage(color: Self.customAvatarGreen))
         }
-        BotAvatarImages.load = { _ in
+        BotAvatarImages.load = { _, _ in
             fallbackCalled = true
             return nil
         }
@@ -104,7 +104,7 @@ struct NativeMenuBuilderTests {
         let originalForFiles = BotAvatarImages.loadForFiles
         defer { BotAvatarImages.loadForFiles = originalForFiles }
         var loadedPaths: [String] = []
-        BotAvatarImages.loadForFiles = { path, remoteFiles in
+        BotAvatarImages.loadForFiles = { path, remoteFiles, _ in
             guard remoteFiles === files else { return nil }
             loadedPaths.append(path)
             return Image(nsImage: Self.solidImage(color: Self.customAvatarGreen))

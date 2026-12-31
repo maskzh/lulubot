@@ -139,6 +139,7 @@ public struct ProjectHomeView: View {
                 onOpenThread(row.thread)
             } label: {
                 ProjectThreadRow(row: row)
+                    .equatable()
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

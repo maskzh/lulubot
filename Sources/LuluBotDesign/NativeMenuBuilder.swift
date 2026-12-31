@@ -182,10 +182,14 @@ public enum NativeMenuBuilder {
         .frame(width: avatarCanvasSide, height: avatarCanvasSide)
     }
 
+    /// 菜单头像解码倍率（覆盖 iOS 最高 3x 屏，菜单位图渲染倍率不超过它）
+    private static let menuAvatarDecodeScale: CGFloat = 3
+
     /// 自定义头像路径优先按连接隔离的 RemoteFiles 加载，未命中再回退单服兼容入口
     private static func loadedAvatarImage(for bot: Bot, remoteFiles: RemoteFiles?) -> Image? {
         guard let path = bot.avatar, path.hasPrefix("/") else { return nil }
-        return remoteFiles.flatMap { BotAvatarImages.loadForFiles?(path, $0) } ?? BotAvatarImages.load?(path)
+        let pixels = BotAvatarImages.maxPixelSize(forPointSize: DS.Avatar.menuSide, scale: menuAvatarDecodeScale)
+        return remoteFiles.flatMap { BotAvatarImages.loadForFiles?(path, $0, pixels) } ?? BotAvatarImages.load?(path, pixels)
     }
 
     #if canImport(UIKit)

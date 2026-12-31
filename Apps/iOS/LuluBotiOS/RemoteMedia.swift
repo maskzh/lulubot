@@ -38,13 +38,13 @@ enum RemoteMedia {
 
     /// 启动时注册到共享设计层（全部优先走按连接隔离的 RemoteFiles 实例，绝不混用全局单例）
     static func register() {
-        BotAvatarImages.loadForFiles = { path, remoteFiles in
+        BotAvatarImages.loadForFiles = { path, remoteFiles, maxPixelSize in
             _ = remoteFiles.revision
             _ = decodeSignal.revision
-            return cachedImage(at: path, remoteFiles: remoteFiles).map(Image.init(uiImage:))
+            return cachedImage(at: path, remoteFiles: remoteFiles, maxPixelSize: maxPixelSize).map(Image.init(uiImage:))
         }
-        BotAvatarImages.load = { path in
-            BotAvatarImages.loadForFiles?(path, fallbackRemoteFiles)
+        BotAvatarImages.load = { path, maxPixelSize in
+            BotAvatarImages.loadForFiles?(path, fallbackRemoteFiles, maxPixelSize)
         }
         MarkdownImageRendering.decodeRevision = { decodeSignal.revision }
         MarkdownImageRendering.onOpen = { url, alt, artifactURL, serverId, remoteFiles in
@@ -65,21 +65,13 @@ enum RemoteMedia {
         decodeSignal.revision
     }
 
-    /// 仅从内存缓存读取已解码图片；未命中时在后台异步下载并按缩略图规格降采样解码（主线程零磁盘 I/O）
-    static func cachedImage(
-        at path: String,
-        remoteFiles: RemoteFiles = fallbackRemoteFiles,
-        maxPixelSize: Int = PreviewImageCache.defaultThumbnailMaxPixelSize
-    ) -> UIImage? {
-        if let local = remoteFiles.cached(path) {
-            let localURL = URL(fileURLWithPath: local)
-            if let hit = PreviewImageCache.shared.cachedImage(for: localURL, maxPixelSize: maxPixelSize) {
-                return UIImage(cgImage: hit)
-            }
-            scheduleThumbnailDecode(remotePath: path, localURL: localURL, remoteFiles: remoteFiles, maxPixelSize: maxPixelSize)
-            return nil
+    /// 仅从内存缓存读取已解码图片（缓存位置纯路径换算，渲染路径零磁盘 I/O）；未命中时在后台按需下载并降采样解码
+    static func cachedImage(at path: String, remoteFiles: RemoteFiles, maxPixelSize: Int) -> UIImage? {
+        let localURL = URL(fileURLWithPath: remoteFiles.cacheLocation(for: path))
+        if let hit = PreviewImageCache.shared.cachedImage(for: localURL, maxPixelSize: maxPixelSize) {
+            return UIImage(cgImage: hit)
         }
-        scheduleRemoteDownloadAndDecode(remotePath: path, remoteFiles: remoteFiles, maxPixelSize: maxPixelSize)
+        scheduleFetchAndDecode(remotePath: path, remoteFiles: remoteFiles, maxPixelSize: maxPixelSize)
         return nil
     }
 
@@ -223,18 +215,8 @@ enum RemoteMedia {
 
     // MARK: - 后台缩略图解码
 
-    private static func scheduleThumbnailDecode(remotePath: String, localURL: URL, remoteFiles: RemoteFiles, maxPixelSize: Int) {
-        let key = "\(ObjectIdentifier(remoteFiles))|\(remotePath)#\(maxPixelSize)"
-        guard loadingThumbnailPaths.insert(key).inserted else { return }
-        Task { @MainActor in
-            defer { loadingThumbnailPaths.remove(key) }
-            if await PreviewImageCache.shared.loadImage(for: localURL, maxPixelSize: maxPixelSize, priority: .utility) != nil {
-                decodeSignal.revision &+= 1
-            }
-        }
-    }
-
-    private static func scheduleRemoteDownloadAndDecode(remotePath: String, remoteFiles: RemoteFiles, maxPixelSize: Int) {
+    /// 已下载则直接解码，未下载先拉取（`fetch` 自带本机缓存检查）
+    private static func scheduleFetchAndDecode(remotePath: String, remoteFiles: RemoteFiles, maxPixelSize: Int) {
         let key = "\(ObjectIdentifier(remoteFiles))|\(remotePath)#\(maxPixelSize)"
         guard loadingThumbnailPaths.insert(key).inserted else { return }
         Task { @MainActor in
