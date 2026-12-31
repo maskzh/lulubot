@@ -370,7 +370,7 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 					if err := e.enqueueStopThread(threadID, gen, false, "reclaim-idle"); err != nil {
 						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", termName, err)
 					} else {
-						// 仅非项目派单会话在空闲回收后顺带关闭；项目派单会话只停终端、保持 open，等 reply 关闭或用户关闭
+						// 仅非项目派单会话在空闲回收后顺带关闭；项目派单会话只停终端、保持 open 等 reply(close=true) 或用户关闭
 						e.doSync(func() {
 							cur, _, ok := e.findThreadLocked(threadID)
 							if !ok || !cur.IsOpen() || cur.Kind != protocol.ThreadKindDispatch || ptrValue(cur.ProjectID) != "" || e.isThreadBusyLocked(threadID) || len(e.subagentsByThread[threadID]) > 0 || !e.projectThreadActiveLocked(cur) {

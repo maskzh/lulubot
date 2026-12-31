@@ -277,7 +277,7 @@ func TestADRStep1ReclaimProjectDispatchStopsTerminalOnly(t *testing.T) {
 	h.runner.liveStatus[projectTerm] = protocol.BotStateWorking
 	h.runner.liveStatus[privateTerm] = protocol.BotStateWorking
 	h.runner.mu.Unlock()
-	if r := mcpCallInThread(t, h, c, member.ID, projectDispatchThreadID, "reply", map[string]any{"task_id": projectTaskID, "text": "项目完成", "close": false}); r.Error != nil {
+	if r := mcpCallInThread(t, h, c, member.ID, projectDispatchThreadID, "reply", map[string]any{"task_id": projectTaskID, "text": "项目完成"}); r.Error != nil {
 		t.Fatalf("项目派单 reply 失败: %+v", r)
 	}
 	if r := mcpCallInThread(t, h, c, member.ID, privateDispatchThreadID, "reply", map[string]any{"task_id": privateTaskID, "text": "私聊完成"}); r.Error != nil {
