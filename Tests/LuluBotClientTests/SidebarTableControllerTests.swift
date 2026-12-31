@@ -1504,13 +1504,12 @@ struct SidebarTableControllerTests {
         #expect(iosChatSource.contains(#"title: L("完成", "Complete")"#))
         #expect(iosChatSource.contains("MenuModel.sectioned("))
 
+        // iOS 项目行长按菜单走 plain 列表的 nativeContextActions，菜单模型与 Mac 共用 ProjectRowMenu（四段式在共享实现里）
         let iosListSource = try Self.codeLines("Apps/iOS/LuluBotiOS/BotListView.swift")
-        #expect(iosListSource.contains("projectContextMenu(for: $0)"))
-        #expect(iosListSource.contains("MenuModel.sectioned([createSection, infoSection]"))
-
-        let iosProjectCollectionSource = try Self.codeLines("Apps/iOS/LuluBotiOS/ProjectCardCollectionView.swift")
-        #expect(iosProjectCollectionSource.contains("contextMenuConfigurationForItemsAt"))
-        #expect(iosProjectCollectionSource.contains("NativeMenuBuilder.uiMenu(model)"))
+        #expect(iosListSource.contains("projectContextMenu(connection: item.connection, project: item.project)"))
+        #expect(iosListSource.contains("ProjectRowMenu.model("))
+        let projectRowMenuSource = try Self.codeLines("Sources/LuluBotDesign/HomeListComponents.swift")
+        #expect(projectRowMenuSource.contains("MenuModel.sectioned([createSection, infoSection"))
 
         let macSidebarSource = try Self.codeLines("Sources/LuluBot/UI/SidebarView.swift")
         #expect(macSidebarSource.contains("ProjectMoreMenu.model"))
