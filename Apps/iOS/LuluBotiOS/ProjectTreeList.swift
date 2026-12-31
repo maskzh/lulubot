@@ -22,7 +22,8 @@ final class ProjectTreeState {
     }
 }
 
-/// 项目树父行：点整行展开 / 折叠，活跃项目行尾常驻「+」新建会话，折叠指示在最右端（与 Mac 侧栏项目行同构）
+/// 项目分区头（项目行）：名称、等你确认橙点、折叠时的未读，活跃项目行尾常驻「+」新建会话；
+/// 折叠箭头、点按切换与动画由系统可折叠分区 `Section(isExpanded:)` 提供
 struct ProjectTreeParentRow: View {
     let data: ProjectListItemData
     /// 多服务器且未按单服筛选时展示的服务器名
@@ -30,47 +31,31 @@ struct ProjectTreeParentRow: View {
     let isExpanded: Bool
     let members: [ProjectMember]
     let remoteFiles: RemoteFiles?
-    let onToggle: () -> Void
     let onNewThread: (Bot) -> Void
 
-    /// 行尾图标按钮点击热区边长（与行最小高度一致）
-    private static let accessoryHitSize: CGFloat = BotListRowMetrics.projectTreeRowMinHeight
+    /// 行尾「+」点击热区高度（对齐 HIG 最小可点区域 44pt）
+    private static let accessoryHitSize: CGFloat = 44
+    /// 行尾「+」点击热区宽度：比高度窄，并与系统折叠箭头隔开，避免点箭头误触新建
+    private static let accessoryHitWidth: CGFloat = 32
     /// 行尾「+」图标尺寸
     private static let plusIconSize: CGFloat = DS.FontSize.lg
-    /// 最右端折叠指示宽度（与行右内边距合起来贴齐列表右缘）
-    private static let chevronWidth: CGFloat = DS.Spacing.xxl
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button(action: onToggle) {
-                HStack(spacing: DS.Spacing.xs) {
-                    ProjectTreeHeaderLabel(data: data, isExpanded: isExpanded)
-                    Spacer(minLength: DS.Spacing.xs)
-                    if let serverName {
-                        Text(serverName)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: Self.accessoryHitSize, alignment: .leading)
-                .contentShape(Rectangle())
+        HStack(spacing: DS.Spacing.xs) {
+            ProjectTreeHeaderLabel(data: data, isExpanded: isExpanded)
+            Spacer(minLength: DS.Spacing.xs)
+            if let serverName {
+                Text(serverName)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
             if data.project.status == .active {
                 newThreadButton
+                    .padding(.trailing, DS.Spacing.md)
             }
-            Button(action: onToggle) {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: Self.chevronWidth, height: Self.accessoryHitSize)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isExpanded ? L("折叠", "Collapse") : L("展开", "Expand"))
         }
+        .textCase(nil)
     }
 
     /// 「+」：单成员直接开草稿，多成员点开原生成员菜单
@@ -81,7 +66,7 @@ struct ProjectTreeParentRow: View {
                 Image(systemName: "plus")
                     .font(.system(size: Self.plusIconSize, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .frame(width: Self.accessoryHitSize, height: Self.accessoryHitSize)
+                    .frame(width: Self.accessoryHitWidth, height: Self.accessoryHitSize)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -90,7 +75,7 @@ struct ProjectTreeParentRow: View {
             NativeMenuButton(
                 icon: .systemImage("plus"),
                 iconSize: Self.plusIconSize,
-                hitSize: Self.accessoryHitSize,
+                hitSize: Self.accessoryHitWidth,
                 accessibilityLabel: L("新建会话", "New Session"),
                 isSecondary: true,
                 menu: { ProjectNewThreadMenu.model(members: members, remoteFiles: remoteFiles) { bot in onNewThread(bot) } }
@@ -174,64 +159,7 @@ struct ProjectTreeEmptyRow: View {
     }
 }
 
-/// 已归档分区折叠头行
-struct ProjectTreeArchivedHeaderRow: View {
-    let count: Int
-    let isExpanded: Bool
-    let onToggle: () -> Void
-
-    var body: some View {
-        Button(action: onToggle) {
-            HStack(spacing: DS.Spacing.xs) {
-                Text(L("已归档 (\(count))", "Archived (\(count))"))
-                    .font(.subheadline.weight(.semibold))
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: DS.Spacing.xxl)
-            }
-            .foregroundStyle(.secondary)
-            .frame(minHeight: BotListRowMetrics.projectTreeRowMinHeight)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(isExpanded ? L("已展开", "Expanded") : L("已折叠", "Collapsed"))
-    }
-}
-
 extension BotListRowMetrics {
-    /// 项目树父行 / 占位行 / 已归档头行最小高度（对齐 HIG 最小可点区域 44pt）
-    static let projectTreeRowMinHeight: CGFloat = 44
-    /// 项目树父行 / 占位行 / 已归档头行内边距：右侧收窄，让折叠指示的图形右缘与会话行时间右缘对齐
-    static let projectTreeRowInsets = EdgeInsets(
-        top: DS.Spacing.xs,
-        leading: rowHorizontalInset,
-        bottom: DS.Spacing.xs,
-        trailing: DS.Spacing.lg
-    )
-    /// 展开的项目父行内边距（亲近原则）：上方加大留白与上一组拉开，下方收掉，让项目名贴近自己的会话
-    static let projectTreeExpandedParentInsets = EdgeInsets(
-        top: DS.Spacing.lg,
-        leading: rowHorizontalInset,
-        bottom: 0,
-        trailing: DS.Spacing.lg
-    )
-    /// 项目下首条会话行内边距：顶部收紧贴近项目名，其余同普通会话行
-    static let projectFirstThreadRowInsets = EdgeInsets(
-        top: DS.Spacing.xs,
-        leading: rowHorizontalInset,
-        bottom: DS.Spacing.xl,
-        trailing: rowHorizontalInset
-    )
-    /// 「暂无会话」占位行内边距：紧贴项目父行，只留底部呼吸
-    static let projectTreeEmptyRowInsets = EdgeInsets(
-        top: 0,
-        leading: rowHorizontalInset,
-        bottom: DS.Spacing.lg,
-        trailing: DS.Spacing.lg
-    )
     /// 项目会话子行内边距（沿用原项目主页会话行的舒展节奏）
     static let projectThreadRowInsets = EdgeInsets(
         top: DS.Spacing.xl,
@@ -239,38 +167,4 @@ extension BotListRowMetrics {
         bottom: DS.Spacing.xl,
         trailing: rowHorizontalInset
     )
-}
-
-extension View {
-    /// 项目树非会话行外观：通栏白底、列表顶部不画分隔线，父行展开时隐藏与首条会话之间的分隔线；
-    /// 分隔线两端与会话行对齐（左缘对齐正文起点，右缘补回收窄的右内边距）
-    func projectTreeRowChrome(
-        isFirst: Bool,
-        hidesBottomSeparator: Bool = false,
-        insets: EdgeInsets = BotListRowMetrics.projectTreeRowInsets
-    ) -> some View {
-        var hidden: VerticalEdge.Set = []
-        if isFirst { hidden.insert(.top) }
-        if hidesBottomSeparator { hidden.insert(.bottom) }
-        return alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            .alignmentGuide(.listRowSeparatorTrailing) {
-                $0[.trailing] - (BotListRowMetrics.rowHorizontalInset - insets.trailing)
-            }
-            .listRowInsets(insets)
-            .listRowSeparator(hidden.isEmpty ? .automatic : .hidden, edges: hidden.isEmpty ? .all : hidden)
-            .listRowBackground(DS.Surface.pageBackground)
-    }
-}
-
-/// 项目分组线：项目内最后一条会话的分隔线从行左缘起通栏，与项目父行分隔线同宽
-struct ProjectTreeGroupSeparator: ViewModifier {
-    let isEnabled: Bool
-
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-        } else {
-            content
-        }
-    }
 }
