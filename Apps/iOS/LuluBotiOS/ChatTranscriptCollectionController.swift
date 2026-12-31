@@ -149,6 +149,10 @@ final class ChatTranscriptCollectionController: UIViewController {
     private var jumpTask: Task<Void, Never>?
     /// 等待跳转滚动动画结束后再叠加闪烁遮罩的时长
     private static let jumpFlashDelay: Duration = .milliseconds(320)
+    /// 系统滚动边缘效果私有视图类名片段（按类名定位，系统改名时退化为原生行为）
+    private static let edgeEffectViewClassName = "ScrollEdgeEffect"
+    /// 系统推入转场挂在滚动边缘效果图层上的淡出动画键
+    private static let edgeEffectFadeAnimationKey = "opacity"
 
     private var mirror: EngineMirror { session.mirror }
     private var drafts: ComposerDrafts { session.drafts }
@@ -183,6 +187,16 @@ final class ChatTranscriptCollectionController: UIViewController {
         startObserving()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 系统推入转场会给顶部柔化挂一段淡出动画，转场完成回调后才移除（弹簧尾段加主线程繁忙时，柔化要晚 0.2～0.4s 才出现）；
+        // 动画在本轮 runloop 挂上，下一轮移除，让柔化随页面一起滑入
+        guard transitionCoordinator != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.removeEdgeEffectTransitionFade()
+        }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         scrollDriver.handleDidAppear()
@@ -205,6 +219,20 @@ final class ChatTranscriptCollectionController: UIViewController {
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         scrollDriver.handleSafeAreaInsetsDidChange()
+    }
+
+    /// 移除系统挂在滚动边缘效果（含其子图层）上的转场淡出动画
+    private func removeEdgeEffectTransitionFade() {
+        func strip(_ layer: CALayer) {
+            layer.removeAnimation(forKey: Self.edgeEffectFadeAnimationKey)
+            layer.sublayers?.forEach(strip)
+        }
+        for container in collectionView.subviews {
+            for effect in container.subviews
+            where String(describing: type(of: effect)).contains(Self.edgeEffectViewClassName) {
+                strip(effect.layer)
+            }
+        }
     }
 
     // MARK: - 上拉清空上下文

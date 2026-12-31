@@ -128,4 +128,15 @@ struct CrossPlatformUIGuardsTests {
         #expect(source.contains("lastReadOnlyProjectStatus"))
         #expect(source.contains("if status == .connected, menuModel.isEmpty"))
     }
+
+    @Test("iOS 聊天页推入转场时移除系统挂在顶部柔化上的淡出动画，柔化随页面一起滑入")
+    func iosChatTranscriptStripsEdgeEffectTransitionFade() throws {
+        let source = try Self.repoFile("Apps/iOS/LuluBotiOS/ChatTranscriptCollectionController.swift")
+        let willAppear = try #require(source.range(of: "override func viewWillAppear(_ animated: Bool)"))
+        let body = source[willAppear.upperBound...].prefix(600)
+        #expect(body.contains("transitionCoordinator"))
+        #expect(body.contains("DispatchQueue.main.async"))
+        #expect(body.contains("removeEdgeEffectTransitionFade()"))
+        #expect(source.contains("removeAnimation(forKey: Self.edgeEffectFadeAnimationKey)"))
+    }
 }

@@ -91,6 +91,7 @@
    - **私有类名依赖清单**（系统大版本升级时逐项回归）：
      - `Sources/LuluBot/UI/EdgeFade.swift`（`ScrollPocketSuppressingScrollView`，由 `SidebarScrollView` 与 `TranscriptScrollView` 共用）：匹配直接子视图类名 `NSScrollPocket` / `BackdropView` 并隐藏，防止系统滚动口袋与自绘边缘渐隐叠加；若系统改名，最坏退化为双层渐隐。
      - `Sources/LuluBotDesign/NativeContextMenu.swift`（`hostView(startingAt:)`）：按类名包含 `HostingView` 定位 iOS SwiftUI 宿主视图以挂载原生上下文菜单；若系统改名，回退至 `view.superview`。
+     - `Apps/iOS/LuluBotiOS/ChatTranscriptCollectionController.swift`（`removeEdgeEffectTransitionFade()`）：推入转场时系统给内容滚动视图的 `ScrollEdgeEffectView` 图层挂 `opacity` 淡出动画、转场完成回调后才移除，导致顶部柔化晚 0.2～0.4s 才出现；`viewWillAppear` 下一轮 runloop 按类名包含 `ScrollEdgeEffect` 移除该动画。若系统改名，退化为柔化延迟出现。
    - 需要伸出玻璃控件、叠在玻璃之上的装饰必须画在 `GlassEffectContainer` **之外**：容器内的内容会被合成进玻璃而被盖住，按下时还会被裁切。离屏截图画不出玻璃，这类效果必须真机验收。
    - 输入胶囊 `field` 使用交互玻璃 `.glassEffect(.regular.interactive(), in: ...)`：点击有按下放大反馈（同「信息」App 输入框），已真机验收悬停、聚焦均无玻璃折射色漂移。
    - 单行输入胶囊高度固定 `WindowLayout.controlHeight`（`36pt`），圆角 `DS.Radius.bubble`（`18pt`），内部发送按钮 `26pt`、上下右边距 `5pt`（`13 + 5 = 18` 严格同心）；`NSTextView.textContainerInset = .zero` 并动态计算垂直内边距确保单行严格垂直居中。
