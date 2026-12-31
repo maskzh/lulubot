@@ -159,6 +159,8 @@ final class AppState {
     var moreMenuToggleRevision: Int = 0
     var moreMenuToggleByBot: [String: Int] = [:]
     var botInfoToggleRevision: Int = 0
+    /// 调试路由触发新建项目弹窗（LULUBOT_DEBUG_UI=1）
+    var newProjectToggleRevision: Int = 0
     var addMenuToggleRevision: Int = 0
     var addMenuToggleByBot: [String: Int] = [:]
     var shortcutsToggleRevision: Int = 0

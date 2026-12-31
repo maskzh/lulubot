@@ -3,6 +3,7 @@ import AppKit
 import LuluBotClient
 import LuluBotCore
 import LuluBotDesign
+import LuluBotKit
 import SwiftUI
 import Testing
 
@@ -95,6 +96,98 @@ struct NativeMenuBuilderTests {
         #expect(Self.hasPixel(image) { color in
             color.greenComponent > 0.6 && color.redComponent < 0.4 && color.blueComponent < 0.4
         })
+    }
+
+    @Test("Mac 新建项目负责人下拉菜单为每个候选渲染原色头像、显式可见并同步选中项")
+    func projectLeadPopUpMenuRendersAvatarsAndSelection() throws {
+        let files = RemoteFiles()
+        let originalForFiles = BotAvatarImages.loadForFiles
+        defer { BotAvatarImages.loadForFiles = originalForFiles }
+        var loadedPaths: [String] = []
+        BotAvatarImages.loadForFiles = { path, remoteFiles in
+            guard remoteFiles === files else { return nil }
+            loadedPaths.append(path)
+            return Image(nsImage: Self.solidImage(color: Self.customAvatarGreen))
+        }
+
+        let lulu = Bot(id: "lulu", name: "Lulu", agentId: "codex", workspacePath: "/tmp/lulu", avatar: Bot.luluAvatar)
+        let custom = Bot(id: "custom", name: "设计师", agentId: "codex", workspacePath: "/tmp/custom", avatar: "/avatars/custom.png")
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+
+        ProjectLeadPopUpMenu.populate(
+            button,
+            candidates: [lulu, custom],
+            selectedLeadId: custom.id,
+            remoteFiles: files
+        )
+
+        #expect(button.numberOfItems == 2)
+        #expect((button.selectedItem?.representedObject as? String) == custom.id)
+        #expect(loadedPaths == ["/avatars/custom.png"])
+
+        let canvas = DS.Avatar.menuSide + DS.Avatar.menuCanvasInset * 2
+        for (idx, bot) in [lulu, custom].enumerated() {
+            let item = try #require(button.item(at: idx))
+            #expect(item.title == bot.name)
+            #expect((item.representedObject as? String) == bot.id)
+            let image = try #require(item.image)
+            #expect(!image.isTemplate)
+            #expect(image.size == NSSize(width: canvas, height: canvas))
+            #expect(Self.hasOpaquePixel(image))
+            if #available(macOS 27.0, *) {
+                #expect(item.preferredImageVisibility == .visible)
+            }
+        }
+        let customImage = try #require(button.item(at: 1)?.image)
+        #expect(Self.hasPixel(customImage) { color in
+            color.greenComponent > 0.6 && color.redComponent < 0.4 && color.blueComponent < 0.4
+        })
+
+        // 签名必须覆盖外观深浅色与远程文件版本，保证切换主题或异步头像就绪后重建菜单
+        let lightSig = ProjectLeadPopUpMenu.signature(candidates: [lulu, custom], selectedLeadId: custom.id, isDark: false, remoteFilesRevision: 0)
+        let darkSig = ProjectLeadPopUpMenu.signature(candidates: [lulu, custom], selectedLeadId: custom.id, isDark: true, remoteFilesRevision: 0)
+        let revSig = ProjectLeadPopUpMenu.signature(candidates: [lulu, custom], selectedLeadId: custom.id, isDark: false, remoteFilesRevision: 1)
+        #expect(lightSig != darkSig)
+        #expect(lightSig != revSig)
+    }
+
+    @Test("Mac 新建项目表单隐藏冗余左侧标签，名称与目录占位文字均使用浅色提示样式且负责人下拉框带头像")
+    func macProjectCreateFormPlaceholdersAndLeadPopup() throws {
+        let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/unused-project-form-test.sock"), kind: .mobile))
+        let lulu = Bot(id: "lulu", name: "Lulu", agentId: "codex", workspacePath: "/tmp/lulu", avatar: Bot.luluAvatar)
+        session.mirror.apply(.bots([lulu]))
+        let form = ProjectCreateForm(session: session, onSubmit: { _, _, _ in false }, onCancel: {})
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 380),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let host = NSHostingController(rootView: form)
+        window.contentViewController = host
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+
+        var fields: [NSTextField] = []
+        var popups: [NSPopUpButton] = []
+        func collect(_ view: NSView) {
+            if let tf = view as? NSTextField, tf.isEditable { fields.append(tf) }
+            if let pop = view as? NSPopUpButton { popups.append(pop) }
+            for sub in view.subviews { collect(sub) }
+        }
+        collect(host.view)
+
+        #expect(fields.count == 2)
+        for field in fields {
+            let attr = try #require(field.placeholderAttributedString)
+            let color = try #require(attr.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+            let srgb = try #require(color.usingColorSpace(.sRGB))
+            #expect(srgb.alphaComponent < 0.5)
+        }
+        let popup = try #require(popups.first)
+        #expect(popup.numberOfItems == 1)
+        let image = try #require(popup.item(at: 0)?.image)
+        #expect(!image.isTemplate)
     }
 
     @Test("非 cell 整屏宿主必须走脱离宿主的局部快照预览，并按容器边界裁切外扩留白")

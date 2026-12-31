@@ -1,8 +1,11 @@
 import LuluBotClient
 import LuluBotCore
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#endif
 
-/// 新建项目表单（共享）：名称、目录与 Lead 选择，Lead 候选与默认项取自镜像
+/// 新建项目表单（共享）：名称、目录与负责人选择，候选与默认项取自镜像
 public struct ProjectCreateForm: View {
     let session: EngineSession
     let onSubmit: (String, String?, String?) async -> Bool
@@ -37,6 +40,12 @@ public struct ProjectCreateForm: View {
             macOSForm
             #endif
         }
+        .environment(\.remoteFiles, session.remoteFiles)
+        .onChange(of: session.mirror.defaultProjectLeadId, initial: true) { _, defaultId in
+            if selectedLeadId == nil {
+                selectedLeadId = defaultId
+            }
+        }
         .onChange(of: name) { _, newName in
             guard dir.isEmpty || dir == lastAutoDir else { return }
             let autoDir = Project.defaultDirectory(forName: newName)
@@ -49,17 +58,10 @@ public struct ProjectCreateForm: View {
     /// iOS：原生分组表单，取消 / 创建按钮放在顶部导航栏
     private var iOSForm: some View {
         Form {
-            Section {
-                TextField(L("名称", "Name"), text: $name)
-                    .submitLabel(.done)
-                    .onSubmit { submit() }
-            } header: {
-                Text(L("名称", "Name"))
-            }
+            nameSection
             directorySection
             leadSection
         }
-        .environment(\.remoteFiles, session.remoteFiles)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button(L("取消", "Cancel")) { onCancel() }
@@ -74,14 +76,11 @@ public struct ProjectCreateForm: View {
         .interactiveDismissDisabled(isSubmitting)
     }
     #else
-    /// macOS：系统分组表单 + 底部标准 bordered / borderedProminent 按钮
+    /// macOS：系统分组表单（与 iOS 同字段结构）+ 底部标准 bordered / borderedProminent 按钮
     private var macOSForm: some View {
         VStack(spacing: 0) {
             Form {
-                Section(L("名称", "Name")) {
-                    TextField(L("名称", "Name"), text: $name)
-                        .onSubmit { submit() }
-                }
+                nameSection
                 directorySection
                 leadSection
             }
@@ -103,18 +102,46 @@ public struct ProjectCreateForm: View {
     }
     #endif
 
+    private var nameSection: some View {
+        Section {
+            TextField(L("名称", "Name"), text: $name, prompt: promptText(L("名称", "Name")))
+                .labelsHidden()
+                #if os(iOS)
+                .submitLabel(.done)
+                #endif
+                .onSubmit { submit() }
+        } header: {
+            Text(L("名称", "Name"))
+        }
+    }
+
     private var directorySection: some View {
         Section {
-            TextField(L("如 ~/Documents/LuluBot/my-project", "e.g. ~/Documents/LuluBot/my-project"), text: $dir)
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .autocorrectionDisabled()
+            TextField(
+                L("目录", "Directory"),
+                text: $dir,
+                prompt: promptText(L("如 ~/Documents/LuluBot/my-project", "e.g. ~/Documents/LuluBot/my-project"))
+            )
+            .labelsHidden()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            #endif
+            .autocorrectionDisabled()
+            .onSubmit { submit() }
         } header: {
             Text(L("目录", "Directory"))
         } footer: {
             Text(L("默认目录不存在时会自动创建；归档不会删除其中的文件。", "Default directory is created automatically; archiving never deletes files inside."))
         }
+    }
+
+    /// macOS 分组表单里无边框 TextField 未聚焦时默认 placeholder 颜色过深，显式采用系统 `.tertiary` 与聚焦态和 iOS 对齐
+    private func promptText(_ value: String) -> Text {
+        #if os(macOS)
+        Text(value).foregroundStyle(.tertiary)
+        #else
+        Text(value)
+        #endif
     }
 
     @ViewBuilder
@@ -141,10 +168,12 @@ public struct ProjectCreateForm: View {
                     }
                 }
                 #else
-                Picker(L("负责人", "Lead"), selection: $selectedLeadId) {
-                    ForEach(candidates) { bot in
-                        Text(bot.name).tag(Optional(bot.id))
-                    }
+                LabeledContent(L("负责人", "Lead")) {
+                    ProjectLeadPopUpButton(
+                        candidates: candidates,
+                        selectedLeadId: $selectedLeadId,
+                        remoteFiles: session.remoteFiles
+                    )
                 }
                 #endif
             }
@@ -161,6 +190,124 @@ public struct ProjectCreateForm: View {
         }
     }
 }
+
+#if canImport(AppKit)
+/// macOS 负责人下拉选择器：原生 `NSPopUpButton` 复用 `MenuIcon.botAvatar` 展示当前与候选 Bot 头像
+private struct ProjectLeadPopUpButton: View {
+    let candidates: [Bot]
+    @Binding var selectedLeadId: String?
+    let remoteFiles: RemoteFiles
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        // 读取 revision 建立远程头像下载完成后的刷新依赖
+        let revision = remoteFiles.revision
+        ProjectLeadPopUpRepresentable(
+            candidates: candidates,
+            selectedLeadId: $selectedLeadId,
+            remoteFiles: remoteFiles,
+            colorScheme: colorScheme,
+            remoteFilesRevision: revision
+        )
+        .fixedSize()
+    }
+}
+
+/// 负责人下拉菜单填充逻辑（独立暴露便于单测核验头像与选中项）
+@MainActor
+public enum ProjectLeadPopUpMenu {
+    /// 按候选列表生成下拉签名（候选资料、选中项、明暗外观与远程文件版本任一变化即重建）
+    public static func signature(
+        candidates: [Bot],
+        selectedLeadId: String?,
+        isDark: Bool,
+        remoteFilesRevision: Int
+    ) -> String {
+        let items = candidates.map { "\($0.id)=\($0.name)#\($0.avatar ?? "")" }.joined(separator: "|")
+        return "\(items)#\(selectedLeadId ?? "")#\(isDark ? "d" : "l")#\(remoteFilesRevision)"
+    }
+
+    /// 填充原生 `NSPopUpButton` 的菜单项（含 Bot 原色头像与 macOS 27 图片可见性标记）并同步选中项
+    public static func populate(
+        _ button: NSPopUpButton,
+        candidates: [Bot],
+        selectedLeadId: String?,
+        remoteFiles: RemoteFiles?
+    ) {
+        button.removeAllItems()
+        for bot in candidates {
+            let item = NSMenuItem(title: bot.name, action: nil, keyEquivalent: "")
+            item.representedObject = bot.id
+            item.image = MenuIcon.botAvatar(bot, isLead: false).nsImage(remoteFiles: remoteFiles)
+            // macOS 27 起菜单图片默认隐藏，负责人下拉选项头像须始终显示
+            if #available(macOS 27.0, *) {
+                item.preferredImageVisibility = .visible
+            }
+            button.menu?.addItem(item)
+        }
+        if let selectedLeadId,
+           let index = button.itemArray.firstIndex(where: { ($0.representedObject as? String) == selectedLeadId }) {
+            button.selectItem(at: index)
+        } else if !candidates.isEmpty {
+            button.selectItem(at: 0)
+        }
+    }
+}
+
+private struct ProjectLeadPopUpRepresentable: NSViewRepresentable {
+    let candidates: [Bot]
+    @Binding var selectedLeadId: String?
+    let remoteFiles: RemoteFiles
+    let colorScheme: ColorScheme
+    let remoteFilesRevision: Int
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onSelect: (String) -> Void = { _ in }
+        var signature = ""
+
+        @objc func picked(_ sender: NSPopUpButton) {
+            guard let id = sender.selectedItem?.representedObject as? String else { return }
+            onSelect(id)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.isBordered = false
+        button.controlSize = .regular
+        button.font = .systemFont(ofSize: NSFont.systemFontSize)
+        button.imagePosition = .imageLeading
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.picked(_:))
+        updateNSView(button, context: context)
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.onSelect = { id in
+            selectedLeadId = id
+        }
+        let signature = ProjectLeadPopUpMenu.signature(
+            candidates: candidates,
+            selectedLeadId: selectedLeadId,
+            isDark: colorScheme == .dark,
+            remoteFilesRevision: remoteFilesRevision
+        )
+        guard signature != coordinator.signature else { return }
+        coordinator.signature = signature
+        ProjectLeadPopUpMenu.populate(
+            button,
+            candidates: candidates,
+            selectedLeadId: selectedLeadId,
+            remoteFiles: remoteFiles
+        )
+    }
+}
+#endif
 
 #if os(iOS)
 /// iOS Lead 选择页：标准分组列表，行带头像与当前选中勾选

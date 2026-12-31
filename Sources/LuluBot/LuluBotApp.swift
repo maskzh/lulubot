@@ -194,6 +194,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case "bot":
                         self.toggleQuickEntry(forceShow: true)
                         self.appState.botInfoToggleRevision += 1
+                    case "new-project":
+                        self.toggleQuickEntry(forceShow: true)
+                        self.appState.selectSection(.projects)
+                        self.appState.newProjectToggleRevision += 1
                     case "settings-general": self.showSettings(section: .general)
                     case "settings-capabilities": self.showSettings(section: .capabilities)
                     case "settings-agents": self.showSettings(section: .agents)

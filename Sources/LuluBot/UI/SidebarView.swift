@@ -130,6 +130,9 @@ struct MacSidebarPane: View {
         } message: { _ in
             Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
         }
+        .onChange(of: state.newProjectToggleRevision) { _, _ in
+            newProjectConnection = state.filteredConnections.first ?? state.localConnection
+        }
         .macSheet(isPresented: newProjectPresented, sizing: .compact) { size in
             if let connection = newProjectConnection {
                 // 短表单按内容自然高度渲染，超出上限时在滚动容器内封顶滚动
