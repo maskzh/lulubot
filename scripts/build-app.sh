@@ -128,9 +128,6 @@ SIGN_AUTHORITY="$(printf '%s\n' "${SIGN_INFO}" | sed -n 's/^Authority=//p' | hea
 SIGN_TEAM="$(printf '%s\n' "${SIGN_INFO}" | sed -n 's/^TeamIdentifier=//p' | head -1)"
 echo "签名身份：$(signing_identity_display_name)"
 echo "签名信息：Authority=${SIGN_AUTHORITY:-未知}，TeamIdentifier=${SIGN_TEAM:-not set}"
-if [ "${SIGN_USES_APPLE_DEVELOPMENT}" = "1" ] && [ "${SIGN_TEAM}" != "${SIGN_TEAM_ID}" ]; then
-  echo "签名身份异常：TeamIdentifier=${SIGN_TEAM:-not set}（期望 ${SIGN_TEAM_ID}）" >&2
-  exit 1
-fi
+verify_signed_team_id "${SIGN_TEAM}"
 echo "Built bundle: ${APP_BUNDLE}"
 echo "Install with: cp -R \"${APP_BUNDLE}\" /Applications/"

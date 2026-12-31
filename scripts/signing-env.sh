@@ -87,3 +87,18 @@ unlock_signing_keychain() {
   security unlock-keychain -p "$(cat "${SIGN_PASSWORD_FILE}")" "${SIGN_KEYCHAIN}" || return 1
   security find-certificate -c "${SIGN_IDENTITY}" "${SIGN_KEYCHAIN}" >/dev/null 2>&1
 }
+
+# 核对 Apple Development 签名产物的 TeamIdentifier：必须非空且非 not set；显式指定 LULUBOT_TEAM_ID 时须精确匹配
+verify_signed_team_id() {
+  local actual="${1:-}"
+  [ "${SIGN_USES_APPLE_DEVELOPMENT}" = "1" ] || return 0
+  if [ -z "${actual}" ] || [ "${actual}" = "not set" ]; then
+    echo "签名身份异常：Apple Development 签名缺少 TeamIdentifier" >&2
+    return 1
+  fi
+  if [ -n "${SIGN_TEAM_ID}" ] && [ "${actual}" != "${SIGN_TEAM_ID}" ]; then
+    echo "签名身份异常：TeamIdentifier=${actual}（期望 ${SIGN_TEAM_ID}）" >&2
+    return 1
+  fi
+  return 0
+}
