@@ -854,6 +854,9 @@ struct ProjectHomeTests {
         let overview = mirror.projectOverview(projectId: "prj-1")!
         #expect(overview.waitingConfirmationCount == 3)
         #expect(overview.workingThreadCount == 5)
+        // 工作中会话动态最多取前 3 条且都处于工作中
+        #expect(overview.workingRows.count == ProjectOverview.maxWorkingRows)
+        #expect(overview.workingRows.allSatisfy { $0.statusLevel == .working })
         #expect(overview.openThreadCount == 10)
         #expect(mirror.isProjectBusy(projectId: "prj-1"))
 
@@ -865,6 +868,7 @@ struct ProjectHomeTests {
         #expect(!mirror.hasWaitingConfirmation(projectId: "prj-1"))
         #expect(mirror.projectOverview(projectId: "prj-1")?.waitingConfirmationCount == 0)
         #expect(mirror.projectOverview(projectId: "prj-1")?.workingThreadCount == 0)
+        #expect(mirror.projectOverview(projectId: "prj-1")?.workingRows.isEmpty == true)
         #expect(!mirror.isProjectBusy(projectId: "prj-1"))
     }
     @Test("已归档项目概览跳过话题派生，历史遗留任务不误报计数")
@@ -905,6 +909,7 @@ struct ProjectHomeTests {
         #expect(archived.openThreadCount == 0)
         #expect(archived.waitingConfirmationCount == 0)
         #expect(archived.workingThreadCount == 0)
+        #expect(archived.workingRows.isEmpty)
         // 遗留行仍可从单一数据源读取
         #expect(mirror.projectHomeRows(projectId: "prj-archived").map(\.id) == ["t-leftover"])
     }

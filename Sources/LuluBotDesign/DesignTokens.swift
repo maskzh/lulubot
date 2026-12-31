@@ -490,6 +490,8 @@ public enum DS {
         public static let codeLineSpacing: CGFloat = pt(2)
         /// 单行紧凑元信息在窄屏或多段并存时的最小缩放比例（缩放后仍放不下才截断）
         public static let compactMetaMinimumScale: CGFloat = 0.75
+        /// 元信息行内联小圆点的基线上移量：小字号圆点按文字视觉中线上下居中
+        public static let metaDotBaselineOffset: CGFloat = pt(1)
     }
 
     /// 所有浮动菜单（`+`、`@`、`⌘K`、侧栏新建 Bot）共享的同心几何规范

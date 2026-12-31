@@ -61,15 +61,10 @@ public struct ProjectListItemRow: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .lineLimit(1)
-        } else if let headline = overview.headline {
-            HStack(alignment: .center, spacing: DS.Spacing.md) {
-                headlineLine(headline)
-                    .font(.subheadline)
-                    .lineLimit(1)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if unreadBadgeCount > 0 {
-                    UnreadCountBadge(count: unreadBadgeCount)
+        } else if !statusLines.isEmpty {
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                ForEach(Array(statusLines.enumerated()), id: \.element.id) { index, row in
+                    sessionLine(row, showsUnread: index == 0)
                 }
             }
         } else {
@@ -78,6 +73,28 @@ public struct ProjectListItemRow: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// 展示的会话动态：有工作中会话时最多展示 `maxWorkingRows` 条，否则回退最紧要的一条
+    private var statusLines: [ProjectHomeRow] {
+        overview.workingRows.isEmpty ? overview.headline.map { [$0] } ?? [] : overview.workingRows
+    }
+
+    /// 单条会话动态行：负责成员头像 + 动态文案，首行右侧附项目未读数
+    private func sessionLine(_ row: ProjectHomeRow, showsUnread: Bool) -> some View {
+        HStack(alignment: .center, spacing: DS.Spacing.sm) {
+            if let bot = row.bot {
+                BotAvatar(bot: bot, size: DS.Avatar.xs)
+            }
+            headlineLine(row)
+                .font(.subheadline)
+                .lineLimit(1)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if showsUnread, unreadBadgeCount > 0 {
+                UnreadCountBadge(count: unreadBadgeCount)
+            }
         }
     }
 
@@ -98,9 +115,9 @@ public struct ProjectListItemRow: View {
         }
     }
 
-    /// 底部：左侧态势计数 + 右侧成员叠放头像组
+    /// 底部：左侧态势计数 + 右侧成员叠放头像组（底部对齐）
     private var metaRow: some View {
-        HStack(alignment: .center, spacing: DS.Spacing.sm) {
+        HStack(alignment: .bottom, spacing: DS.Spacing.sm) {
             if metaSegments.isEmpty {
                 Spacer(minLength: 0)
             } else {
@@ -109,6 +126,8 @@ public struct ProjectListItemRow: View {
                     .lineLimit(1)
                     .minimumScaleFactor(DS.Typography.compactMetaMinimumScale)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // 文本基线对齐右侧头像组可见底边（头像组外围留有描边宽度）
+                    .alignmentGuide(.bottom) { $0[.lastTextBaseline] + DS.Avatar.stackedRimWidth }
             }
             memberAvatars
         }
@@ -128,6 +147,7 @@ public struct ProjectListItemRow: View {
                 symbol: "circle.fill",
                 symbolColor: BrandTheme.accent,
                 symbolFontSize: DS.FontSize.xxs,
+                symbolBaselineOffset: DS.Typography.metaDotBaselineOffset,
                 text: L("\(count) 工作中", "\(count) working"),
                 color: .primary
             ))
@@ -160,6 +180,7 @@ public struct ProjectListItemRow: View {
             if let symbol = segment.symbol {
                 var icon = Text(Image(systemName: symbol)).foregroundStyle(segment.symbolColor ?? segment.color)
                 if let symbolFontSize = segment.symbolFontSize { icon = icon.font(.system(size: symbolFontSize)) }
+                if let offset = segment.symbolBaselineOffset { icon = icon.baselineOffset(offset) }
                 result = Text("\(result)\(icon) \(text)")
             } else {
                 result = Text("\(result)\(text)")
@@ -183,6 +204,7 @@ private struct MetaSegment {
     var symbol: String? = nil
     var symbolColor: Color? = nil
     var symbolFontSize: CGFloat? = nil
+    var symbolBaselineOffset: CGFloat? = nil
     let text: String
     let color: Color
 }
