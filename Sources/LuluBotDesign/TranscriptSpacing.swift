@@ -108,7 +108,8 @@ public enum TranscriptSpacing {
         case (.reply, .working):
             return a.isPost ? Gap.sameSpeaker : Gap.speakerChange
         case (.reply, .reply):
-            return sameTask ? Gap.sameSpeaker : Gap.speakerChange
+            guard sameTask else { return Gap.speakerChange }
+            return a.isPost ? Gap.afterPost : Gap.sameSpeaker
         default:
             return Gap.speakerChange
         }

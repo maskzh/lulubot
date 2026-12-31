@@ -107,8 +107,10 @@ public enum DS {
     public enum TranscriptGap {
         /// T0 块内：引用→正文、来源标签→正文、分段、正文→附件 / Artifact / 挂载卡片、思考中→子代理
         public static let block: CGFloat = Spacing.lg
-        /// T1 同一发言人连续：主消息→追发、post→post→正式回复、用户→失败 / 停止状态行
+        /// T1 同一发言人连续：主消息→追发、post→思考中、用户→失败 / 停止状态行
         public static let sameSpeaker: CGFloat = Spacing.sm
+        /// post 之后接 post 或正式回复：空出约一行正文高度
+        public static let afterPost: CGFloat = Spacing.xxl
         /// T2 消息之间统一间距：换发言人、跨任务边界（不再区分任务 / 轮次边界）
         public static let speakerChange: CGFloat = Spacing.xxl
         /// T3 分隔：时间分隔、新话题分割线上下各留同样的距离

@@ -102,7 +102,7 @@ struct TranscriptGapTests {
 
     // MARK: - 同一发言人连续
 
-    @Test("同一发言人连续 T1：主消息→追发、追发→追发、post→post→正式回复；用户→post 为 T2")
+    @Test("同一发言人连续 T1：主消息→追发、追发→追发；post→post→正式回复空一行；用户→post 为 T2")
     func sameSpeakerRuns() throws {
         var task = Self.task("t1", at: 0, reply: nil)
         task.followUps = [
@@ -119,8 +119,8 @@ struct TranscriptGapTests {
             #expect(try Self.pad(rows, "u-t1") == Gap.sameSpeaker)
             #expect(try Self.pad(rows, "f-fu1") == Gap.sameSpeaker)
             #expect(try Self.pad(rows, "f-fu2") == Gap.speakerChange)
-            #expect(try Self.pad(rows, "p-t1-0-b0") == Gap.sameSpeaker)
-            #expect(try Self.pad(rows, "p-t1-1-b0") == Gap.sameSpeaker)
+            #expect(try Self.pad(rows, "p-t1-0-b0") == Gap.afterPost)
+            #expect(try Self.pad(rows, "p-t1-1-b0") == Gap.afterPost)
         }
     }
 
@@ -189,7 +189,7 @@ struct TranscriptGapTests {
 
     // MARK: - 统一消息间距（无任务边界差异）
 
-    @Test("跨任务连续回复与换发言人统一用消息间距：reply(t1)→reply(t2)、user→reply、reply→下一 user 同为 T2，同任务 post→正式回复仍为 T1")
+    @Test("跨任务连续回复与换发言人统一用消息间距：reply(t1)→reply(t2)、user→reply、reply→下一 user 同为 T2，同任务 post→正式回复空一行")
     func crossTaskReplyUsesUnifiedSpeakerChange() {
         let userT1 = TranscriptBlock(role: .user, taskId: "t1", speaker: "user")
         let replyT1 = TranscriptBlock(role: .reply, taskId: "t1", speaker: "a")
@@ -199,8 +199,8 @@ struct TranscriptGapTests {
         #expect(TranscriptSpacing.gap(replyT1, replyT2) == Gap.speakerChange)
         #expect(TranscriptSpacing.gap(userT1, replyT1) == Gap.speakerChange)
         #expect(TranscriptSpacing.gap(replyT1, userT2) == Gap.speakerChange)
-        // 同任务内 post 过程说明→正式回复保持同一发言人连续
-        #expect(TranscriptSpacing.gap(postT1, replyT1) == Gap.sameSpeaker)
+        // 同任务内 post 过程说明→正式回复空一行
+        #expect(TranscriptSpacing.gap(postT1, replyT1) == Gap.afterPost)
     }
 
     // MARK: - 分隔
