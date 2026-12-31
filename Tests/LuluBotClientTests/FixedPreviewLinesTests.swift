@@ -114,6 +114,13 @@ struct FixedPreviewLinesTests {
         #expect(card.unreadBadgeCount == 2)
     }
 
+    @Test("TabBar 角标：激活的 Tab 不显示未读，未激活 Tab 显示，无未读不显示")
+    func tabBadgeHiddenWhenSelected() {
+        #expect(UnreadCountBadge.tabBadgeValue(for: 5, isSelected: true) == nil)
+        #expect(UnreadCountBadge.tabBadgeValue(for: 5, isSelected: false) == "5")
+        #expect(UnreadCountBadge.tabBadgeValue(for: 0, isSelected: false) == nil)
+    }
+
     @Test("ProjectListRow 单行、两行与空描述高度完全一致")
     func projectListRowMatchesHeightAcrossLineCounts() {
         let project = Self.makeProject()

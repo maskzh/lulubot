@@ -55,6 +55,11 @@ public struct UnreadCountBadge: View {
         count > 0 ? label(for: count) : nil
     }
 
+    /// 供系统 TabBar 角标使用的文案：已激活的 Tab 未读已在页面内展示，不再显示角标
+    public static func tabBadgeValue(for count: Int, isSelected: Bool) -> String? {
+        isSelected ? nil : badgeValue(for: count)
+    }
+
     public var body: some View {
         let text = Self.label(for: count)
         let isSingleDigit = count < 10

@@ -83,6 +83,9 @@ final class ConversationStackContainerController: UIViewController {
     private let stagingHost = UIViewController()
     private var stagingView: UIView { stagingHost.view }
     private let homeTabs = UITabBarController()
+    /// 最近一次计算出的对话 / 项目未读总数（切换 Tab 时据此重算角标：激活的 Tab 不显示）
+    private var chatsUnreadCount = 0
+    private var projectsUnreadCount = 0
     /// 首页 Tab 注册表（顺序即底部 Tab Bar 顺序；导航栈遍历、选中识别与字号刷新都只读这里）
     private var tabEntries: [HomeTabEntry] = []
     /// 搜索 Tab 的原生搜索控制器（在 setupTabs 阶段就挂到搜索根页，首次点搜索即可激活）
@@ -651,16 +654,25 @@ final class ConversationStackContainerController: UIViewController {
         )
     }
 
-    /// 把未读计数写入「对话 / 项目」原生 UITab 角标（值未变时跳过，避免无谓触碰 UIKit TabBar 布局）
+    /// 把未读计数写入「对话 / 项目」原生 UITab 角标（已激活的 Tab 不显示；值未变时跳过，避免无谓触碰 UIKit TabBar 布局）
     private func applyTabBadges(chats: Int, projects: Int) {
-        let chatsBadge = UnreadCountBadge.badgeValue(for: chats)
-        if let chatsTab = tabEntry(.chats)?.tab, chatsTab.badgeValue != chatsBadge {
-            chatsTab.badgeValue = chatsBadge
+        chatsUnreadCount = chats
+        projectsUnreadCount = projects
+        let selected = homeTabs.selectedTab
+        if let chatsTab = tabEntry(.chats)?.tab {
+            let badge = UnreadCountBadge.tabBadgeValue(for: chats, isSelected: chatsTab === selected)
+            if chatsTab.badgeValue != badge { chatsTab.badgeValue = badge }
         }
-        let projectsBadge = UnreadCountBadge.badgeValue(for: projects)
-        if let projectsTab = tabEntry(.projects)?.tab, projectsTab.badgeValue != projectsBadge {
-            projectsTab.badgeValue = projectsBadge
+        if let projectsTab = tabEntry(.projects)?.tab {
+            let badge = UnreadCountBadge.tabBadgeValue(for: projects, isSelected: projectsTab === selected)
+            if projectsTab.badgeValue != badge { projectsTab.badgeValue = badge }
         }
+    }
+
+    /// 程序化切换 Tab 后同步角标（用户点击切换走 `didSelect`）
+    private func selectHomeTab(_ tab: UITab) {
+        homeTabs.selectedTab = tab
+        applyTabBadges(chats: chatsUnreadCount, projects: projectsUnreadCount)
     }
 
     /// 监听分享、深链、应用内横幅与控制中心的跳转请求：由容器控制器常驻监听，避免栈底根视图离屏后暂停 `.onChange`
@@ -696,13 +708,13 @@ final class ConversationStackContainerController: UIViewController {
                 ) ?? makeProjectHomeController(for: connection, projectId: effectiveProjectId)
                 home.updateDynamicTypeSize(dynamicTypeSize)
                 detachFromOtherNavigationStackIfNeeded(chat, target: nav)
-                homeTabs.selectedTab = entry.tab
+                selectHomeTab(entry.tab)
                 setNavigationStack([entry.rootController, home, chat], on: nav)
             } else if let entry = tabEntry(.chats) {
                 let nav = entry.navigationController
                 dismissPresentedModals(for: nav)
                 detachFromOtherNavigationStackIfNeeded(chat, target: nav)
-                homeTabs.selectedTab = entry.tab
+                selectHomeTab(entry.tab)
                 setNavigationStack([entry.rootController, chat], on: nav)
             } else {
                 return
@@ -723,7 +735,7 @@ final class ConversationStackContainerController: UIViewController {
                 target: nav
             ) ?? makeProjectHomeController(for: connection, projectId: homeRef.projectId)
             home.updateDynamicTypeSize(dynamicTypeSize)
-            homeTabs.selectedTab = entry.tab
+            selectHomeTab(entry.tab)
             setNavigationStack([entry.rootController, home], on: nav)
             syncVisibleConversation()
             pruneStaleCachedControllers()
@@ -1065,6 +1077,7 @@ extension ConversationStackContainerController: UINavigationControllerDelegate {
 extension ConversationStackContainerController: UITabBarControllerDelegate {
     /// 切换 Tab 后同步当前可见会话与缓存清理
     func tabBarController(_ tabBarController: UITabBarController, didSelect tab: UITab) {
+        applyTabBadges(chats: chatsUnreadCount, projects: projectsUnreadCount)
         syncVisibleConversation()
         pruneStaleCachedControllers()
         scheduleIdlePrewarmIfNeeded()

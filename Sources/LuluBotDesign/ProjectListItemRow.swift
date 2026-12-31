@@ -62,7 +62,7 @@ public struct ProjectListItemRow: View {
         }
     }
 
-    /// 中部：归档中 / 最紧要会话动态（前缀 + 状态正文 + 未读数）/ 无会话占位
+    /// 中部：归档中 / 最紧要会话动态（前缀 + 状态正文，右侧附项目未读数）/ 无会话占位
     @ViewBuilder
     private var statusRow: some View {
         if project.status == .archiving {
@@ -75,9 +75,16 @@ public struct ProjectListItemRow: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
         } else if !statusLines.isEmpty {
-            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                ForEach(Array(statusLines.enumerated()), id: \.element.id) { index, row in
-                    sessionLine(row, showsUnread: index == 0)
+            // 未读数字相对整个动态区垂直居中（多条工作中会话时不挂在首行）
+            HStack(alignment: .center, spacing: DS.Spacing.sm) {
+                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                    ForEach(statusLines) { row in
+                        sessionLine(row)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if unreadBadgeCount > 0 {
+                    UnreadCountBadge(count: unreadBadgeCount)
                 }
             }
         } else {
@@ -94,8 +101,8 @@ public struct ProjectListItemRow: View {
         overview.workingRows.isEmpty ? overview.headline.map { [$0] } ?? [] : overview.workingRows
     }
 
-    /// 单条会话动态行：负责成员头像 + 动态文案，首行右侧附项目未读数
-    private func sessionLine(_ row: ProjectHomeRow, showsUnread: Bool) -> some View {
+    /// 单条会话动态行：负责成员头像 + 动态文案
+    private func sessionLine(_ row: ProjectHomeRow) -> some View {
         HStack(alignment: .center, spacing: DS.Spacing.sm) {
             if let bot = row.bot {
                 BotAvatar(bot: bot, size: DS.Avatar.xs)
@@ -105,9 +112,6 @@ public struct ProjectListItemRow: View {
                 .lineLimit(1)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if showsUnread, unreadBadgeCount > 0 {
-                UnreadCountBadge(count: unreadBadgeCount)
-            }
         }
     }
 
