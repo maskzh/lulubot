@@ -60,7 +60,7 @@
 
 ## 2. 设计系统与 macOS 27 HIG 硬性红线
 
-完整设计规范（色彩、尺寸、组件清单与交互状态）见 `docs/design-system.md`，总览图 `docs/screenshots/design-system.png`；本节只列硬性红线。
+**所有 UI（Mac / iOS / 菜单栏，新增与调整）必须在这套设计框架内执行**：完整设计规范（色彩、尺寸、组件清单与交互状态）见 `docs/design-system.md`，总览图 `docs/screenshots/design-system.png`；本节只列硬性红线。动手顺序：先查组件清单复用共享组件 → 能改令牌就只改令牌 → 新场景先在 `DesignTokens.swift` 加具名令牌并同步更新 `docs/design-system.md` → 组件只引用令牌；不允许在页面里绕开框架另起样式，确需突破框架的先改规范文档并说明理由，再改代码。
 
 所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/LuluBotDesign/`（`BrandTheme` / `DS.*`，Mac 与 iOS 共用一套规范）；`Sources/LuluBot/UI/DesignSystem.swift` 只放 Mac 专属部分（`WindowLayout`、`nsAccent` / `nsColor` 等 AppKit 桥接）。新增 UI 禁止散落魔法数字，两端都能用的组件放进 `LuluBotDesign`。
 
