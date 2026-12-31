@@ -102,6 +102,14 @@ struct CrossPlatformUIGuardsTests {
         #expect(source.contains("let canRename = isActive && session.mirror.canRenameThread(row.thread)"))
     }
 
+    @Test("iOS 首页列表与项目会话列表行左右边距共用 DS.Spacing.xxl，与顶栏 / Tab 栏对齐")
+    func iOSHomeListHorizontalInsetMatchesProjectHome() throws {
+        let home = try Self.repoFile("Apps/iOS/LuluBotiOS/BotListView.swift")
+        let project = try Self.repoFile("Sources/LuluBotDesign/ProjectHomeView.swift")
+        #expect(home.contains("static let rowHorizontalInset: CGFloat = DS.Spacing.xxl"))
+        #expect(project.contains("leading: DS.Spacing.xxl"))
+    }
+
     @Test("iOS Bot 详情隐藏总管删除、过滤可切 Agent 并支持断连禁用")
     func iosConversationDetailGuards() throws {
         let source = try Self.repoFile("Apps/iOS/LuluBotiOS/ConversationDetailView.swift")

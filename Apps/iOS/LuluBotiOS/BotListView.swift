@@ -589,8 +589,8 @@ enum BotListRowMetrics {
     static let avatarSize: CGFloat = DS.Avatar.chatList
     /// 列表行上下内边距（配合标题与两行摘要，使总行高落在约 84pt 的舒展区间）
     static let rowVerticalInset: CGFloat = 11
-    /// 列表行左右外边距（标准 iOS 列表边距）
-    static let rowHorizontalInset: CGFloat = 16
+    /// 列表行左右外边距（复用 `DS.Spacing.xxl` = iOS 20pt，与项目会话列表及顶栏 / Tab 栏左右边缘对齐）
+    static let rowHorizontalInset: CGFloat = DS.Spacing.xxl
     /// 列表行内边距
     static let rowInsets = EdgeInsets(
         top: rowVerticalInset,
