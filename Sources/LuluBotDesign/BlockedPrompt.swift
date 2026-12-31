@@ -53,7 +53,7 @@ private struct InteractionHeader: View {
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(color)
                 .frame(width: DS.Control.interactionIconSize, height: DS.Control.interactionIconSize)
-                .background(color.opacity(0.14), in: Circle())
+                .background(DS.StatusColor.tintFill(color), in: Circle())
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(title)
                     .font(.headline)

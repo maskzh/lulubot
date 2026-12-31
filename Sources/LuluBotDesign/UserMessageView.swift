@@ -66,6 +66,8 @@ public struct UserMessageView: View, Equatable {
     static let bubbleRadius: CGFloat = DS.Radius.bubble
     /// 折叠态底部柔和渐隐遮罩高度
     private static let collapseFadeHeight: CGFloat = 44
+    /// 折叠渐隐遮罩中段（55% 处）的气泡底色不透明度
+    private static let collapseFadeMidOpacity: Double = 0.75
     /// IM 来源角标相对气泡左上角的外移量（气泡同时下移同样距离，角标不越出行顶）
     private static let imBadgeOffset: CGFloat = DS.Spacing.xs
     /// 展开/收起按钮与内容区的顶部间距
@@ -134,7 +136,7 @@ public struct UserMessageView: View, Equatable {
                         LinearGradient(
                             stops: [
                                 .init(color: BrandTheme.userBubbleFill.opacity(0), location: 0),
-                                .init(color: BrandTheme.userBubbleFill.opacity(0.75), location: 0.55),
+                                .init(color: BrandTheme.userBubbleFill.opacity(Self.collapseFadeMidOpacity), location: 0.55),
                                 .init(color: BrandTheme.userBubbleFill, location: 1)
                             ],
                             startPoint: .top,

@@ -94,6 +94,8 @@ struct DesignTokenUsageTests {
         #"\.frame\((width|height|minWidth|maxWidth|minHeight|maxHeight): ([2-9]|[1-9][0-9])"#,
         #"lineWidth: [1-9]"#
     ]
+    /// 禁止在组件里以字面量给颜色调透明度（`opacity(0)` 渐变透明端点除外，其余用令牌或具名常量）
+    private static let forbiddenColorOpacityLiteralPattern = #"[A-Za-z_]\.opacity\(\s*(0\.[0-9]|[1-9])"#
     /// 禁止出现的系统强调色写法
     private static let forbiddenAccentColorToken = "Color.accentColor"
 
@@ -412,21 +414,23 @@ struct DesignTokenUsageTests {
     func colorLiteralsStayInTokens() throws {
         let regex = try NSRegularExpression(pattern: Self.forbiddenRGBLiteralPattern)
         var offenders: [String] = []
-        for (relative, url) in Self.swiftFiles(in: Self.brandColorScanDirectories) where relative != Self.tokenFile && !Self.brandIllustrationFiles.contains(relative) {
+        for (relative, url) in Self.swiftFiles(in: Self.brandColorScanDirectories) where !Self.brandIllustrationFiles.contains(relative) {
             let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
             for (index, line) in lines.enumerated() {
                 let code = Self.stripLineComment(line)
-                let hitsRGB = regex.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil
+                let hitsRGB = relative != Self.tokenFile && regex.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil
                 let hitsGrayTint = code.contains(".tint(.gray)") && relative != Self.neutralButtonDefinitionFile
-                if hitsRGB || hitsGrayTint { offenders.append("\(relative):\(index + 1)") }
+                // 品牌色分量只允许在 BrandPalette 出现一次（令牌文件也不例外）
+                let hitsBrandCopy = code.range(of: #"0\.69,\s*green:\s*0\.42"#, options: .regularExpression) != nil
+                if hitsRGB || hitsGrayTint || hitsBrandCopy { offenders.append("\(relative):\(index + 1)") }
             }
         }
         #expect(offenders.isEmpty, "颜色数值请放进 DesignTokens.swift / BrandPalette，中性按钮请用 .neutralBorderedButtonStyle()：\(offenders)")
     }
 
-    @Test("间距、内边距、圆角、字号、宽高与线宽不在组件里内联数字，统一引用 DS 令牌")
+    @Test("间距、内边距、圆角、字号、宽高、线宽与颜色透明度不在组件里内联数字，统一引用 DS 令牌")
     func inlineSizesUseTokens() throws {
-        let regexes = try Self.forbiddenInlineSizePatterns.map { try NSRegularExpression(pattern: $0) }
+        let regexes = try (Self.forbiddenInlineSizePatterns + [Self.forbiddenColorOpacityLiteralPattern]).map { try NSRegularExpression(pattern: $0) }
         var offenders: [String] = []
         for (relative, url) in Self.uiSwiftFiles()
             where relative != Self.tokenFile && !Self.grayscaleMaterialFiles.contains(relative) {

@@ -101,7 +101,7 @@ public enum ServerConnectionStatus: Equatable, Sendable {
     public var badgeColor: Color {
         switch self {
         case .connected: DS.StatusColor.success
-        case .connecting: .secondary
+        case .connecting: DS.StatusColor.connecting
         case .disconnected: DS.StatusColor.warning
         case .rejected: DS.StatusColor.error
         }

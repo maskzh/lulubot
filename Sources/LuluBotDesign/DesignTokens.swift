@@ -81,8 +81,8 @@ public enum DS {
         public static let offline: Color = .secondary
         /// 成功 / 已连接 / 已完成：系统绿
         public static let success: Color = .green
-        /// 进行中的连接（连接中、重连中）：系统橙，与「已连接」绿、「失败」红形成三态
-        public static let connecting: Color = .orange
+        /// 首次连接中（转圈等待）：中性灰，与「已连接」绿、「断开 / 重连中」橙、「失败」红区分
+        public static let connecting: Color = .secondary
         /// 可恢复的警告（保存 / 测试失败提示、未找到 Agent、需要授权、谨慎操作）：系统橙
         public static let warning: Color = .orange
         /// 提示信息（登录 / 认证类引导）：系统蓝
@@ -91,6 +91,8 @@ public enum DS {
         public static let destructive: Color = .red
         /// 通知数量角标底色（对齐系统 App 图标角标）：系统红
         public static let notificationBadge: Color = .red
+        /// 状态色浅底（警示图标圆底、告警角标）：用系统分级 `.quaternary` 从状态色派生，与品牌 `subtleTintFill` 同一算法
+        public static func tintFill(_ color: Color) -> AnyShapeStyle { AnyShapeStyle(color.quaternary) }
         /// 正在录音指示（对齐系统录音红点）：系统红
         public static let recording: Color = .red
         /// Lead 星标渐变（仿 ⭐ emoji 上浅下深的金黄，不用品牌色）：上端
@@ -854,8 +856,30 @@ public enum DS {
     }
 }
 
+public extension DS.Surface {
+    /// 行内代码底色相对系统四级标签色的减淡比例
+    nonisolated static let inlineCodeFillFactor: CGFloat = 0.5
+    /// 行内代码底色（系统四级标签色再减半，随明暗外观变化；SwiftUI 与原生 Markdown 渲染同源）
+    nonisolated static let inlineCodeFill: Color = {
+        #if canImport(AppKit)
+        Color(nsColor: inlineCodeFillNSColor)
+        #else
+        Color(uiColor: inlineCodeFillUIColor)
+        #endif
+    }()
+}
+
 #if canImport(AppKit)
 public extension DS.Surface {
+    /// 行内代码底色的 AppKit 取值
+    nonisolated static var inlineCodeFillNSColor: NSColor {
+        NSColor(name: nil) { appearance in
+            var base = NSColor.quaternaryLabelColor
+            appearance.performAsCurrentDrawingAppearance { base = NSColor.quaternaryLabelColor.usingColorSpace(.sRGB) ?? base }
+            return base.withAlphaComponent(base.alphaComponent * inlineCodeFillFactor)
+        }
+    }
+
     /// 全局页面底色的 AppKit 取值：浅色 sRGB #FCFCFC，深色回退原生 windowBackgroundColor
     static var pageBackgroundNSColor: NSColor {
         NSColor(name: nil) { appearance in
@@ -888,12 +912,20 @@ public extension BrandTheme {
     /// 系统 `.quaternary` 分级强调色解析出的不透明度（与 SwiftUI `accent.quaternary` 实测一致）
     private static let subtleTintFillAlpha: CGFloat = 0.18
     /// 品牌主色的 UIKit 取值（与 `BrandTheme.accent` 同源，供 UITextView 光标与内联微胶囊绘制使用）
-    static var uiAccent: UIColor { UIColor(red: 0.69, green: 0.42, blue: 0.19, alpha: 1) }
+    static var uiAccent: UIColor { UIColor(red: BrandPalette.accentRed, green: BrandPalette.accentGreen, blue: BrandPalette.accentBlue, alpha: 1) }
     /// 浅品牌色底的 UIKit 取值（与 SwiftUI `subtleTintFill` 的 `.quaternary` 分级同义，供 UIKit 层绘制高亮使用）
     static var subtleTintFillUIColor: UIColor { uiAccent.withAlphaComponent(subtleTintFillAlpha) }
 }
 
 public extension DS.Surface {
+    /// 行内代码底色的 UIKit 取值
+    nonisolated static var inlineCodeFillUIColor: UIColor {
+        UIColor { traits in
+            let base = UIColor.quaternaryLabel.resolvedColor(with: traits)
+            return base.withAlphaComponent(base.cgColor.alpha * inlineCodeFillFactor)
+        }
+    }
+
     /// 全局页面底色的 UIKit 取值：浅色 sRGB #FCFCFC，深色回退原生 systemBackground
     static var pageBackgroundUIColor: UIColor {
         UIColor { traits in

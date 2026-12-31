@@ -354,22 +354,12 @@ public final class TranscriptMarkdownView: TranscriptPlatformView {
         return theme
     }
 
-    /// 行内代码底色减淡的比例（与原 SwiftUI 渲染一致：系统四级标签色再减半）
-    private static let inlineCodeBackgroundFactor: CGFloat = 0.5
-
-    /// 行内代码底色：随浅色 / 深色外观变化
+    /// 行内代码底色：随浅色 / 深色外观变化（与 SwiftUI 渲染同源）
     private static var inlineCodeBackground: TranscriptPlatformColor {
         #if canImport(UIKit)
-        UIColor { traits in
-            let base = UIColor.quaternaryLabel.resolvedColor(with: traits)
-            return base.withAlphaComponent(base.cgColor.alpha * inlineCodeBackgroundFactor)
-        }
+        DS.Surface.inlineCodeFillUIColor
         #elseif canImport(AppKit)
-        NSColor(name: nil) { appearance in
-            var base = NSColor.quaternaryLabelColor
-            appearance.performAsCurrentDrawingAppearance { base = NSColor.quaternaryLabelColor.usingColorSpace(.sRGB) ?? base }
-            return base.withAlphaComponent(base.alphaComponent * inlineCodeBackgroundFactor)
-        }
+        DS.Surface.inlineCodeFillNSColor
         #endif
     }
 

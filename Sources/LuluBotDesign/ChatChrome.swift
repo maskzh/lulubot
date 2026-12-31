@@ -9,9 +9,6 @@ public struct BotScheduleBadge: View {
     let enabledCount: Int
     let alertLevel: ScheduleAlertLevel?
 
-    /// 告警胶囊浅底不透明度
-    private static let alertBadgeFillOpacity: Double = 0.14
-
     public init(enabledCount: Int, alertLevel: ScheduleAlertLevel? = nil) {
         self.enabledCount = enabledCount
         self.alertLevel = alertLevel
@@ -40,15 +37,15 @@ public struct BotScheduleBadge: View {
     private var foregroundStyle: AnyShapeStyle {
         switch alertLevel {
         case .error: return AnyShapeStyle(DS.StatusColor.error)
-        case .warning: return AnyShapeStyle(DS.StatusColor.blocked)
+        case .warning: return AnyShapeStyle(DS.StatusColor.warning)
         case nil: return AnyShapeStyle(.secondary)
         }
     }
 
     private var backgroundStyle: AnyShapeStyle {
         switch alertLevel {
-        case .error: return AnyShapeStyle(DS.StatusColor.error.opacity(Self.alertBadgeFillOpacity))
-        case .warning: return AnyShapeStyle(DS.StatusColor.blocked.opacity(Self.alertBadgeFillOpacity))
+        case .error: return DS.StatusColor.tintFill(DS.StatusColor.error)
+        case .warning: return DS.StatusColor.tintFill(DS.StatusColor.warning)
         case nil: return DS.Surface.infoBadgeFill
         }
     }
@@ -370,7 +367,7 @@ public struct ComposerSendButton: View {
     private var sendIcon: some View {
         Image(systemName: "arrow.up")
             .font(.subheadline.weight(.bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(BrandTheme.onAccent)
             .frame(width: DS.Control.composerButtonSize, height: DS.Control.composerButtonSize)
             .background(BrandTheme.accent, in: Circle())
             .contentShape(Circle())

@@ -138,19 +138,11 @@ public nonisolated func styledInline(_ text: AttributedString, codePointSize: CG
     var result = text
     for run in result.runs where run.inlinePresentationIntent?.contains(.code) == true {
         result[run.range].font = .system(size: codePointSize, design: .monospaced)
-        result[run.range].backgroundColor = inlineCodeBackground.opacity(0.5)
+        result[run.range].backgroundColor = DS.Surface.inlineCodeFill
     }
     return result
 }
 
-/// 行内代码底色（系统四级标签色）
-private nonisolated let inlineCodeBackground: Color = {
-    #if canImport(AppKit)
-    Color(nsColor: .quaternaryLabelColor)
-    #else
-    Color(uiColor: .quaternaryLabel)
-    #endif
-}()
 
 /// Markdown 里的图片渲染与平台打开钩子：两端共用 `InlineMarkdownImageView`，各端仅注册点击预览与可选解码版本号
 @MainActor

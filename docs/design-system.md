@@ -14,7 +14,8 @@
 6. `DesignTokenUsageTests` 自动守卫，以下写法都会被拦截：
    - 颜色：内联系统分级填充、`Color(white:)`、字面量透明度灰值、组件直接写系统彩色（`.red` / `.orange` / `.green` / `.blue` 等）、写死 RGB、`Color.accentColor`；
    - 控件：裸写 `.buttonStyle(.borderedProminent)` / `.tint(.gray)`、自建文本详情浮层、SwiftUI `Menu` / `.contextMenu`；
-   - 尺寸：内联间距 / 内边距 / 圆角 / 字号 / 宽高（≥ 2）/ 线宽数字、组件里换算平台倍率。
+   - 尺寸与透明度：内联间距 / 内边距 / 圆角 / 字号 / 宽高（≥ 2）/ 线宽数字、以字面量给颜色调透明度（`opacity(0)` 渐变透明端点除外）、组件里换算平台倍率；
+   - 品牌色分量 `0.69 / 0.42 / 0.19` 只能出现在 `BrandPalette`。
    - 豁免只有三处：品牌插画调色板 `FawnFacePainter`、IM 来源贴纸 `UserMessageView`、iOS 按住说话浮层 `ChatVoiceInput`。
 
 ---
@@ -62,6 +63,8 @@
 | 内容块 | `DS.Surface.blockFill` | 浅色黑 3.5% / 深色白 6% | 代码块、Markdown 表头、内容内卡片（A2UI 卡片、IM 配置面板、引导检测区）。这是唯一的固定 RGBA 填充：iOS List 单元格里的系统填充会被抬深，所以这里不用系统样式 |
 | 抬起 | `DS.Surface.fieldFill` | 浅色白 76% / 深色白 5.5% | 卡片内输入框（A2UI 文本框） |
 
+行内代码底 `DS.Surface.inlineCodeFill`（系统四级标签色减半，SwiftUI 与原生 Markdown 共用 `inlineCodeFillNSColor` / `inlineCodeFillUIColor`）。
+
 原生侧（UIKit / AppKit 视图）：文字与图标直接用系统 `label` / `secondaryLabel` / `tertiaryLabel` / `quaternaryLabel`（与 SwiftUI 前景四档同源）；浅容器底用 `DS.Surface.subtleFillUIColor`；细描边用 `label` × `DS.Stroke.subtleBorderOpacity`；页面底用 `pageBackgroundNSColor` / `pageBackgroundUIColor`。
 
 **描边：四档**
@@ -107,7 +110,7 @@
 | `idle` | green | 空闲、在线可用（静态圆点）、定时任务已启用 |
 | `success` | green | 已连接、操作成功、下载完成 |
 | `blocked` | orange | 等你处理：等待确认、权限请求、子 Agent 阻塞、项目待确认圆点 |
-| `connecting` | orange | 连接中 / 重连中（与已连接绿、失败红构成三态） |
+| `connecting` | `.secondary` | 首次连接中（转圈等待），断开 / 重连中用 `warning` |
 | `warning` | orange | 可恢复的警告：保存 / 测试失败提示、未找到 Agent、断开、权限警示、定时任务失败汇总、谨慎操作（归档项目） |
 | `error` | red | 失败、异常、被拒绝、表单校验错误、快捷键冲突 |
 | `destructive` | red | 破坏性操作的图标与文字（删除、取消录音）；系统按钮与菜单优先用 `role: .destructive` |
@@ -116,6 +119,9 @@
 | `info` | blue | 提示信息（登录 / 认证类引导） |
 | `offline` | `.secondary` | 离线、未配置、未启用、未连接、暂停 |
 | `leadStarTop` / `leadStarBottom` | 金黄渐变 | Lead 星标（仿 ⭐，不用品牌色） |
+| `tintFill(_:)` | 状态色 `.quaternary` | 状态色浅底（警示图标圆底、定时任务告警角标），与品牌 `subtleTintFill` 同一算法 |
+
+实心彩色底（品牌、状态色）与 `mediaScrim` 上的前景：品牌底用 `BrandTheme.onAccent`，状态色实心底与蒙层上用白色。
 
 原生例外（保持 Apple 原生表现）：侧栏右键目标描边用系统 `controlAccentColor`（同 Finder）；`NSMenu` 破坏性菜单项用 `NSColor.systemRed`。
 
@@ -151,7 +157,8 @@
 | 布局 | `DS.Layout` | 卡片宽 260–460、图片最大 360×260（iOS 宽 276）、Sheet 宽高比例与上下限 |
 | 动效 | `DS.Motion` | `quick 0.18`、`standard 0.22`、`popover` / `morph` 弹簧、`hover 0.12`、`jumpFlash 0.9s`；都要经过 `DS.Motion.resolve(_:reduceMotion:)` |
 
-- 不在档位上的值就近取档（3→2、5→4）；组件里的具名常量（如 `A2UIMetrics`）取值也要来自 DS。
+- 不在档位上的值就近取档（3→2、5→4）；组件里的具名常量（如 `A2UIMetrics`）取值也要来自 DS。只有组件私有的几何比例、阈值与动画时长（如徽标镂空比例、渐隐曲线、进度动画时长）可以写成带中文注释的具名常量；落在档位上的尺寸一律引用 DS。
+- 菜单栏位图（`LuluBotMenuBarKit`）按像素网格绘制模板图标，几何与黑白模板色保留在渲染器内；品牌色仍引用 `BrandPalette`。
 - **同心圆角**（HIG）：嵌套形状的内圆角 = 外圆角 − 内边距，例如浮动菜单行 `DS.Popover.rowCornerRadius = cornerRadius − containerPadding`、输入胶囊 18 = 发送按钮半径 13 + 边距 5、`@` 菜单空态内边距 = `containerPadding + rowHorizontalPadding`。
 - iOS 独立页面（对话列表、服务器设置）里对齐 Apple 自家 App 的列表边距与行距保留 iOS 原生点数（如 `BotListRowMetrics`），不强行套 Mac 档位。
 
@@ -165,6 +172,7 @@
 |---|---|
 | `.brandProminentButtonStyle()` | 内容内唯一的主按钮样式（品牌实心）；系统默认按钮仍跟随用户的系统强调色 |
 | `.neutralBorderedButtonStyle()` | 中性次要按钮（拒绝、退出登录）：系统 bordered 灰底，标签文字用 `.primary` |
+| `.tint(.primary)` / `.tint(.secondary)` | 无边框按钮、菜单按钮、`Toggle` 等系统控件不想带品牌色时的中性着色约定 |
 | `RoleBadge(title:kind:)` | 身份标签：lead = `accent` + `subtleTintFill`；member = `.secondary` + `infoBadgeFill` |
 | `ServerIconTile(icon:isSelected:)` | 服务器图标格子：选中 = `accent` + `selectionTintFill`，不加描边；未选中为中性 |
 | `UnreadCountBadge(count:)` | 未读数角标，上限 99+；当前激活的 Tab / 分段 / 展开的项目不显示 |
