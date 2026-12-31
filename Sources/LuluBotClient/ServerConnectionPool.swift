@@ -187,9 +187,8 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
         }
     }
 
-    /// 跨服活跃项目（iOS 项目 Tab 用）：按项目开放话题最新活跃时间倒序，
-    /// 无活跃时间的项目沉底并按创建时间倒序（平局按复合 id）；等你确认项目不置顶跳位
-    public func activeProjectItemsByRecentActivity() -> [ServerProjectItem<Models>] {
+    /// 跨服活跃项目（Mac 与 iOS 共用排序：最近活跃 / 创建时间 / 名称）
+    public func sortedActiveProjectItems(order: ProjectSortOrder) -> [ServerProjectItem<Models>] {
         let entries = connections.flatMap { connection -> [(item: ServerProjectItem<Models>, latest: Date?)] in
             let mirror = connection.session.mirror
             return mirror.activeProjects.compactMap { project in
@@ -198,22 +197,19 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
                 return (ServerProjectItem(connection: connection, project: project, overview: overview), latest)
             }
         }
-        return entries.sorted { lhs, rhs in
-            switch (lhs.latest, rhs.latest) {
-            case let (l?, r?) where l != r:
-                return l > r
-            case (_?, nil):
-                return true
-            case (nil, _?):
-                return false
-            default:
-                break
-            }
-            if lhs.item.project.createdAt != rhs.item.project.createdAt {
-                return lhs.item.project.createdAt > rhs.item.project.createdAt
-            }
-            return lhs.item.id < rhs.item.id
+        return ProjectSorting.sort(entries, order: order) { entry in
+            ProjectSorting.SortKey(
+                id: entry.item.id,
+                name: entry.item.project.name,
+                createdAt: entry.item.project.createdAt,
+                lastActiveAt: entry.latest
+            )
         }.map(\.item)
+    }
+
+    /// 跨服活跃项目按最近活跃倒序（保留兼容入口，复用统一排序）
+    public func activeProjectItemsByRecentActivity() -> [ServerProjectItem<Models>] {
+        sortedActiveProjectItems(order: .recentActivity)
     }
 
     /// 跨服已归档项目（按连接顺序；单连接内最近归档在前）

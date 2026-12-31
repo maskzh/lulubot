@@ -121,7 +121,9 @@ struct BotListView: View {
                     : L("新建 Bot", "New Bot"),
                 createMenu: toolbarCreateMenu,
                 filterMenu: toolbarFilterMenu,
-                showsServerStatus: section == .chats
+                showsServerStatus: section == .chats,
+                showsSort: section == .projects,
+                sortMenu: section == .projects ? toolbarSortMenu : nil
             )
             .allowsHitTesting(false)
         )
@@ -246,8 +248,14 @@ struct BotListView: View {
     }
 
     private func filteredProjectItems() -> [ServerProjectItem<ConversationModels>] {
-        let visibleIds = Set(filteredConnections.map(\.id))
-        return state.pool.activeProjectItemsByRecentActivity().filter { visibleIds.contains($0.connection.id) }
+        filter.activeProjectItems(in: state.pool, order: state.clientPreferences.projectSortOrder)
+    }
+
+    /// 项目分区顶栏排序菜单（与 Mac 侧栏共用 ProjectSortMenu）
+    private func toolbarSortMenu() -> MenuModel {
+        ProjectSortMenu.model(selected: state.clientPreferences.projectSortOrder) { order in
+            state.setProjectSortOrder(order)
+        }
     }
 
     private func filteredArchivedItems() -> [ServerProjectItem<ConversationModels>] {

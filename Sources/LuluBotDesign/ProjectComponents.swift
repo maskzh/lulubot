@@ -2,6 +2,32 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
+/// 项目列表排序下拉菜单（Mac 与 iOS 顶栏共用）
+@MainActor
+public enum ProjectSortMenu {
+    /// 排序按钮统一 SF Symbol
+    public static let symbolName = "arrow.up.arrow.down"
+    /// 排序按钮统一文案（无障碍标签与提示共用）
+    public static var buttonTitle: String { L("排序方式", "Sort Projects") }
+
+    /// 构建排序菜单模型（当前排序方式带勾选态）
+    public static func model(
+        selected: ProjectSortOrder,
+        onSelect: @escaping @MainActor (ProjectSortOrder) -> Void
+    ) -> MenuModel {
+        let elements = ProjectSortOrder.allCases.map { order in
+            MenuElement.action(
+                title: order.title,
+                icon: .systemImage(order.symbolName),
+                isChecked: order == selected
+            ) {
+                onSelect(order)
+            }
+        }
+        return MenuModel(elements: elements)
+    }
+}
+
 /// 项目圆角方形图标（与长期 Bot 圆形头像区分；品牌浅底 + 项目名首字，空名回退文件夹符号，只有等你确认时显示静态橙色圆点，不显示忙碌呼吸角标）
 public struct ProjectIcon: View {
     let name: String

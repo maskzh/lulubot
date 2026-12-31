@@ -20,8 +20,12 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
     let createAccessibilityLabel: String
     let createMenu: @MainActor () -> MenuModel
     let filterMenu: @MainActor () -> MenuModel
-    /// 是否显示顶栏服务器连接状态按钮（项目分区隐藏，仅保留「+」与筛选）
+    /// 是否显示顶栏服务器连接状态按钮（项目分区隐藏，仅保留「+」、排序与筛选）
     let showsServerStatus: Bool
+    /// 是否显示项目排序按钮（仅项目分区展示）
+    let showsSort: Bool
+    /// 项目排序菜单构建闭包
+    let sortMenu: (@MainActor () -> MenuModel)?
 
     func makeUIViewController(context: Context) -> Controller {
         Controller()
@@ -40,7 +44,9 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             createAccessibilityLabel: createAccessibilityLabel,
             createMenu: createMenu,
             filterMenu: filterMenu,
-            showsServerStatus: showsServerStatus
+            showsServerStatus: showsServerStatus,
+            showsSort: showsSort,
+            sortMenu: sortMenu
         )
     }
 
@@ -65,11 +71,14 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var createMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var filterMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var showsServerStatus = true
+        private var showsSort = false
+        private var sortMenu: (@MainActor () -> MenuModel)?
         private var statusItem: UIBarButtonItem?
         private var renderedStatusIcon: StatusIconState?
         private var createItem: UIBarButtonItem?
         /// 「+」按钮当前形态：true 为直接动作，false 为菜单，nil 为尚未创建
         private var lastCreateIsAction: Bool?
+        private var sortItem: UIBarButtonItem?
         private var filterItem: UIBarButtonItem?
 
         override func didMove(toParent parent: UIViewController?) {
@@ -120,7 +129,9 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             createAccessibilityLabel: String,
             createMenu: @escaping @MainActor () -> MenuModel,
             filterMenu: @escaping @MainActor () -> MenuModel,
-            showsServerStatus: Bool
+            showsServerStatus: Bool,
+            showsSort: Bool,
+            sortMenu: (@MainActor () -> MenuModel)?
         ) {
             self.serverIcon = serverIcon
             self.status = status
@@ -134,15 +145,22 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             self.createMenu = createMenu
             self.filterMenu = filterMenu
             self.showsServerStatus = showsServerStatus
+            self.showsSort = showsSort
+            self.sortMenu = sortMenu
             applyToolbarIfAttached()
         }
 
-        /// 组装首页导航栏右侧按钮：视觉从左到右为「+」、服务器、筛选（服务器与筛选相邻同组）
+        /// 组装首页导航栏右侧按钮：视觉从左到右为「+」、服务器/排序、筛选（右侧工具相邻同组）
         private func applyToolbarIfAttached() {
             guard let parent else { return }
             let navItem = parent.navigationItem
-            // rightBarButtonItems 第一个最靠右：视觉顺序为「+」、服务器、筛选，服务器 / 筛选相邻同组
-            let rightItems = [makeFilterItem(), showsServerStatus ? makeStatusItem() : nil, makeCreateItem()].compactMap { $0 }
+            // rightBarButtonItems 第一个最靠右：视觉顺序为「+」、服务器/排序、筛选
+            let rightItems = [
+                makeFilterItem(),
+                showsServerStatus ? makeStatusItem() : nil,
+                makeSortItem(),
+                makeCreateItem(),
+            ].compactMap { $0 }
             navItem.setRightBarButtonItemsIfChanged(rightItems)
         }
 
@@ -195,6 +213,23 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             createItem?.setAccessibilityLabelIfChanged(createAccessibilityLabel)
             createItem?.setEnabledIfChanged(canCreate)
             return createItem
+        }
+
+        /// 项目排序按钮（仅项目分区显示；菜单延迟构建，中性原色）
+        private func makeSortItem() -> UIBarButtonItem? {
+            guard showsSort else {
+                sortItem = nil
+                return nil
+            }
+            if sortItem == nil {
+                let item = UIBarButtonItem(
+                    image: UIImage(systemName: ProjectSortMenu.symbolName),
+                    menu: makeDeferredToolbarMenu { [weak self] in self?.sortMenu?() ?? MenuModel(elements: []) }
+                )
+                sortItem = item
+            }
+            sortItem?.setAccessibilityLabelIfChanged(ProjectSortMenu.buttonTitle)
+            return sortItem
         }
 
         /// 服务器筛选按钮（顶栏右侧「服务器 + 筛选」按钮组的右位，仅多服显示；菜单延迟构建；选中具体服务器时系统激活态 + 品牌色）

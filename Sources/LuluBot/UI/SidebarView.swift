@@ -11,6 +11,7 @@ struct MacSidebarPane: View {
 
     @State private var pendingDeleteBot: SidebarPendingBotDelete?
     @State private var newMenuAnchor = NativeMenuAnchorBox()
+    @State private var sortMenuAnchor = NativeMenuAnchorBox()
     /// 正在新建项目的服务器连接（驱动新建项目 sheet）
     @State private var newProjectConnection: MacConnection?
     /// 表格行弹窗状态宿主：托管在父视图，避免滚动复用表格 cell 时丢状态
@@ -59,8 +60,10 @@ struct MacSidebarPane: View {
                     SidebarHeader(
                         state: state,
                         newMenuAnchor: newMenuAnchor,
+                        sortMenuAnchor: sortMenuAnchor,
                         isSearchVisible: isSearchVisible,
                         onToggleSearch: { toggleSearch() },
+                        onSortAction: { presentProjectSortMenu() },
                         onNewAction: { presentNewMenu() }
                     )
                     if isSearchVisible {
@@ -248,6 +251,14 @@ struct MacSidebarPane: View {
         }
     }
 
+    /// 项目排序下拉菜单（仅项目入口展示，与 iOS 共用 ProjectSortMenu）
+    private func presentProjectSortMenu() {
+        let model = ProjectSortMenu.model(selected: state.clientPreferences.projectSortOrder) { order in
+            state.setProjectSortOrder(order)
+        }
+        NativeMenuPresenter.present(model, from: sortMenuAnchor, placement: .belowTrailing)
+    }
+
     /// 上下文「+」新建：对话只建 Bot，项目只建项目（单服直接弹表单，多服未筛选先选服务器），制品隐藏
     private func presentNewMenu() {
         switch state.mainNavigation.section {
@@ -301,12 +312,14 @@ struct MacSidebarPane: View {
     }
 }
 
-/// 侧栏顶部：红绿灯同行右侧的搜索与上下文「+」新建按钮 + 三段入口切换器（置于红绿灯下方）
+/// 侧栏顶部：红绿灯同行右侧的排序（项目入口）、搜索与上下文「+」新建按钮 + 三段入口切换器（置于红绿灯下方）
 private struct SidebarHeader: View {
     @Bindable var state: AppState
     let newMenuAnchor: NativeMenuAnchorBox
+    let sortMenuAnchor: NativeMenuAnchorBox
     let isSearchVisible: Bool
     let onToggleSearch: () -> Void
+    let onSortAction: () -> Void
     let onNewAction: () -> Void
 
     private var section: MainSection { state.mainNavigation.section }
@@ -321,11 +334,14 @@ private struct SidebarHeader: View {
 
     var body: some View {
         VStack(spacing: DS.Spacing.md) {
-            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧放搜索与上下文新建按钮
+            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧放项目排序、搜索与上下文新建按钮
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 GlassEffectContainer(spacing: DS.Spacing.sm) {
                     HStack(spacing: DS.Spacing.sm) {
+                        if section == .projects {
+                            sortButton
+                        }
                         searchButton
                         if section != .artifacts {
                             createButton
@@ -338,6 +354,22 @@ private struct SidebarHeader: View {
             SidebarSectionSwitcher(state: state)
         }
         .padding(.horizontal, SidebarMetrics.horizontalPadding)
+    }
+
+    /// 项目排序按钮（仅项目入口显示）：与搜索 / 新建同尺寸同玻璃样式
+    private var sortButton: some View {
+        Button(action: onSortAction) {
+            Image(systemName: ProjectSortMenu.symbolName)
+                .font(.system(size: DS.FontSize.lg, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: SidebarMetrics.createButtonSize, height: SidebarMetrics.createButtonSize)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .nativeMenuAnchor(sortMenuAnchor)
+        .accessibilityLabel(ProjectSortMenu.buttonTitle)
+        .help(ProjectSortMenu.buttonTitle)
     }
 
     /// 搜索按钮：与新建按钮同尺寸同样式，展开态图标用品牌色

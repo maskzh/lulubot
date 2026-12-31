@@ -6,9 +6,17 @@ import LuluBotDesign
 // MARK: - 项目：跨服列表与主区项目入口导航（Mac 侧栏项目会话树）
 
 extension AppState {
-    /// 跨服活跃项目列表（侧栏项目分区用）
+    /// 跨服活跃项目列表（侧栏项目分区与菜单栏共用当前排序偏好）
     var activeProjectItems: [ServerProjectItem<ConversationModels>] {
-        pool.activeProjectItems()
+        pool.sortedActiveProjectItems(order: clientPreferences.projectSortOrder)
+    }
+
+    /// 切换项目列表排序方式并持久化到本地偏好
+    func setProjectSortOrder(_ order: ProjectSortOrder) {
+        guard clientPreferences.projectSortOrder != order else { return }
+        var updated = clientPreferences
+        updated.projectSortOrder = order
+        updateClientPreferences(updated)
     }
 
     /// 跨服已归档项目只读列表（侧栏已归档分区用）

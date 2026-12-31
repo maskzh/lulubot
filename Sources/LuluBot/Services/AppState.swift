@@ -294,7 +294,7 @@ final class AppState {
                 activity: MenuBarIPC.ConversationItem.activityText(for: mirror.status(of: bot))
             )
         }
-        let projects: [MenuBarIPC.ProjectItem] = pool.activeProjectItems().map { item in
+        let projects: [MenuBarIPC.ProjectItem] = activeProjectItems.map { item in
             let overview = item.overview
             return MenuBarIPC.ProjectItem(
                 id: item.project.id,

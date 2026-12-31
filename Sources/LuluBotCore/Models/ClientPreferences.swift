@@ -106,6 +106,36 @@ public enum NotificationOpenTarget: String, Codable, CaseIterable, Identifiable,
     }
 }
 
+/// 项目列表排序方式（Mac 与 iOS 共用）
+public enum ProjectSortOrder: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// 最近活跃（按开放会话最新活跃时间倒序，无活跃时间按创建时间倒序）
+    case recentActivity
+    /// 创建时间（最新创建在前）
+    case createdAt
+    /// 名称（按本地化自然序升序）
+    case name
+
+    public var id: String { rawValue }
+
+    /// 排序选项菜单展示文案
+    public var title: String {
+        switch self {
+        case .recentActivity: return L("最近活跃", "Recent Activity")
+        case .createdAt: return L("创建时间", "Date Created")
+        case .name: return L("名称", "Name")
+        }
+    }
+
+    /// 排序选项菜单图标
+    public var symbolName: String {
+        switch self {
+        case .recentActivity: return "clock"
+        case .createdAt: return "calendar"
+        case .name: return "textformat.abc"
+        }
+    }
+}
+
 /// 划词浮条单个目标（Bot）的显示偏好，数组顺序即浮条展示顺序
 public struct SelectionPopupTargetPreference: Codable, Equatable, Sendable {
     public var serverId: String
@@ -149,6 +179,8 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
     public var chatFontSize: ChatFontSize
     /// 点开应用通知时打开的窗口
     public var notificationOpensIn: NotificationOpenTarget
+    /// 项目列表排序方式（默认按最近活跃）
+    public var projectSortOrder: ProjectSortOrder
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -166,7 +198,8 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
         disableQuickEntryHotKey: Bool = false,
         language: AppLanguage = .system,
         chatFontSize: ChatFontSize = .medium,
-        notificationOpensIn: NotificationOpenTarget = .mainWindow
+        notificationOpensIn: NotificationOpenTarget = .mainWindow,
+        projectSortOrder: ProjectSortOrder = .recentActivity
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableSelectionPopup = enableSelectionPopup
@@ -184,6 +217,7 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
         self.language = language
         self.chatFontSize = chatFontSize
         self.notificationOpensIn = notificationOpensIn
+        self.projectSortOrder = projectSortOrder
     }
 
     public init(from decoder: Decoder) throws {
@@ -204,6 +238,7 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
         chatFontSize = try c.decodeIfPresent(ChatFontSize.self, forKey: .chatFontSize) ?? .medium
         notificationOpensIn = try c.decodeIfPresent(NotificationOpenTarget.self, forKey: .notificationOpensIn) ?? .mainWindow
+        projectSortOrder = try c.decodeIfPresent(ProjectSortOrder.self, forKey: .projectSortOrder) ?? .recentActivity
     }
 }
 

@@ -32,10 +32,9 @@ extension AppState {
         return sortedConversationItems.filter { visibleIds.contains($0.connection.id) }
     }
 
-    /// 受服务器筛选约束的活跃项目列表
+    /// 受服务器筛选约束的活跃项目列表（与 iOS 共用 HomeFilterState + 统一排序）
     var filteredActiveProjectItems: [ServerProjectItem<ConversationModels>] {
-        let visibleIds = Set(filteredConnections.map(\.id))
-        return pool.activeProjectItems().filter { visibleIds.contains($0.connection.id) }
+        homeFilter.activeProjectItems(in: pool, order: clientPreferences.projectSortOrder)
     }
 
     /// 受服务器筛选约束的已归档项目列表

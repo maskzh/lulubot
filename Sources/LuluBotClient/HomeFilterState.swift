@@ -30,6 +30,15 @@ public final class HomeFilterState {
         return connections.filter { $0.id == serverId }
     }
 
+    /// 按当前服务器筛选与指定排序方式返回跨服活跃项目列表（Mac 与 iOS 共用）
+    public func activeProjectItems<Models: ServerConversationModels>(
+        in pool: ServerConnectionPool<Models>,
+        order: ProjectSortOrder
+    ) -> [ServerProjectItem<Models>] {
+        let visibleIds = Set(filteredConnections(from: pool.connections).map(\.id))
+        return pool.sortedActiveProjectItems(order: order).filter { visibleIds.contains($0.connection.id) }
+    }
+
     /// 按当前服务器筛选统计私聊对话未读总数
     public func chatUnreadCount<Models: ServerConversationModels>(
         in connections: [ServerConnection<Models>]

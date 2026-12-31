@@ -292,6 +292,15 @@ final class MobileState {
         updateAddresses(addresses.filter { ServerIdentifier.normalize($0) != id })
     }
 
+    /// 切换项目列表排序方式并持久化到本地偏好
+    func setProjectSortOrder(_ order: ProjectSortOrder) {
+        guard clientPreferences.projectSortOrder != order else { return }
+        var updated = clientPreferences
+        updated.projectSortOrder = order
+        clientPreferences = updated
+        preferencesStore.save(updated)
+    }
+
     /// 收到 `willEnterForegroundNotification`：按各连接独立状态机决定重连，仅回前台时重置一次 tailnet 转发口
     func handleWillEnterForeground() {
         var targets: [ServerConnection<ConversationModels>] = []
