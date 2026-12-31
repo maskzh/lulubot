@@ -90,7 +90,7 @@ extension MainSection {
     /// 侧栏分段切换器图标
     var sidebarSymbol: String {
         switch self {
-        case .chats: return "bubble.left.and.bubble.right"
+        case .chats: return "bubble.left"
         case .projects: return "folder"
         case .artifacts: return "square.grid.2x2"
         }
