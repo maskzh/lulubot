@@ -224,7 +224,7 @@ public struct ThreadSwitcherList: View {
             if item.unreadCount > 0 {
                 Text("\(item.unreadCount)")
                     .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(BrandTheme.accent)
+                    .foregroundStyle(.primary)
             }
             if item.thread.id == currentThreadId {
                 Image(systemName: "checkmark")

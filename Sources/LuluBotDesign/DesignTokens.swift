@@ -67,10 +67,10 @@ private func pt(_ macPoints: CGFloat) -> CGFloat {
 }
 
 public enum DS {
-    /// 状态语义色（对齐 Apple HIG：只用系统色，自动适配明暗与增强对比度；进行中用主前景黑 / 白，红 = 错误 / 破坏 / 通知，橙 = 警告 / 需要注意，绿 = 成功 / 在线，蓝 = 提示信息）
+    /// 状态语义色（对齐 Apple HIG：只用系统色，自动适配明暗与增强对比度；进行中用品牌色，红 = 错误 / 破坏 / 通知，橙 = 警告 / 需要注意，绿 = 成功 / 在线，蓝 = 提示信息）
     public enum StatusColor {
-        /// 工作中 / 执行中 / 运行中：主前景色（浅色黑、深色白，靠呼吸动画表达「在跑」，不额外占用彩色；绿色留给「可用 / 成功」）
-        public static let working: Color = .primary
+        /// 工作中 / 执行中 / 运行中：品牌色（Bot 正在推进你的任务，与品牌色「推进」语义一致；配呼吸动画，绿色留给「可用 / 成功」）
+        public static let working: Color = BrandTheme.accent
         /// 阻塞等待用户处理或告警：橙色
         public static let blocked: Color = .orange
         /// 失败 / 异常：红色

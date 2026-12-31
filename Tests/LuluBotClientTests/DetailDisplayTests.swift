@@ -52,14 +52,14 @@ struct DetailDisplayTests {
         #expect(ScheduleSessionBadge.make(from: idle) == nil)
     }
 
-    @Test("BotRuntimeState 圆点颜色统一走 DS.StatusColor，不占用品牌色")
+    @Test("BotRuntimeState 圆点颜色统一走 DS.StatusColor，工作中用品牌色表示「正在推进」")
     func runtimeStateUsesStatusColors() {
         #expect(BotRuntimeState.working.color == DS.StatusColor.working)
         #expect(BotRuntimeState.running.color == DS.StatusColor.working)
         #expect(BotRuntimeState.blocked.color == DS.StatusColor.blocked)
         #expect(BotRuntimeState.idle.color == DS.StatusColor.idle)
         #expect(BotRuntimeState.offline.color == DS.StatusColor.offline)
-        #expect(DS.StatusColor.working != BrandTheme.accent)
+        #expect(DS.StatusColor.working == BrandTheme.accent)
     }
 
     @Test("共享 RoleBadge：项目负责人 / 成员文案与身份档位")
