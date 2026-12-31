@@ -17,12 +17,12 @@ public struct BotScheduleBadge: View {
     public var body: some View {
         if enabledCount > 0 || alertLevel != nil {
             HStack(spacing: DS.Spacing.xxs) {
-                Image(systemName: enabledCount > 0 ? "clock.fill" : "clock.badge.exclamationmark.fill")
-                    .font(.caption2.weight(.semibold))
+                Image(systemName: enabledCount > 0 ? "clock" : "clock.badge.exclamationmark.fill")
+                    .font(.caption2.weight(.medium))
                     .frame(height: DS.FontSize.xs)
                 if enabledCount > 0 {
                     Text("\(enabledCount)")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .font(.caption2.weight(.medium).monospacedDigit())
                 }
             }
             .foregroundStyle(foregroundStyle)
@@ -33,7 +33,7 @@ public struct BotScheduleBadge: View {
         }
     }
 
-    /// 正常态为信息中性灰，告警态整枚单色（error 红、warning 橙）
+    /// 正常态为信息中性灰（镂空图标 + 中等字重，与模型标签同一轻重），告警态整枚单色（error 红、warning 橙）
     private var foregroundStyle: AnyShapeStyle {
         switch alertLevel {
         case .error: return AnyShapeStyle(DS.StatusColor.error)
@@ -65,11 +65,11 @@ public struct BotThreadBadge: View {
     public var body: some View {
         if openCount > 1 {
             HStack(spacing: DS.Spacing.xxs) {
-                Image(systemName: "bubble.left.fill")
-                    .font(.caption2.weight(.semibold))
+                Image(systemName: "bubble.left")
+                    .font(.caption2.weight(.medium))
                     .frame(height: DS.FontSize.xs)
                 Text("\(openCount)")
-                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .font(.caption2.weight(.medium).monospacedDigit())
             }
             .foregroundStyle(hasOtherActivity ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.secondary))
             .padding(.horizontal, DS.Spacing.sm)
