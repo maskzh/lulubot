@@ -27,7 +27,13 @@ struct SidebarProjectParentRow: View {
         HStack(spacing: 0) {
             Button(action: onToggleExpand) {
                 HStack(spacing: DS.Spacing.xs) {
-                    ProjectTreeHeaderLabel(data: data, isExpanded: isExpanded)
+                    ProjectTreeHeaderLabel(
+                        data: data,
+                        isExpanded: isExpanded,
+                        avatarSize: DS.Avatar.sm,
+                        avatarColumnWidth: SidebarMetrics.projectTreeAvatarSize,
+                        avatarSpacing: DS.Spacing.md
+                    )
                     Spacer(minLength: DS.Spacing.xs)
                 }
                 .padding(.leading, SidebarMetrics.rowHorizontalPadding)

@@ -614,7 +614,7 @@ struct SidebarTableControllerTests {
         #expect(!treeSource.contains("projectTreeChevronWidth"))
         #expect(!treeSource.contains("projectTreeIndent"))
         #expect(!treeSource.contains("ProjectIcon"))
-        #expect(treeSource.contains("ProjectTreeHeaderLabel(data: data, isExpanded: isExpanded)"))
+        #expect(treeSource.contains("avatarColumnWidth: SidebarMetrics.projectTreeAvatarSize"))
         #expect(!treeSource.contains("isHovering || !isExpanded"))
         #expect(treeSource.contains("rotationEffect(.degrees(isExpanded ? 90 : 0))"))
         #expect(treeSource.contains(".padding(.trailing, DS.Spacing.xs)"))

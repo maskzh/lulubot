@@ -268,6 +268,8 @@ struct BotListView: View {
                 }
             }
             .listStyle(.sidebar)
+            // sidebar 样式自带左右内容缩进，归零后由行内边距对齐「对话」列表的左右边缘
+            .contentMargins(.horizontal, 0, for: .scrollContent)
             .onChange(of: projectTree.revealTarget, initial: true) { _, target in
                 guard let target else { return }
                 projectTree.revealTarget = nil

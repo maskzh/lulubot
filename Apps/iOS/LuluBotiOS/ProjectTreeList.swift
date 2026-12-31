@@ -42,7 +42,13 @@ struct ProjectTreeParentRow: View {
 
     var body: some View {
         HStack(spacing: DS.Spacing.xs) {
-            ProjectTreeHeaderLabel(data: data, isExpanded: isExpanded)
+            ProjectTreeHeaderLabel(
+                data: data,
+                isExpanded: isExpanded,
+                avatarSize: DS.Avatar.md,
+                avatarColumnWidth: DS.Avatar.xl,
+                avatarSpacing: DS.Spacing.lg
+            )
             Spacer(minLength: DS.Spacing.xs)
             if let serverName {
                 Text(serverName)
@@ -65,7 +71,7 @@ struct ProjectTreeParentRow: View {
             Button { onNewThread(bot) } label: {
                 Image(systemName: "plus")
                     .font(.system(size: Self.plusIconSize, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
                     .frame(width: Self.accessoryHitWidth, height: Self.accessoryHitSize)
                     .contentShape(Rectangle())
             }
@@ -77,7 +83,6 @@ struct ProjectTreeParentRow: View {
                 iconSize: Self.plusIconSize,
                 hitSize: Self.accessoryHitWidth,
                 accessibilityLabel: L("新建会话", "New Session"),
-                isSecondary: true,
                 menu: { ProjectNewThreadMenu.model(members: members, remoteFiles: remoteFiles) { bot in onNewThread(bot) } }
             )
         }

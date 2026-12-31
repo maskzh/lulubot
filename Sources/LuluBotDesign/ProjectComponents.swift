@@ -83,7 +83,7 @@ public enum ArtifactMoreMenu {
     }
 }
 
-/// 项目名旁「有等你确认的会话」静态橙点（项目不再使用图标，只靠它提示待确认）
+/// 项目名旁「有等你确认的会话」静态橙点（项目图标为负责人头像，待确认只靠它提示）
 public struct ProjectWaitingDot: View {
     public init() {}
     public var body: some View {
@@ -181,14 +181,35 @@ public enum ProjectArchivePrompt {
     public static let confirmTitle = L("归档", "Archive")
 }
 
-/// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：项目名 + 等你确认橙点 + 折叠时的项目未读数
+/// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：负责人头像作项目图标 + 项目名 + 等你确认橙点 + 折叠时的项目未读数 + 定时任务标签；
+/// 头像在与会话行头像同宽的列内居中，项目名与会话标题同列对齐
 public struct ProjectTreeHeaderLabel: View, Equatable {
     let data: ProjectListItemData
     let isExpanded: Bool
+    /// 负责人头像尺寸（比会话行头像小一档，靠尺寸区分层级）
+    let avatarSize: CGFloat
+    /// 头像列宽（等于会话行头像尺寸）
+    let avatarColumnWidth: CGFloat
+    /// 头像列与项目名间距（等于会话行头像与标题间距）
+    let avatarSpacing: CGFloat
 
-    public init(data: ProjectListItemData, isExpanded: Bool) {
+    public init(
+        data: ProjectListItemData,
+        isExpanded: Bool,
+        avatarSize: CGFloat,
+        avatarColumnWidth: CGFloat,
+        avatarSpacing: CGFloat
+    ) {
         self.data = data
         self.isExpanded = isExpanded
+        self.avatarSize = avatarSize
+        self.avatarColumnWidth = avatarColumnWidth
+        self.avatarSpacing = avatarSpacing
+    }
+
+    /// 项目负责人（缺失时回退成员首位）
+    private var leadBot: Bot? {
+        data.memberBots.first { $0.id == data.project.leadBotId } ?? data.memberBots.first
     }
 
     /// 项目行未读数字：展开时未读已在会话行上展示，项目行不再重复显示
@@ -197,15 +218,30 @@ public struct ProjectTreeHeaderLabel: View, Equatable {
     }
 
     public var body: some View {
-        HStack(spacing: DS.Spacing.xs) {
-            Text(data.project.name)
-                .font(DS.Typography.listTitle)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            if data.hasWaitingConfirmation { ProjectWaitingDot() }
-            // 未读红点紧跟项目名，与右侧快捷按钮保持舒适间距，长标题正常截断
-            if Self.showsUnreadBadge(unreadCount: data.unreadCount, isExpanded: isExpanded) {
-                UnreadCountBadge(count: data.unreadCount)
+        HStack(spacing: avatarSpacing) {
+            Group {
+                if let leadBot {
+                    BotAvatar(bot: leadBot, size: avatarSize)
+                } else {
+                    AvatarNeutralCircle()
+                        .frame(width: avatarSize, height: avatarSize)
+                }
+            }
+            .frame(width: avatarColumnWidth)
+            HStack(spacing: DS.Spacing.xs) {
+                Text(data.project.name)
+                    .font(DS.Typography.listTitle)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if data.hasWaitingConfirmation { ProjectWaitingDot() }
+                // 未读红点紧跟项目名，与右侧快捷按钮保持舒适间距，长标题正常截断
+                if Self.showsUnreadBadge(unreadCount: data.unreadCount, isExpanded: isExpanded) {
+                    UnreadCountBadge(count: data.unreadCount)
+                }
+                BotScheduleBadge(
+                    enabledCount: data.enabledScheduleCount,
+                    alertLevel: data.hasFailedSchedule ? .warning : nil
+                )
             }
         }
     }
