@@ -111,7 +111,7 @@ public enum ProjectMoreMenu {
     }
 }
 
-/// 制品列表「更多」菜单（Mac 与 iOS 共用：排序方式 + 类型筛选 + 多服服务器筛选）
+/// 制品列表「更多」菜单（Mac 与 iOS 共用：类型筛选 + 排序方式 + 多服服务器筛选）
 @MainActor
 public enum ArtifactMoreMenu {
     /// 构建制品页「更多」菜单
@@ -144,8 +144,8 @@ public enum ArtifactMoreMenu {
             }
         }
         var elements: [MenuElement] = [
-            .group(title: L("排序方式", "Sort By"), sortItems),
             .group(title: L("类型", "Type"), kindItems),
+            .group(title: L("排序方式", "Sort By"), sortItems),
         ]
         if let serverGroup = ListMoreMenu.serverFilterGroup(
             servers: servers,

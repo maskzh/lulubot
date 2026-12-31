@@ -187,4 +187,18 @@ struct ProjectSortingTests {
         )
         #expect(artifactMulti.elements.count == 3)
     }
+
+    @MainActor
+    @Test("ArtifactMoreMenu 类型筛选分组排在排序方式之前")
+    func artifactMoreMenuPutsTypeFirst() {
+        let menu = ArtifactMoreMenu.model(
+            selectedSort: .recentUpdated, onSelectSort: { _ in },
+            selectedKind: .all, countForKind: { _ in 0 }, onSelectKind: { _ in }
+        )
+        let titles = menu.elements.compactMap { element -> String? in
+            if case .group(let title, _) = element.content { return title }
+            return nil
+        }
+        #expect(titles == [L("类型", "Type"), L("排序方式", "Sort By")])
+    }
 }
