@@ -40,6 +40,15 @@ private enum HomeTabID: String {
     case projects
     /// 制品 Tab
     case artifacts
+
+    /// 该 Tab 顶栏搜索的范围
+    var searchScope: HomeSearchScope {
+        switch self {
+        case .chats: .chats
+        case .projects: .projects
+        case .artifacts: .artifacts
+        }
+    }
 }
 
 /// Tab 图标栅格化使用的符号字号（与系统 Tab Bar 图标视觉大小一致）
@@ -117,8 +126,8 @@ final class ConversationStackContainerController: UIViewController {
     private var projectsUnreadCount = 0
     /// 首页 Tab 注册表（顺序即底部 Tab Bar 顺序；导航栈遍历、选中识别与字号刷新都只读这里）
     private var tabEntries: [HomeTabEntry] = []
-    /// 首页原生搜索控制器（点顶栏搜索按钮时临时挂到当前根页，原地展开搜索框，结果盖在当前页上；收起后摘下）
-    private lazy var searchController: UISearchController = makeSearchController()
+    /// 各 Tab 预建的原生搜索控制器（按 Tab 范围搜索；点顶栏搜索按钮时才挂到根页，底栏原地展开，收起后摘下）
+    private var searchControllers: [HomeTabID: UISearchController] = [:]
     /// 所有 Tab 共用的服务器筛选状态
     private let filterState: HomeFilterState
     /// 首页搜索共享聚合模型（项目 / 制品 / 对话消息）
@@ -197,6 +206,9 @@ final class ConversationStackContainerController: UIViewController {
         )
         let artifacts = registerArtifactsTab()
         tabEntries = [chats, projects, artifacts]
+        for entry in tabEntries {
+            searchControllers[entry.id] = makeSearchController(scope: entry.id.searchScope)
+        }
         homeTabs.tabs = tabEntries.map(\.tab)
         // 固定为底部 Tab Bar 模式，避免 iPad 上自动切换成侧栏
         homeTabs.mode = .tabBar
@@ -291,35 +303,39 @@ final class ConversationStackContainerController: UIViewController {
         controller.navigationItem.backButtonDisplayMode = .minimal
     }
 
-    /// 顶栏搜索按钮：把搜索控制器挂到当前 Tab 根页并激活，搜索框在底栏（键盘上方）展开，结果原地覆盖当前页（不推入新页面）
+    /// 顶栏搜索按钮：把当前 Tab 的搜索控制器挂到根页并激活，搜索框在底栏（键盘上方）展开，结果原地覆盖当前页（不推入新页面）
     private func openSearch() {
         let nav = activeNavigationController
-        guard let page = nav.viewControllers.first, !searchController.isActive else { return }
-        if page.navigationItem.searchController !== searchController {
-            detachSearch()
+        guard let entry = tabEntries.first(where: { $0.navigationController === nav }),
+              let controller = searchControllers[entry.id],
+              !controller.isActive else { return }
+        let page = entry.rootController
+        if page.navigationItem.searchController !== controller {
             page.navigationItem.preferredSearchBarPlacement = .integrated
             page.definesPresentationContext = true
-            page.navigationItem.searchController = searchController
+            page.navigationItem.searchController = controller
             // 搜索框放进导航栈底部工具栏，由系统在激活时贴到键盘上方
             page.toolbarItems = [page.navigationItem.searchBarPlacementBarButtonItem]
         }
         nav.setToolbarHidden(false, animated: false)
-        searchController.isActive = true
+        // 搜索期间隐藏 Tab Bar，避免收起键盘后底栏搜索框与 Tab Bar 重叠
+        homeTabs.setTabBarHidden(true, animated: true)
+        controller.isActive = true
     }
 
-    /// 从根页摘下搜索控制器与底栏搜索框，页面恢复原样
-    private func detachSearch() {
-        for nav in allNavigationControllers {
-            guard let root = nav.viewControllers.first, root.navigationItem.searchController === searchController else { continue }
-            root.toolbarItems = nil
-            root.navigationItem.searchController = nil
-            nav.setToolbarHidden(true, animated: false)
+    /// 从根页摘下搜索控制器与底栏搜索框，页面与 Tab Bar 恢复原样
+    private func detachSearch(_ controller: UISearchController) {
+        for entry in tabEntries where entry.rootController.navigationItem.searchController === controller {
+            entry.rootController.toolbarItems = nil
+            entry.rootController.navigationItem.searchController = nil
+            entry.navigationController.setToolbarHidden(true, animated: false)
         }
+        homeTabs.setTabBarHidden(false, animated: true)
     }
 
-    /// 首页搜索控制器：结果页复用 `HomeSearchView`，查询词与共享 `searchModel` 双向同步
-    private func makeSearchController() -> UISearchController {
-        let results = UIHostingController(rootView: makeSearchRootView())
+    /// 某个 Tab 的搜索控制器：结果页复用 `HomeSearchView` 并限定范围，查询词与共享 `searchModel` 双向同步
+    private func makeSearchController(scope: HomeSearchScope) -> UISearchController {
+        let results = UIHostingController(rootView: makeSearchRootView(scope: scope))
         results.view.backgroundColor = DS.Surface.pageBackgroundUIColor
         let controller = UISearchController(searchResultsController: results)
         controller.searchResultsUpdater = self
@@ -329,7 +345,7 @@ final class ConversationStackContainerController: UIViewController {
         controller.hidesNavigationBarDuringPresentation = false
         controller.searchBar.autocapitalizationType = .none
         controller.searchBar.autocorrectionType = .no
-        controller.searchBar.placeholder = HomeSearchView.placeholder
+        controller.searchBar.placeholder = scope.placeholder
         return controller
     }
 
@@ -419,15 +435,19 @@ final class ConversationStackContainerController: UIViewController {
             projects: filterState.projectUnreadCount(in: state.connections)
         )
         installDraftThreadCallbacks()
-        if searchController.isActive, searchController.searchBar.text != searchModel.query {
-            searchController.searchBar.text = searchModel.query
+        for controller in searchControllers.values where controller.isActive
+            && controller.searchBar.text != searchModel.query {
+            controller.searchBar.text = searchModel.query
         }
 
         if typeSizeChanged {
             for entry in tabEntries {
                 entry.updateDynamicTypeSize(dynamicTypeSize)
             }
-            (searchController.searchResultsController as? UIHostingController<AnyView>)?.rootView = makeSearchRootView()
+            for (id, controller) in searchControllers {
+                (controller.searchResultsController as? UIHostingController<AnyView>)?.rootView =
+                    makeSearchRootView(scope: id.searchScope)
+            }
             for vc in cachedControllers.values where isInNavigationStack(vc) {
                 vc.updateDynamicTypeSize(dynamicTypeSize)
             }
@@ -858,9 +878,10 @@ final class ConversationStackContainerController: UIViewController {
         )
     }
 
-    private func makeSearchRootView() -> AnyView {
+    private func makeSearchRootView(scope: HomeSearchScope) -> AnyView {
         AnyView(
             HomeSearchView(
+                scope: scope,
                 state: state,
                 filter: filterState,
                 search: searchModel,
@@ -1112,6 +1133,6 @@ extension ConversationStackContainerController: UISearchResultsUpdating, UISearc
     /// 收起搜索时清空查询词并摘下搜索框，顶栏恢复原有按钮
     func didDismissSearchController(_ searchController: UISearchController) {
         if !searchModel.query.isEmpty { searchModel.query = "" }
-        detachSearch()
+        detachSearch(searchController)
     }
 }

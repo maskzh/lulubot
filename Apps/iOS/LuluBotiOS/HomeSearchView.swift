@@ -3,8 +3,28 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 首页搜索 Tab：对活跃项目、制品与会话消息统一搜索，点击结果直接进入项目、制品或定位消息
+/// 首页搜索范围：各 Tab 只搜自己的内容
+enum HomeSearchScope {
+    /// 对话 Tab：搜会话消息
+    case chats
+    /// 项目 Tab：搜活跃项目
+    case projects
+    /// 制品 Tab：搜制品
+    case artifacts
+
+    /// 搜索框占位文案
+    var placeholder: String {
+        switch self {
+        case .chats: L("搜索对话", "Search Chats")
+        case .projects: L("搜索项目", "Search Projects")
+        case .artifacts: L("搜索制品", "Search Artifacts")
+        }
+    }
+}
+
+/// 首页搜索结果：按所在 Tab 的范围搜索会话消息、活跃项目或制品，点击结果直接定位消息、进入项目或预览制品
 struct HomeSearchView: View {
+    let scope: HomeSearchScope
     @Bindable var state: MobileState
     @Bindable var filter: HomeFilterState
     @Bindable var search: HomeSearchModel<ConversationModels>
@@ -13,19 +33,16 @@ struct HomeSearchView: View {
     let onOpenProject: (ServerConnection<ConversationModels>, String) -> Void
     let onOpenArtifact: (ArtifactEntry<ConversationModels>) -> Void
 
-    /// 搜索框占位文案
-    static let placeholder = L("搜索对话、项目与制品", "Search Chats, Projects & Artifacts")
-
     private var connections: [ServerConnection<ConversationModels>] { state.connections }
     private var activeServerFilterId: String? { filter.activeServerId(in: connections) }
 
     var body: some View {
         let trimmedQuery = search.trimmedQuery
         let isSearchActive = search.isSearchActive
-        let projects = search.matchedProjects
-        let artifacts = search.matchedArtifacts
-        let resultGroups = search.messageGroups
-        let isAwaitingResults = search.isAwaitingMessageResults
+        let projects = scope == .projects ? search.matchedProjects : []
+        let artifacts = scope == .artifacts ? search.matchedArtifacts : []
+        let resultGroups = scope == .chats ? search.messageGroups : []
+        let isAwaitingResults = scope == .chats && search.isAwaitingMessageResults
 
         List {
             if isSearchActive {
@@ -75,21 +92,7 @@ struct HomeSearchView: View {
         .background(DS.Surface.pageBackground)
         .scrollDismissesKeyboard(.interactively)
         .overlay {
-            if !isSearchActive {
-                let descriptionText: String = if let activeServerFilterId {
-                    L(
-                        "在「\(state.serverTitle(for: activeServerFilterId))」中搜索对话消息、项目与制品",
-                        "Search chats, messages, projects and artifacts in \(state.serverTitle(for: activeServerFilterId))"
-                    )
-                } else {
-                    L("搜索对话消息、项目与制品", "Search chats, messages, projects and artifacts")
-                }
-                ContentUnavailableView(
-                    L("搜索", "Search"),
-                    systemImage: "magnifyingglass",
-                    description: Text(descriptionText)
-                )
-            } else if projects.isEmpty && artifacts.isEmpty && resultGroups.isEmpty {
+            if isSearchActive && projects.isEmpty && artifacts.isEmpty && resultGroups.isEmpty {
                 if isAwaitingResults {
                     ProgressView()
                 } else {
@@ -98,6 +101,8 @@ struct HomeSearchView: View {
             }
         }
         .task(id: search.searchKey) {
+            // 只有对话范围需要向服务端发起消息搜索
+            guard scope == .chats else { return }
             await search.update()
         }
     }
