@@ -390,7 +390,7 @@ struct ConversationTopBar: View {
            target.thread.status == .open {
             finishSection.append(.action(
                 title: L("完成", "Complete"),
-                icon: .systemImage("flag.checkered")
+                icon: .systemImage("checkmark")
             ) {
                 Task { @MainActor in _ = await connection.session.closeThread(threadId: target.thread.id) }
             })

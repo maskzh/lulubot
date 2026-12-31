@@ -436,7 +436,7 @@ enum ProjectThreadRowMenu {
         }
         var finishSection: [MenuElement] = []
         if ProjectWindowThreadRow.supportsQuickComplete(row: row, isProjectActive: isProjectActive) {
-            finishSection.append(.action(title: L("完成", "Complete"), icon: .systemImage("flag.checkered")) {
+            finishSection.append(.action(title: L("完成", "Complete"), icon: .systemImage("checkmark")) {
                 Task { @MainActor in _ = await connection.session.closeThread(threadId: row.thread.id) }
             })
         }
