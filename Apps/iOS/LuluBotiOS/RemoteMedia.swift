@@ -14,7 +14,7 @@ private final class RemoteMediaDecodeSignal {
 }
 
 /// iOS 端的远程文件展示与统一媒体预览：
-/// - 按 `MediaPreviewRouter` 分派：外链交由系统打开，Markdown 走 `.pageSheet` 原生 `MarkdownFilePreviewSheet`（超大或非 UTF-8 回退 QuickLook），图片与其余文件走 `.pageSheet` 模态原生 `QLPreviewController`（不卸载底层对话页，消除退场闪屏）
+/// - 按 `MediaPreviewRouter` 分派：外链交由系统打开，Markdown 走 `.pageSheet` 原生 `MarkdownFilePreviewSheet`（超大或非 UTF-8 回退 QuickLook），图片与其余文件走 `.overFullScreen` 全屏原生 `QLPreviewController`（不卸载底层对话页，消除退场闪屏）
 /// - 头像与内联图片全程走后台 ImageIO 降采样解码与有界内存缓存，主线程零磁盘 I/O
 @MainActor
 enum RemoteMedia {
@@ -298,12 +298,12 @@ enum RemoteMedia {
         presenter.present(controller, animated: true)
     }
 
-    /// 以 `.pageSheet` 弹出单文件原生 `QLPreviewController`
+    /// 以 `.overFullScreen` 全屏弹出单文件原生 `QLPreviewController`
     private static func presentQuickLook(localURL: URL) {
         presentQuickLook(items: [QuickLookItem(url: localURL)])
     }
 
-    /// 以 `.pageSheet` 弹出原生 `QLPreviewController`（支持多条目与起始下标），避免默认 `.fullScreen` 卸载底层聊天页引起关闭闪屏
+    /// 以 `.overFullScreen` 全屏弹出原生 `QLPreviewController`（支持多条目与起始下标），既全屏展示又不卸载底层聊天页避免关闭闪屏
     private static func presentQuickLook(items: [QuickLookItem], startIndex: Int = 0) {
         guard !items.isEmpty, let presenter = topViewController() else { return }
         dismissActiveKeyboard()
@@ -313,7 +313,7 @@ enum RemoteMedia {
         }
         activePreview = coordinator
         let controller = QLPreviewController()
-        controller.modalPresentationStyle = .pageSheet
+        controller.modalPresentationStyle = .overFullScreen
         controller.dataSource = coordinator
         controller.delegate = coordinator
         controller.currentPreviewItemIndex = min(max(startIndex, 0), items.count - 1)
