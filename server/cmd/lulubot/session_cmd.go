@@ -27,8 +27,8 @@ const (
   lulubot surface list [--bot <Bot>]                                列出交互卡片
   lulubot surface submit <卡片ID> <动作名> [--data JSON] [--context JSON] 提交卡片动作
   lulubot surface dismiss <卡片ID>                                  关闭卡片
-  lulubot subagent list [--bot <Bot>]                               列出编码子代理
-  lulubot subagent stop <子代理名称>                                停止编码子代理
+  lulubot subagent list [--bot <Bot>]                               列出子代理
+  lulubot subagent stop <子代理名称>                                停止子代理
 `
 	// taskIDWidth chat history 输出中任务 ID 的最大展示宽度。
 	taskIDWidth = 18
@@ -580,7 +580,7 @@ func runSubagentList(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if count == 0 {
-		_, _ = fmt.Fprintln(stdout, "没有编码子代理")
+		_, _ = fmt.Fprintln(stdout, "没有子代理")
 	}
 	return exitCodeOK
 }

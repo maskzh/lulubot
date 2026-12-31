@@ -14,7 +14,7 @@ public enum BotToolGroup: String, Codable, CaseIterable, Hashable, Sendable, Ide
     case artifacts
     /// 原生持久化定时任务（schedule_*）
     case schedules
-    /// 编码子代理编排（subagent_*）
+    /// 子代理编排（subagent_*）
     case subagents
     /// 苹果服务（提醒事项、日历、备忘录、快捷指令、剪贴板与打开应用/链接）
     case appleServices

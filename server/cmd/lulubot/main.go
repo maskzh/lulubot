@@ -63,7 +63,7 @@ const cliUsage = `用法：
   lulubot task <retry|cancel> <任务ID>                                                                                 重试或取消任务
   lulubot chat <history|search|stop|read|unread|pin|unpin|open-rex> ...                                                会话历史、搜索、状态与 Rex 操作
   lulubot surface <list|submit|dismiss> ...                                                                            交互卡片查看与操作
-  lulubot subagent <list|stop> ...                                                                                     编码子代理查看与停止
+  lulubot subagent <list|stop> ...                                                                                     子代理查看与停止
   lulubot schedule <list|create|update|run|enable|disable|delete> ...                                                  定时任务管理
   lulubot tailnet <status|peers|logout>                                                                                内嵌 Tailscale 节点管理
   lulubot artifact <list|delete> ...                                                                                    制品管理

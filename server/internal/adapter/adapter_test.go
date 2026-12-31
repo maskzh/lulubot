@@ -482,7 +482,7 @@ func TestLaunchCommandSessionIDPlaceholders(t *testing.T) {
 		t.Fatalf("Pi 恢复应使用 --session 恢复绑定会话 ID: %v", piResume)
 	}
 
-	// 编码子代理：剥离所有会话绑定参数
+	// 子代理：剥离所有会话绑定参数
 	stripped := StripSessionBindingArguments([]string{
 		"claude", "--permission-mode", "auto",
 		"--session-id", "{session_id}",

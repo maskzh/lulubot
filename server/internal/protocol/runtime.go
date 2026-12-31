@@ -67,7 +67,7 @@ type BotActivity struct {
 	UpdatedAt   Timestamp `json:"updatedAt"`
 }
 
-// SubagentTerminalInfo 编码子代理终端快照。
+// SubagentTerminalInfo 子代理终端快照。
 type SubagentTerminalInfo struct {
 	Elapsed           *SubagentElapsed `json:"elapsed,omitempty"`
 	Name              string           `json:"name"`

@@ -17,7 +17,7 @@ import (
 const (
 	// eventStreamReconnectDelay herdr 事件流意外断开后的重连退避时长。
 	eventStreamReconnectDelay = time.Second
-	// subagentTerminalPrefix 编码子代理终端名前缀。
+	// subagentTerminalPrefix 子代理终端名前缀。
 	subagentTerminalPrefix = "sub-"
 	// authBlockedGraceDuration auth 类阻塞先等 Agent 自行完成登录的宽限时长（与 Swift selfResolvingGrace=30s 一致）。
 	authBlockedGraceDuration = 30 * time.Second

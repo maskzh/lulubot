@@ -462,11 +462,11 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				return backend.ScheduleDelete(ctx, scope, id)
 			},
 		},
-		// 编码子代理编排（herdr-core）
+		// 子代理编排（herdr-core）
 		{
 			Name:        "subagent_start",
 			Group:       protocol.ToolGroupSubagents,
-			Description: "通过 herdr-core 在指定代码仓库目录启动一个独立的编码子代理（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。短任务可用 subagent_wait 等待；耗时任务建议传 async=true 与 task_id，启动后即可 reply 释放主会话，子代理完成、阻塞或退出时会自动写入共享板并唤醒你。",
+			Description: "通过 herdr-core 在指定代码仓库目录启动一个独立的子代理（claude-code / codex / agy 等），自动处理目录信任并投递初始任务（不会向目标仓库写入 Lulu Bot 配置文件）。短任务可用 subagent_wait 等待；耗时任务建议传 async=true 与 task_id，启动后即可 reply 释放主会话，子代理完成、阻塞或退出时会自动写入共享板并唤醒你。",
 			Properties: map[string]map[string]any{
 				"cwd":     strProp("目标代码仓库或工作目录路径（支持 ~）"),
 				"task":    strProp("派发给子代理的清晰编码/排查/评审任务说明（包含范围与验收标准）"),
@@ -528,7 +528,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "subagent_list",
 			Group:       protocol.ToolGroupSubagents,
-			Description: "列出当前 Bot 启动的所有编码子代理（ID、所用 Agent、工作目录与实时状态）。",
+			Description: "列出当前 Bot 启动的所有子代理（ID、所用 Agent、工作目录与实时状态）。",
 			Properties: map[string]map[string]any{
 				"include_finished": boolProp("是否包含已结束的子代理，默认 true"),
 			},

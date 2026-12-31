@@ -15,7 +15,7 @@ import (
 	rt "github.com/maskzh/lulubot/server/internal/runtime"
 )
 
-// MCP 编码子代理工具约束常量。
+// MCP 子代理工具约束常量。
 const (
 	// minSubagentWaitSeconds subagent_wait 允许的最小超时秒数。
 	minSubagentWaitSeconds = 5
@@ -31,7 +31,7 @@ const (
 	maxMultiSubagentTailLines = 40
 )
 
-// --- 编码子代理 MCP 工具（subagent_*） ---
+// --- 子代理 MCP 工具（subagent_*） ---
 
 func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller mcp.Caller, params mcp.SubagentStartParams) (string, error) {
 	if err := b.validateCaller(caller); err != nil {
@@ -201,7 +201,7 @@ func formatSubagentStartReply(termName string, agent protocol.ExternalAgent, mod
 	} else if effortDisplay == "" {
 		effortDisplay = "默认"
 	}
-	return fmt.Sprintf("已启动编码子代理：\n- id: %s\n- agent: %s (%s)\n- model: %s\n- effort: %s\n- cwd: %s\n- status: 运行中（已投递初始任务）\n\n接下来可用 `subagent_wait` 等待完成或阻塞并获取输出，`subagent_send` 追问或纠偏，完成后调用 `subagent_stop` 清理。", termName, agent.Name, agent.ID, modelDisplay, effortDisplay, resolvedCWD)
+	return fmt.Sprintf("已启动子代理：\n- id: %s\n- agent: %s (%s)\n- model: %s\n- effort: %s\n- cwd: %s\n- status: 运行中（已投递初始任务）\n\n接下来可用 `subagent_wait` 等待完成或阻塞并获取输出，`subagent_send` 追问或纠偏，完成后调用 `subagent_stop` 清理。", termName, agent.Name, agent.ID, modelDisplay, effortDisplay, resolvedCWD)
 }
 
 func (b *engineMCPBackend) SubagentModels(ctx context.Context, caller mcp.Caller, agentID string) (string, error) {

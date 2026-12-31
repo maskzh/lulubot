@@ -13,7 +13,7 @@ const (
 	ThreadKindDefault = "default"
 	// ThreadKindUser 用户新建的会话。
 	ThreadKindUser = "user"
-	// ThreadKindDispatch Bot 协作派单新建的会话。
+	// ThreadKindDispatch 协作派单新建的会话。
 	ThreadKindDispatch = "dispatch"
 	// ThreadKindSchedule 独立定时任务会话。
 	ThreadKindSchedule = "schedule"

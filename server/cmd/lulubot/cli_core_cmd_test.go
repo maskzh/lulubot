@@ -180,7 +180,7 @@ func TestCLICoreCommands(t *testing.T) {
 	}
 	assertCLIOK(t, "surface", "submit", "sf-1", "confirm", "--data", `{"ok":true}`)
 	assertCLIOK(t, "surface", "dismiss", "sf-1")
-	if out := assertCLIOK(t, "subagent", "list"); !strings.Contains(out, "没有编码子代理") {
+	if out := assertCLIOK(t, "subagent", "list"); !strings.Contains(out, "没有子代理") {
 		t.Fatalf("subagent list 输出不符: %q", out)
 	}
 

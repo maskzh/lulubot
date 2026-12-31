@@ -50,7 +50,7 @@ const (
 	ToolGroupCollaboration = "collaboration"
 	// ToolGroupSchedules 原生定时任务工具组。
 	ToolGroupSchedules = "schedules"
-	// ToolGroupSubagents 编码子代理编排工具组。
+	// ToolGroupSubagents 子代理编排工具组。
 	ToolGroupSubagents = "subagents"
 	// ToolGroupMemory 长期记忆工具组。
 	ToolGroupMemory = "memory"

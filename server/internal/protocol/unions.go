@@ -287,7 +287,7 @@ const (
 	NotifyKindQuestion = "question"
 	// NotifyKindBlocked Bot 主会话阻塞等待确认通知。
 	NotifyKindBlocked = "blocked"
-	// NotifyKindSubagentBlocked 编码子代理阻塞通知。
+	// NotifyKindSubagentBlocked 子代理阻塞通知。
 	NotifyKindSubagentBlocked = "subagentBlocked"
 	// NotifyKindScheduleFailed 定时任务触发失败通知。
 	NotifyKindScheduleFailed = "scheduleFailed"

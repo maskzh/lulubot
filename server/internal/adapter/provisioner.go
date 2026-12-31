@@ -518,7 +518,7 @@ func LaunchCommand(thread protocol.Thread, bot protocol.Bot, agent protocol.Exte
 	return out
 }
 
-// SubagentLaunchOptions 编码子代理启动命令的可选参数（支持透传 model 与 effort）。
+// SubagentLaunchOptions 子代理启动命令的可选参数（支持透传 model 与 effort）。
 type SubagentLaunchOptions struct {
 	// Model 可选模型 ID；非空时为对应 Agent 透传 --model 参数。
 	Model string
@@ -526,7 +526,7 @@ type SubagentLaunchOptions struct {
 	Effort string
 }
 
-// SubagentLaunchCommand 为编码子代理生成启动命令：去掉主会话绑定参数、仅追加目录信任与可选模型/思考等级参数。
+// SubagentLaunchCommand 为子代理生成启动命令：去掉主会话绑定参数、仅追加目录信任与可选模型/思考等级参数。
 func SubagentLaunchCommand(agent protocol.ExternalAgent, cwd string, opts SubagentLaunchOptions) []string {
 	argv := StripSessionBindingArguments(agent.Command)
 	if len(argv) == 0 {
@@ -802,7 +802,7 @@ func installAgyPlugin(servers map[string]MCPServerSpec, workspace string, recall
 	if err := writeJSONPretty(filepath.Join(dir, "plugin.json"), map[string]any{
 		"name":        AgyPluginName,
 		"version":     "1.0.0",
-		"description": "Lulu Bot：Bot 协作、回传结果、过程状态与 memory",
+		"description": "Lulu Bot：协作、回传结果、过程状态与 memory",
 	}); err != nil {
 		return err
 	}

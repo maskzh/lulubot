@@ -13,7 +13,7 @@ import (
 	"github.com/maskzh/lulubot/server/internal/util"
 )
 
-// 异步编码子代理挂板回报相关常量。
+// 异步子代理挂板回报相关常量。
 const (
 	// subagentBoardTailLines 异步子代理触发上板时默认读取的终端尾部行数。
 	subagentBoardTailLines = 40
@@ -914,7 +914,7 @@ func truncateRunesTail(text string, limit int) string {
 
 func formatSubagentBoardReport(info protocol.SubagentTerminalInfo, headline, summaryLabel, summary string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "异步编码子代理 `%s`（%s · cwd: %s）%s。", info.Name, info.AgentID, info.CWD, headline)
+	fmt.Fprintf(&b, "异步子代理 `%s`（%s · cwd: %s）%s。", info.Name, info.AgentID, info.CWD, headline)
 	if info.Status.Blocked != nil {
 		msg := "等待输入或授权"
 		if info.Status.Blocked.Message != nil && strings.TrimSpace(*info.Status.Blocked.Message) != "" {

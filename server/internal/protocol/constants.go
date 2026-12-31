@@ -149,7 +149,7 @@ const (
 	MethodUpdateAgent = "updateAgent"
 	// MethodRemoveAgent 移除自定义外部 Agent 方法。
 	MethodRemoveAgent = "removeAgent"
-	// MethodStopSubagent 停止编码子代理终端方法。
+	// MethodStopSubagent 停止子代理终端方法。
 	MethodStopSubagent = "stopSubagent"
 	// MethodTailnetStatus 查询内置 Tailscale 节点状态方法。
 	MethodTailnetStatus = "tailnetStatus"

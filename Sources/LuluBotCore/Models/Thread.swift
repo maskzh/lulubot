@@ -6,7 +6,7 @@ public enum ThreadKind: String, Codable, Equatable, Sendable {
     case `default`
     /// 用户新建的话题
     case user
-    /// Bot 协作派单新建的话题
+    /// 协作派单新建的话题
     case dispatch
     /// 独立定时任务话题
     case schedule

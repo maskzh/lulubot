@@ -249,7 +249,7 @@
 
 ### Worktree 与子代理研发环境
 
-- 并行改动或派编码子代理时用 `wt switch --create <branch> --no-cd` 新建独立 worktree，不要用 Agent 自带的 worktree isolation。项目钩子 `.config/wt.toml` 的 `pre-start` 会自动执行 `scripts/worktree-setup.sh`：软链主仓 `Apps/iOS/Frameworks`，用 APFS CoW 隔离复用主仓 SwiftPM 缓存、`herdr-core`/`ai-memory` 与 Xcode `SourcePackages`；目录已存在则跳过，不共享锁文件（SwiftPM 仅在 `Package.resolved` 一致时复用）。
+- 并行改动或派子代理时用 `wt switch --create <branch> --no-cd` 新建独立 worktree，不要用 Agent 自带的 worktree isolation。项目钩子 `.config/wt.toml` 的 `pre-start` 会自动执行 `scripts/worktree-setup.sh`：软链主仓 `Apps/iOS/Frameworks`，用 APFS CoW 隔离复用主仓 SwiftPM 缓存、`herdr-core`/`ai-memory` 与 Xcode `SourcePackages`；目录已存在则跳过，不共享锁文件（SwiftPM 仅在 `Package.resolved` 一致时复用）。
 - 项目钩子首次需由用户执行一次 `wt config approvals add` 审批，子代理不得代跑 `--yes`；未审批或手动新建的 worktree 可直接执行 `bash scripts/worktree-setup.sh <主仓路径>`（幂等，主仓内直接退出）。
 - 验证统一走 `./scripts/wt-verify.sh`：`swift [filter]`、`go [pkg...]`、`ios`、`all`；首次运行会自动补做初始化，`swift`/`ios` 复用缓存并离线解析依赖（`ios` 默认编译 `generic/platform=iOS`，可用 `IOS_DESTINATION`、`IOS_DERIVED_DATA`、`IOS_PACKAGES_DIR`、`IOS_CODE_SIGNING_ALLOWED`、`IOS_DEVELOPMENT_TEAM` 覆盖）。完整签名与发布验收命令见下方。
 - **禁止直接运行 `.build/debug/lulubot`**：它与 `.build/debug/LuluBot` 是同一个文件（macOS 文件系统大小写不敏感），是 SwiftPM 构建的 Mac App 本体而非 Go CLI；脱离 `.app` 运行（即使传 `--help`）会反复拉起服务进程打满本机进程数（`fork failed: resource temporarily unavailable`）。Go CLI 只用 `dist/LuluBot.app/Contents/Helpers/lulubot`、`/Applications/LuluBot.app/Contents/Helpers/lulubot`，或 `(cd server && mise exec -- go build -o /tmp/lulubot-cli ./cmd/lulubot)` 构建到 /tmp 的独立二进制，运行前先 `file` 确认。

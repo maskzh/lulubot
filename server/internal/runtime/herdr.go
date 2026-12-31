@@ -33,11 +33,11 @@ const (
 	TerminalLabel = "lulubot=1"
 	// BuildLabelKey 终端标签中记录 LuluBot 构建标识的键名。
 	BuildLabelKey = "lulubot_build"
-	// SubagentKindLabel 编码子代理终端的分类标签。
+	// SubagentKindLabel 子代理终端的分类标签。
 	SubagentKindLabel = "lulubot_kind=subagent"
-	// ParentLabelKey 编码子代理终端记录父会话终端名的标签键。
+	// ParentLabelKey 子代理终端记录父会话终端名的标签键。
 	ParentLabelKey = "lulubot_parent"
-	// AgentLabelKey 编码子代理终端记录外部 Agent ID 的标签键。
+	// AgentLabelKey 子代理终端记录外部 Agent ID 的标签键。
 	AgentLabelKey = "lulubot_agent"
 	// ControlCommandTimeout 普通 herdr 控制命令的默认超时时间。
 	ControlCommandTimeout = 15 * time.Second
@@ -461,7 +461,7 @@ func IsSubagentRunNotAttempted(err error) bool {
 	return errors.As(err, &target)
 }
 
-// StartSubagent 在目标代码目录启动编码子代理并等待就绪（父会话不存在时退化为 --no-parent）。
+// StartSubagent 在目标代码目录启动子代理并等待就绪（父会话不存在时退化为 --no-parent）。
 func (h *HerdrRuntime) StartSubagent(ctx context.Context, name, cwd, parentSessionName, agentID string, command []string, trustPrompt *adapter.StartupTrustPrompt) error {
 	if len(command) == 0 {
 		return &SubagentRunNotAttemptedError{Err: &ExecutionError{Kind: ErrKindBinaryNotFound, Detail: "agent"}}
@@ -710,7 +710,7 @@ func (h *HerdrRuntime) WaitTerminal(ctx context.Context, name string, timeoutSec
 	})
 }
 
-// WaitChildren 阻塞等待父会话下的编码子代理（mode: "any" | "all"）。
+// WaitChildren 阻塞等待父会话下的子代理（mode: "any" | "all"）。
 func (h *HerdrRuntime) WaitChildren(ctx context.Context, parentSessionName, mode string, timeoutSeconds int) (string, error) {
 	hc := h.ResolveHCBinary()
 	if hc == "" {
@@ -813,7 +813,7 @@ func isHerdrNotFoundError(err error) bool {
 	return strings.Contains(lower, "not_found") || strings.Contains(lower, "terminal not found")
 }
 
-// GetSubagentInfo 查询单个编码子代理的完整终端快照。
+// GetSubagentInfo 查询单个子代理的完整终端快照。
 func (h *HerdrRuntime) GetSubagentInfo(ctx context.Context, name string) *protocol.SubagentTerminalInfo {
 	hc := h.ResolveHCBinary()
 	if hc == "" {
@@ -861,7 +861,7 @@ func (h *HerdrRuntime) ListTerminalStates(ctx context.Context) (map[string]strin
 	return h.listTerminalStates(ctx)
 }
 
-// ListSubagents 列出指定父会话（为空时列全部）下的编码子代理终端快照；查询失败时返回空切片。
+// ListSubagents 列出指定父会话（为空时列全部）下的子代理终端快照；查询失败时返回空切片。
 func (h *HerdrRuntime) ListSubagents(ctx context.Context, parentSessionName string, includeFinished bool) []protocol.SubagentTerminalInfo {
 	list, _ := h.ListSubagentsChecked(ctx, parentSessionName, includeFinished)
 	if list == nil {
@@ -870,7 +870,7 @@ func (h *HerdrRuntime) ListSubagents(ctx context.Context, parentSessionName stri
 	return list
 }
 
-// ListSubagentsChecked 列出指定父会话（为空时列全部）下的编码子代理终端快照，并区分查询失败与确认无子代理。
+// ListSubagentsChecked 列出指定父会话（为空时列全部）下的子代理终端快照，并区分查询失败与确认无子代理。
 func (h *HerdrRuntime) ListSubagentsChecked(ctx context.Context, parentSessionName string, includeFinished bool) ([]protocol.SubagentTerminalInfo, error) {
 	hc := h.ResolveHCBinary()
 	if hc == "" {

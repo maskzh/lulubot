@@ -18,7 +18,7 @@ const (
 	maxConcurrentSubagentGets = 8
 )
 
-// --- 编码子代理状态刷新与停止 ---
+// --- 子代理状态刷新与停止 ---
 
 func (e *Engine) refreshSubagents(ctx context.Context) {
 	if e.runtime == nil || !e.runtime.IsAvailable() {

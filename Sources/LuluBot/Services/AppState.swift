@@ -685,7 +685,7 @@ final class AppState {
         return connection.session.mirror.bots.first { $0.id == ref.conversationId }
     }
 
-    // MARK: - 编码子代理与终端
+    // MARK: - 子代理与终端
 
     func refreshBotStates(on connection: MacConnection? = nil) async {
         _ = try? await (connection ?? localConnection).session.request(.refreshBotStates)
