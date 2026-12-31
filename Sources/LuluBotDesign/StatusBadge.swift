@@ -159,7 +159,7 @@ struct BotStatusBadge: View {
     private static let unreadHorizontalPaddingRatio: CGFloat = 0.30
     /// 星标配色仿 ⭐ emoji：上浅下深的金黄渐变（不用品牌色）
     private static let starFill = LinearGradient(
-        colors: [Color(red: 1.0, green: 0.85, blue: 0.2), Color(red: 1.0, green: 0.68, blue: 0.0)],
+        colors: [DS.StatusColor.leadStarTop, DS.StatusColor.leadStarBottom],
         startPoint: .top,
         endPoint: .bottom
     )

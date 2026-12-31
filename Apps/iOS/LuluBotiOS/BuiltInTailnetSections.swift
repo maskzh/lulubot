@@ -52,8 +52,7 @@ struct BuiltInTailnetSection: View {
                 Button { confirmsLogout = true } label: {
                     Text(L("退出登录", "Sign Out")).foregroundStyle(Color.primary)
                 }
-                .buttonStyle(.bordered)
-                .tint(.gray)
+                .neutralBorderedButtonStyle()
                 // 居中的确认框（confirmationDialog 在 iOS 26 会变成带箭头的气泡）
                 .alert(L("退出 Tailscale 登录？", "Sign out of Tailscale?"), isPresented: $confirmsLogout) {
                     Button(L("退出登录", "Sign Out"), role: .destructive) { tailnet.logout() }

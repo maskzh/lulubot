@@ -14,8 +14,8 @@ import UIKit
 /// 全局品牌色定义（克制的焦糖色）：仅用于主要 CTA、选中指示、品牌徽标、光标与用户消息轻底色，不污染中性玻璃控件
 public enum BrandTheme {
     /// 品牌主色：鹿皮焦糖色（与应用图标底色同源，白字按钮上保持可读对比度）
-    /// 与 AppBundle/Assets.xcassets 的 AccentColor（App 强调色，系统焦点环等用它）取值一致，改动时两处同步
-    public static let accent = Color(red: 0.69, green: 0.42, blue: 0.19)
+    /// 数值来自 `BrandPalette`（与 AppBundle/Assets.xcassets 的 AccentColor 一致）
+    public static let accent = Color(.sRGB, red: BrandPalette.accentRed, green: BrandPalette.accentGreen, blue: BrandPalette.accentBlue)
 
     /// 品牌色实心底上的前景色（用户气泡文字、首字头像文字）
     public static let onAccent: Color = .white
@@ -69,13 +69,13 @@ private func pt(_ macPoints: CGFloat) -> CGFloat {
 public enum DS {
     /// 状态语义色（对齐 Apple HIG：只用系统色，自动适配明暗与增强对比度；红 = 错误 / 破坏 / 通知，橙 = 警告 / 需要注意，绿 = 成功 / 在线，蓝 = 提示信息）
     public enum StatusColor {
-        /// 工作中 / 执行中 / 运行中：绿色（与服务器「已连接」绿点同义，表示活着、在跑）
-        public static let working: Color = .green
+        /// 工作中 / 执行中 / 运行中：系统蓝（HIG 中进行中的活动用蓝，绿色留给「可用 / 成功」；配合呼吸动画）
+        public static let working: Color = .blue
         /// 阻塞等待用户处理或告警：橙色
         public static let blocked: Color = .orange
         /// 失败 / 异常：红色
         public static let error: Color = .red
-        /// 空闲：绿色（静态绿点，与带呼吸动画的工作态区分）
+        /// 空闲 / 在线可用：系统绿（静态圆点）
         public static let idle: Color = .green
         /// 离线 / 未启动：次要文字灰
         public static let offline: Color = .secondary
@@ -93,6 +93,10 @@ public enum DS {
         public static let notificationBadge: Color = .red
         /// 正在录音指示（对齐系统录音红点）：系统红
         public static let recording: Color = .red
+        /// Lead 星标渐变（仿 ⭐ emoji 上浅下深的金黄，不用品牌色）：上端
+        public static let leadStarTop = Color(.sRGB, red: 1.0, green: 0.85, blue: 0.2)
+        /// Lead 星标渐变下端
+        public static let leadStarBottom = Color(.sRGB, red: 1.0, green: 0.68, blue: 0.0)
     }
 
     /// 连续圆角阶梯（所有圆角均使用 `.continuous` 曲率，满足外圆角 = 内圆角 + 内边距的同心关系）
@@ -107,8 +111,8 @@ public enum DS {
         public static let lg: CGFloat = pt(12)
         /// 单图 / 视频卡片
         public static let xl: CGFloat = pt(14)
-        /// 所有 Liquid Glass 浮动菜单外框（+ / @ / ⌘K）
-        public static let popover: CGFloat = pt(16)
+        /// 大卡片外框（A2UI 内联卡片等）；浮动菜单外框见 `DS.Popover.cornerRadius`
+        public static let xxl: CGFloat = pt(16)
         /// 覆盖输入框的授权 / 提问浮动面板（16pt 内边距 + 内部 4pt 圆角元素保持视觉同心）
         public static let panel: CGFloat = pt(20)
         /// 用户对话气泡（与单行 36pt 输入框胶囊严格同曲率 18pt）
@@ -189,8 +193,8 @@ public enum DS {
         public static let xxs: CGFloat = pt(7.5)
         /// 叠放头像组溢出计数（+N）字号，小巧舒展适配正圆
         public static let avatarOverflow: CGFloat = pt(9)
+        /// 角标、说明与卡片副标题（原 11.5 档已并入：iOS 换算后两档同为 14pt）
         public static let xs: CGFloat = pt(11)
-        public static let sm: CGFloat = pt(11.5)
         public static let md: CGFloat = pt(12.5)
         public static let base: CGFloat = pt(13)
         public static let lg: CGFloat = pt(14)

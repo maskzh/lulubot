@@ -246,7 +246,6 @@ public struct InlineA2UISurfaceCard: View {
         self.showsFullContent = showsFullContent
     }
 
-    @Environment(\.colorScheme) private var colorScheme
     /// 弹出层里的完整卡片（可折叠卡片在对话里只显示标题区块）
     private let showsFullContent: Bool
     /// 可折叠卡片点击标题区块后弹出完整内容（不在对话里原地展开，行高不随交互变化）
@@ -465,9 +464,6 @@ public struct InlineA2UISurfaceCard: View {
                 .padding(.horizontal, DS.Spacing.md)
                 .padding(.vertical, DS.Spacing.xxs)
                 .background(badge.background, in: Capsule())
-                .overlay {
-                    Capsule().strokeBorder(badge.borderColor, lineWidth: DS.Stroke.thin)
-                }
             } else if showsDismissButton, let onDismiss {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
@@ -484,17 +480,16 @@ public struct InlineA2UISurfaceCard: View {
     }
 
     /// 「已提交」角标：动作名是给 Bot 看的标识，不展示给用户
-    private var submittedBadge: (label: String, symbol: String?, color: Color, background: AnyShapeStyle, borderColor: Color) {
+    private var submittedBadge: (label: String, symbol: String?, color: Color, background: AnyShapeStyle) {
         (
             L("已提交", "Submitted"),
             "checkmark.circle.fill",
             BrandTheme.accent,
-            AnyShapeStyle(BrandTheme.accent.opacity(colorScheme == .dark ? 0.18 : 0.12)),
-            BrandTheme.accent.opacity(colorScheme == .dark ? 0.30 : 0.22)
+            BrandTheme.subtleTintFill
         )
     }
 
-    private var statusBadge: (label: String, symbol: String?, color: Color, background: AnyShapeStyle, borderColor: Color)? {
+    private var statusBadge: (label: String, symbol: String?, color: Color, background: AnyShapeStyle)? {
         // 折叠卡片直接列出提交内容，不再挂「已提交」角标
         if isCollapsed, surface.status != .dismissed { return nil }
         switch surface.status {
@@ -507,8 +502,7 @@ public struct InlineA2UISurfaceCard: View {
                     L("已更新", "Updated"),
                     nil,
                     .secondary,
-                    DS.Surface.infoBadgeFill,
-                    DS.Stroke.subtleBorder
+                    DS.Surface.infoBadgeFill
                 )
             }
             return nil
@@ -519,8 +513,7 @@ public struct InlineA2UISurfaceCard: View {
                 L("已取消", "Dismissed"),
                 "xmark.circle.fill",
                 .secondary,
-                DS.Surface.infoBadgeFill,
-                DS.Stroke.subtleBorder
+                DS.Surface.infoBadgeFill
             )
         }
     }

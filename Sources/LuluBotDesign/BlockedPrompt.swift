@@ -219,8 +219,7 @@ public struct BlockedPromptCard: View {
                     Text(L("拒绝", "Deny"))
                         .foregroundStyle(Color.primary)
                 }
-                .buttonStyle(.bordered)
-                .tint(.gray)
+                .neutralBorderedButtonStyle()
                 .keyboardShortcut(.cancelAction)
                 .controlSize(.large)
                 Button(L("允许", "Allow")) { onRespond(true) }

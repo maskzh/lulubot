@@ -124,9 +124,9 @@ public enum MenuBarMenuBuilder {
     /// 鹿鹿头像圆底直径折合的像素网格格数（与 `LuluAvatar` 保持一致）
     private static let luluCircleCells: CGFloat = 27.5
     /// 鹿鹿头像浅品牌色圆底（焦糖色 16% 不透明度）
-    private static let luluBackgroundColor = CGColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 0.16)
+    private static let luluBackgroundColor = CGColor(srgbRed: BrandPalette.accentRed, green: BrandPalette.accentGreen, blue: BrandPalette.accentBlue, alpha: 0.16)
     /// 首字母头像焦糖品牌底色（与 `BrandTheme.accent` 同源）
-    private static let brandAccentColor = NSColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 1)
+    private static let brandAccentColor = NSColor(srgbRed: BrandPalette.accentRed, green: BrandPalette.accentGreen, blue: BrandPalette.accentBlue, alpha: 1)
     /// Emoji 头像字号占头像直径比例（对齐 `BotAvatarView.compactEmojiScale`）
     private static let emojiFontRatio: CGFloat = 0.44
     /// 首字母头像字号占头像直径比例（对齐 `BotAvatarView`）

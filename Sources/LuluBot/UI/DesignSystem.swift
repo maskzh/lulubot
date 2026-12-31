@@ -8,7 +8,7 @@ import SwiftUI
 // MARK: - 品牌主题（AppKit 取值）
 
 extension BrandTheme {
-    nonisolated static var nsAccent: NSColor { NSColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 1) }
+    nonisolated static var nsAccent: NSColor { NSColor(srgbRed: BrandPalette.accentRed, green: BrandPalette.accentGreen, blue: BrandPalette.accentBlue, alpha: 1) }
 }
 
 // MARK: - 窗口与浮层布局规范

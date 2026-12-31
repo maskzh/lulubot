@@ -13,13 +13,13 @@ enum A2UIMetrics {
     /// 卡片 Header 主标题字号（始终大于正文，确保视觉头重脚轻消除）
     static let headerTitleSize: CGFloat = DS.FontSize.lg
     /// 卡片 Header 副标题字号
-    static let headerSubtitleSize: CGFloat = DS.FontSize.sm
+    static let headerSubtitleSize: CGFloat = DS.FontSize.xs
     /// 卡片内联最小宽度（确保短卡片紧凑且标题与角标不拥挤）
     static let inlineCardMinWidth: CGFloat = DS.Layout.cardMinWidth
     /// 卡片内联最大宽度（长文本与表单优雅延展至上限，告别右侧大面积留白）
     static let inlineCardMaxWidth: CGFloat = DS.Layout.cardMaxWidth
     /// 内联卡片连续圆角（对齐 macOS 26/27 Liquid Glass 大圆角）
-    static let inlineCardCornerRadius: CGFloat = DS.Radius.popover
+    static let inlineCardCornerRadius: CGFloat = DS.Radius.xxl
     /// 内联卡片水平内边距
     static let inlineCardPaddingH: CGFloat = DS.Spacing.xxl
     /// 内联卡片垂直内边距
@@ -32,9 +32,9 @@ enum A2UIMetrics {
     /// 正文前景色不透明度（避免纯黑刺眼，与主标题拉开权重）
     static let bodyForegroundOpacity: Double = 0.88
     /// 辅助说明 / caption 字号
-    static let captionFontSize: CGFloat = DS.FontSize.sm
+    static let captionFontSize: CGFloat = DS.FontSize.xs
     /// 表单字段 label 字号
-    static let fieldLabelFontSize: CGFloat = DS.FontSize.sm
+    static let fieldLabelFontSize: CGFloat = DS.FontSize.xs
     /// 表单 label 与下方控件的紧贴间距
     static let fieldLabelSpacing: CGFloat = DS.Spacing.xs
     /// h1 标题字号

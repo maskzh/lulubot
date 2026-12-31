@@ -79,6 +79,12 @@ struct DesignTokenUsageTests {
     ]
     /// 禁止在组件里直接写的系统彩色字面量（状态色只走 DS.StatusColor，图表色板走 BrandTheme.chartPalette）
     private static let forbiddenSystemHuePattern = #"(Color\.|[(:?,]\s*\.|return\s+\.)(red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown)\b"#
+    /// 禁止在组件里写死的 RGB 颜色字面量（颜色数值只能出现在 DesignTokens.swift 与 BrandPalette）
+    private static let forbiddenRGBLiteralPattern = #"(Color\((\.sRGB, )?red:|NSColor\((srgbRed|red|calibratedRed|deviceRed):|UIColor\(red:|CGColor\(srgbRed:)\s*[0-9]"#
+    /// 允许写死 RGB 的品牌插画定义文件（Lulu 像素形象调色板）
+    private static let brandIllustrationFiles: Set<String> = ["Sources/LuluBotCore/Support/FawnFacePainter.swift"]
+    /// 唯一允许裸写 `.tint(.gray)` 的中性按钮定义文件
+    private static let neutralButtonDefinitionFile = "Sources/LuluBotDesign/DesignModifiers.swift"
     /// 禁止出现的系统强调色写法
     private static let forbiddenAccentColorToken = "Color.accentColor"
 
@@ -391,6 +397,22 @@ struct DesignTokenUsageTests {
             }
         }
         #expect(offenders.isEmpty, "状态 / 提示色请改用 DS.StatusColor（success / warning / error / info / destructive / notificationBadge 等）：\(offenders)")
+    }
+
+    @Test("颜色数值只在令牌里定义，组件禁止写死 RGB；中性按钮统一用 .neutralBorderedButtonStyle()")
+    func colorLiteralsStayInTokens() throws {
+        let regex = try NSRegularExpression(pattern: Self.forbiddenRGBLiteralPattern)
+        var offenders: [String] = []
+        for (relative, url) in Self.swiftFiles(in: Self.brandColorScanDirectories) where relative != Self.tokenFile && !Self.brandIllustrationFiles.contains(relative) {
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                let hitsRGB = regex.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil
+                let hitsGrayTint = code.contains(".tint(.gray)") && relative != Self.neutralButtonDefinitionFile
+                if hitsRGB || hitsGrayTint { offenders.append("\(relative):\(index + 1)") }
+            }
+        }
+        #expect(offenders.isEmpty, "颜色数值请放进 DesignTokens.swift / BrandPalette，中性按钮请用 .neutralBorderedButtonStyle()：\(offenders)")
     }
 
     @Test("禁止使用系统强调色 Color.accentColor，品牌色只走 BrandTheme 语义令牌")

@@ -177,6 +177,11 @@ extension View {
     public func brandProminentButtonStyle() -> some View {
         buttonStyle(.borderedProminent).tint(BrandTheme.accent)
     }
+
+    /// 中性次要按钮（拒绝、退出登录等）：系统 bordered 灰底，不用品牌色（标签文字请显式用 `.primary`）
+    public func neutralBorderedButtonStyle() -> some View {
+        buttonStyle(.bordered).tint(.gray)
+    }
 }
 
 extension EnvironmentValues {
