@@ -573,7 +573,7 @@ public struct ArtifactSearchRow: View {
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.secondary)
                 .frame(width: DS.Avatar.md, height: DS.Avatar.md)
-                .background(DS.Surface.artifactCoverFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+                .background(DS.Surface.infoBadgeFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(title)
                     .font(.headline)

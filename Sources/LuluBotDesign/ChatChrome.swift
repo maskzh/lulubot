@@ -205,7 +205,7 @@ public struct BotSessionHeader: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let agent {
-                    AgentBrandIcon(agent: agent, size: agentIconSize(for: .body))
+                    AgentBrandIcon(agent: agent, size: DS.Control.agentTagIconSize)
                         .accessibilityLabel(agent.name)
                 }
                 BotScheduleBadge(

@@ -591,6 +591,8 @@ public enum DS {
     public enum Control {
         /// 项目「等你确认」橙点直径（项目名旁的静态提示点）
         public static let projectWaitingDotSize: CGFloat = pt(7)
+        /// 名字旁 Agent 品牌标识图标边长（会话顶栏、侧栏 Bot 行、iOS 首页列表统一；略小于标题字高）
+        public static let agentTagIconSize: CGFloat = pt(11.5)
         /// 设置页连接状态圆点直径（IM 渠道等）
         public static let statusDotSize: CGFloat = pt(7)
         /// 设置页权限行 / 说明行图标容器边长（图标居中，保证各行视觉等大、标题左对齐）

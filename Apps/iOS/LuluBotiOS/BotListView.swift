@@ -613,7 +613,7 @@ enum BotListRowMetrics {
     /// 标题行右侧元信息（置顶图钉、时间）之间的紧凑间距
     static let headerMetaSpacing: CGFloat = 4
     /// 标题右侧 Agent 品牌图标尺寸（略小于标题字高，与定时任务胶囊协调）
-    static let agentIconSize: CGFloat = DS.FontSize.xs
+    static let agentIconSize: CGFloat = DS.Control.agentTagIconSize
 }
 
 /// 会话列表的一行（对齐 Apple「信息」App 节奏）：头像、标题行（含名称、附带图标与右侧置顶/时间），下方固定两行摘要与右侧未读胶囊

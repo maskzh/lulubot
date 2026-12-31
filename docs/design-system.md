@@ -102,6 +102,8 @@
 | `DS.Surface.avatarNeutralFill` | 黑 8% | 白 14% | Emoji 头像圆底（不受 vibrant 影响） |
 | `DS.Surface.artifactBadgeFill` | 白 88% | 黑 88% | 制品卡片角标 |
 
+**嵌套规则**：容器里的元素只能沿半透明梯度往深走一档（`blockFill` / `subtleFill` 容器里的图标底、角标用 `infoBadgeFill`）；不透明中性面（`artifactCoverFill`、`groupedCardBackground` 等）只能直接铺在页面或作整幅封面，**不得嵌进半透明容器**，否则会出现比容器还浅、偏冷的「浮片」。
+
 **蒙层与玻璃**
 
 | 令牌 | 用途 |
@@ -162,7 +164,7 @@
 | 行距 | `DS.Typography` | `lineSpacing 3`、`codeLineSpacing 2`；`shortcut` 为等宽数字的键帽字体 |
 | 文字层级 | `DS.Typography` | `listTitle`（headline / semibold：Bot 名、项目名、顶层条目）→ `listItemTitle`（body / regular：嵌套在项目下的会话）→ `listMeta`（subheadline + `.secondary`：时间、摘要）；嵌套条目有未读时用 `listItemTitleUnread`（body / semibold），用字重而不是颜色提示；分组小标题 `sectionHeader`（subheadline / semibold） |
 | 头像 | `DS.Avatar` | `xs 16 / sm 20 / md 24 / lg 28 / xl 36 / chatList 39 / sheet 48 / empty 56 / detail 88` |
-| 控件 | `DS.Control` | 胶囊高 36、发送按钮 26、行内图标按钮 22、回复操作 20、页签 40×28、未读角标高 16、状态圆点 7、设置图标容器 24、设置 Agent 图标 20、节点图标 32、状态小胶囊高 26 |
+| 控件 | `DS.Control` | 名字旁 Agent 标识图标 11.5（顶栏、侧栏、iOS 列表统一）、胶囊高 36、发送按钮 26、行内图标按钮 22、回复操作 20、页签 40×28、未读角标高 16、状态圆点 7、设置图标容器 24、设置 Agent 图标 20、节点图标 32、状态小胶囊高 26 |
 | 描边线宽 | `DS.Stroke` | `thin 0.5 / hairline 0.75 / dividerWidth 1 / focus 1.5 / selectionRing 2 / dropRing 3` |
 | 气泡 | `DS.Bubble` | 内边距 13×9 |
 | 浮层 | `DS.Popover` | 外框圆角 12（iOS 34）、内边距 6，行圆角 = 外框 − 内边距（同心） |

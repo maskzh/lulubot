@@ -27,9 +27,6 @@ private struct ArtifactLinkCard: View {
     @State private var isHovering = false
     @Environment(\.openURL) private var openURL
 
-    /// 视频卡左侧渐变播放封面缩略块边长
-    private static let videoCoverSize: CGFloat = 44
-
     private var presentation: ArtifactPresentation {
         ArtifactPresentation(kind: item.kind ?? "")
     }
@@ -45,35 +42,24 @@ private struct ArtifactLinkCard: View {
         return parts.joined(separator: " · ")
     }
 
-    /// 左侧视觉：视频为品牌色渐变播放封面缩略块（含播放图标与时长），其余类型沿用浅底类型图标
+    /// 左侧视觉：与其他类型同尺寸的中性图标块（视频为播放图标，时长只在副标题显示一次）；底色比卡片底深一档（半透明梯度），不用不透明封面色
     @ViewBuilder
     private var leadingVisual: some View {
         if presentation == .video {
             ZStack {
-                DS.Surface.artifactCoverFill
+                Rectangle().fill(DS.Surface.infoBadgeFill)
                 Image(systemName: "play.fill")
-                    .font(.title3.weight(.semibold))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(.secondary)
             }
-            .frame(width: Self.videoCoverSize, height: Self.videoCoverSize)
+            .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
             .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
-            .overlay(alignment: .bottomTrailing) {
-                if let durationMs = item.durationMs, durationMs > 0 {
-                    Text(ArtifactTimeFormat.durationText(durationMs))
-                        .font(.caption2.monospacedDigit().weight(.medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, DS.Spacing.xxs)
-                        .padding(.vertical, DS.Spacing.xxs)
-                        .background(DS.Surface.mediaScrim, in: Capsule())
-                        .padding(DS.Spacing.xxs)
-                }
-            }
         } else {
             Image(systemName: presentation.symbolName)
                 .font(.body.weight(.medium))
                 .foregroundStyle(.secondary)
                 .frame(width: DS.Control.capsuleHeight, height: DS.Control.capsuleHeight)
-                .background(DS.Surface.artifactCoverFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+                .background(DS.Surface.infoBadgeFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
         }
     }
 

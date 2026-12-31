@@ -25,7 +25,7 @@ enum SidebarMetrics {
     /// 侧栏 Bot 对话列表行头像边长（`DS.Avatar.chatList` = Mac 39pt，与 iOS 首页 48pt 严格保持 3.00× 等比）
     static let chatListAvatarSize: CGFloat = DS.Avatar.chatList
     /// 行内 Agent 品牌小图标边长
-    static let agentIconSize: CGFloat = DS.FontSize.md
+    static let agentIconSize: CGFloat = DS.Control.agentTagIconSize
     /// 侧栏底部工具按钮热区边长
     static let footerButtonSize: CGFloat = 28
     /// 侧栏底部服务器状态图标容器边长（与右侧图标字号相称，并给状态圆点留出热区内余量）
