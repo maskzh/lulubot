@@ -141,14 +141,19 @@ public struct BotSessionHeader: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private static let avatarSize: CGFloat = DS.Avatar.md
-    /// 名称右侧 Agent 品牌图标边长（略小于正文字高，视觉克制不抢名称焦点）
-    private static let agentIconSize: CGFloat = DS.FontSize.sm
+    /// Agent 品牌图标相对语义字号大写字高的放大系数（该图标自带留白，需与模型厂商图标视觉等大）
+    private static let agentIconScale: CGFloat = 1.5
     /// 顶栏第二行副标题语义字号（使用 footnote，文字与行内图标共用同一数据源）
     private static let subtitleTextStyle: Font.TextStyle = .footnote
     /// 双行态主副标题之间的紧凑垂直间距
     private static let twoLineSpacing: CGFloat = 0
     /// 副标题行内图标与文字间距
     private static let subtitleSpacing: CGFloat = DS.Spacing.xs
+
+    /// Agent 品牌图标边长：随语义字号与动态字号同步缩放
+    private func agentIconSize(for textStyle: Font.TextStyle) -> CGFloat {
+        ModelTagTypography.iconSize(for: textStyle, dynamicTypeSize: dynamicTypeSize) * Self.agentIconScale
+    }
 
     public var body: some View {
         HStack(spacing: DS.Spacing.sm) {
@@ -180,10 +185,7 @@ public struct BotSessionHeader: View {
                     .truncationMode(.tail)
                     .layoutPriority(1)
                 if let agent {
-                    AgentBrandIcon(
-                        agent: agent,
-                        size: ModelTagTypography.iconSize(for: Self.subtitleTextStyle, dynamicTypeSize: dynamicTypeSize)
-                    )
+                    AgentBrandIcon(agent: agent, size: agentIconSize(for: Self.subtitleTextStyle))
                         .accessibilityLabel(agent.name)
                         .layoutPriority(1)
                 }
@@ -214,7 +216,7 @@ public struct BotSessionHeader: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let agent {
-                    AgentBrandIcon(agent: agent, size: Self.agentIconSize)
+                    AgentBrandIcon(agent: agent, size: agentIconSize(for: .body))
                         .accessibilityLabel(agent.name)
                 }
                 BotScheduleBadge(
