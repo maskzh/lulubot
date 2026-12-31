@@ -927,6 +927,13 @@ struct SidebarTableControllerTests {
         #expect(!SidebarProjectParentRow.showsUnreadBadge(unreadCount: 0, isExpanded: false))
     }
 
+    @Test("侧栏分段切换器角标：激活分段不显示未读，未激活分段显示")
+    func sectionSwitcherBadgeHiddenWhenSelected() {
+        #expect(SidebarSectionSwitcher.badgeCount(unreadCount: 5, isSelected: true) == 0)
+        #expect(SidebarSectionSwitcher.badgeCount(unreadCount: 5, isSelected: false) == 5)
+        #expect(SidebarSectionSwitcher.badgeCount(unreadCount: 0, isSelected: false) == 0)
+    }
+
     // MARK: - 项目会话列表动画与项目独立窗口复用
 
     @Test("项目会话新建 / 完成动画策略：草稿转正静默交接，减弱动态仅淡入淡出，对话与搜索即时更新")

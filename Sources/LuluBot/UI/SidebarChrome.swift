@@ -102,6 +102,11 @@ struct SidebarSectionSwitcher: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// 分段角标数：已激活的分段未读已在下方列表展示，角标只留给未激活分段
+    static func badgeCount(unreadCount: Int, isSelected: Bool) -> Int {
+        isSelected ? 0 : unreadCount
+    }
+
     var body: some View {
         let _ = state.clientPreferences.language
         let current = state.mainNavigation.section
@@ -111,7 +116,7 @@ struct SidebarSectionSwitcher: View {
         HStack(spacing: 0) {
             ForEach(Array(sections.enumerated()), id: \.element) { index, section in
                 let isSelected = section == current
-                let unreadCount = state.sectionUnreadCount(for: section)
+                let unreadCount = Self.badgeCount(unreadCount: state.sectionUnreadCount(for: section), isSelected: isSelected)
                 Button {
                     state.selectSection(section)
                 } label: {
