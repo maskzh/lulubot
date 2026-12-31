@@ -192,6 +192,20 @@ struct FixedPreviewLinesTests {
         #expect(states.allSatisfy { $0 > 0 })
     }
 
+    @Test("ProjectListItemRow 无计数时不留空底行：还没有会话的行比带计数的行矮")
+    func projectListItemRowCompactsWithoutMeta() {
+        let project = Project(id: "prj-compact", name: "测试项目", leadBotId: "lead")
+        let members = [Bot(id: "lead", name: "成员0", agentId: "codex", workspacePath: "/tmp/lead", isLead: true)]
+        func row(open: Int) -> some View {
+            let overview = ProjectOverview(
+                project: project, leadName: "成员0", memberCount: members.count,
+                isBusy: false, unreadCount: 0, openThreadCount: open, memberBots: members
+            )
+            return ProjectListItemRow(data: ProjectListItemData(project: project, overview: overview, latestActivity: nil))
+        }
+        #expect(Self.measureHeight(row(open: 0)) < Self.measureHeight(row(open: 1)))
+    }
+
     @Test("BotAvatar emoji 相对圆底比例按尺寸自动收敛，始终与首页大头像留白对齐")
     func botAvatarEmojiScaleBySize() {
         #expect(BotAvatarView.emojiScale(for: DS.Avatar.xs) == BotAvatarView.compactEmojiScale)

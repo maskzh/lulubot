@@ -20,11 +20,24 @@ public struct ProjectListItemRow: View {
     var unreadBadgeCount: Int { overview.unreadCount }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-            headerRow
-            statusRow
-            metaRow
-                .padding(.top, DS.Spacing.xxs)
+        Group {
+            if metaSegments.isEmpty {
+                // 无计数（如还没有会话）时不留空的底行，头像移到右侧与两行文字垂直居中
+                HStack(alignment: .center, spacing: DS.Spacing.md) {
+                    VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                        headerRow
+                        statusRow
+                    }
+                    memberAvatars
+                }
+            } else {
+                VStack(alignment: .leading, spacing: DS.Spacing.sm) {
+                    headerRow
+                    statusRow
+                    metaRow
+                        .padding(.top, DS.Spacing.xxs)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -42,7 +55,7 @@ public struct ProjectListItemRow: View {
             if let latestActivity = data.latestActivity {
                 Text(ChatTimeFormat.listStamp(latestActivity))
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.tertiary)
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -115,40 +128,41 @@ public struct ProjectListItemRow: View {
         }
     }
 
-    /// 底部：左侧态势计数 + 右侧成员头像组（上下居中对齐）
+    /// 底部：左侧态势计数（工作中时行首带呼吸圆点）+ 右侧成员头像组（上下居中对齐）
     private var metaRow: some View {
         HStack(alignment: .center, spacing: DS.Spacing.sm) {
-            if metaSegments.isEmpty {
-                Spacer(minLength: 0)
-            } else {
+            HStack(alignment: .center, spacing: DS.Spacing.xs) {
+                if isWorking {
+                    BreathingDot.standard(color: BrandTheme.accent)
+                        .frame(width: DS.Control.projectWorkingDotSize, height: DS.Control.projectWorkingDotSize)
+                }
                 metaSummary
                     .font(.footnote)
                     .lineLimit(1)
                     .minimumScaleFactor(DS.Typography.compactMetaMinimumScale)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             memberAvatars
         }
+    }
+
+    /// 是否有工作中会话（归档中不显示）
+    private var isWorking: Bool {
+        project.status != .archiving && overview.workingThreadCount > 0
     }
 
     /// 态势计数分段（零值不显示；归档中不显示计数）
     private var metaSegments: [MetaSegment] {
         guard project.status != .archiving else { return [] }
         var segments: [MetaSegment] = []
+        // 工作中排首位，紧跟行首呼吸圆点
+        if overview.workingThreadCount > 0 {
+            let count = overview.workingThreadCount
+            segments.append(MetaSegment(symbol: nil, text: L("\(count) 工作中", "\(count) working"), color: .primary))
+        }
         if overview.waitingConfirmationCount > 0 {
             let count = overview.waitingConfirmationCount
             segments.append(MetaSegment(symbol: "exclamationmark.triangle.fill", text: L("\(count) 待确认", "\(count) needs input"), color: .orange))
-        }
-        if overview.workingThreadCount > 0 {
-            let count = overview.workingThreadCount
-            segments.append(MetaSegment(
-                symbol: "circle.fill",
-                symbolColor: BrandTheme.accent,
-                symbolFontSize: DS.FontSize.xxs,
-                symbolBaselineOffset: DS.Typography.metaDotBaselineOffset,
-                text: L("\(count) 工作中", "\(count) working"),
-                color: .primary
-            ))
         }
         if overview.openThreadCount > 0 {
             let count = overview.openThreadCount
@@ -176,9 +190,7 @@ public struct ProjectListItemRow: View {
             }
             let text = Text(segment.text).foregroundStyle(segment.color)
             if let symbol = segment.symbol {
-                var icon = Text(Image(systemName: symbol)).foregroundStyle(segment.symbolColor ?? segment.color)
-                if let symbolFontSize = segment.symbolFontSize { icon = icon.font(.system(size: symbolFontSize)) }
-                if let offset = segment.symbolBaselineOffset { icon = icon.baselineOffset(offset) }
+                let icon = Text(Image(systemName: symbol)).foregroundStyle(segment.color)
                 result = Text("\(result)\(icon) \(text)")
             } else {
                 result = Text("\(result)\(text)")
@@ -187,23 +199,19 @@ public struct ProjectListItemRow: View {
         return result
     }
 
-    /// 成员头像组：只展示负责人（成员列表首位）头像，其余成员折叠为「+N」，复用共享稳定组件 `BotAvatarStack`
+    /// 成员头像组：负责人（成员列表首位）在前，最多露出 3 个，其余折叠为「+N」，复用共享稳定组件 `BotAvatarStack`
     private var memberAvatars: some View {
         BotAvatarStack(
             bots: overview.memberBots,
             avatarSize: DS.Avatar.sm,
-            maxVisible: 1,
             rimColor: DS.Surface.pageBackground
         )
     }
 }
 
-/// 单段态势元信息（可选图标、图标独立配色/字号、文案与语义色）
+/// 单段态势元信息（可选图标、文案与语义色）
 private struct MetaSegment {
     var symbol: String? = nil
-    var symbolColor: Color? = nil
-    var symbolFontSize: CGFloat? = nil
-    var symbolBaselineOffset: CGFloat? = nil
     let text: String
     let color: Color
 }

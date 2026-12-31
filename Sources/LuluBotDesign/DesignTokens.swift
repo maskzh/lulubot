@@ -490,8 +490,6 @@ public enum DS {
         public static let codeLineSpacing: CGFloat = pt(2)
         /// 单行紧凑元信息在窄屏或多段并存时的最小缩放比例（缩放后仍放不下才截断）
         public static let compactMetaMinimumScale: CGFloat = 0.75
-        /// 元信息行内联小圆点的基线上移量：小字号圆点按文字视觉中线上下居中
-        public static let metaDotBaselineOffset: CGFloat = pt(1)
     }
 
     /// 所有浮动菜单（`+`、`@`、`⌘K`、侧栏新建 Bot）共享的同心几何规范
@@ -525,6 +523,8 @@ public enum DS {
     public enum Control {
         /// 项目「等你确认」橙点直径（项目名旁的静态提示点）
         public static let projectWaitingDotSize: CGFloat = pt(7)
+        /// 项目列表行「工作中」呼吸圆点直径（态势计数行首的状态点）
+        public static let projectWorkingDotSize: CGFloat = pt(6)
         /// 顶部玻璃胶囊与底部输入框单行高度（严格等高）
         public static let capsuleHeight: CGFloat = pt(36)
         /// 顶栏会话胶囊左侧内边距（24pt 头像置入 36pt 胶囊：上/下/左均为 6pt，12 + 6 = 18 严格同心）
