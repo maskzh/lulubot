@@ -136,29 +136,26 @@ struct MacSidebarPane: View {
         }
         .macSheet(isPresented: newProjectPresented, sizing: .compact) { size in
             if let connection = newProjectConnection {
-                // 短表单按内容自然高度渲染，超出上限时在滚动容器内封顶滚动
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(L("新建项目", "New Project"))
-                            .font(.title3.weight(.semibold))
-                            .padding(.horizontal, DS.Spacing.section)
-                            .padding(.top, DS.Spacing.section)
-                        ProjectCreateForm(
-                            session: connection.session,
-                            onSubmit: { name, dir, leadId in
-                                guard let project = await connection.session.createProject(
-                                    name: name, dir: dir, leadBotId: leadId
-                                ) else { return false }
-                                newProjectConnection = nil
-                                state.openProjectInMain(ProjectHomeRef(serverId: connection.id, projectId: project.id))
-                                return true
-                            },
-                            onCancel: { newProjectConnection = nil }
-                        )
+                // 固定顶栏与底部取消/创建按钮，仅中间表单区随窗口矮小时滚动（复用 SheetHeader）
+                VStack(spacing: 0) {
+                    SheetHeader(title: L("新建项目", "New Project")) {
+                        newProjectConnection = nil
                     }
-                    .fixedSize(horizontal: false, vertical: true)
+                    ProjectCreateForm(
+                        session: connection.session,
+                        onSubmit: { name, dir, leadId in
+                            guard let project = await connection.session.createProject(
+                                name: name, dir: dir, leadBotId: leadId
+                            ) else { return false }
+                            newProjectConnection = nil
+                            state.openProjectInMain(ProjectHomeRef(serverId: connection.id, projectId: project.id))
+                            return true
+                        },
+                        onCancel: { newProjectConnection = nil }
+                    )
                 }
-                .frame(maxHeight: size.height, alignment: .top)
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .background(DS.Surface.pageBackground)
             }
         }
         .macSheet(isPresented: projectInfoPresented, sizing: .form) { size in

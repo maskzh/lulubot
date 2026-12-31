@@ -326,6 +326,7 @@ enum RemoteMedia {
 /// 回复附件：图片直接显示，其余文件单行横向滚动展示，网页链接交给系统打开
 struct RemoteAttachmentList: View {
     let allItems: [MediaReference]
+    var imagePixelSizes: [String: CGSize] = [:]
     var fileSubtitles: [String: String] = [:]
 
     @Environment(\.remoteFiles) private var remoteFiles
@@ -342,7 +343,7 @@ struct RemoteAttachmentList: View {
             let files = items.filter { $0.kind != .image && $0.url.isFileURL }
             let links = items.filter { !$0.url.isFileURL }
             if !images.isEmpty {
-                ImageAttachmentGrid(items: images) { item in
+                ImageAttachmentGrid(items: images, pixelSizes: imagePixelSizes) { item in
                     previewImages(images, selected: item)
                 }
             }

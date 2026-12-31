@@ -227,6 +227,7 @@ public struct TaskStatusFooter: View {
     let onRetry: () -> Void
     /// 错误文案为保持一行允许缩小到的最小比例
     private static let minimumTextScale: CGFloat = 0.7
+    @State private var isErrorDetailPresented = false
 
     public init(task: DispatchTask, onRetry: @escaping () -> Void) {
         self.task = task
@@ -235,13 +236,13 @@ public struct TaskStatusFooter: View {
 
     public var body: some View {
         let failed = task.status == .failed
+        let message = failed ? (task.errorMessage ?? L("投递失败", "Delivery failed")) : L("已停止", "Stopped")
         HStack(spacing: DS.Spacing.sm) {
             // 图标与文案按基线对齐；重试按钮独立居中，避免其固定热区参与基线计算把整行撑高
-            HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
+            let statusLabel = HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
                 Image(systemName: failed ? "exclamationmark.circle" : "stop.circle")
                     .foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary))
-                let message = failed ? (task.errorMessage ?? L("投递失败", "Delivery failed")) : L("已停止", "Stopped")
-                // 状态行固定一行：过长时先缩小字号，仍放不下再截断，悬停可看全文
+                // 状态行固定一行：过长时先缩小字号，仍放不下再截断，Mac 悬停 / iOS 点击可看全文
                 Text(message)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -249,6 +250,25 @@ public struct TaskStatusFooter: View {
                     .help(message)
                     .textSelection(.enabled)
             }
+            #if os(iOS)
+            if failed {
+                Button {
+                    isErrorDetailPresented = true
+                } label: {
+                    statusLabel
+                }
+                .buttonStyle(.plain)
+                .textDetailPopover(isPresented: $isErrorDetailPresented, text: message) {
+                    Label(L("失败详情", "Error Details"), systemImage: "exclamationmark.circle")
+                        .font(.headline)
+                        .foregroundStyle(.red)
+                }
+            } else {
+                statusLabel
+            }
+            #else
+            statusLabel
+            #endif
             Button(action: onRetry) {
                 Image(systemName: "arrow.clockwise")
                     .fontWeight(.medium)

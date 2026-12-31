@@ -164,8 +164,8 @@ public struct UserMessageView: View, Equatable {
                 }
             }
             .padding(.top, imSource == nil ? 0 : Self.imBadgeOffset)
-            .help(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale)))
-            .userBubbleContextMenu(text: resolved.plainText, onQuote: onQuote, onSelectText: { selectAllRevision += 1 })
+            .help(TranscriptTimestamp.contextMenuTitle(date))
+            .userBubbleContextMenu(text: resolved.plainText, date: date, onQuote: onQuote, onSelectText: { selectAllRevision += 1 })
 
             #if os(macOS)
             HStack(alignment: .bottom, spacing: DS.Spacing.xs) {
@@ -307,7 +307,7 @@ extension View {
 
     /// 用户气泡右键 / 长按菜单（Mac 与 iOS 共用）：支持拷贝与引用；iOS 长按留给菜单，划词经「选择文本」进入
     @ViewBuilder
-    func userBubbleContextMenu(text: String, onQuote: ((String) -> Void)?, onSelectText: (() -> Void)? = nil) -> some View {
+    func userBubbleContextMenu(text: String, date: Date, onQuote: ((String) -> Void)?, onSelectText: (() -> Void)? = nil) -> some View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             nativeContextActions(cornerRadius: DS.Radius.bubble) {
@@ -325,8 +325,10 @@ extension View {
                         onSelectText()
                     })
                 }
-                #endif
+                return MenuModel(title: TranscriptTimestamp.contextMenuTitle(date), elements: elements)
+                #else
                 return MenuModel(elements: elements)
+                #endif
             }
         } else {
             self

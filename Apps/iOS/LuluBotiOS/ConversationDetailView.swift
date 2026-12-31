@@ -16,6 +16,7 @@ struct ConversationDetailView: View {
     @State private var isToolGroupsExpanded = false
     @State private var pendingMakeLeadBot: Bot?
     @State private var pendingDeleteBot: Bot?
+    @State private var inspectingSchedule: BotSchedule?
 
     private var mirror: EngineMirror { session.mirror }
 
@@ -252,13 +253,20 @@ struct ConversationDetailView: View {
                 dismiss()
             }
         ))
+        .textDetailPopover(
+            isPresented: Binding(get: { inspectingSchedule != nil }, set: { if !$0 { inspectingSchedule = nil } }),
+            text: inspectingSchedule?.statusDetail ?? ""
+        ) {
+            Label(L("定时任务详情", "Schedule Details"), systemImage: "clock")
+                .font(.headline)
+        }
     }
 
     /// 定时任务区块：标题左对齐；仅展示真实定时任务行，执行中/阻塞/异常状态放对应任务行右侧
     private func scheduleSection(for bot: Bot, schedules: [BotSchedule], isDisconnected: Bool) -> some View {
         Section {
             ForEach(schedules) { schedule in
-                scheduleRow(schedule, activeStatus: mirror.activeRuntimeStatus(for: schedule, of: bot))
+                scheduleRow(schedule, of: bot, activeStatus: mirror.activeRuntimeStatus(for: schedule, of: bot))
             }
         } header: {
             HStack(spacing: DS.Spacing.md) {
@@ -276,29 +284,37 @@ struct ConversationDetailView: View {
         }
     }
 
-    /// 同「提醒事项」的行：状态圆点、名称、一行状态与右侧执行中状态；左滑暂停/删除，右滑立即执行
-    private func scheduleRow(_ schedule: BotSchedule, activeStatus: BotRuntimeStatus?) -> some View {
+    /// 同「提醒事项」的行：状态圆点、名称、一行状态与右侧执行中状态；轻点看详情，左滑暂停/删除，右滑立即执行，长按可进 Rex
+    private func scheduleRow(_ schedule: BotSchedule, of bot: Bot, activeStatus: BotRuntimeStatus?) -> some View {
         let badge = activeStatus.flatMap(ScheduleSessionBadge.make(from:))
-        return HStack(spacing: DS.Spacing.lg) {
-            Circle()
-                .fill(schedule.statusColor)
-                .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(schedule.name)
-                    .foregroundStyle(schedule.enabled ? .primary : .secondary)
-                    .lineLimit(1)
-                Text(schedule.statusSubtitle)
-                    .font(.footnote)
-                    .foregroundStyle(schedule.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                    .lineLimit(1)
+        let canOpenRex = mirror.onlineScheduleSessionStatus(for: schedule) != nil
+            && mirror.sessionTerminalEntry(platform: .iOS) != nil
+        let scheduleThreadId = schedule.threadId ?? (schedule.sessionMode == .isolated ? "thread-\(schedule.id)" : bot.id)
+        return Button {
+            inspectingSchedule = schedule
+        } label: {
+            HStack(spacing: DS.Spacing.lg) {
+                Circle()
+                    .fill(schedule.statusColor)
+                    .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
+                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                    Text(schedule.name)
+                        .foregroundStyle(schedule.enabled ? .primary : .secondary)
+                        .lineLimit(1)
+                    Text(schedule.statusSubtitle)
+                        .font(.footnote)
+                        .foregroundStyle(schedule.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: DS.Spacing.sm)
+                if let badge {
+                    ScheduleSessionStatusBadge(badge: badge)
+                        .fixedSize()
+                }
             }
-            Spacer(minLength: DS.Spacing.sm)
-            if let badge {
-                ScheduleSessionStatusBadge(badge: badge)
-                    .fixedSize()
-            }
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(L("删除", "Delete"), role: .destructive) { session.deleteSchedule(schedule) }
             Button(schedule.enabled ? L("暂停", "Pause") : L("启用", "Enable")) { session.toggleScheduleEnabled(schedule) }
@@ -309,7 +325,21 @@ struct ConversationDetailView: View {
                 .tint(DS.SwipeAction.primary)
         }
         .nativeContextActions {
-            MenuModel.sectioned([
+            var primaryActions: [MenuElement] = [
+                .action(title: L("查看详情", "View Details"), icon: .systemImage("info.circle")) {
+                    inspectingSchedule = schedule
+                },
+            ]
+            if canOpenRex {
+                primaryActions.append(.action(
+                    title: SessionTerminalEntry.rex.openTitle,
+                    icon: .systemImage(SessionTerminalEntry.symbolName)
+                ) {
+                    session.openInRex(bot, threadId: scheduleThreadId)
+                })
+            }
+            return MenuModel.sectioned([
+                primaryActions,
                 [
                     .action(title: L("立即执行", "Run Now"), icon: .systemImage("bolt")) {
                         session.runScheduleNow(schedule)

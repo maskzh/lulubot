@@ -400,16 +400,16 @@ struct SidebarFooter: View {
         .help("\(status.title) · \(status.status.title)")
     }
 
-    private var displayedServerStatus: (icon: ServerIcon, status: SidebarConnectionStatus, title: String) {
+    private var displayedServerStatus: (icon: ServerIcon, status: ServerConnectionStatus, title: String) {
         let connections = state.sortedConnections
         if let connection = state.homeFilter.focusedConnection(in: connections) {
             return (
                 state.serverIcon(for: connection.id),
-                SidebarConnectionStatus.resolve(connection),
+                ServerConnectionStatus(connection: connection),
                 state.serverTitle(for: connection.id)
             )
         }
-        return (.cloud, SidebarConnectionStatus.aggregate(connections), L("服务器", "Servers"))
+        return (.cloud, ServerConnectionStatus(connections: connections), L("服务器", "Servers"))
     }
 
     /// 多服筛选按钮：弹出服务器筛选菜单联动共享 homeFilter，激活态品牌色
@@ -466,60 +466,10 @@ struct SidebarFooter: View {
     }
 }
 
-/// 侧栏服务器连接状态（图标角标与无障碍文案）
-enum SidebarConnectionStatus {
-    case connected
-    case connecting
-    case disconnected
-    case rejected
-
-    /// 状态圆点颜色
-    var color: Color {
-        switch self {
-        case .connected: return .green
-        case .connecting: return .gray
-        case .disconnected: return .orange
-        case .rejected: return .red
-        }
-    }
-
-    /// 状态文案
-    var title: String {
-        switch self {
-        case .connected: return L("已连接", "Connected")
-        case .connecting: return L("连接中", "Connecting")
-        case .disconnected: return L("已断开", "Disconnected")
-        case .rejected: return L("被拒绝", "Refused")
-        }
-    }
-
-    /// 单台连接的连接状态
-    @MainActor
-    static func resolve(_ connection: MacConnection) -> SidebarConnectionStatus {
-        let session = connection.session
-        if session.remoteRejection != nil { return .rejected }
-        if connection.isConnected { return .connected }
-        if session.isRemote, session.remoteConnected == false { return .disconnected }
-        return .connecting
-    }
-
-    /// 多台连接汇总状态：任一台被拒绝 > 全部已连接 > 任一台断开 > 连接中
-    @MainActor
-    static func aggregate(_ connections: [MacConnection]) -> SidebarConnectionStatus {
-        if connections.isEmpty { return .connecting }
-        if connections.contains(where: { $0.session.remoteRejection != nil }) { return .rejected }
-        if connections.allSatisfy({ $0.isConnected }) { return .connected }
-        if connections.contains(where: { $0.session.isRemote && $0.session.remoteConnected == false }) {
-            return .disconnected
-        }
-        return .connecting
-    }
-}
-
 /// 侧栏底部服务器状态图标：服务器图标 + 右下角连接状态圆点
 struct SidebarServerStatusIcon: View {
     let icon: ServerIcon
-    let status: SidebarConnectionStatus
+    let status: ServerConnectionStatus
 
     var body: some View {
         Image(systemName: icon.symbolName)
@@ -528,7 +478,7 @@ struct SidebarServerStatusIcon: View {
             .frame(width: SidebarMetrics.footerStatusIconSize, height: SidebarMetrics.footerStatusIconSize)
             .overlay(alignment: .bottomTrailing) {
                 Circle()
-                    .fill(status.color)
+                    .fill(status.badgeColor)
                     .frame(width: SidebarMetrics.footerStatusDotSize, height: SidebarMetrics.footerStatusDotSize)
                     .overlay {
                         Circle().strokeBorder(DS.Surface.sidebarBackground, lineWidth: DS.Stroke.hairline)

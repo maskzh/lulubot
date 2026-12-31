@@ -14,8 +14,8 @@ struct ServerManagementSection: View {
 
     /// 服务器图标底块边长
     private static let iconBoxSize: CGFloat = DS.Avatar.lg
-    /// 图标选择 popover 内单格尺寸
-    private static let iconOptionCellSize: CGFloat = 36
+    /// 图标选择 popover 内单格宽度（容得下图标与下方文字标签）
+    private static let iconOptionCellWidth: CGFloat = 56
     /// 图标选择 popover 每行列数
     private static let iconPickerColumns = 4
     /// 服务器第二行描述保持单行时允许缩小到的最小比例（过长先缩小字号，不省略）
@@ -119,6 +119,9 @@ struct ServerManagementSection: View {
             }
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                let customName = currentProfile(profile.id)?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let hasCustomName = !customName.isEmpty && customName != profile.address
+                let status = connection.map { ServerConnectionStatus(connection: $0) }
                 TextField("", text: Binding(
                     get: { currentProfile(profile.id)?.displayName ?? state.serverTitle(for: profile.id) },
                     set: { name in
@@ -132,12 +135,30 @@ struct ServerManagementSection: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .accessibilityLabel(L("名称", "Name"))
-                Text(peer?.detail ?? profile.address)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(Self.detailMinimumScale)
-                    .help(peer?.detail ?? profile.address)
+                // 自定义名称时原地址单独成行，避免被 peer.detail 覆盖后无法辨识设备
+                if hasCustomName {
+                    Text(profile.address)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(Self.detailMinimumScale)
+                        .help(profile.address)
+                }
+                if let rejection = status?.rejectionDetail {
+                    Text(rejection)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .lineLimit(1)
+                        .minimumScaleFactor(Self.detailMinimumScale)
+                        .help(rejection)
+                } else if let detail = hasCustomName ? peer?.detail : (peer?.detail ?? profile.address) {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(Self.detailMinimumScale)
+                        .help(detail)
+                }
             }
 
             Spacer(minLength: DS.Spacing.xs)
@@ -161,7 +182,7 @@ struct ServerManagementSection: View {
     }
 
     private func iconPickerPopover(for serverId: String, selected: ServerIcon) -> some View {
-        let columns = Array(repeating: GridItem(.fixed(Self.iconOptionCellSize), spacing: DS.Spacing.xs), count: Self.iconPickerColumns)
+        let columns = Array(repeating: GridItem(.fixed(Self.iconOptionCellWidth), spacing: DS.Spacing.xs), count: Self.iconPickerColumns)
         return LazyVGrid(columns: columns, spacing: DS.Spacing.xs) {
             ForEach(ServerIcon.allCases) { icon in
                 let isSelected = icon == selected
@@ -172,14 +193,20 @@ struct ServerManagementSection: View {
                     }
                     editingIconServerId = nil
                 } label: {
-                    Image(systemName: icon.symbolName)
-                        .font(.system(size: DS.FontSize.base, weight: .medium))
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                        .frame(width: Self.iconOptionCellSize, height: Self.iconOptionCellSize)
-                        .background(
-                            RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
-                                .fill(isSelected ? Color.accentColor.opacity(0.16) : DS.Surface.avatarNeutralFill)
-                        )
+                    VStack(spacing: DS.Spacing.xxs) {
+                        Image(systemName: icon.symbolName)
+                            .font(.system(size: DS.FontSize.base, weight: .medium))
+                        Text(icon.label)
+                            .font(.caption2)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                    .frame(width: Self.iconOptionCellWidth)
+                    .padding(.vertical, DS.Spacing.sm)
+                    .background(
+                        RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous)
+                            .fill(isSelected ? Color.accentColor.opacity(0.16) : DS.Surface.avatarNeutralFill)
+                    )
                 }
                 .buttonStyle(.plain)
                 .help(icon.label)
@@ -229,33 +256,8 @@ struct ServerManagementSection: View {
             .background(DS.Surface.avatarNeutralFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
     }
 
-    @ViewBuilder
     private func statusLabel(_ connection: MacConnection) -> some View {
-        let session = connection.session
-        if let reason = session.remoteRejection {
-            Text(L("被拒绝：\(reason)", "Refused: \(reason)"))
-                .font(.caption)
-                .foregroundStyle(.red)
-                .lineLimit(1)
-        } else if connection.isConnected {
-            HStack(spacing: DS.Spacing.xs) {
-                Circle().fill(Color.green).frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
-                Text(L("已连接", "Connected")).font(.caption).foregroundStyle(.secondary)
-            }
-            .fixedSize()
-        } else if session.isRemote && session.remoteConnected == false {
-            HStack(spacing: DS.Spacing.xs) {
-                Circle().fill(Color.orange).frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
-                Text(L("已断开", "Disconnected")).font(.caption).foregroundStyle(.secondary)
-            }
-            .fixedSize()
-        } else {
-            HStack(spacing: DS.Spacing.xs) {
-                ProgressView().controlSize(.mini)
-                Text(L("连接中", "Connecting")).font(.caption).foregroundStyle(.secondary)
-            }
-            .fixedSize()
-        }
+        ServerConnectionStatusBadge(status: ServerConnectionStatus(connection: connection))
     }
 
     private func addServer() {

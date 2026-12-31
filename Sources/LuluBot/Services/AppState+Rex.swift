@@ -8,9 +8,12 @@ import LuluBotDesign
 extension AppState {
     var isRexInstalled: Bool { rexAppURL != nil }
 
-    /// 指定连接的会话终端入口（有 Rex 仅显示 Rex，无 Rex 显示系统终端）
+    /// 指定连接的会话终端入口（远程连接按远端服务器 Rex 能力走协议转发，本机有 Rex 显示 Rex、无 Rex 显示系统终端）
     func sessionTerminalEntry(for connection: MacConnection? = nil) -> SessionTerminalEntry {
         let target = connection ?? localConnection
+        if target.session.isRemote {
+            return target.session.mirror.sessionTerminalEntry(platform: .iOS) ?? .rex
+        }
         return target.session.mirror.sessionTerminalEntry(platform: .macOS, localRexInstalled: isRexInstalled) ?? .terminal
     }
 
@@ -85,7 +88,10 @@ extension AppState {
 
     private func openInRex(forThreadId threadId: String, owner: Bot, connection: MacConnection?) {
         let target = connection ?? localConnection
-        guard ensureLocalSession(for: target) else { return }
+        if target.session.isRemote {
+            openRemoteInRex(bot: owner, threadId: threadId, subagentName: nil, connection: target)
+            return
+        }
         guard let terminalName = target.session.mirror.thread(id: threadId)?.terminalName else {
             target.session.toast = L("会话尚未启动", "Session not started")
             return
@@ -98,10 +104,17 @@ extension AppState {
     /// 子 Agent 进所属 Bot 的 Rex session；找不到所属 Bot 时直接用终端
     func openSubagentInRex(_ subagent: SubagentTerminalInfo, connection: MacConnection? = nil) {
         let target = connection ?? localConnection
-        guard ensureLocalSession(for: target) else { return }
         let mirror = target.session.mirror
         let parentThread = subagent.parentSessionName.flatMap { parentName in
             mirror.threads.first { $0.run?.terminalName == parentName }
+        }
+        if target.session.isRemote {
+            guard let owner = parentThread.flatMap({ thread in mirror.bots.first { $0.id == thread.botId } }) else {
+                _ = ensureLocalSession(for: target)
+                return
+            }
+            openRemoteInRex(bot: owner, threadId: parentThread?.id, subagentName: subagent.name, connection: target)
+            return
         }
         guard let owner = parentThread.flatMap({ thread in mirror.bots.first { $0.id == thread.botId } }) else {
             openSubagentInTerminal(subagent, connection: target)
@@ -115,13 +128,30 @@ extension AppState {
     /// 定时任务后台会话在 Rex 中打开，失败自动回退到系统终端
     func openScheduleSessionInRex(for schedule: BotSchedule, of bot: Bot, connection: MacConnection? = nil) {
         let target = connection ?? localConnection
-        guard ensureLocalSession(for: target) else { return }
+        let threadId = schedule.threadId ?? (schedule.sessionMode == .isolated ? "thread-\(schedule.id)" : schedule.botId)
+        if target.session.isRemote {
+            openRemoteInRex(bot: bot, threadId: threadId, subagentName: nil, connection: target)
+            return
+        }
         guard let sessionName = scheduleTerminalName(for: schedule, on: target) else {
             target.session.toast = L("会话尚未启动", "Session not started")
             return
         }
         openInRex(owner: bot, connection: target, terminalName: sessionName) { [weak self] in
             self?.openScheduleSessionInTerminal(for: schedule, of: bot, connection: target)
+        }
+    }
+
+    /// 远程会话通过 `.openInRex` 协议交由对应远端宿主机打开 Rex（与 iOS 行为一致）
+    private func openRemoteInRex(bot: Bot, threadId: String?, subagentName: String?, connection: MacConnection) {
+        let session = connection.session
+        Task {
+            do {
+                _ = try await session.request(.openInRex(bot, threadId: threadId, subagentName: subagentName))
+                session.toast = L("已在远端 Rex 中打开", "Opened in remote Rex")
+            } catch {
+                session.toast = L("打开失败：\(error.localizedDescription)", "Failed to open: \(error.localizedDescription)")
+            }
         }
     }
 

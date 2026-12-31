@@ -651,7 +651,8 @@ extension TranscriptRowBuilder {
                 replyId: item.id,
                 text: reply.text,
                 canQuote: postIndex == nil && !trimmed.isEmpty,
-                process: process
+                process: process,
+                date: reply.createdAt
             )
         }
         return result

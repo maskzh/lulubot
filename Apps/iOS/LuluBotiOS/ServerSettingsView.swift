@@ -154,8 +154,7 @@ struct ServerSettingsView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.5)
                         }
-                        if let reason = session?.remoteRejection {
-                            let refusal = L("被拒绝：\(reason)", "Refused: \(reason)")
+                        if let refusal = session.flatMap({ ServerConnectionStatus(session: $0).rejectionDetail }) {
                             Text(refusal)
                                 .font(.subheadline)
                                 .foregroundStyle(.red)

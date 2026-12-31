@@ -174,22 +174,35 @@ public struct BotDetailConfirmationsModifier: ViewModifier {
             } message: { _ in
                 Text(L("切换后会开启新话题，聊天记录和记忆都会保留。", "Switching the Agent starts a new topic. Chat history and memory are kept."))
             }
-            .alert(
-                L("删除「\(pendingDeleteBot?.name ?? "")」？", "Delete \"\(pendingDeleteBot?.name ?? "")\"?"),
-                isPresented: Binding(get: { pendingDeleteBot != nil }, set: { if !$0 { pendingDeleteBot = nil } }),
-                presenting: pendingDeleteBot
-            ) { target in
-                Button(L("仅删除记录", "Remove Bot Only"), role: .destructive) {
-                    pendingDeleteBot = nil
-                    onDelete(target, false)
-                }
-                Button(L("删除并清理目录和记忆", "Delete with Workspace & Memory"), role: .destructive) {
-                    pendingDeleteBot = nil
-                    onDelete(target, true)
-                }
-                Button(L("取消", "Cancel"), role: .cancel) { pendingDeleteBot = nil }
-            } message: { _ in
-                Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
+            .botDeleteAlert(pendingDelete: $pendingDeleteBot, onDelete: onDelete)
+    }
+}
+
+public extension View {
+    /// 删除 Bot 二次确认弹窗（Bot 详情与 Mac / iOS 对话列表右键/长按菜单共用）
+    func botDeleteAlert(
+        pendingDelete: Binding<Bot?>,
+        onDelete: @escaping (Bot, Bool) -> Void
+    ) -> some View {
+        alert(
+            L("删除「\(pendingDelete.wrappedValue?.name ?? "")」？", "Delete \"\(pendingDelete.wrappedValue?.name ?? "")\"?"),
+            isPresented: Binding(
+                get: { pendingDelete.wrappedValue != nil },
+                set: { if !$0 { pendingDelete.wrappedValue = nil } }
+            ),
+            presenting: pendingDelete.wrappedValue
+        ) { target in
+            Button(L("仅删除记录", "Remove Bot Only"), role: .destructive) {
+                onDelete(target, false)
+                pendingDelete.wrappedValue = nil
             }
+            Button(L("删除并清理目录和记忆", "Delete with Workspace & Memory"), role: .destructive) {
+                onDelete(target, true)
+                pendingDelete.wrappedValue = nil
+            }
+            Button(L("取消", "Cancel"), role: .cancel) { pendingDelete.wrappedValue = nil }
+        } message: { _ in
+            Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
+        }
     }
 }

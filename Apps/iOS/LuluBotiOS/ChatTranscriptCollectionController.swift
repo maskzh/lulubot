@@ -117,7 +117,10 @@ final class ChatTranscriptCollectionController: UIViewController {
     var scrollAwayState: ChatScrollAwayState { scrollDriver.scrollAwayState }
 
     private var dynamicTypeSize: DynamicTypeSize
+    /// 用户消息折叠展开集合（按行 ID 记录）
     private var expandedRowIds: Set<String> = []
+    /// 长消息展开 / 收起时锁定的视口锚点：覆盖紧随其后的首轮异步行高回填，避免贴底跟滚把被点行顶出屏幕
+    private var pendingExpandAnchor: VisibleAnchor?
     private var rowSnapshots: [String: RowSnapshot] = [:]
     /// 当前列表项顺序：尾行的顶部留白取决于上一项
     private var items: [ListItem] = []
@@ -786,7 +789,10 @@ final class ChatTranscriptCollectionController: UIViewController {
                 Task { @MainActor [weak self] in self?.presentProcessDetail(process) }
             })
         }
-        return NativeMenuBuilder.uiMenu(MenuModel(elements: elements))
+        return NativeMenuBuilder.uiMenu(MenuModel(
+            title: source.date.map(TranscriptTimestamp.contextMenuTitle),
+            elements: elements
+        ))
     }
 
     /// 长按预览：亮暗都沿用系统 cell 预览并垫实系统底色（与页面底色一致，内容正常抬起且不透字）
@@ -913,7 +919,11 @@ final class ChatTranscriptCollectionController: UIViewController {
         }
     }
 
-    private func applyDataAndScrollTriggers(isInitialLoad: Bool, forceReconfigureAll: Bool = false) {
+    private func applyDataAndScrollTriggers(
+        isInitialLoad: Bool,
+        forceReconfigureAll: Bool = false,
+        preserveAnchor: VisibleAnchor? = nil
+    ) {
         let target = mirror.target(for: conversationId)
         let rows = model.displayRows
         let hiddenCount = model.hiddenCount
@@ -1028,8 +1038,8 @@ final class ChatTranscriptCollectionController: UIViewController {
         if needsSnapshotApply {
             let previousIds = Set(dataSource.snapshot().itemIdentifiers)
             if forceReconfigureAll { rowHeights.invalidateAll() } else { rowHeights.invalidate(itemsToReconfigure) }
-            // 翻看历史时内容变化（加载更早、上方的行变高）保持视口内容不动
-            let anchor = wasPinnedToBottom || isInitialLoad ? nil : visibleAnchor()
+            // 翻看历史或长消息展开/收起时保持视口内容不动
+            let anchor = preserveAnchor ?? (wasPinnedToBottom || isInitialLoad ? nil : visibleAnchor())
 
             var snapshot = NSDiffableDataSourceSnapshot<Section, ListItem>()
             snapshot.appendSections([.main])
@@ -1082,6 +1092,8 @@ final class ChatTranscriptCollectionController: UIViewController {
         } else if replyArrived, let replyId = newArrivedReplyId {
             let replyRowIds = rows.filter { $0.scrollReplyId == replyId }.map(\.id)
             scrollDriver.handleArrivedReply(replyId, rowIds: replyRowIds)
+        } else if preserveAnchor != nil {
+            // 展开 / 收起已显式锁定被点行视口锚点，不触发贴底把当前行顶走
         } else if TranscriptContentScrollPolicy.shouldSnapToBottomImmediately(
             wasPinnedToBottom: wasPinnedToBottom,
             rowContentChanged: rowContentChanged
@@ -1124,13 +1136,15 @@ final class ChatTranscriptCollectionController: UIViewController {
         pendingRenderedHeights = [:]
         let changed = reports.filter { rowHeights.update($0.key, height: $0.value) }
         guard !changed.isEmpty, isViewLoaded else { return }
+        let expandAnchor = pendingExpandAnchor
+        pendingExpandAnchor = nil
         let wasPinned = scrollDriver.isPinnedToBottom
-        let anchor = wasPinned ? nil : visibleAnchor()
+        let anchor = expandAnchor ?? (wasPinned ? nil : visibleAnchor())
         collectionView.collectionViewLayout.invalidateLayout()
         collectionView.setNeedsLayout()
         collectionView.layoutIfNeeded()
         if let anchor { restore(anchor) }
-        if wasPinned, scrollDriver.hasAppeared { scrollDriver.followBottomAfterContentGrowth(animated: false) }
+        if expandAnchor == nil, wasPinned, scrollDriver.hasAppeared { scrollDriver.followBottomAfterContentGrowth(animated: false) }
     }
 
     // MARK: - 翻看历史时内容变化不跳动
@@ -1160,13 +1174,22 @@ final class ChatTranscriptCollectionController: UIViewController {
         collectionView.contentOffset.y = targetY
     }
 
+    private func anchor(for item: ListItem) -> VisibleAnchor? {
+        guard let indexPath = dataSource.indexPath(for: item),
+              let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        return VisibleAnchor(item: item, offsetFromItemTop: top - frame.minY)
+    }
+
     private func toggleRowExpanded(_ rowId: String) {
+        let targetAnchor = anchor(for: .row(rowId)) ?? visibleAnchor()
         if expandedRowIds.contains(rowId) {
             expandedRowIds.remove(rowId)
         } else {
             expandedRowIds.insert(rowId)
         }
-        applyDataAndScrollTriggers(isInitialLoad: false)
+        pendingExpandAnchor = targetAnchor
+        applyDataAndScrollTriggers(isInitialLoad: false, preserveAnchor: targetAnchor)
     }
 
     private func senderBot(for row: TranscriptDisplayRow) -> Bot? {

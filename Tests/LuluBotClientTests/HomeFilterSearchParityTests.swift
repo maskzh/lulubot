@@ -163,4 +163,67 @@ struct HomeFilterSearchParityTests {
         let videoPlayer = try Self.repoFile("Apps/iOS/LuluBotiOS/ArtifactVideoPlayer.swift")
         #expect(videoPlayer.contains("RemoteMedia.presentShareSheet(localURL: localURL)"))
     }
+
+    @Test("共享 ServerConnectionStatus 被拒绝文案精炼且不含分号，支持多连接优先级汇总")
+    func sharedServerConnectionStatusCopyHasNoSemicolon() {
+        let refused = ServerConnectionStatus.rejected(reason: "令牌失效；请重试;或检查网络")
+        #expect(refused.isFailing)
+        #expect(refused.badgeLabel == L("已拒绝", "Refused"))
+        let detail = refused.rejectionDetail ?? ""
+        #expect(!detail.isEmpty)
+        #expect(!detail.contains("；"))
+        #expect(!detail.contains(";"))
+        #expect(!refused.title.contains("；"))
+        #expect(!refused.title.contains(";"))
+
+        let emptyRefused = ServerConnectionStatus.rejected(reason: "   ")
+        #expect(emptyRefused.rejectionDetail == nil)
+        #expect(emptyRefused.title == L("连接被拒绝", "Connection refused"))
+
+        let disconnected = ServerConnectionStatus.disconnected
+        #expect(!disconnected.title.contains("；"))
+        #expect(!disconnected.title.contains(";"))
+
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let menuSource = ReplyMenuSource(replyId: "r1", text: "你好", canQuote: true, process: nil, date: now)
+        #expect(menuSource.date == now)
+        #expect(!TranscriptTimestamp.contextMenuTitle(now).isEmpty)
+    }
+
+    @Test("第 5 批双端对齐与 DRY 收口回归")
+    func batch5ParityAndDRYContract() throws {
+        // A: iOS Bot 级定时任务详情与 Rex
+        let iosDetail = try Self.repoFile("Apps/iOS/LuluBotiOS/ConversationDetailView.swift")
+        #expect(iosDetail.contains("inspectingSchedule?.statusDetail"))
+        #expect(iosDetail.contains("onlineScheduleSessionStatus(for: schedule)"))
+        #expect(iosDetail.contains("session.openInRex(bot, threadId: scheduleThreadId)"))
+
+        // B: Mac 服务端编辑细节 + 双端统一连接状态徽标
+        let macServers = try Self.repoFile("Sources/LuluBot/UI/ServerManagementSection.swift")
+        #expect(macServers.contains("if hasCustomName {"))
+        #expect(macServers.contains("Text(icon.label)"))
+        #expect(macServers.contains("ServerConnectionStatusBadge(status:"))
+        let macSidebarChrome = try Self.repoFile("Sources/LuluBot/UI/SidebarChrome.swift")
+        #expect(!macSidebarChrome.contains("enum SidebarConnectionStatus"))
+        let iosStatusFile = try Self.repoFile("Apps/iOS/LuluBotiOS/ServerConnectionStatus.swift")
+        #expect(!iosStatusFile.contains("enum ServerConnectionStatus"))
+
+        // C: 通知权限、imagePixelSizes、Mac 远程 Rex、深链回查、iOS 聊天微体验、Mac 新建项目固定头尾
+        let iosMobileState = try Self.repoFile("Apps/iOS/LuluBotiOS/MobileState.swift")
+        #expect(iosMobileState.contains("requestAuthorization(options: [.alert, .sound, .badge])"))
+        let iosCells = try Self.repoFile("Apps/iOS/LuluBotiOS/ChatTranscriptCells.swift")
+        #expect(iosCells.contains("RemoteAttachmentList(allItems: items, imagePixelSizes: imagePixelSizes"))
+        let macRex = try Self.repoFile("Sources/LuluBot/Services/AppState+Rex.swift")
+        #expect(macRex.contains("request(.openInRex(bot, threadId: threadId, subagentName: subagentName))"))
+        let macApp = try Self.repoFile("Sources/LuluBot/LuluBotApp.swift")
+        #expect(macApp.contains("loadClosedThreads(projectId: projectId, reset: true)"))
+        let iosTranscript = try Self.repoFile("Apps/iOS/LuluBotiOS/ChatTranscriptCollectionController.swift")
+        #expect(iosTranscript.contains("pendingExpandAnchor"))
+        #expect(iosTranscript.contains("TranscriptTimestamp.contextMenuTitle"))
+        let iosBotList = try Self.repoFile("Apps/iOS/LuluBotiOS/BotListView.swift")
+        #expect(iosBotList.contains("session.createThread(botId: target.bot.id)"))
+        #expect(iosBotList.contains(".botDeleteAlert("))
+        let macSidebarView = try Self.repoFile("Sources/LuluBot/UI/SidebarView.swift")
+        #expect(macSidebarView.contains("SheetHeader(title: L(\"新建项目\", \"New Project\"))"))
+    }
 }

@@ -53,8 +53,8 @@ struct ChatRowCell: View {
                 }
             )
             .equatable()
-        case .replyAttachments(_, let items, _, let fileSubtitles):
-            RemoteAttachmentList(allItems: items, fileSubtitles: fileSubtitles)
+        case .replyAttachments(_, let items, let imagePixelSizes, let fileSubtitles):
+            RemoteAttachmentList(allItems: items, imagePixelSizes: imagePixelSizes, fileSubtitles: fileSubtitles)
         case .a2uiSurface:
             if let surface {
                 InlineA2UISurfaceCard(surface: surface, isReadOnly: isSurfaceReadOnly) { name, context, data in

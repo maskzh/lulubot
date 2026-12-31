@@ -34,6 +34,13 @@ struct BotListView: View {
     @State private var projectInfoTarget: ProjectInfoTarget?
     /// 已归档项目只读列表 sheet 是否展开
     @State private var isArchivedSheetPresented = false
+    /// 对话列表长按「删除 Bot」待二次确认的目标
+    @State private var pendingDeleteBot: PendingDeleteBot?
+
+    private struct PendingDeleteBot {
+        let bot: Bot
+        let session: EngineSession
+    }
 
     private struct ProjectInfoTarget: Identifiable {
         let id: String
@@ -177,6 +184,15 @@ struct BotListView: View {
                     onOpenProject(item.connection, item.project.id)
                 }
             )
+        }
+        .botDeleteAlert(
+            pendingDelete: Binding(
+                get: { pendingDeleteBot?.bot },
+                set: { if $0 == nil { pendingDeleteBot = nil } }
+            )
+        ) { target, purgeData in
+            pendingDeleteBot?.session.perform(.deleteBot(target, purgeData: purgeData))
+            pendingDeleteBot = nil
         }
         // 调试构建：拿到快照后直接打开指定 Bot / 首个项目或展开新建项目表单
         .onChange(of: state.snapshotLoadedServerIds, initial: true) { _, _ in
@@ -397,7 +413,7 @@ struct BotListView: View {
         .nativeContextActions {
             let target = entry.target
             let pinned = mirror.isPinned(target.id)
-            var elements: [MenuElement] = [
+            var stateActions: [MenuElement] = [
                 .action(
                     title: pinned ? L("取消置顶", "Unpin") : L("置顶", "Pin"),
                     icon: .systemImage(pinned ? "pin.slash" : "pin")
@@ -406,17 +422,31 @@ struct BotListView: View {
                 }
             ]
             if mirror.unreadCount(forBot: target.bot) > 0 {
-                elements.append(.action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
+                stateActions.append(.action(title: L("标为已读", "Mark as Read"), icon: .systemImage("envelope.open")) {
                     for thread in mirror.openThreads(for: target.bot.id) {
                         session.markRead(conversationId: thread.id)
                     }
                 })
             } else if !mirror.tasks(for: target.id).isEmpty {
-                elements.append(.action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
+                stateActions.append(.action(title: L("标为未读", "Mark as Unread"), icon: .systemImage("envelope.badge")) {
                     session.markUnread(conversationId: target.id)
                 })
             }
-            return MenuModel(elements: elements)
+            let createActions: [MenuElement] = [
+                .action(title: L("新建会话", "New Session"), icon: .systemImage("plus.bubble")) {
+                    Task {
+                        if let thread = await session.createThread(botId: target.bot.id) {
+                            onSelectConversation(ConversationRef(serverId: entry.connection.id, conversationId: thread.id))
+                        }
+                    }
+                }
+            ]
+            let deleteActions: [MenuElement] = target.bot.isLead ? [] : [
+                .action(title: L("删除 Bot", "Delete Bot"), icon: .systemImage("trash"), role: .destructive) {
+                    pendingDeleteBot = PendingDeleteBot(bot: target.bot, session: session)
+                }
+            ]
+            return MenuModel.sectioned([createActions, stateActions, deleteActions])
         }
     }
 

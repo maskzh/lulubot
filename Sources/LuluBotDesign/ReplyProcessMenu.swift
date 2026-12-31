@@ -32,6 +32,13 @@ public struct ReplyProcessInfo: Equatable {
     }
 }
 
+/// 单条消息 / 回复完整时间戳格式化（Mac 悬停提示与 iOS 长按菜单标题共用）
+public enum TranscriptTimestamp {
+    public static func contextMenuTitle(_ date: Date) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L10n.locale))
+    }
+}
+
 /// 一条 Bot 回复的长按菜单数据（iOS 列表按 quoteGroupId 归组后取用）
 public struct ReplyMenuSource: Equatable {
     public let replyId: String
@@ -39,12 +46,15 @@ public struct ReplyMenuSource: Equatable {
     /// 是否能按现有引用来源引用（post 补发没有引用来源）
     public let canQuote: Bool
     public let process: ReplyProcessInfo?
+    /// 回复完成时间（iOS 长按菜单顶栏展示）
+    public let date: Date?
 
-    public init(replyId: String, text: String, canQuote: Bool, process: ReplyProcessInfo?) {
+    public init(replyId: String, text: String, canQuote: Bool, process: ReplyProcessInfo?, date: Date? = nil) {
         self.replyId = replyId
         self.text = text
         self.canQuote = canQuote
         self.process = process
+        self.date = date
     }
 
     private var hasText: Bool {

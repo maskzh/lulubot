@@ -380,18 +380,29 @@ final class MobileState {
         syncAppBadgeIfAuthorized()
     }
 
-    /// 前台活跃且已获通知授权时，将总未读数同步到 iOS 桌面图标角标
+    /// 本次进程是否已向系统请求过通知权限（未决定状态只提示一次，避免反复打扰）
+    @ObservationIgnored private var hasRequestedNotificationAuthorization = false
+
+    /// 前台活跃且已获通知授权时，将总未读数同步到 iOS 桌面图标角标；尚未决策时主动向系统申请一次权限
     private func syncAppBadgeIfAuthorized() {
         guard isSceneActive else { return }
         let count = totalUnreadCount
-        guard lastSyncedBadgeCount != count else { return }
+        let shouldRequest = !hasRequestedNotificationAuthorization && !connections.isEmpty
+        guard lastSyncedBadgeCount != count || shouldRequest else { return }
         lastSyncedBadgeCount = count
-        Task {
+        Task { [weak self] in
             let center = UNUserNotificationCenter.current()
             let settings = await center.notificationSettings()
             switch settings.authorizationStatus {
             case .authorized, .provisional, .ephemeral:
                 try? await center.setBadgeCount(count)
+            case .notDetermined:
+                guard let self, !self.hasRequestedNotificationAuthorization else { return }
+                self.hasRequestedNotificationAuthorization = true
+                let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+                if granted {
+                    try? await center.setBadgeCount(self.totalUnreadCount)
+                }
             default:
                 break
             }
