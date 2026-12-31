@@ -225,5 +225,10 @@ struct HomeFilterSearchParityTests {
         #expect(iosBotList.contains(".botDeleteAlert("))
         let macSidebarView = try Self.repoFile("Sources/LuluBot/UI/SidebarView.swift")
         #expect(macSidebarView.contains("SheetHeader(title: L(\"新建项目\", \"New Project\"))"))
+        #expect(macSidebarView.contains(".macSheet(item: $newProjectConnection"))
+        #expect(macSidebarView.contains("get: { sidebarDialogs.projectInfoHome }"))
+        #expect(!macSidebarView.contains("if let home = sidebarDialogs.projectInfoHome"))
+        let macSheetPresentation = try Self.repoFile("Sources/LuluBotDesign/MacSheetPresentation.swift")
+        #expect(macSheetPresentation.contains(".sheet(item: $item)"))
     }
 }

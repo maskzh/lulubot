@@ -18,7 +18,7 @@ extension View {
         ))
     }
 
-    /// 让 Mac 原生 `.sheet` 按父窗口尺寸与档位动态伸缩并支持点击遮罩关闭
+    /// 让 Mac 原生 `.sheet(isPresented:)` 按父窗口尺寸与档位动态伸缩并支持点击遮罩关闭
     public func macSheet<SheetContent: View>(
         isPresented: Binding<Bool>,
         sizing: MacSheetSizing,
@@ -26,6 +26,20 @@ extension View {
     ) -> some View {
         modifier(MacNativeSheetModifier(
             isPresented: isPresented,
+            sizing: sizing,
+            sheetContent: content
+        ))
+    }
+
+    /// 让 Mac 原生 `.sheet(item:)` 按父窗口尺寸与档位动态伸缩并支持点击遮罩关闭；
+    /// 依托原生 item 快照在退场动画期间保持内容不提前消失
+    public func macSheet<Item: Identifiable, SheetContent: View>(
+        item: Binding<Item?>,
+        sizing: MacSheetSizing,
+        @ViewBuilder content: @escaping (Item, CGSize) -> SheetContent
+    ) -> some View {
+        modifier(MacNativeItemSheetModifier(
+            item: item,
             sizing: sizing,
             sheetContent: content
         ))
@@ -182,6 +196,31 @@ private struct MacNativeSheetModifier<SheetContent: View>: ViewModifier {
                     fallbackParent: anchorBox.window,
                     sheetContent: sheetContent
                 )
+            }
+    }
+}
+
+private struct MacNativeItemSheetModifier<Item: Identifiable, SheetContent: View>: ViewModifier {
+    @Binding var item: Item?
+    let sizing: MacSheetSizing
+    let sheetContent: (Item, CGSize) -> SheetContent
+    @State private var anchorBox = MacParentWindowBox()
+
+    func body(content: Content) -> some View {
+        let isPresented = Binding(
+            get: { item != nil },
+            set: { if !$0 { item = nil } }
+        )
+        content
+            .background(MacParentWindowAnchor(box: anchorBox))
+            .sheet(item: $item) { currentItem in
+                MacNativeSheetHost(
+                    isPresented: isPresented,
+                    sizing: sizing,
+                    fallbackParent: anchorBox.window
+                ) { size in
+                    sheetContent(currentItem, size)
+                }
             }
     }
 }

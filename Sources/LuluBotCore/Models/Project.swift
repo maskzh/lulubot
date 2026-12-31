@@ -1,10 +1,11 @@
 import Foundation
 
 /// 项目主页导航引用（跨服务器：serverId + projectId）
-public struct ProjectHomeRef: Hashable, Sendable {
+public struct ProjectHomeRef: Hashable, Sendable, Identifiable {
     public let serverId: String
     public let projectId: String
     public var compositeKey: String { "\(serverId)|\(projectId)" }
+    public var id: String { compositeKey }
 
     public init(serverId: String, projectId: String) {
         self.serverId = serverId

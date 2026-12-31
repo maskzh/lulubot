@@ -15,7 +15,7 @@ public protocol ServerConversationModels: AnyObject {
 /// 单台服务器的连接封装（Mac 与 iOS 共用）：持有地址、会话与各会话对话模型
 @MainActor
 @Observable
-public final class ServerConnection<Models: ServerConversationModels> {
+public final class ServerConnection<Models: ServerConversationModels>: Identifiable {
     /// 规范化后的服务器标识
     public let id: String
     /// 用户配置的服务器地址（原始地址）

@@ -38,10 +38,6 @@ struct MacSidebarPane: View {
         let _ = sidebarDialogs.projectInfoHome
         let _ = sidebarDialogs.pendingRenameThread
         let _ = sidebarDialogs.renameThreadTitle
-        let newProjectPresented = Binding(
-            get: { newProjectConnection != nil },
-            set: { if !$0 { newProjectConnection = nil } }
-        )
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 content
@@ -134,33 +130,36 @@ struct MacSidebarPane: View {
         .onChange(of: state.newProjectToggleRevision) { _, _ in
             newProjectConnection = state.filteredConnections.first ?? state.localConnection
         }
-        .macSheet(isPresented: newProjectPresented, sizing: .compact) { size in
-            if let connection = newProjectConnection {
-                // 固定顶栏与底部取消/创建按钮，仅中间表单区随窗口矮小时滚动（复用 SheetHeader）
-                VStack(spacing: 0) {
-                    SheetHeader(title: L("新建项目", "New Project")) {
-                        newProjectConnection = nil
-                    }
-                    ProjectCreateForm(
-                        session: connection.session,
-                        onSubmit: { name, dir, leadId in
-                            guard let project = await connection.session.createProject(
-                                name: name, dir: dir, leadBotId: leadId
-                            ) else { return false }
-                            newProjectConnection = nil
-                            state.openProjectInMain(ProjectHomeRef(serverId: connection.id, projectId: project.id))
-                            return true
-                        },
-                        onCancel: { newProjectConnection = nil }
-                    )
+        .macSheet(item: $newProjectConnection, sizing: .compact) { connection, size in
+            // 固定顶栏与底部取消/创建按钮，仅中间表单区随窗口矮小时滚动（复用 SheetHeader）
+            VStack(spacing: 0) {
+                SheetHeader(title: L("新建项目", "New Project")) {
+                    newProjectConnection = nil
                 }
-                .frame(width: size.width, height: size.height, alignment: .topLeading)
-                .background(DS.Surface.pageBackground)
+                ProjectCreateForm(
+                    session: connection.session,
+                    onSubmit: { name, dir, leadId in
+                        guard let project = await connection.session.createProject(
+                            name: name, dir: dir, leadBotId: leadId
+                        ) else { return false }
+                        newProjectConnection = nil
+                        state.openProjectInMain(ProjectHomeRef(serverId: connection.id, projectId: project.id))
+                        return true
+                    },
+                    onCancel: { newProjectConnection = nil }
+                )
             }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .background(DS.Surface.pageBackground)
         }
-        .macSheet(isPresented: projectInfoPresented, sizing: .form) { size in
-            if let home = sidebarDialogs.projectInfoHome,
-               let connection = state.pool.connection(for: home.serverId) {
+        .macSheet(
+            item: Binding(
+                get: { sidebarDialogs.projectInfoHome },
+                set: { sidebarDialogs.projectInfoHome = $0 }
+            ),
+            sizing: .form
+        ) { home, size in
+            if let connection = state.pool.connection(for: home.serverId) {
                 ProjectInfoSheet(
                     session: connection.session,
                     projectId: home.projectId,
@@ -207,14 +206,6 @@ struct MacSidebarPane: View {
         if effect != .presentAndFocus {
             state.homeSearch.query = ""
         }
-    }
-
-    /// 项目信息 Sheet 是否呈现
-    private var projectInfoPresented: Binding<Bool> {
-        Binding(
-            get: { sidebarDialogs.projectInfoHome != nil },
-            set: { if !$0 { sidebarDialogs.projectInfoHome = nil } }
-        )
     }
 
     /// 重命名弹窗所属连接的会话（连接已移除时为 nil）
