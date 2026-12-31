@@ -38,11 +38,12 @@ struct PanelHostingSizingTests {
         panel.isReleasedWhenClosed = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        SilentTestWindow.configure(panel, moveOffscreen: false)
         panel.contentView = host
         defer { panel.orderOut(nil) }
 
-        panel.setFrame(NSRect(origin: NSPoint(x: 300, y: 300), size: Self.panelSize), display: true)
-        panel.orderFrontRegardless()
+        panel.setFrame(NSRect(origin: SilentTestWindow.offscreenOrigin, size: Self.panelSize), display: true)
+        panel.orderBack(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.25))
 
         #expect(panel.calls == 1)

@@ -130,16 +130,11 @@ struct TextDetailPopoverLayoutTests {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(5))
         }
-        let window = NSWindow(
-            contentRect: NSRect(x: 200, y: 200, width: 900, height: 700),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
+        let window = SilentTestWindow.make(size: CGSize(width: 900, height: 700), styleMask: [.titled])
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
         textView.string = "未发送的草稿内容"
         window.contentView = textView
-        window.makeKeyAndOrderFront(nil)
+        SilentTestWindow.show(window)
         window.makeFirstResponder(textView)
         await settle()
         defer { window.orderOut(nil) }

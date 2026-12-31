@@ -76,12 +76,7 @@ struct MacSheetPresentationTests {
             try? await Task.sleep(for: .milliseconds(5))
         }
         func makeWindow(size: CGSize) -> NSWindow {
-            let window = NSWindow(
-                contentRect: NSRect(origin: .zero, size: size),
-                styleMask: [.titled, .closable],
-                backing: .buffered,
-                defer: false
-            )
+            let window = SilentTestWindow.make(size: size)
             window.contentView = NSView(frame: NSRect(origin: .zero, size: size))
             return window
         }
@@ -103,7 +98,7 @@ struct MacSheetPresentationTests {
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 240))
         textView.string = "输入框草稿"
         parent.contentView = textView
-        parent.makeKeyAndOrderFront(nil)
+        SilentTestWindow.show(parent)
         await Task.yield()
         parent.makeFirstResponder(textView)
         defer { parent.orderOut(nil) }
@@ -119,6 +114,9 @@ struct MacSheetPresentationTests {
         }
         await spin()
         let sheet = try #require(parent.attachedSheet)
+        // 验证测试父窗与挂载其上的 Sheet 均完全透明、无阴影、不拦截鼠标
+        #expect(parent.alphaValue == 0 && !parent.hasShadow && parent.ignoresMouseEvents)
+        #expect(sheet.alphaValue == 0 && !sheet.hasShadow && sheet.ignoresMouseEvents)
         let available = MacSheetLayout.size(
             for: .form,
             parentSize: MacSheetLayout.parentContentSize(of: parent)
@@ -148,7 +146,7 @@ struct MacSheetPresentationTests {
             sheetWindow: sheet
         ))
         let other = makeWindow(size: CGSize(width: 240, height: 240))
-        other.orderFront(nil)
+        SilentTestWindow.show(other)
         defer { other.orderOut(nil) }
         #expect(!MacSheetBackdropDismissMonitor.shouldDismiss(
             event: try mouseEvent(in: other, at: CGPoint(x: 20, y: 20)),
@@ -186,14 +184,9 @@ struct MacSheetPresentationTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         let initial = CGSize(width: 440, height: 400)
-        let parent = NSWindow(
-            contentRect: NSRect(origin: .zero, size: initial),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
+        let parent = SilentTestWindow.make(size: initial)
         parent.contentView = NSView(frame: NSRect(origin: .zero, size: initial))
-        parent.makeKeyAndOrderFront(nil)
+        SilentTestWindow.show(parent)
         defer { parent.orderOut(nil) }
         await spin()
 
@@ -260,16 +253,11 @@ struct MacSheetPresentationTests {
         let model = MacSheetToggleModel()
         let recorder = MacSheetSizeRecorder()
         let initial = CGSize(width: 1280, height: 840)
-        let parent = NSWindow(
-            contentRect: NSRect(origin: .zero, size: initial),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
+        let parent = SilentTestWindow.make(size: initial)
         let hosting = NSHostingView(rootView: MacSheetNativeHarness(model: model, sizing: .form, recorder: recorder))
         hosting.frame = NSRect(origin: .zero, size: initial)
         parent.contentView = hosting
-        parent.makeKeyAndOrderFront(nil)
+        SilentTestWindow.show(parent)
         defer { parent.orderOut(nil) }
         await spin()
 
@@ -284,6 +272,7 @@ struct MacSheetPresentationTests {
         #expect(opened)
         #expect(recorder.lastSize == firstExpected)
         let sheet = try #require(parent.attachedSheet)
+        #expect(sheet.alphaValue == 0 && !sheet.hasShadow && sheet.ignoresMouseEvents)
         #expect(abs((sheet.contentView?.bounds.width ?? 0) - firstExpected.width) < 1)
         #expect(abs((sheet.contentView?.bounds.height ?? 0) - firstExpected.height) < 1)
 

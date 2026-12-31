@@ -36,7 +36,7 @@ struct SidebarQuickWinTests {
         #expect(main.validateMenuItem(fsMenuItem))
 
         // 主窗口可见后可成为主窗，且不响应 Esc 关闭（cancelOperation 不应关闭或隐藏主窗口）
-        main.orderFront(nil)
+        SilentTestWindow.show(main)
         #expect(main.canBecomeMain)
         main.cancelOperation(nil)
         #expect(main.isVisible)
