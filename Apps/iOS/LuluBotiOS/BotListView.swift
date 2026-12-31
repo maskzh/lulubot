@@ -30,11 +30,10 @@ struct BotListView: View {
     @State private var didPresentDebugCreateProject = false
     /// 正在新建项目的服务器连接
     @State private var newProjectConnection: ServerConnection<ConversationModels>?
-    /// 长按项目卡片打开「项目信息」sheet 对应的项目引用
+    /// 长按项目行打开「项目信息」sheet 对应的项目引用
     @State private var projectInfoTarget: ProjectInfoTarget?
     /// 已归档项目只读列表 sheet 是否展开
     @State private var isArchivedSheetPresented = false
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private struct ProjectInfoTarget: Identifiable {
         let id: String
@@ -186,19 +185,20 @@ struct BotListView: View {
         }
     }
 
-    /// 首页两个分区各自的原生列表样式：对话通栏 plain，项目原生集合视图分组卡片
-    @ViewBuilder
+    /// 首页两个分区统一为 `.plain` 通栏原生列表（与「信息」同构）
     private var listContent: some View {
-        if section == .projects {
-            projectList
-        } else {
-            chatList
-                .listStyle(.plain)
-                .scrollEdgeEffectStyle(.soft, for: .top)
-                .scrollContentBackground(.hidden)
-                .background(DS.Surface.pageBackground)
-                .scrollDismissesKeyboard(.interactively)
+        Group {
+            if section == .projects {
+                projectList
+            } else {
+                chatList
+            }
         }
+        .listStyle(.plain)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollContentBackground(.hidden)
+        .background(DS.Surface.pageBackground)
+        .scrollDismissesKeyboard(.interactively)
     }
 
     // MARK: - 对话分区列表
@@ -219,33 +219,80 @@ struct BotListView: View {
 
     // MARK: - 项目分区
 
-    /// 项目分区：原生 `UICollectionView`（`insetGrouped` 列表布局 + 1px 细描边白卡），每个活跃项目一张独立卡片，末尾按需附归档入口
+    /// 项目分区：与对话分区同款通栏行，每个活跃项目一行，末尾按需附归档入口
     private var projectList: some View {
         let activeProjects = filteredProjectItems()
         let archivedCount = filteredConnections.reduce(0) { $0 + $1.session.mirror.archivedProjects.count }
         let showsServerName = isMultiServer && activeServerFilterId == nil
-        let entries = activeProjects.map { item in
-            ProjectCardCollectionEntry(
-                id: item.id,
-                connection: item.connection,
-                data: item.listItem,
-                serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil
-            )
+        return List {
+            ForEach(activeProjects, id: \.id) { item in
+                projectButton(
+                    item,
+                    serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil,
+                    isFirst: item.id == activeProjects.first?.id
+                )
+            }
+            if archivedCount > 0 {
+                archivedEntryButton(count: archivedCount, isFirst: activeProjects.isEmpty)
+            }
         }
-        return ProjectCardCollectionView(
-            entries: entries,
-            archivedCount: archivedCount,
-            dynamicTypeSize: dynamicTypeSize,
-            onOpenProject: onOpenProject,
-            onOpenArchived: { isArchivedSheetPresented = true },
-            contextMenuProvider: { projectContextMenu(for: $0) }
-        )
-        .ignoresSafeArea()
         .overlay {
             if activeProjects.isEmpty && archivedCount == 0 {
                 projectEmptyOverlay()
             }
         }
+    }
+
+    private func projectButton(
+        _ item: ServerProjectItem<ConversationModels>,
+        serverName: String?,
+        isFirst: Bool
+    ) -> some View {
+        Button {
+            onOpenProject(item.connection, item.project.id)
+        } label: {
+            ProjectListItemRow(data: item.listItem, serverName: serverName)
+                // 分隔线两端对齐行正文，与对话分区一致
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
+        }
+        .tint(.primary)
+        .environment(\.remoteFiles, item.connection.session.remoteFiles)
+        .listRowInsets(Self.rowInsets)
+        // 列表顶部不画分隔线
+        .listRowSeparator(.hidden, edges: isFirst ? .top : [])
+        .listRowBackground(DS.Surface.pageBackground)
+        .nativeContextActions {
+            projectContextMenu(connection: item.connection, project: item.project)
+        }
+    }
+
+    /// 列表末尾的已归档项目入口行
+    private func archivedEntryButton(count: Int, isFirst: Bool) -> some View {
+        Button {
+            isArchivedSheetPresented = true
+        } label: {
+            HStack(spacing: DS.Spacing.md) {
+                Image(systemName: "archivebox")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                Text(L("已归档项目", "Archived Projects"))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: DS.Spacing.xs)
+                Text("\(count)")
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
+        }
+        .tint(.primary)
+        .listRowInsets(Self.rowInsets)
+        .listRowSeparator(.hidden, edges: isFirst ? .top : [])
+        .listRowBackground(DS.Surface.pageBackground)
     }
 
     private func filteredProjectItems() -> [ServerProjectItem<ConversationModels>] {
@@ -275,10 +322,8 @@ struct BotListView: View {
         return state.pool.archivedProjectItems().filter { visibleIds.contains($0.connection.id) }
     }
 
-    /// 项目卡片长按菜单：新建会话（活跃） │ 项目信息
-    private func projectContextMenu(for entry: ProjectCardCollectionEntry) -> MenuModel {
-        let connection = entry.connection
-        let project = entry.data.project
+    /// 项目行长按菜单：新建会话（活跃） │ 项目信息
+    private func projectContextMenu(connection: ServerConnection<ConversationModels>, project: Project) -> MenuModel {
         var createSection: [MenuElement] = []
         if project.status == .active {
             let members = connection.session.mirror.members(of: project.id)

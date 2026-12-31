@@ -141,14 +141,14 @@ public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
         return "\(prefixText)\(L("：", ": "))\(detailText)"
     }
 
-    /// 项目卡片与搜索副标题共用的前缀：跨 Bot 派单取「派单方 → 成员」，普通会话取负责成员名
+    /// 项目列表行与搜索副标题共用的前缀：跨 Bot 派单取「派单方 → 成员」，普通会话取负责成员名
     public var displayPrefix: String? {
         if let prefixText, !prefixText.isEmpty { return prefixText }
         let name = bot?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return name.isEmpty ? nil : name
     }
 
-    /// 项目卡片与搜索副标题共用的完整单行动态文案：有前缀时拼「前缀：正文」，否则仅正文
+    /// 项目列表行与搜索副标题共用的完整单行动态文案：有前缀时拼「前缀：正文」，否则仅正文
     public var displayText: String {
         guard let prefix = displayPrefix else { return detailText }
         return "\(prefix)\(L("：", ": "))\(detailText)"

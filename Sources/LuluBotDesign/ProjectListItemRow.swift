@@ -2,13 +2,13 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目列表单张卡片（iOS 项目 Tab 原生分组卡片内容）：名称与时间、最紧要会话动态、态势计数与成员头像组
-public struct ProjectCardView: View {
+/// iOS 项目 Tab 列表行（与 Bot 列表同为 `.plain` 通栏行）：名称与时间、最紧要会话动态、态势计数与成员头像组
+public struct ProjectListItemRow: View {
     let data: ProjectListItemData
     /// 多服务器且未按单服筛选时展示在元信息末尾的服务器名
     let serverName: String?
 
-    /// 卡片头部项目图标边长（跨端对齐 Mac 项目树父行与独立窗口项目行）
+    /// 行头部项目图标边长（跨端对齐 Mac 项目树父行与独立窗口项目行）
     private static var iconSize: CGFloat { DS.Avatar.lg }
 
     public init(data: ProjectListItemData, serverName: String? = nil) {
@@ -19,7 +19,7 @@ public struct ProjectCardView: View {
     private var project: Project { data.project }
     private var overview: ProjectOverview { data.overview }
 
-    /// 卡片未读角标数：取项目整体未读，覆盖非 headline 会话的未读
+    /// 行未读角标数：取项目整体未读，覆盖非 headline 会话的未读
     var unreadBadgeCount: Int { overview.unreadCount }
 
     public var body: some View {
@@ -181,7 +181,7 @@ public struct ProjectCardView: View {
         BotAvatarStack(
             bots: overview.memberBots,
             avatarSize: DS.Avatar.sm,
-            rimColor: DS.Surface.groupedCardBackground
+            rimColor: DS.Surface.pageBackground
         )
     }
 }

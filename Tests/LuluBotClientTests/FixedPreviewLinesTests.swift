@@ -124,7 +124,7 @@ struct FixedPreviewLinesTests {
         #expect(idle.displayText == "Lumi\(L("：", ": "))最新回复")
     }
 
-    @Test("ProjectCardView 未读角标取项目整体未读：headline 未读为 0 而其他会话未读为 2 时显示 2")
+    @Test("ProjectListItemRow 未读角标取项目整体未读：headline 未读为 0 而其他会话未读为 2 时显示 2")
     func projectCardViewUnreadUsesProjectOverview() {
         let project = Project(id: "prj-card", name: "测试项目", leadBotId: "lead")
         let members = [
@@ -144,7 +144,7 @@ struct FixedPreviewLinesTests {
             headline: headline, memberBots: members
         )
         let data = ProjectListItemData(project: project, overview: overview, latestActivity: Date(timeIntervalSince1970: 1))
-        let card = ProjectCardView(data: data)
+        let card = ProjectListItemRow(data: data)
         #expect(headline.unreadCount == 0)
         #expect(card.unreadBadgeCount == 2)
     }
@@ -170,7 +170,7 @@ struct FixedPreviewLinesTests {
         #expect(oneLineZH == twoLineZH)
     }
 
-    @Test("ProjectCardView 在无会话、归档中、多状态并存与成员超出三种时均可正常排版")
+    @Test("ProjectListItemRow 在无会话、归档中、多状态并存与成员超出三种时均可正常排版")
     func projectCardViewBoundaryStatesMeasure() {
         let project = Project(id: "prj-card", name: "测试项目", leadBotId: "lead")
         let members = (0..<5).map { index in
@@ -202,7 +202,7 @@ struct FixedPreviewLinesTests {
                 hasFailedSchedule: failedSchedule
             )
             let data = ProjectListItemData(project: project, overview: overview, latestActivity: Date(timeIntervalSince1970: 1_800_000_000))
-            return ProjectCardView(data: data, serverName: serverName).frame(width: 320)
+            return ProjectListItemRow(data: data, serverName: serverName).frame(width: 320)
         }
         let thread = BotThread(id: "t-1", botId: "bot-1", projectId: project.id, title: "会话", kind: .user)
         let waitingRow = ProjectHomeRow(
