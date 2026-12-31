@@ -920,6 +920,13 @@ struct SidebarTableControllerTests {
         #expect(state.isProjectExpanded(busy))
     }
 
+    @Test("项目行未读数字：折叠时显示，展开时隐藏，无未读不显示")
+    func projectRowUnreadBadgeHiddenWhenExpanded() {
+        #expect(SidebarProjectParentRow.showsUnreadBadge(unreadCount: 3, isExpanded: false))
+        #expect(!SidebarProjectParentRow.showsUnreadBadge(unreadCount: 3, isExpanded: true))
+        #expect(!SidebarProjectParentRow.showsUnreadBadge(unreadCount: 0, isExpanded: false))
+    }
+
     // MARK: - 项目会话列表动画与项目独立窗口复用
 
     @Test("项目会话新建 / 完成动画策略：草稿转正静默交接，减弱动态仅淡入淡出，对话与搜索即时更新")

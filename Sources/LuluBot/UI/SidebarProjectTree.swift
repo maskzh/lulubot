@@ -23,6 +23,11 @@ struct SidebarProjectParentRow: View {
         RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
     }
 
+    /// 项目行未读数字：展开时未读已在会话行上展示，项目行不再重复显示
+    static func showsUnreadBadge(unreadCount: Int, isExpanded: Bool) -> Bool {
+        unreadCount > 0 && !isExpanded
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             Button(action: onToggleExpand) {
@@ -33,7 +38,7 @@ struct SidebarProjectParentRow: View {
                         .lineLimit(1)
                     if data.hasWaitingConfirmation { ProjectWaitingDot() }
                     // 未读红点紧跟项目名，与右侧快捷按钮保持舒适间距，长标题正常截断
-                    if data.unreadCount > 0 {
+                    if Self.showsUnreadBadge(unreadCount: data.unreadCount, isExpanded: isExpanded) {
                         UnreadCountBadge(count: data.unreadCount)
                     }
                     Spacer(minLength: DS.Spacing.xs)
