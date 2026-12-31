@@ -33,6 +33,6 @@ public struct ServerIconTile: View {
     }
 
     private var backgroundStyle: AnyShapeStyle {
-        isSelected ? BrandTheme.selectionTintFill : AnyShapeStyle(DS.Surface.avatarNeutralFill)
+        isSelected ? BrandTheme.selectionTintFill : AnyShapeStyle(DS.Surface.iconTileFill)
     }
 }

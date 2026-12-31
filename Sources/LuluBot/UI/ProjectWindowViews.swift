@@ -346,8 +346,7 @@ struct ProjectWindowThreadRow: View, Equatable {
         if let bot = row.bot {
             BotAvatar(bot: bot, size: SidebarMetrics.projectTreeAvatarSize, status: row.avatarStatus)
         } else {
-            Circle()
-                .fill(DS.Surface.avatarNeutralFill)
+            AvatarNeutralCircle()
                 .frame(width: SidebarMetrics.projectTreeAvatarSize, height: SidebarMetrics.projectTreeAvatarSize)
         }
     }

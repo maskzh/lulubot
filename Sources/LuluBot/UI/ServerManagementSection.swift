@@ -240,7 +240,7 @@ struct ServerManagementSection: View {
             .font(.system(size: DS.FontSize.base, weight: .medium))
             .foregroundStyle(.secondary)
             .frame(width: Self.iconBoxSize, height: Self.iconBoxSize)
-            .background(DS.Surface.avatarNeutralFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+            .background(DS.Surface.iconTileFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
     }
 
     private func statusLabel(_ connection: MacConnection) -> some View {

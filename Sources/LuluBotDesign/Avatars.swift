@@ -108,8 +108,7 @@ public struct BotAvatarView: View {
                     .resizable()
                     .scaledToFill()
             } else if let emoji = bot.avatar, !emoji.hasPrefix("/") {
-                Circle()
-                    .fill(DS.Surface.avatarNeutralFill)
+                AvatarNeutralCircle()
                     .overlay { Text(emoji).font(.system(size: size * emojiScale)) }
             } else {
                 Circle()
@@ -124,6 +123,17 @@ public struct BotAvatarView: View {
         .frame(width: size, height: size)
         .clipShape(Circle())
         .accessibilityHidden(true)
+    }
+}
+
+/// 头像中性圆底（emoji 头像、+N 溢出、无 Bot 占位共用）：底色加圆内细描边，不改变圆形直径
+public struct AvatarNeutralCircle: View {
+    public init() {}
+
+    public var body: some View {
+        Circle()
+            .fill(DS.Surface.avatarNeutralFill)
+            .overlay { Circle().strokeBorder(DS.Surface.avatarNeutralBorder, lineWidth: DS.Stroke.hairline) }
     }
 }
 
@@ -229,7 +239,7 @@ public struct BotAvatarStack: View {
                         .minimumScaleFactor(DS.Typography.compactMetaMinimumScale)
                         .foregroundStyle(.secondary)
                         .frame(width: avatarSize, height: avatarSize)
-                        .background(DS.Surface.avatarNeutralFill, in: Circle())
+                        .background { AvatarNeutralCircle() }
                         .padding(rimWidth)
                         .background(rimColor, in: Circle())
                         .accessibilityLabel(L("另有 \(overflow) 位成员", "\(overflow) more members"))

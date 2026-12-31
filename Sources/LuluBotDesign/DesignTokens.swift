@@ -443,20 +443,22 @@ public enum DS {
         public static let fieldFill: Color = dynamicColor(light: fieldFillLight, dark: fieldFillDark)
         /// 代码块与 Markdown 表格表头浅灰底色（Mac / iOS List 内明暗一致）；也用于内容内卡片底（A2UI 卡片、配置面板、引导检测区）
         public static let blockFill = AnyShapeStyle(BlockFillStyle())
-        /// Emoji 头像浅色外观的中性灰圆底色值（非 vibrant，避免在 Liquid Glass 与 popover 上被压黑）
-        private static let avatarNeutralLight = InlineTokenRGBA(0, 0, 0, 0.08)
+        /// Emoji 头像浅色外观的圆底色值：纯白，在 #FCFCFC 页面上微微抬起（与分组卡片纯白同源）
+        private static let avatarNeutralLight = InlineTokenRGBA(1, 1, 1, 1)
         /// Emoji 头像深色外观的中性灰圆底色值（非 vibrant，保证侧栏、玻璃胶囊与 popover 上一致）
         private static let avatarNeutralDark = InlineTokenRGBA(1, 1, 1, 0.14)
-        /// Emoji 头像中性灰圆底（普通动态 RGBA 色，不受系统 vibrant 混合影响）
-        public static let avatarNeutralFill: Color = {
-            #if canImport(UIKit)
-            Color(uiColor: SemanticColor.makeDynamicUIColor(light: avatarNeutralLight, dark: avatarNeutralDark))
-            #elseif canImport(AppKit)
-            Color(nsColor: SemanticColor.makeDynamicNSColor(light: avatarNeutralLight, dark: avatarNeutralDark))
-            #else
-            Color(red: avatarNeutralLight.red, green: avatarNeutralLight.green, blue: avatarNeutralLight.blue, opacity: avatarNeutralLight.alpha)
-            #endif
-        }()
+        /// Emoji 头像圆底（普通动态 RGBA 色，不受系统 vibrant 混合影响）：浅色纯白、深色 14% 白；须配 `avatarNeutralBorder` 描边，统一用 `AvatarNeutralCircle`
+        public static let avatarNeutralFill: Color = dynamicColor(light: avatarNeutralLight, dark: avatarNeutralDark)
+        /// Emoji 头像圆底描边：浅色 8% 黑勾出纯白圆轮廓，深色 8% 白保持同一结构
+        public static let avatarNeutralBorder: Color = dynamicColor(
+            light: InlineTokenRGBA(0, 0, 0, 0.08),
+            dark: InlineTokenRGBA(1, 1, 1, 0.08)
+        )
+        /// 图标方块中性灰底（服务器图标等）：浅色 8% 黑、深色 14% 白，非 vibrant
+        public static let iconTileFill: Color = dynamicColor(
+            light: InlineTokenRGBA(0, 0, 0, 0.08),
+            dark: InlineTokenRGBA(1, 1, 1, 0.14)
+        )
         /// 制品卡片封面占位底色（等效 iOS 的 secondarySystemBackground：浅色 systemGray6、深色 #1C1C1E）
         public static let artifactCoverFill = dynamicColor(
             light: InlineTokenRGBA(0.949, 0.949, 0.969, 1),

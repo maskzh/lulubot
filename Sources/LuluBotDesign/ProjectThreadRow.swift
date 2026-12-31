@@ -52,8 +52,7 @@ public struct ProjectThreadRow: View, Equatable {
         if let bot = row.bot {
             BotAvatar(bot: bot, size: DS.Avatar.xl, status: row.avatarStatus)
         } else {
-            Circle()
-                .fill(DS.Surface.avatarNeutralFill)
+            AvatarNeutralCircle()
                 .frame(width: DS.Avatar.xl, height: DS.Avatar.xl)
         }
     }
