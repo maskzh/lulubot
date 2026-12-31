@@ -44,11 +44,11 @@ public struct ProjectListItemRow: View, Equatable {
         .contentShape(Rectangle())
     }
 
-    /// 头部：项目名 + 最近活跃时间
+    /// 头部：项目名 + 最近活跃时间；项目名用大一档字号，与下方同为主色的工作中动态拉开层级
     private var headerRow: some View {
         HStack(alignment: .center, spacing: DS.Spacing.md) {
             Text(project.name)
-                .font(.headline)
+                .font(.title3.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .layoutPriority(1)
@@ -102,9 +102,9 @@ public struct ProjectListItemRow: View, Equatable {
         overview.workingRows.isEmpty ? overview.headline.map { [$0] } ?? [] : overview.workingRows
     }
 
-    /// 单条会话动态行：负责成员头像 + 动态文案
+    /// 单条会话动态行：负责成员小头像紧贴动态文案
     private func sessionLine(_ row: ProjectHomeRow) -> some View {
-        HStack(alignment: .center, spacing: DS.Spacing.sm) {
+        HStack(alignment: .center, spacing: DS.Spacing.xs) {
             if let bot = row.bot {
                 BotAvatar(bot: bot, size: DS.Avatar.xs)
             }
