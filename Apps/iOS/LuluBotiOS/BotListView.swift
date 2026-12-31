@@ -324,7 +324,7 @@ struct BotListView: View {
         if isExpanded {
             if rows.isEmpty {
                 ProjectTreeEmptyRow()
-                    .projectTreeRowChrome(isFirst: false)
+                    .projectTreeRowChrome(isFirst: false, insets: BotListRowMetrics.projectTreeEmptyRowInsets)
             } else {
                 ForEach(rows) { row in
                     ProjectTreeThreadRow(
@@ -338,6 +338,8 @@ struct BotListView: View {
                         }
                     )
                     .environment(\.remoteFiles, session.remoteFiles)
+                    // 项目内最后一条会话的分隔线通栏，作为项目分组线；其余会话线缩进到正文
+                    .modifier(ProjectTreeGroupSeparator(isEnabled: row.id == rows.last?.id))
                     .listRowInsets(BotListRowMetrics.projectThreadRowInsets)
                     .listRowBackground(DS.Surface.pageBackground)
                 }

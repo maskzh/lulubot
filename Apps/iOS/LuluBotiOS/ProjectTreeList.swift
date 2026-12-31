@@ -71,8 +71,6 @@ struct ProjectTreeParentRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(isExpanded ? L("折叠", "Collapse") : L("展开", "Expand"))
         }
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
     }
 
     /// 「+」：单成员直接开草稿，多成员点开原生成员菜单
@@ -172,7 +170,7 @@ struct ProjectTreeEmptyRow: View {
         Text(L("暂无会话", "No Sessions"))
             .font(.subheadline)
             .foregroundStyle(.tertiary)
-            .frame(maxWidth: .infinity, minHeight: BotListRowMetrics.projectTreeRowMinHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -213,6 +211,13 @@ extension BotListRowMetrics {
         bottom: DS.Spacing.xs,
         trailing: DS.Spacing.lg
     )
+    /// 「暂无会话」占位行内边距：紧贴项目父行，只留底部呼吸
+    static let projectTreeEmptyRowInsets = EdgeInsets(
+        top: 0,
+        leading: rowHorizontalInset,
+        bottom: DS.Spacing.lg,
+        trailing: DS.Spacing.lg
+    )
     /// 项目会话子行内边距（沿用原项目主页会话行的舒展节奏）
     static let projectThreadRowInsets = EdgeInsets(
         top: DS.Spacing.xl,
@@ -223,13 +228,35 @@ extension BotListRowMetrics {
 }
 
 extension View {
-    /// 项目树非会话行外观：通栏白底、列表顶部不画分隔线，父行展开时隐藏与首条会话之间的分隔线
-    func projectTreeRowChrome(isFirst: Bool, hidesBottomSeparator: Bool = false) -> some View {
+    /// 项目树非会话行外观：通栏白底、列表顶部不画分隔线，父行展开时隐藏与首条会话之间的分隔线；
+    /// 分隔线两端与会话行对齐（左缘对齐正文起点，右缘补回收窄的右内边距）
+    func projectTreeRowChrome(
+        isFirst: Bool,
+        hidesBottomSeparator: Bool = false,
+        insets: EdgeInsets = BotListRowMetrics.projectTreeRowInsets
+    ) -> some View {
         var hidden: VerticalEdge.Set = []
         if isFirst { hidden.insert(.top) }
         if hidesBottomSeparator { hidden.insert(.bottom) }
-        return listRowInsets(BotListRowMetrics.projectTreeRowInsets)
+        return alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            .alignmentGuide(.listRowSeparatorTrailing) {
+                $0[.trailing] - (BotListRowMetrics.rowHorizontalInset - insets.trailing)
+            }
+            .listRowInsets(insets)
             .listRowSeparator(hidden.isEmpty ? .automatic : .hidden, edges: hidden.isEmpty ? .all : hidden)
             .listRowBackground(DS.Surface.pageBackground)
+    }
+}
+
+/// 项目分组线：项目内最后一条会话的分隔线从行左缘起通栏，与项目父行分隔线同宽
+struct ProjectTreeGroupSeparator: ViewModifier {
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        } else {
+            content
+        }
     }
 }

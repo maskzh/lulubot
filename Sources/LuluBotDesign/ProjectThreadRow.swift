@@ -16,8 +16,9 @@ public struct ProjectThreadRow: View, Equatable {
             avatar
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
                 HStack(alignment: .center, spacing: DS.Spacing.md) {
+                    // 会话嵌套在项目下：标题用 body 常规字重，有未读升 semibold，与项目名（headline）拉开层级（同 Mac 项目树）
                     Text(row.thread.title)
-                        .font(.headline)
+                        .font(row.unreadCount > 0 ? DS.Typography.listItemTitleUnread : DS.Typography.listItemTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .layoutPriority(1)
