@@ -56,7 +56,7 @@ private func homeTabRasterIcon(_ symbolName: String) -> UIImage? {
     }.withRenderingMode(.alwaysTemplate)
 }
 
-/// 首页内容 Tab：未激活为镂空图标；激活时（iOS 26.1+ 的 `selectedImage`）换成对应实心图标
+/// 首页内容 Tab：纯图标不显示文字（名称只作为图标的无障碍标签）；未激活为镂空图标，激活时（iOS 26.1+ 的 `selectedImage`）换成对应实心图标
 @MainActor
 private func makeHomeContentTab(
     id: HomeTabID,
@@ -64,9 +64,13 @@ private func makeHomeContentTab(
     symbol: String,
     navigationController nav: UINavigationController
 ) -> UITab {
-    let tab = UITab(title: title, image: homeTabRasterIcon(symbol), identifier: id.rawValue) { _ in nav }
+    let image = homeTabRasterIcon(symbol)
+    image?.accessibilityLabel = title
+    let tab = UITab(title: "", image: image, identifier: id.rawValue) { _ in nav }
     if #available(iOS 26.1, *) {
-        tab.selectedImage = homeTabRasterIcon("\(symbol).fill")
+        let selectedImage = homeTabRasterIcon("\(symbol).fill")
+        selectedImage?.accessibilityLabel = title
+        tab.selectedImage = selectedImage
     }
     return tab
 }
@@ -222,6 +226,8 @@ final class ConversationStackContainerController: UIViewController {
         // 固定为底部 Tab Bar 模式，避免 iPad 上自动切换成侧栏
         homeTabs.mode = .tabBar
         homeTabs.tabBarMinimizeBehavior = .never
+        // 激活态不用品牌色，用主文字色（浅色黑 / 深色白）区分
+        homeTabs.tabBar.tintColor = .label
         homeTabs.delegate = self
         #if DEBUG
         switch ProcessInfo.processInfo.environment["LULUBOT_DEBUG_HOME_SECTION"] {
