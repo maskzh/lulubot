@@ -185,7 +185,7 @@ final class ConversationStackContainerController: UIViewController {
                 makeHomeContentTab(
                     id: .chats,
                     title: L("对话", "Chats"),
-                    symbol: "bubble.left.and.bubble.right",
+                    symbol: "bubble.left",
                     navigationController: nav
                 )
             },
