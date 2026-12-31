@@ -124,3 +124,19 @@ private struct VoiceLevelWave: View {
         .animation(DS.Motion.quick, value: levels)
     }
 }
+
+/// 语音识别中提示（Mac 与 iOS 共用）：盖在输入框内显示转圈与「识别中…」
+public struct VoiceTranscribingLabel: View {
+    public init() {}
+
+    public var body: some View {
+        HStack(spacing: DS.Spacing.sm) {
+            ProgressView().controlSize(.small)
+            Text(L("识别中…", "Transcribing…"))
+                .foregroundStyle(Color.secondary)
+        }
+        .padding(.leading, DS.Control.composerTextInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .allowsHitTesting(false)
+    }
+}

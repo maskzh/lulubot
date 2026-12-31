@@ -19,20 +19,6 @@ extension VoiceInputController {
     }
 }
 
-/// 识别中：盖在输入框上的「识别中…」
-struct ChatVoiceTranscribingLabel: View {
-    var body: some View {
-        HStack(spacing: DS.Spacing.sm) {
-            ProgressView().controlSize(.small)
-            Text(L("识别中…", "Transcribing…"))
-                .foregroundStyle(Color.secondary)
-        }
-        .padding(.leading, DS.Control.composerTextInset)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .allowsHitTesting(false)
-    }
-}
-
 /// 点按录音浮层宿主内容：仅在点按话筒录音时展示波形胶囊与 ✕ 取消
 struct ChatVoiceHUDHostView: View {
     let voice: VoiceInputController

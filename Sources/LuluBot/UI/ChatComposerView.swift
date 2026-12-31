@@ -208,38 +208,48 @@ struct ChatComposerView: View {
 
     /// 玻璃胶囊输入框 + 内部上下右边距一致（均为 5pt）的标准原生玻璃发送/停止按钮
     private var field: some View {
+        let isTranscribing = target.map { session?.transcribingConversationIds.contains($0.id) == true } ?? false
         let displayedTextHeight = max(textHeight, Self.textMinHeight)
         let verticalPadding = max(DS.Control.composerButtonInset, (Self.fieldHeight - displayedTextHeight) / 2)
         return HStack(alignment: .bottom, spacing: 6) {
-            ChatComposerTextView(
-                draft: currentDraft,
-                measuredHeight: $textHeight,
-                placeholder: target.map { L("发消息给 \($0.name)", "Message \($0.name)") } ?? L("请先新建 Bot", "Create a Bot first"),
-                focusRevision: context.focusRevision,
-                isMentionMenuOpen: activeMentionMatch != nil,
-                mentionEditor: mentionEditor,
-                onSegmentsChanged: { segments in
-                    state.syncDraftFromEditor(segments, for: ref)
-                },
-                onMentionQueryChanged: { match in
-                    state.updateActiveMentionQuery(match, for: context.ref)
-                },
-                onSubmit: { submit() },
-                onSendNow: { submit(sendNow: true) },
-                onMentionMoveUp: { mentionPanel.moveSelection(by: -1) },
-                onMentionMoveDown: { mentionPanel.moveSelection(by: 1) },
-                onMentionConfirm: { mentionPanel.confirmSelection() },
-                onMentionDismiss: { suppressedMention = state.activeMentionQuery(for: context.ref) },
-                onPasteMediaFromClipboard: { state.attachFromClipboard(for: ref, includePlainText: false) },
-                onDropFileURLs: { urls in
-                    state.addDroppedURLs(urls, for: ref)
-                    context.bumpFocus()
-                },
-                onFocusChanged: { isTextFocused = $0 }
-            )
-            .frame(height: displayedTextHeight)
-            .padding(.vertical, verticalPadding)
-            .padding(.leading, 14)
+            ZStack(alignment: .leading) {
+                ChatComposerTextView(
+                    draft: currentDraft,
+                    measuredHeight: $textHeight,
+                    placeholder: target.map { L("发消息给 \($0.name)", "Message \($0.name)") } ?? L("请先新建 Bot", "Create a Bot first"),
+                    focusRevision: context.focusRevision,
+                    isEditable: !isTranscribing,
+                    isMentionMenuOpen: activeMentionMatch != nil,
+                    mentionEditor: mentionEditor,
+                    onSegmentsChanged: { segments in
+                        state.syncDraftFromEditor(segments, for: ref)
+                    },
+                    onMentionQueryChanged: { match in
+                        state.updateActiveMentionQuery(match, for: context.ref)
+                    },
+                    onSubmit: { submit() },
+                    onSendNow: { submit(sendNow: true) },
+                    onMentionMoveUp: { mentionPanel.moveSelection(by: -1) },
+                    onMentionMoveDown: { mentionPanel.moveSelection(by: 1) },
+                    onMentionConfirm: { mentionPanel.confirmSelection() },
+                    onMentionDismiss: { suppressedMention = state.activeMentionQuery(for: context.ref) },
+                    onPasteMediaFromClipboard: { state.attachFromClipboard(for: ref, includePlainText: false) },
+                    onDropFileURLs: { urls in
+                        state.addDroppedURLs(urls, for: ref)
+                        context.bumpFocus()
+                    },
+                    onFocusChanged: { isTextFocused = $0 }
+                )
+                .frame(height: displayedTextHeight)
+                .padding(.vertical, verticalPadding)
+                .padding(.leading, DS.Control.composerTextInset)
+                .opacity(isTranscribing ? 0 : 1)
+                .allowsHitTesting(!isTranscribing)
+
+                if isTranscribing {
+                    VoiceTranscribingLabel()
+                }
+            }
 
             // 按钮直径 26pt 放入 36pt 胶囊：上 5pt、下 5pt、右 5pt 完全一致且同心圆角对齐
             sendOrStopButton

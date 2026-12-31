@@ -372,23 +372,53 @@ struct RemoteImageView: View {
         let _ = remoteFiles.revision
         let _ = RemoteMedia.decodeRevision
         let isArtifact = artifactReference != nil
+        let isRemoteWebImage = !isArtifact && !url.isFileURL
         let localImage = (!isArtifact && url.isFileURL)
             ? RemoteMedia.cachedImage(at: url.path, remoteFiles: remoteFiles)
             : nil
         let image = isArtifact ? (isArtifactMissing ? nil : artifactImage) : localImage
-        Group {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: displaySize(of: image).width, height: displaySize(of: image).height)
-                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
-            } else {
-                placeholderView(isMissing: isArtifactMissing)
+        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+            Group {
+                if isRemoteWebImage {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let img):
+                            img.resizable()
+                                .scaledToFit()
+                                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+                                .hairlineBorder(cornerRadius: DS.Radius.lg, color: DS.Stroke.subtleBorder)
+                                .frame(maxWidth: DS.Layout.imageMaxWidth, maxHeight: DS.Layout.imageMaxHeight, alignment: .leading)
+                        case .failure:
+                            placeholderView(isMissing: true)
+                        default:
+                            RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+                                .fill(.fill.tertiary)
+                                .frame(maxWidth: DS.Layout.imageMaxWidth)
+                                .frame(height: DS.Layout.imagePlaceholderHeight)
+                                .overlay { ProgressView() }
+                        }
+                    }
+                } else if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: displaySize(of: image).width, height: displaySize(of: image).height)
+                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+                        .hairlineBorder(cornerRadius: DS.Radius.lg, color: DS.Stroke.subtleBorder)
+                } else {
+                    placeholderView(isMissing: isArtifactMissing)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { openImage() }
+
+            if !alt.isEmpty {
+                Text(alt)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { openImage() }
         .task(id: "\(artifactServerId ?? "")|\(url.absoluteString)|\(artifactResolution?.reference.canonicalURLString ?? "missing")|\(resolvedArtifactURL?.absoluteString ?? "missing")") {
             guard artifactReference != nil else { return }
             artifactImage = nil
@@ -406,8 +436,9 @@ struct RemoteImageView: View {
     /// 加载中 / 元数据缺失占位：已知宽高按 fitSize 等比占位，未知或缺失时固定高度占位保持行高稳定
     @ViewBuilder
     private func placeholderView(isMissing: Bool) -> some View {
+        let fallbackName = artifactReference != nil ? L("图片", "Image") : url.lastPathComponent
         let label = Label(
-            alt.isEmpty ? (artifactReference != nil ? L("图片", "Image") : url.lastPathComponent) : alt,
+            fallbackName.isEmpty ? L("图片", "Image") : fallbackName,
             systemImage: isMissing ? "photo.badge.exclamationmark" : "photo"
         )
         .font(.subheadline)
@@ -458,7 +489,6 @@ struct RemoteAttachmentList: View {
     let allItems: [MediaReference]
     var fileSubtitles: [String: String] = [:]
 
-    @Environment(\.openURL) private var openURL
     @Environment(\.remoteFiles) private var remoteFiles
 
     /// 去掉 server 上已不存在的文件（与 Mac 过滤本机已删文件一致）
@@ -480,19 +510,8 @@ struct RemoteAttachmentList: View {
             if !files.isEmpty {
                 FileAttachmentList(items: files, subtitles: fileSubtitles, edgeBleed: DS.Spacing.xxl) { preview($0) }
             }
-            ForEach(links) { item in
-                // 网页链接交给系统打开
-                Button {
-                    openURL(item.url)
-                } label: {
-                    Label(item.title, systemImage: "link")
-                        .font(.subheadline)
-                        .lineLimit(1)
-                        .padding(.horizontal, DS.Spacing.xl)
-                        .padding(.vertical, DS.Spacing.md)
-                        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
-                }
-                .buttonStyle(.plain)
+            if !links.isEmpty {
+                URLAttachmentList(items: links)
             }
         }
         .task(id: allItems.map(\.url)) {

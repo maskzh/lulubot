@@ -76,6 +76,14 @@ final class ChatTranscriptCollectionController: UIViewController {
     }
     /// 上拉时浮在消息下方的提示
     private let pullHintLabel = UILabel()
+    /// 空对话页宿主（0 条消息且无尾行时居中展示，不拦截点击以保持点击收键盘）
+    private var emptyStateHost: UIHostingController<AnyView>?
+    /// 空对话页底部约束：随底部输入栏与键盘高度实时更新，保持居中于可见视口
+    private var emptyStateBottomConstraint: NSLayoutConstraint?
+    /// 最近一次底部输入栏/键盘遮挡高度
+    private var lastBottomOverlayHeight: CGFloat = 0
+    /// 最近一次渲染空对话页的 Bot 签名，未变化时跳过重建
+    private var lastEmptyStateSignature: String?
     /// 当前是否已拉过阈值（越过时震一下）
     private var isPullArmed = false
     /// 本次上拉已触发并正在淡出提示（回弹帧不再覆盖其透明度）
@@ -313,6 +321,8 @@ final class ChatTranscriptCollectionController: UIViewController {
     }
 
     func updateBottomOverlayHeight(_ overlayHeightFromBottom: CGFloat) {
+        lastBottomOverlayHeight = overlayHeightFromBottom
+        emptyStateBottomConstraint?.constant = -overlayHeightFromBottom
         guard isViewLoaded else { return }
         scrollDriver.updateBottomOverlayHeight(overlayHeightFromBottom)
     }
@@ -341,6 +351,51 @@ final class ChatTranscriptCollectionController: UIViewController {
             guard !Task.isCancelled else { return }
             self.finishJump(to: target, resolution: resolution)
         }
+    }
+
+    /// 同步空对话页：仅在会话存在且消息流为空（含无尾行）时展示，与 Mac 共用 `TranscriptEmptyState`
+    private func syncEmptyState(target: ChatTarget?, isEmpty: Bool) {
+        guard isEmpty, let bot = target?.bot else {
+            if let host = emptyStateHost {
+                host.willMove(toParent: nil)
+                host.view.removeFromSuperview()
+                host.removeFromParent()
+                emptyStateHost = nil
+                emptyStateBottomConstraint = nil
+            }
+            lastEmptyStateSignature = nil
+            return
+        }
+        let signature = "\(bot.id)|\(bot.name)|\(bot.summary ?? "")|\(bot.avatar ?? "")|\(dynamicTypeSize)"
+        if emptyStateHost != nil, lastEmptyStateSignature == signature { return }
+        lastEmptyStateSignature = signature
+        let root = AnyView(
+            TranscriptEmptyState(bot: bot)
+                .dynamicTypeSize(dynamicTypeSize)
+                .environment(\.remoteFiles, session.remoteFiles)
+        )
+        if let host = emptyStateHost {
+            host.rootView = root
+            return
+        }
+        let host = UIHostingController(rootView: root)
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .clear
+        host.view.isUserInteractionEnabled = false
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(host)
+        view.addSubview(host.view)
+        let bottom = host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -lastBottomOverlayHeight)
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            bottom,
+        ])
+        host.didMove(toParent: self)
+        emptyStateHost = host
+        emptyStateBottomConstraint = bottom
     }
 
     /// 应用展开后的历史行并居中定位，再叠加一次短暂闪烁帮助感知
@@ -969,6 +1024,7 @@ final class ChatTranscriptCollectionController: UIViewController {
             || forceReconfigureAll
         rowSnapshots = nextSnapshots
         items = nextItems
+        syncEmptyState(target: target, isEmpty: nextItems.isEmpty)
         if needsSnapshotApply {
             let previousIds = Set(dataSource.snapshot().itemIdentifiers)
             if forceReconfigureAll { rowHeights.invalidateAll() } else { rowHeights.invalidate(itemsToReconfigure) }

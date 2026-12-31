@@ -647,7 +647,7 @@ final class TranscriptTableController: NSObject, NSTableViewDataSource, NSTableV
             view = AnyView(SubagentPanel(state: state, connection: connection, bot: bot, threadId: conversationId))
         case .empty:
             guard let target = mirror.target(for: conversationId) else { return nil }
-            view = AnyView(TranscriptEmptyState(state: state, connection: connection, target: target))
+            view = AnyView(TranscriptEmptyState(bot: target.bot))
         }
         let environment = view
             .frame(maxWidth: .infinity, alignment: .leading)

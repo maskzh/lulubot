@@ -98,34 +98,6 @@ enum ChatTranscriptView {
     }
 }
 
-/// 空对话页：头像、名字与开场提示
-struct TranscriptEmptyState: View {
-    let state: AppState
-    let connection: MacConnection
-    let target: ChatTarget
-
-    /// 空对话页头像直径
-    private static let avatarSize: CGFloat = DS.Avatar.empty
-    /// 斑点装饰区域相对头像的倍数
-    private static let spotsScale: CGFloat = 3
-
-    var body: some View {
-        ContentUnavailableView {
-            VStack(spacing: DS.Spacing.lg) {
-                BotAvatar(bot: target.bot, size: Self.avatarSize)
-                    .background { FawnSpots().frame(width: Self.avatarSize * Self.spotsScale, height: Self.avatarSize * Self.spotsScale) }
-                Text(target.bot.name)
-                    .font(.title2.weight(.semibold))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-            }
-        } description: {
-            Text(target.bot.summary ?? L("输入消息开始对话，按 @ 可调用工具与上下文", "Type a message to start chatting. Press @ for tools and context."))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
 // MARK: - 扁平单行渲染（完全脱离 AppState，顶层 Equatable 隔离）
 
 struct FlatTranscriptRowView: View, Equatable {

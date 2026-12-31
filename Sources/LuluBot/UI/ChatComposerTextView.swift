@@ -15,6 +15,7 @@ struct ChatComposerTextView: NSViewRepresentable {
     @Binding var measuredHeight: CGFloat
     let placeholder: String
     let focusRevision: Int
+    var isEditable: Bool = true
     let isMentionMenuOpen: Bool
     /// 输入框编辑器代理：供 `@` 面板在光标处精准替换为胶囊
     let mentionEditor: MentionEditorProxy
@@ -82,6 +83,7 @@ struct ChatComposerTextView: NSViewRepresentable {
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
         textView.placeholderString = placeholder
+        textView.isEditable = isEditable
         textView.registerForDraggedTypes([.fileURL, .URL, .png, .tiff])
 
         scrollView.documentView = textView
@@ -98,6 +100,12 @@ struct ChatComposerTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
         textView.placeholderString = placeholder
+        if textView.isEditable != isEditable {
+            textView.isEditable = isEditable
+            if !isEditable, textView.window?.firstResponder === textView {
+                textView.window?.makeFirstResponder(nil)
+            }
+        }
 
         let currentBodyFont = Self.preferredBodyFont
         let fontChanged = context.coordinator.lastDynamicTypeSize != dynamicTypeSize

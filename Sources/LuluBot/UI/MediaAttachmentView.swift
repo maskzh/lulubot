@@ -287,7 +287,9 @@ struct MediaAttachmentGallery: View, Equatable {
 
     private var imageItems: [MediaReference] { items.filter { $0.kind == .image } }
     /// 图片以外的本地文件（视频、音频、文档等）都用文件卡片
-    private var fileItems: [MediaReference] { items.filter { $0.kind != .image && $0.kind != .url } }
+    private var fileItems: [MediaReference] { items.filter { $0.kind != .image && $0.kind != .url && $0.url.isFileURL } }
+    /// 非本地文件的网页链接
+    private var linkItems: [MediaReference] { items.filter { $0.kind == .url || ($0.kind != .image && !$0.url.isFileURL) } }
 
     var body: some View {
         VStack(alignment: alignment, spacing: DS.Spacing.md) {
@@ -298,6 +300,9 @@ struct MediaAttachmentGallery: View, Equatable {
                 FileAttachmentList(items: fileItems, subtitles: fileSubtitles) { item in
                     QuickLookPresenter.shared.preview(url: item.url, remoteFiles: remoteFiles)
                 }
+            }
+            if !linkItems.isEmpty {
+                URLAttachmentList(items: linkItems, alignment: alignment)
             }
         }
     }

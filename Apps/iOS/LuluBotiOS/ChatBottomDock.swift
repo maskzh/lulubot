@@ -327,7 +327,7 @@ private struct ChatComposerInputHost: View {
         )
         .opacity(isTranscribing ? 0 : 1)
         .overlay {
-            if isTranscribing { ChatVoiceTranscribingLabel() }
+            if isTranscribing { VoiceTranscribingLabel() }
         }
         .frame(maxWidth: .infinity)
         .frame(height: displayedTextHeight)
@@ -394,6 +394,7 @@ private struct ChatComposerActionButton: View {
     var body: some View {
         let pending = mirror.tasks(for: conversationId).last { $0.status.isPending }
         let isSending = session.sendingConversationIds.contains(conversationId)
+            || session.transcribingConversationIds.contains(conversationId)
         let canSubmit = drafts.hasContent(for: conversationId) && !isSending
         let kind = ComposerActionResolver.kind(
             canSubmit: canSubmit,

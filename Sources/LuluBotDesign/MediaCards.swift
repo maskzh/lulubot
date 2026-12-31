@@ -541,3 +541,39 @@ struct FileTypeIcon: View {
         return "doc"
     }
 }
+
+/// 回复附件里的网页链接胶囊列表（Mac 与 iOS 共用）：点击交由系统打开
+public struct URLAttachmentList: View {
+    public let items: [MediaReference]
+    public let alignment: HorizontalAlignment
+
+    @Environment(\.openURL) private var openURL
+
+    public init(items: [MediaReference], alignment: HorizontalAlignment = .leading) {
+        self.items = items
+        self.alignment = alignment
+    }
+
+    public var body: some View {
+        VStack(alignment: alignment, spacing: DS.Spacing.sm) {
+            ForEach(items) { item in
+                Button {
+                    openURL(item.url)
+                } label: {
+                    Label(item.title, systemImage: "link")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .padding(.horizontal, DS.Spacing.xl)
+                        .padding(.vertical, DS.Spacing.md)
+                        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous))
+                        .hairlineBorder(cornerRadius: DS.Radius.lg, color: DS.Stroke.subtleBorder)
+                }
+                .buttonStyle(.plain)
+                #if os(macOS)
+                .pointerStyle(.link)
+                .help(item.url.absoluteString)
+                #endif
+            }
+        }
+    }
+}
