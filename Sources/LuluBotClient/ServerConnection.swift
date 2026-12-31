@@ -133,10 +133,15 @@ public final class ServerConnection<Models: ServerConversationModels>: Identifia
     /// 本服务器活跃项目未读总数
     public var projectUnreadCount: Int { session.mirror.projectUnreadCount }
 
-    /// 搜索本服务器的会话消息（含历史话题归档），失败返回 nil
-    public func searchMessages(query: String, conversationId: String? = nil, limit: Int? = nil) async -> SearchMessagesPage? {
+    /// 搜索本服务器的会话消息（含历史话题归档），projectsOnly 为 true 时只搜项目会话，失败返回 nil
+    public func searchMessages(
+        query: String,
+        conversationId: String? = nil,
+        limit: Int? = nil,
+        projectsOnly: Bool = false
+    ) async -> SearchMessagesPage? {
         guard case .searchMessages(let page) = try? await session.request(.searchMessages(
-            query: query, threadId: conversationId, limit: limit
+            query: query, threadId: conversationId, limit: limit, projectsOnly: projectsOnly
         )) else { return nil }
         return page
     }

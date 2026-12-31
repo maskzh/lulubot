@@ -5,9 +5,9 @@ import SwiftUI
 
 /// 首页搜索范围：各 Tab 只搜自己的内容
 enum HomeSearchScope {
-    /// 对话 Tab：搜会话消息
+    /// 对话 Tab：搜单聊与群聊消息
     case chats
-    /// 项目 Tab：搜活跃项目
+    /// 项目 Tab：搜活跃项目名与项目会话消息
     case projects
     /// 制品 Tab：搜制品
     case artifacts
@@ -22,7 +22,7 @@ enum HomeSearchScope {
     }
 }
 
-/// 首页搜索结果：按所在 Tab 的范围搜索会话消息、活跃项目或制品，点击结果直接定位消息、进入项目或预览制品
+/// 首页搜索结果：按所在 Tab 的范围搜索对话消息、项目（含项目会话消息）或制品，点击结果直接定位消息、进入项目或预览制品
 struct HomeSearchView: View {
     let scope: HomeSearchScope
     @Bindable var state: MobileState
@@ -41,8 +41,16 @@ struct HomeSearchView: View {
         let isSearchActive = search.isSearchActive
         let projects = scope == .projects ? search.matchedProjects : []
         let artifacts = scope == .artifacts ? search.matchedArtifacts : []
-        let resultGroups = scope == .chats ? search.messageGroups : []
-        let isAwaitingResults = scope == .chats && search.isAwaitingMessageResults
+        let resultGroups = switch scope {
+        case .chats: search.messageGroups
+        case .projects: search.projectMessageGroups
+        case .artifacts: [MessageSearchGroup]()
+        }
+        let isAwaitingResults = switch scope {
+        case .chats: search.isAwaitingMessageResults
+        case .projects: search.isAwaitingProjectMessageResults
+        case .artifacts: false
+        }
 
         List {
             if isSearchActive {
@@ -56,15 +64,9 @@ struct HomeSearchView: View {
                             .textCase(nil)
                     }
                 }
-                if !artifacts.isEmpty {
-                    Section {
-                        ForEach(artifacts) { item in
-                            artifactRow(item)
-                        }
-                    } header: {
-                        Text(L("制品", "Artifacts"))
-                            .textCase(nil)
-                    }
+                // 制品页只有这一组结果，不再加分组标题
+                ForEach(artifacts) { item in
+                    artifactRow(item)
                 }
                 ForEach(resultGroups) { group in
                     Section {
@@ -101,9 +103,12 @@ struct HomeSearchView: View {
             }
         }
         .task(id: search.searchKey) {
-            // 只有对话范围需要向服务端发起消息搜索
-            guard scope == .chats else { return }
-            await search.update()
+            switch scope {
+            case .chats: await search.update()
+            case .projects: await search.updateProjectMessages()
+            // 制品范围不需要向服务端发起消息搜索
+            case .artifacts: break
+            }
         }
     }
 

@@ -174,8 +174,8 @@ public enum EngineRequest: Sendable {
     case uploadFile(uploadId: String, name: String, offset: Int, data: Data, isLast: Bool)
     /// 读取更早的话题历史：beforeTaskId 为当前最早已加载任务（nil 表示从最新一页开始）
     case taskHistory(threadId: String, beforeTaskId: String?, limit: Int)
-    /// 按关键词搜索话题消息（含历史话题归档），按话题聚合返回命中消息
-    case searchMessages(query: String, threadId: String? = nil, limit: Int? = nil)
+    /// 按关键词搜索话题消息（含历史话题归档），按话题聚合返回命中消息；projectsOnly 为 true 时只搜项目会话，默认只搜单聊与群聊
+    case searchMessages(query: String, threadId: String? = nil, limit: Int? = nil, projectsOnly: Bool = false)
     /// 语音转文字：16kHz 单声道 16-bit PCM WAV（`WAVAudio`），应答 `.text`
     case transcribeAudio(Data)
     /// 查询密钥状态（按名字，只返回是否已配置与来源，永不返回明文）

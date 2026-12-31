@@ -156,6 +156,7 @@ extension EngineRequest: Codable {
         case cursor
         case limit
         case query
+        case projectsOnly
         case audio
         case value
         case platform
@@ -413,11 +414,12 @@ extension EngineRequest: Codable {
             try p.encode(threadId, forKey: .threadId)
             try p.encodeIfPresent(beforeTaskId, forKey: .beforeTaskId)
             try p.encode(limit, forKey: .limit)
-        case .searchMessages(let query, let threadId, let limit):
+        case .searchMessages(let query, let threadId, let limit, let projectsOnly):
             var p = try begin(.searchMessages)
             try p.encode(query, forKey: .query)
             try p.encodeIfPresent(threadId, forKey: .threadId)
             try p.encodeIfPresent(limit, forKey: .limit)
+            if projectsOnly { try p.encode(true, forKey: .projectsOnly) }
         case .transcribeAudio(let audio):
             var p = try begin(.transcribeAudio)
             try p.encode(audio, forKey: .audio)
@@ -677,7 +679,8 @@ extension EngineRequest: Codable {
             return .searchMessages(
                 query: try p.decode(String.self, forKey: .query),
                 threadId: try p.decodeIfPresent(String.self, forKey: .threadId),
-                limit: try p.decodeIfPresent(Int.self, forKey: .limit)
+                limit: try p.decodeIfPresent(Int.self, forKey: .limit),
+                projectsOnly: try p.decodeIfPresent(Bool.self, forKey: .projectsOnly) ?? false
             )
         case .transcribeAudio:
             return .transcribeAudio(try p.decode(Data.self, forKey: .audio))

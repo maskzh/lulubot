@@ -13,24 +13,45 @@ import (
 	"golang.org/x/text/width"
 )
 
+// searchConversationScope 搜索归属范围：excluded 为不进入对话页搜索的会话（项目会话与系统后台会话），
+// projects 为项目会话（项目话题与项目角色主会话），项目范围搜索只保留这些会话。
+type searchConversationScope struct {
+	excluded map[string]struct{}
+	projects map[string]struct{}
+}
+
+// allows 判断会话是否在本次搜索范围内
+func (s searchConversationScope) allows(conversationID string, projectsOnly bool) bool {
+	if projectsOnly {
+		_, ok := s.projects[conversationID]
+		return ok
+	}
+	_, skip := s.excluded[conversationID]
+	return !skip
+}
+
 // handleSearchMessages 处理会话消息搜索请求：读取全量可搜索消息后按关键词过滤并按会话聚合。
 func (e *Engine) handleSearchMessages(params protocol.SearchMessagesParams) protocol.EngineReply {
 	messages := e.store.LoadSearchableMessages()
 	names := make(map[string]string)
-	excluded := make(map[string]struct{})
+	scope := searchConversationScope{excluded: map[string]struct{}{}, projects: map[string]struct{}{}}
 	e.doSync(func() {
 		bots := make(map[string]protocol.Bot, len(e.bots))
 		for _, bot := range e.bots {
 			bots[bot.ID] = bot
-			// 项目角色主会话不进入对话页搜索
+			// 项目角色主会话不进入对话页搜索，只进入项目范围搜索
 			if ptrValue(bot.ProjectID) != "" {
-				excluded[bot.ID] = struct{}{}
+				scope.excluded[bot.ID] = struct{}{}
+				scope.projects[bot.ID] = struct{}{}
 			}
 		}
 		for _, th := range e.threads {
-			// 项目会话与系统后台会话（定时任务、非项目 dispatch）不进入单聊搜索
-			if ptrValue(th.ProjectID) != "" || th.IsSystemBackground() {
-				excluded[th.ID] = struct{}{}
+			// 项目会话与系统后台会话（定时任务、非项目 dispatch）不进入单聊搜索；项目会话进入项目范围搜索
+			if ptrValue(th.ProjectID) != "" {
+				scope.excluded[th.ID] = struct{}{}
+				scope.projects[th.ID] = struct{}{}
+			} else if th.IsSystemBackground() {
+				scope.excluded[th.ID] = struct{}{}
 			}
 			if th.Kind == protocol.ThreadKindDefault {
 				if bot, ok := bots[th.BotID]; ok {
@@ -43,7 +64,7 @@ func (e *Engine) handleSearchMessages(params protocol.SearchMessagesParams) prot
 			}
 		}
 	})
-	return protocol.SearchMessagesReply(searchMessagesInScope(messages, names, params, excluded))
+	return protocol.SearchMessagesReply(searchMessagesInScope(messages, names, params, scope))
 }
 
 // searchMessages 纯检索逻辑：空白拆分关键词做归一化子串 AND 匹配，结果按会话聚合、时间倒序并截断。
@@ -52,15 +73,15 @@ func searchMessages(
 	names map[string]string,
 	params protocol.SearchMessagesParams,
 ) protocol.SearchMessagesPage {
-	return searchMessagesInScope(messages, names, params, nil)
+	return searchMessagesInScope(messages, names, params, searchConversationScope{})
 }
 
-// searchMessagesInScope 在分页前按服务端已知归属剔除项目角色与项目会话（excluded 为会话 ID 集合；按会话检索时不剔除）
+// searchMessagesInScope 在分页前按服务端已知归属过滤会话：默认剔除项目会话与系统后台会话，项目范围只保留项目会话；按会话检索时不过滤
 func searchMessagesInScope(
 	messages []store.SearchableMessage,
 	names map[string]string,
 	params protocol.SearchMessagesParams,
-	excluded map[string]struct{},
+	scope searchConversationScope,
 ) protocol.SearchMessagesPage {
 	empty := protocol.SearchMessagesPage{Conversations: []protocol.SearchConversationGroup{}, TotalHits: 0, HasMore: false}
 	tokens := searchTokens(params.Query)
@@ -80,10 +101,8 @@ func searchMessagesInScope(
 		if params.ThreadID != "" && msg.ConversationID != params.ThreadID {
 			continue
 		}
-		if params.ThreadID == "" {
-			if _, skip := excluded[msg.ConversationID]; skip {
-				continue
-			}
+		if params.ThreadID == "" && !scope.allows(msg.ConversationID, params.ProjectsOnly) {
+			continue
 		}
 		if !matchesSearchTokens(tokens, normalizeSearchText(msg.Text)) {
 			continue

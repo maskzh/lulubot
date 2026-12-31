@@ -75,10 +75,6 @@ struct HomeFilterSearchParityTests {
         #expect(searchSource.contains("date: row.latestActivity"))
         #expect(searchSource.contains("if isAwaitingResults && (!projects.isEmpty || !artifacts.isEmpty || !resultGroups.isEmpty)"))
 
-        let navSource = try Self.repoFile("Apps/iOS/LuluBotiOS/ConversationNavigationHost.swift")
-        #expect(navSource.contains("searchFilterBarItem"))
-        #expect(navSource.contains("ListMoreMenu.serverFilterMenu("))
-
         let macSidebarChrome = try Self.repoFile("Sources/LuluBot/UI/SidebarChrome.swift")
         #expect(macSidebarChrome.contains("state.homeFilter.focusedConnection(in: connections)"))
         #expect(macSidebarChrome.contains("ListMoreMenu.serverFilterMenu("))

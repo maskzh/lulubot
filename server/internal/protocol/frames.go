@@ -99,6 +99,8 @@ type SearchMessagesParams struct {
 	Query    string `json:"query"`
 	ThreadID string `json:"threadId,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
+	// ProjectsOnly 为 true 时只搜项目会话（项目话题与项目角色主会话），默认只搜单聊与群聊
+	ProjectsOnly bool `json:"projectsOnly,omitempty"`
 }
 
 // ReadFileParams readFile 分块读文件请求参数。

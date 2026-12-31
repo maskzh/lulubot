@@ -935,11 +935,15 @@ extension EngineMirror {
         return thread.projectId == nil && !thread.isSystemBackground
     }
 
-    /// 对话搜索归属：已知系统后台话题或项目话题 / 项目角色默认话题不算私聊，未知历史会话保留
-    public func isPrivateConversation(_ conversationId: String) -> Bool {
-        if let thread = thread(id: conversationId), thread.isSystemBackground || thread.projectId != nil { return false }
-        if bots.contains(where: { $0.id == conversationId && $0.projectId != nil }) { return false }
-        return true
+    /// 会话所属项目：项目话题或项目角色默认话题返回项目 ID，私聊与未知历史会话返回 nil
+    public func projectId(forConversation conversationId: String) -> String? {
+        if let projectId = thread(id: conversationId)?.projectId, !projectId.isEmpty { return projectId }
+        return bots.first(where: { $0.id == conversationId })?.projectId
+    }
+
+    /// 是否为系统后台话题（非项目的定时任务或派单），不参与对话与项目搜索
+    public func isSystemBackgroundConversation(_ conversationId: String) -> Bool {
+        thread(id: conversationId)?.isSystemBackground ?? false
     }
 
     /// 可运行话题：私聊话题与所属项目为 active 的项目话题（归档中 / 已归档项目话题只读，不参与未读、忙闲与预挂载）

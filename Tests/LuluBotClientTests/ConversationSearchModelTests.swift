@@ -160,7 +160,7 @@ struct ConversationSearchModelTests {
         #expect(!model.isSearching)
     }
 
-    @Test("对话搜索过滤项目角色默认话题与项目话题，保留私聊与未知历史会话")
+    @Test("消息搜索保留私聊与项目话题并标注所属项目，过滤系统后台话题")
     func filtersProjectConversations() async {
         let first = connection(address: "a.local:7788")
         let mirror = first.session.mirror
@@ -170,18 +170,23 @@ struct ConversationSearchModelTests {
         let privateThread = BotThread(id: "lead", botId: "lead", title: "Lead", kind: .default)
         let projectThread = BotThread(id: "t-lead", botId: "lead", projectId: "prj-1", title: "项目话题", kind: .user)
         let roleThread = BotThread(id: "role", botId: "role", projectId: "prj-1", title: "Role", kind: .default)
+        let backgroundThread = BotThread(id: "bg", botId: "lead", title: "后台", kind: .schedule)
         mirror.apply(.bots([lead, role]))
         mirror.apply(.projects([project]))
-        mirror.apply(.threads(ThreadDelta(upserted: [privateThread, projectThread, roleThread], removedIds: [])))
+        mirror.apply(.threads(ThreadDelta(upserted: [privateThread, projectThread, roleThread, backgroundThread], removedIds: [])))
 
         let model = Model(
             debounce: .zero,
             search: { _, _ in
-                self.page([("lead", seconds: 400), ("t-lead", seconds: 300), ("role", seconds: 200), ("closed-private", seconds: 100)])
+                self.page([
+                    ("lead", seconds: 500), ("t-lead", seconds: 400), ("role", seconds: 300),
+                    ("bg", seconds: 200), ("closed-private", seconds: 100),
+                ])
             },
             isConnected: { _ in true }
         )
         await model.update(query: "关键词", connections: [first])
-        #expect(model.groups.map(\.ref.conversationId) == ["lead", "closed-private"])
+        #expect(model.groups.map(\.ref.conversationId) == ["lead", "t-lead", "role", "closed-private"])
+        #expect(model.groups.map(\.projectId) == [nil, "prj-1", "prj-1", nil])
     }
 }

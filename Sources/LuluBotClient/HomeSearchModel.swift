@@ -11,8 +11,10 @@ public final class HomeSearchModel<Models: ServerConversationModels> {
     public let pool: ServerConnectionPool<Models>
     /// 共享服务器筛选状态
     public let filter: HomeFilterState
-    /// 对话消息搜索状态机
+    /// 对话消息搜索状态机（单聊与群聊）
     public let messageSearch: ConversationSearchModel<Models>
+    /// 项目会话消息搜索状态机（项目页使用，独立请求避免与对话消息争抢结果条数）
+    public let projectMessageSearch: ConversationSearchModel<Models>
     /// 当前搜索词（由搜索框双向绑定）
     public var query: String
 
@@ -26,18 +28,21 @@ public final class HomeSearchModel<Models: ServerConversationModels> {
         self.filter = filter
         self.query = initialQuery
         self.messageSearch = ConversationSearchModel<Models>(debounce: debounce)
+        self.projectMessageSearch = ConversationSearchModel<Models>(debounce: debounce, projectsOnly: true)
     }
 
     init(
         pool: ServerConnectionPool<Models>,
         filter: HomeFilterState,
         messageSearch: ConversationSearchModel<Models>,
+        projectMessageSearch: ConversationSearchModel<Models>? = nil,
         initialQuery: String = ""
     ) {
         self.pool = pool
         self.filter = filter
         self.query = initialQuery
         self.messageSearch = messageSearch
+        self.projectMessageSearch = projectMessageSearch ?? ConversationSearchModel<Models>(projectsOnly: true)
     }
 
     /// 当前全部服务器连接
@@ -85,12 +90,26 @@ public final class HomeSearchModel<Models: ServerConversationModels> {
 
     /// 与当前搜索词一致的对话消息结果分组
     public var messageGroups: [MessageSearchGroup] {
-        messageSearch.resultsQuery == trimmedQuery ? messageSearch.groups : []
+        currentGroups(of: messageSearch).filter { $0.projectId == nil }
+    }
+
+    /// 与当前搜索词一致的项目会话消息结果分组（项目页使用；旧服务端不认项目范围时返回的私聊结果会被滤掉）
+    public var projectMessageGroups: [MessageSearchGroup] {
+        currentGroups(of: projectMessageSearch).filter { $0.projectId != nil }
     }
 
     /// 对话消息搜索是否仍在等待结果（防抖中或结果尚未对应当前查询词）
-    public var isAwaitingMessageResults: Bool {
-        isSearchActive && (messageSearch.isSearching || messageSearch.resultsQuery != trimmedQuery)
+    public var isAwaitingMessageResults: Bool { isAwaiting(messageSearch) }
+
+    /// 项目会话消息搜索是否仍在等待结果
+    public var isAwaitingProjectMessageResults: Bool { isAwaiting(projectMessageSearch) }
+
+    private func currentGroups(of search: ConversationSearchModel<Models>) -> [MessageSearchGroup] {
+        search.resultsQuery == trimmedQuery ? search.groups : []
+    }
+
+    private func isAwaiting(_ search: ConversationSearchModel<Models>) -> Bool {
+        isSearchActive && (search.isSearching || search.resultsQuery != trimmedQuery)
     }
 
     /// 三组结果是否全部为空
@@ -101,5 +120,10 @@ public final class HomeSearchModel<Models: ServerConversationModels> {
     /// 按当前搜索词与服务器筛选更新对话消息搜索
     public func update() async {
         await messageSearch.update(query: query, connections: filteredConnections)
+    }
+
+    /// 按当前搜索词与服务器筛选更新项目会话消息搜索
+    public func updateProjectMessages() async {
+        await projectMessageSearch.update(query: query, connections: filteredConnections)
     }
 }

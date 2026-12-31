@@ -7,16 +7,20 @@ import Testing
 struct MessageSearchTests {
     @Test("searchMessages 请求与应答可编解码")
     func searchMessagesCodableRoundTrip() throws {
-        let requestFrame = ClientFrame(id: 9, request: .searchMessages(query: "归档", threadId: "bot-1", limit: 20))
+        let requestFrame = ClientFrame(id: 9, request: .searchMessages(query: "归档", threadId: "bot-1", limit: 20, projectsOnly: true))
         let requestData = try EngineProtocol.encode(requestFrame)
         let decodedRequest = try EngineProtocol.decode(ClientFrame.self, from: requestData)
-        guard case .searchMessages(let query, let conversationId, let limit) = decodedRequest.request else {
+        guard case .searchMessages(let query, let conversationId, let limit, let projectsOnly) = decodedRequest.request else {
             Issue.record("应为 searchMessages 请求")
             return
         }
         #expect(query == "归档")
         #expect(conversationId == "bot-1")
         #expect(limit == 20)
+        #expect(projectsOnly)
+        // 默认范围不写 projectsOnly 字段，兼容旧服务端
+        let defaultData = try EngineProtocol.encode(ClientFrame(id: 10, request: .searchMessages(query: "归档")))
+        #expect(!(String(data: defaultData, encoding: .utf8) ?? "").contains("projectsOnly"))
 
         let hit = SearchMessageHit(
             taskId: "t-1",

@@ -19,6 +19,8 @@ public struct MessageSearchGroup: Identifiable, @unchecked Sendable {
     public let remoteFiles: RemoteFiles
     public let totalHits: Int
     public let hits: [SearchMessageHit]
+    /// 所属项目 ID（项目话题 / 项目角色默认话题），私聊为 nil
+    public let projectId: String?
 
     public var id: String { ref.compositeKey }
 
@@ -28,7 +30,8 @@ public struct MessageSearchGroup: Identifiable, @unchecked Sendable {
         avatar: MessageSearchAvatar,
         remoteFiles: RemoteFiles,
         totalHits: Int,
-        hits: [SearchMessageHit]
+        hits: [SearchMessageHit],
+        projectId: String? = nil
     ) {
         self.ref = ref
         self.name = name
@@ -36,6 +39,7 @@ public struct MessageSearchGroup: Identifiable, @unchecked Sendable {
         self.remoteFiles = remoteFiles
         self.totalHits = totalHits
         self.hits = hits
+        self.projectId = projectId
     }
 }
 
@@ -60,10 +64,11 @@ public final class ConversationSearchModel<Models: ServerConversationModels> {
     /// 判定连接是否参与搜索（缺省取连接实际连接态）
     @ObservationIgnored private let isConnected: @MainActor (ServerConnection<Models>) -> Bool
 
-    public convenience init(debounce: Duration = ConversationSearchModel.defaultDebounce) {
+    /// projectsOnly 为 true 时只搜项目会话（项目页），默认只搜单聊与群聊（对话页）
+    public convenience init(debounce: Duration = ConversationSearchModel.defaultDebounce, projectsOnly: Bool = false) {
         self.init(
             debounce: debounce,
-            search: { connection, query in await connection.searchMessages(query: query) },
+            search: { connection, query in await connection.searchMessages(query: query, projectsOnly: projectsOnly) },
             isConnected: { $0.isConnected }
         )
     }
@@ -131,7 +136,7 @@ public final class ConversationSearchModel<Models: ServerConversationModels> {
     private func searchGroups(on connection: ServerConnection<Models>, query: String) async -> [MessageSearchGroup] {
         guard let page = await search(connection, query) else { return [] }
         let mirror = connection.session.mirror
-        return page.conversations.filter { mirror.isPrivateConversation($0.conversationId) }.map { group in
+        return page.conversations.filter { !mirror.isSystemBackgroundConversation($0.conversationId) }.map { group in
             let avatar: MessageSearchAvatar
             if let target = mirror.target(for: group.conversationId) {
                 avatar = .bot(target.bot)
@@ -144,7 +149,8 @@ public final class ConversationSearchModel<Models: ServerConversationModels> {
                 avatar: avatar,
                 remoteFiles: connection.session.remoteFiles,
                 totalHits: group.totalHits,
-                hits: group.hits
+                hits: group.hits,
+                projectId: mirror.projectId(forConversation: group.conversationId)
             )
         }
     }

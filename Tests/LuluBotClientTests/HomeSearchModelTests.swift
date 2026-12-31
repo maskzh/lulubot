@@ -161,4 +161,46 @@ struct HomeSearchModelTests {
         #expect(model.messageGroups.isEmpty)
         #expect(model.isAwaitingMessageResults)
     }
+
+    @Test("对话页与项目页的消息搜索各自独立请求：对话页只含私聊，项目页只含项目会话")
+    func splitsMessageGroupsByProject() async throws {
+        let pool = makePool()
+        defer { pool.stopAll() }
+        let first = try #require(pool.connections.first)
+        let lead = Bot(id: "lead", name: "Lead", agentId: "codex", workspacePath: "/tmp/lead", isLead: true)
+        first.session.mirror.apply(.bots([lead]))
+        first.session.mirror.apply(.projects([Project(id: "prj-1", name: "项目", leadBotId: "lead", status: .active)]))
+        first.session.mirror.apply(.threads(ThreadDelta(
+            upserted: [
+                BotThread(id: "lead", botId: "lead", title: "Lead", kind: .default),
+                BotThread(id: "t-lead", botId: "lead", projectId: "prj-1", title: "项目话题", kind: .user),
+            ],
+            removedIds: []
+        )))
+        let messageSearch = ConversationSearchModel<ConversationModels>(
+            debounce: .zero,
+            search: { _, _ in self.page([("lead", seconds: 200)]) },
+            isConnected: { _ in true }
+        )
+        let projectMessageSearch = ConversationSearchModel<ConversationModels>(
+            debounce: .zero,
+            search: { _, _ in self.page([("t-lead", seconds: 100)]) },
+            isConnected: { _ in true }
+        )
+        let filter = HomeFilterState(selectedServerId: first.id)
+        let model = HomeSearchModel(
+            pool: pool,
+            filter: filter,
+            messageSearch: messageSearch,
+            projectMessageSearch: projectMessageSearch,
+            initialQuery: "关键词"
+        )
+        await model.update()
+        #expect(model.messageGroups.map(\.ref.conversationId) == ["lead"])
+        #expect(model.projectMessageGroups.isEmpty)
+
+        await model.updateProjectMessages()
+        #expect(model.projectMessageGroups.map(\.ref.conversationId) == ["t-lead"])
+        #expect(!model.isAwaitingProjectMessageResults)
+    }
 }

@@ -309,9 +309,12 @@ struct EngineMirrorTests {
         #expect(mirror.runnableThreads.map(\.id) == ["a", "a-user", "a-proj-dispatch"])
         #expect(mirror.projectThreads(projectId: "p1").map(\.id) == ["a-proj-dispatch"])
         #expect(mirror.isThreadWritable(projectDispatch))
-        #expect(!mirror.isPrivateConversation("a-sched"))
-        #expect(!mirror.isPrivateConversation("a-dispatch"))
-        #expect(mirror.isPrivateConversation("a-user"))
+        #expect(mirror.isSystemBackgroundConversation("a-sched"))
+        #expect(mirror.isSystemBackgroundConversation("a-dispatch"))
+        #expect(!mirror.isSystemBackgroundConversation("a-user"))
+        #expect(!mirror.isSystemBackgroundConversation("a-proj-dispatch"))
+        #expect(mirror.projectId(forConversation: "a-proj-dispatch") == "p1")
+        #expect(mirror.projectId(forConversation: "a-user") == nil)
 
         mirror.apply(.readCursors([
             "a": Date(timeIntervalSince1970: 100),

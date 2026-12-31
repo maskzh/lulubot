@@ -96,7 +96,7 @@
 | `method` | v12 `params` 关键变化 |
 | --- | --- |
 | `taskHistory` | `threadId: string`, `beforeTaskId?: string`, `limit: int` |
-| `searchMessages` | `query`, `threadId?: string`, `limit?` |
+| `searchMessages` | `query`, `threadId?: string`, `limit?`, `projectsOnly?: bool`（默认只搜单聊与群聊，`true` 只搜项目会话与项目角色主会话；系统后台会话始终排除） |
 | `markRead` | `threadId: string`, `at: "<RFC3339>"` |
 | `markUnread` | `threadId: string` |
 | `setConversationPinned` | `threadId: string`, `pinned: bool`（置顶状态仍落盘在 Bot 上，协议按话题寻址） |
