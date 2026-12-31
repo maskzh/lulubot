@@ -23,13 +23,12 @@ public enum ListMoreMenu {
     /// 「更多」按钮统一文案（无障碍标签与提示共用）
     public static var buttonTitle: String { L("更多", "More") }
 
-    /// 多服务器时构造「服务器」筛选分组；单服返回 nil
-    static func serverFilterGroup(
+    /// 构造「全部 + 各服务器」筛选菜单项列表（多服筛选按钮、搜索顶栏与更多菜单共用）
+    public static func serverFilterElements(
         servers: [ServerFilterMenuItem],
         selectedServerId: String?,
         onSelectServer: @escaping @MainActor (String?) -> Void
-    ) -> MenuElement? {
-        guard servers.count >= 2 else { return nil }
+    ) -> [MenuElement] {
         var items: [MenuElement] = [
             .action(
                 title: L("全部", "All"),
@@ -48,7 +47,33 @@ public enum ListMoreMenu {
                 onSelectServer(server.id)
             })
         }
-        return .group(title: L("服务器", "Server"), items)
+        return items
+    }
+
+    /// 构造独立的服务器筛选菜单（对话顶栏、搜索顶栏与 Mac 侧栏底栏共用）
+    public static func serverFilterMenu(
+        servers: [ServerFilterMenuItem],
+        selectedServerId: String?,
+        onSelectServer: @escaping @MainActor (String?) -> Void
+    ) -> MenuModel {
+        MenuModel(elements: serverFilterElements(
+            servers: servers,
+            selectedServerId: selectedServerId,
+            onSelectServer: onSelectServer
+        ))
+    }
+
+    /// 多服务器时构造「服务器」筛选分组；单服返回 nil
+    static func serverFilterGroup(
+        servers: [ServerFilterMenuItem],
+        selectedServerId: String?,
+        onSelectServer: @escaping @MainActor (String?) -> Void
+    ) -> MenuElement? {
+        guard servers.count >= 2 else { return nil }
+        return .group(
+            title: L("服务器", "Server"),
+            serverFilterElements(servers: servers, selectedServerId: selectedServerId, onSelectServer: onSelectServer)
+        )
     }
 }
 

@@ -60,6 +60,16 @@ public final class HomeFilterState {
         activeServerId(in: connections) != nil
     }
 
+    /// 单服或已按某台服务器筛选时返回该单台连接，多服汇总或无连接返回 nil（用于顶栏/底栏服务器状态联动）
+    public func focusedConnection<Models: ServerConversationModels>(
+        in connections: [ServerConnection<Models>]
+    ) -> ServerConnection<Models>? {
+        if let activeId = activeServerId(in: connections) {
+            return connections.first { $0.id == activeId }
+        }
+        return connections.count == 1 ? connections.first : nil
+    }
+
     /// 连接列表变化时清理失效筛选
     public func reconcile<Models: ServerConversationModels>(
         with connections: [ServerConnection<Models>]

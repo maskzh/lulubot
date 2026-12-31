@@ -38,16 +38,20 @@ struct ChatExperienceParityTests {
         #expect(iosTranscript.contains("TranscriptEmptyState(bot:"))
     }
 
-    @Test("回复 .url 附件两端共用 URLAttachmentList，iOS 外链 Markdown 图片支持内联渲染、细边框与 alt 图注")
-    func urlAttachmentsAndIOSRemoteMarkdownImages() throws {
+    @Test("回复 .url 附件两端共用 URLAttachmentList，Markdown 内联图片收口到共享 InlineMarkdownImageView")
+    func urlAttachmentsAndSharedInlineMarkdownImage() throws {
         let macMedia = try Self.repoFile("Sources/LuluBot/UI/MediaAttachmentView.swift")
         #expect(macMedia.contains("URLAttachmentList("))
+        #expect(!macMedia.contains("struct InlineMarkdownImageView"))
 
         let iosMedia = try Self.repoFile("Apps/iOS/LuluBotiOS/RemoteMedia.swift")
         #expect(iosMedia.contains("URLAttachmentList("))
-        #expect(iosMedia.contains("AsyncImage(url: url)"))
-        #expect(iosMedia.contains(".hairlineBorder("))
-        #expect(iosMedia.contains("if !alt.isEmpty"))
+        #expect(!iosMedia.contains("struct RemoteImageView"))
+
+        let sharedImage = try Self.repoFile("Sources/LuluBotDesign/InlineMarkdownImageView.swift")
+        #expect(sharedImage.contains("AsyncImage(url: url)"))
+        #expect(sharedImage.contains(".hairlineBorder("))
+        #expect(sharedImage.contains("if !alt.isEmpty"))
     }
 
     @Test("语音识别中（transcribingConversationIds）双端统一锁输入、展示识别中文案并同步右侧加载态")

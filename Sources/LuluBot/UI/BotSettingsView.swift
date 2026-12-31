@@ -239,7 +239,7 @@ struct BotInfoSheet: View {
                 agents: choices,
                 selectedId: bot.agentId,
                 fallbackName: fallbackName,
-                isEnabled: choices.count > 1 && !(connection.session.isRemote && connection.session.remoteConnected != true)
+                isEnabled: choices.count > 1 && !connection.session.isRemoteDisconnected
             ) { target in
                 guard target.id != bot.agentId else { return }
                 if mirror.isBotBusy(bot) {
@@ -266,7 +266,6 @@ struct BotInfoSheet: View {
                 reportedModel: reported
             )
             let selected = bot.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
-            let isRemoteDisconnected = connection.session.isRemote && connection.session.remoteConnected != true
             HStack(spacing: DS.Spacing.md) {
                 Text(L("模型", "Model"))
                     .font(.subheadline)
@@ -276,7 +275,7 @@ struct BotInfoSheet: View {
                     options: options,
                     selectedId: selected,
                     fallbackTitle: selected,
-                    isEnabled: !isRemoteDisconnected
+                    isEnabled: !connection.session.isRemoteDisconnected
                 ) { nextId in
                     let normalized: String? = nextId.isEmpty ? nil : nextId
                     guard normalized != bot.model else { return }
@@ -311,7 +310,6 @@ struct BotInfoSheet: View {
             selectedEffort: bot.effort
         )
         let selected = bot.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
-        let isRemoteDisconnected = connection.session.isRemote && connection.session.remoteConnected != true
         return HStack(spacing: DS.Spacing.md) {
             Text(L("思考等级", "Effort"))
                 .font(.subheadline)
@@ -321,7 +319,7 @@ struct BotInfoSheet: View {
                 options: options,
                 selectedId: selected,
                 fallbackTitle: selected,
-                isEnabled: !isRemoteDisconnected
+                isEnabled: !connection.session.isRemoteDisconnected
             ) { nextId in
                 let normalized: String? = nextId.isEmpty ? nil : nextId
                 guard normalized != bot.effort else { return }

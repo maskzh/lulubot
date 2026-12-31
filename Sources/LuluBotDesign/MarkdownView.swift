@@ -152,17 +152,19 @@ private nonisolated let inlineCodeBackground: Color = {
     #endif
 }()
 
-/// Markdown 里的图片：各端按自己的方式加载（Mac 读本机 / 远程文件），App 启动时注册；未注册时显示替代文字
+/// Markdown 里的图片渲染与平台打开钩子：两端共用 `InlineMarkdownImageView`，各端仅注册点击预览与可选解码版本号
 @MainActor
 public enum MarkdownImageRendering {
+    /// 可选自定义渲染覆写（未设置时默认使用共享 `InlineMarkdownImageView`）
     public static var render: ((_ alt: String, _ url: URL, _ pixelSize: CGSize?) -> AnyView)?
+    /// 点击图片后的平台预览回调（artifactURL 与 serverId 仅 `artifact://` 图片非空）
+    public static var onOpen: ((_ url: URL, _ alt: String, _ artifactURL: URL?, _ serverId: String?, _ remoteFiles: RemoteFiles) -> Void)?
+    /// 可选平台图片解码版本号（供异步解码完成后触发视图刷新）
+    public static var decodeRevision: (() -> UInt64)?
 
     static func view(alt: String, url: URL, pixelSize: CGSize?) -> AnyView {
-        render?(alt, url, pixelSize) ?? AnyView(
-            Label(alt.isEmpty ? url.lastPathComponent : alt, systemImage: "photo")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        )
+        if let render { return render(alt, url, pixelSize) }
+        return AnyView(InlineMarkdownImageView(alt: alt, url: url, pixelSize: pixelSize))
     }
 }
 

@@ -18,7 +18,7 @@ public typealias MediaPlatformImage = UIImage
 public typealias MediaPlatformImage = NSImage
 #endif
 
-private extension Image {
+extension Image {
     init(mediaImage: MediaPlatformImage) {
         #if canImport(UIKit)
         self.init(uiImage: mediaImage)
@@ -28,7 +28,7 @@ private extension Image {
     }
 }
 
-private extension MediaPlatformImage {
+extension MediaPlatformImage {
     /// 图片的像素尺寸：缺失预测量文件头信息（如 iOS 远程图）时用于计算精确自适应边框尺寸
     var pixelSize: CGSize {
         #if canImport(UIKit)
@@ -44,17 +44,47 @@ private extension MediaPlatformImage {
 
 // MARK: - 图片附件（单图按比例显示，多图方形缩略图换行排列，点按预览）
 
-/// 附件图片缩略图的读取，由各端注入（Mac 读本机或远程缓存，iOS 下载后后台降采样）
+/// 附件与内联图片缩略图读取（双端统一走 PreviewImageCache，按连接 RemoteFiles 隔离缓存）
 @MainActor
 public enum AttachmentThumbnails {
-    /// 同步读内存缓存（单服兼容入口）
-    public static var cached: (URL) -> MediaPlatformImage? = { _ in nil }
-    /// 异步读取（单服兼容入口），按最长边像素降采样
-    public static var load: (URL, Int) async -> MediaPlatformImage? = { _, _ in nil }
-    /// 按连接隔离的同步缓存读取（多服优先使用）
-    public static var cachedForFiles: ((URL, RemoteFiles) -> MediaPlatformImage?)?
-    /// 按连接隔离的异步读取（多服优先使用）
-    public static var loadForFiles: ((URL, Int, RemoteFiles) async -> MediaPlatformImage?)?
+    /// 同步读内存缓存（纯内存查找，零磁盘 I/O；优先目标分辨率，未就绪时复用同路径已解码档位）
+    public static func cached(
+        for url: URL,
+        maxPixelSize: Int = PreviewImageCache.defaultThumbnailMaxPixelSize,
+        remoteFiles: RemoteFiles
+    ) -> MediaPlatformImage? {
+        guard url.isFileURL, let local = remoteFiles.cached(url.path) else { return nil }
+        guard let hit = PreviewImageCache.shared.bestCachedImage(
+            for: URL(fileURLWithPath: local),
+            preferredMaxPixelSize: maxPixelSize
+        ) else { return nil }
+        return platformImage(from: hit.image)
+    }
+
+    /// 异步下载并按最长边像素后台降采样解码
+    public static func load(for url: URL, maxPixelSize: Int, remoteFiles: RemoteFiles) async -> MediaPlatformImage? {
+        guard url.isFileURL, let local = await remoteFiles.fetch(url) else { return nil }
+        guard let cgImage = await PreviewImageCache.shared.loadImage(
+            for: local,
+            maxPixelSize: maxPixelSize,
+            priority: .utility
+        ) else { return nil }
+        if MediaMetadataCache.shared.cachedImageSize(for: url) == nil {
+            MediaMetadataCache.shared.storeImageSize(
+                CGSize(width: cgImage.width, height: cgImage.height),
+                forPath: url.path
+            )
+        }
+        return platformImage(from: cgImage)
+    }
+
+    private static func platformImage(from cgImage: CGImage) -> MediaPlatformImage {
+        #if canImport(UIKit)
+        UIImage(cgImage: cgImage)
+        #else
+        NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        #endif
+    }
 }
 
 public struct ImageAttachmentGrid: View {
@@ -126,13 +156,13 @@ private struct ImageThumbnailCard: View {
         _image = State(initialValue: nil)
     }
 
-    /// 首帧直接读所属连接的缓存（不再走全局兼容入口，避免不同服务器同路径图片串图）
+    private var decodePixels: Int {
+        compact ? Self.compactDecodePixels : Self.singleDecodePixels
+    }
+
+    /// 首帧直接读所属连接的缓存（避免不同服务器同路径图片串图）
     private var cachedThumbnail: MediaPlatformImage? {
-        guard item.url.isFileURL else { return nil }
-        if let cachedForFiles = AttachmentThumbnails.cachedForFiles {
-            return cachedForFiles(item.url, remoteFiles)
-        }
-        return AttachmentThumbnails.cached(item.url)
+        AttachmentThumbnails.cached(for: item.url, maxPixelSize: decodePixels, remoteFiles: remoteFiles)
     }
 
     private func singleSize(loadedImage: MediaPlatformImage?) -> CGSize? {
@@ -202,13 +232,10 @@ private struct ImageThumbnailCard: View {
             ])
         }
         .task(id: item.url) {
-            let cachedImage = cachedThumbnail
-            if let cachedImage {
+            if let cachedImage = cachedThumbnail {
                 image = cachedImage
-            } else if let loader = AttachmentThumbnails.loadForFiles {
-                image = await loader(item.url, compact ? Self.compactDecodePixels : Self.singleDecodePixels, remoteFiles)
             } else {
-                image = await AttachmentThumbnails.load(item.url, compact ? Self.compactDecodePixels : Self.singleDecodePixels)
+                image = await AttachmentThumbnails.load(for: item.url, maxPixelSize: decodePixels, remoteFiles: remoteFiles)
             }
         }
     }

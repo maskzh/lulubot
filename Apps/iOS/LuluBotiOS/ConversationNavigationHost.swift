@@ -635,24 +635,20 @@ final class ConversationStackContainerController: UIViewController {
         searchRoot.navigationItem.setRightBarButtonItemsIfChanged([searchFilterBarItem])
     }
 
-    /// 搜索 Tab 顶栏多服筛选菜单（与对话 / 项目 / 制品共享 `filterState`）
+    /// 搜索 Tab 顶栏多服筛选菜单（与对话 / 项目 / 制品共享 `filterState` 与 `ListMoreMenu.serverFilterMenu`）
     private func buildSearchFilterMenu() -> MenuModel {
-        let selected = filterState.activeServerId(in: state.connections)
-        var elements: [MenuElement] = [
-            .action(title: L("全部", "All"), icon: .systemImage(ServerIcon.cloud.symbolName), isChecked: selected == nil) { [weak self] in
-                self?.filterState.selectedServerId = nil
-            },
-        ]
-        for connection in state.connections {
-            elements.append(.action(
+        let servers = state.connections.map { connection in
+            ServerFilterMenuItem(
+                id: connection.id,
                 title: state.serverTitle(for: connection.id),
-                icon: .systemImage(state.icon(for: connection.address).symbolName),
-                isChecked: selected == connection.id
-            ) { [weak self] in
-                self?.filterState.selectedServerId = connection.id
-            })
+                symbolName: state.icon(for: connection.address).symbolName
+            )
         }
-        return MenuModel(elements: elements)
+        return ListMoreMenu.serverFilterMenu(
+            servers: servers,
+            selectedServerId: filterState.activeServerId(in: state.connections),
+            onSelectServer: { [weak self] in self?.filterState.selectedServerId = $0 }
+        )
     }
 
     /// 把未读计数写入「对话 / 项目」原生 UITab 角标（值未变时跳过，避免无谓触碰 UIKit TabBar 布局）

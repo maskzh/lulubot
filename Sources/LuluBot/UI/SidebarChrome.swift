@@ -402,15 +402,7 @@ struct SidebarFooter: View {
 
     private var displayedServerStatus: (icon: ServerIcon, status: SidebarConnectionStatus, title: String) {
         let connections = state.sortedConnections
-        if let activeId = state.activeServerFilterId,
-           let connection = state.pool.connection(for: activeId) {
-            return (
-                state.serverIcon(for: activeId),
-                SidebarConnectionStatus.resolve(connection),
-                state.serverTitle(for: activeId)
-            )
-        }
-        if connections.count == 1, let connection = connections.first {
+        if let connection = state.homeFilter.focusedConnection(in: connections) {
             return (
                 state.serverIcon(for: connection.id),
                 SidebarConnectionStatus.resolve(connection),
@@ -440,27 +432,18 @@ struct SidebarFooter: View {
     }
 
     private func filterMenu() -> MenuModel {
-        let connections = state.sortedConnections
-        let selected = state.activeServerFilterId
-        var elements: [MenuElement] = [
-            .action(
-                title: L("全部", "All"),
-                icon: .systemImage(ServerIcon.cloud.symbolName),
-                isChecked: selected == nil
-            ) {
-                state.setServerFilter(nil)
-            }
-        ]
-        for connection in connections {
-            elements.append(.action(
+        let servers = state.sortedConnections.map { connection in
+            ServerFilterMenuItem(
+                id: connection.id,
                 title: state.serverTitle(for: connection.id),
-                icon: .systemImage(state.serverIcon(for: connection.id).symbolName),
-                isChecked: selected == connection.id
-            ) {
-                state.setServerFilter(connection.id)
-            })
+                symbolName: state.serverIcon(for: connection.id).symbolName
+            )
         }
-        return MenuModel(elements: elements)
+        return ListMoreMenu.serverFilterMenu(
+            servers: servers,
+            selectedServerId: state.activeServerFilterId,
+            onSelectServer: { state.setServerFilter($0) }
+        )
     }
 
     private func footerIconButton(

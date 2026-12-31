@@ -419,3 +419,104 @@ public struct ArtifactImageCover: View {
         }
     }
 }
+
+/// 制品列表空态（Mac 与 iOS 共用）：统一未连接、单服筛空、类型筛空与默认空态
+public struct ArtifactEmptyStateView: View {
+    public let hasConnections: Bool
+    public let activeServerFilterId: String?
+    public let selectedKind: ArtifactKindFilter
+    public let disconnectedSymbol: String
+    public let onConnectServer: (() -> Void)?
+
+    public init(
+        hasConnections: Bool,
+        activeServerFilterId: String?,
+        selectedKind: ArtifactKindFilter,
+        disconnectedSymbol: String = ServerIcon.cloud.symbolName,
+        onConnectServer: (() -> Void)? = nil
+    ) {
+        self.hasConnections = hasConnections
+        self.activeServerFilterId = activeServerFilterId
+        self.selectedKind = selectedKind
+        self.disconnectedSymbol = disconnectedSymbol
+        self.onConnectServer = onConnectServer
+    }
+
+    public var body: some View {
+        if !hasConnections {
+            ContentUnavailableView {
+                Label(L("未连接服务端", "Not Connected"), systemImage: disconnectedSymbol)
+            } description: {
+                Text(L("连接服务端后查看制品。", "Connect a server to view artifacts."))
+            } actions: {
+                if let onConnectServer {
+                    Button(L("连接服务端", "Connect Server"), action: onConnectServer)
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        } else if activeServerFilterId != nil {
+            ContentUnavailableView(
+                L("暂无制品", "No Artifacts"),
+                systemImage: "line.3.horizontal.decrease.circle",
+                description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
+            )
+        } else if selectedKind != .all {
+            ContentUnavailableView(
+                L("暂无\(selectedKind.title)", "No \(selectedKind.title)"),
+                systemImage: selectedKind.symbolName,
+                description: Text(L("切换筛选查看其他类型", "Switch filter to view other types"))
+            )
+        } else {
+            ContentUnavailableView(
+                L("暂无制品", "No Artifacts"),
+                systemImage: "square.grid.2x2",
+                description: Text(L("Bot 生成的网页、图片和视频会显示在这里。", "Web pages, images, and videos from Bots appear here."))
+            )
+        }
+    }
+}
+
+/// 制品卡片右键 / 长按菜单（Mac 与 iOS 共用）
+@MainActor
+public enum ArtifactCardMenu {
+    public static func model(
+        for entry: ArtifactEntry<ConversationModels>,
+        onOpen: @escaping @MainActor () -> Void,
+        onOpenWebVersion: @escaping @MainActor (Int) -> Void,
+        onDelete: @escaping @MainActor () -> Void
+    ) -> MenuModel {
+        let presentation = ArtifactPresentation(kind: entry.meta.kind)
+        var elements: [MenuElement] = [
+            .action(
+                title: presentation == .web ? L("打开预览", "Open Preview") : L("打开", "Open"),
+                icon: .systemImage(presentation.symbolName),
+                handler: onOpen
+            ),
+        ]
+        if presentation == .web {
+            if entry.meta.versions.count > 1 {
+                let versionElements = entry.meta.versions
+                    .sorted { $0.version > $1.version }
+                    .map { item in
+                        MenuElement.action(
+                            title: "v\(item.version) · \(item.createdAt.formatted(date: .abbreviated, time: .shortened))"
+                        ) {
+                            onOpenWebVersion(item.version)
+                        }
+                    }
+                elements.append(.submenu(
+                    title: L("历史版本", "Version History"),
+                    icon: .systemImage("clock.arrow.circlepath"),
+                    elements: versionElements
+                ))
+            }
+            elements.append(.action(title: L("复制链接", "Copy Link"), icon: .systemImage("link")) {
+                copyToPasteboard(entry.meta.canonicalURLString)
+                entry.connection.session.toast = L("已复制网页链接", "Link Copied")
+            })
+        }
+        elements.append(.separator)
+        elements.append(.action(title: L("删除", "Delete"), icon: .systemImage("trash"), role: .destructive, handler: onDelete))
+        return MenuModel(elements: elements)
+    }
+}

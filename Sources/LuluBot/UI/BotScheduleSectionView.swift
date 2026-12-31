@@ -32,7 +32,7 @@ struct BotScheduleSectionView: View {
                             updated.scheduleAgentId = next
                             state.updateBot(updated, on: connection)
                         }
-                        .disabled(connection.session.isRemote && connection.session.remoteConnected != true)
+                        .disabled(connection.session.isRemoteDisconnected)
                     }
                 }
 

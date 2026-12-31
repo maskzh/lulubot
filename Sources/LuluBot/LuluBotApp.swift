@@ -74,22 +74,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var allowTermination = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        AttachmentThumbnails.cachedForFiles = { url, remoteFiles in
-            MediaAssetCache.shared.cachedImage(for: url, remoteFiles: remoteFiles)
-        }
-        AttachmentThumbnails.loadForFiles = { url, maxPixelSize, remoteFiles in
-            await MediaAssetCache.shared.loadImage(for: url, maxPixelSize: CGFloat(maxPixelSize), remoteFiles: remoteFiles)
-        }
-        AttachmentThumbnails.cached = { url in
-            MediaAssetCache.shared.cachedImage(for: url, remoteFiles: self.appState.localConnection.session.remoteFiles)
-        }
-        AttachmentThumbnails.load = { url, maxPixelSize in
-            await MediaAssetCache.shared.loadImage(
-                for: url, maxPixelSize: CGFloat(maxPixelSize), remoteFiles: self.appState.localConnection.session.remoteFiles
-            )
-        }
-        MarkdownImageRendering.render = { alt, url, pixelSize in
-            AnyView(InlineMarkdownImageView(alt: alt, url: url, pixelSize: pixelSize))
+        MarkdownImageRendering.onOpen = { url, _, artifactURL, serverId, remoteFiles in
+            if let artifactURL, let serverId {
+                Task { @MainActor in
+                    guard let localURL = await ArtifactMediaCache.localURL(for: artifactURL, serverId: serverId) else { return }
+                    QuickLookPresenter.shared.preview(url: localURL, isLocal: true)
+                }
+                return
+            }
+            QuickLookPresenter.shared.preview(url: url, remoteFiles: remoteFiles)
         }
         // 按视图环境中的连接隔离读取头像：读到 RemoteFiles.revision 让远程头像下载完成后重新渲染
         BotAvatarImages.loadForFiles = { [weak self] path, remoteFiles in

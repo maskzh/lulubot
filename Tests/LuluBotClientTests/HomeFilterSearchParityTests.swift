@@ -15,54 +15,84 @@ struct HomeFilterSearchParityTests {
         return try String(contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8)
     }
 
-    @Test("ArtifactModel.showsServerName 仅在多服且未按单服筛选时为真")
-    func artifactShowsServerNameExcludesSingleServerFilter() {
+    @Test("HomeFilterState.focusedConnection 与 ArtifactModel.showsServerName 在多服/单服筛选下行为一致")
+    func filterFocusedConnectionAndArtifactServerName() {
         let pool = ServerConnectionPool<ConversationModels>(clientKind: .app)
         pool.sync(addresses: ["127.0.0.1:17788", "127.0.0.1:17789"])
         defer { pool.stopAll() }
 
+        let filter = HomeFilterState()
+        #expect(filter.focusedConnection(in: pool.connections) == nil)
+        let first = pool.connections[0]
+        filter.selectedServerId = first.id
+        #expect(filter.focusedConnection(in: pool.connections)?.id == first.id)
+
         let model = ArtifactModel(pool: pool)
         #expect(model.showsServerName)
-
-        model.selectedServerId = pool.connections.first?.id
+        model.selectedServerId = first.id
         #expect(!model.showsServerName)
-
         model.selectedServerId = nil
         #expect(model.showsServerName)
+
+        // 单服时未筛选也直接聚焦到唯一连接
+        pool.sync(addresses: ["127.0.0.1:17788"])
+        filter.selectedServerId = nil
+        #expect(filter.focusedConnection(in: pool.connections)?.id == pool.connections.first?.id)
     }
 
-    @Test("iOS 顶栏服务器状态随单服筛选联动，已归档项目仅多服未筛选时显示服务器名，项目空态含筛选分支")
-    func iosBotListFilterLinkageAndEmptyStates() throws {
-        let source = try Self.repoFile("Apps/iOS/LuluBotiOS/BotListView.swift")
-        #expect(source.contains("private var displayedStatusConnection"))
-        #expect(source.contains("showsServerName ? state.serverTitle(for: $0.connection.id) : nil"))
-        let projectEmptyPart = source.components(separatedBy: "func projectEmptyOverlay()").dropFirst().joined()
-        #expect(projectEmptyPart.contains("if activeServerFilterId != nil"))
+    @Test("ListMoreMenu.serverFilterMenu 统一构造「全部 + 各服务器」勾选与回调")
+    func sharedServerFilterMenuBuildsAndSelects() {
+        var picked: String? = "unset"
+        let menu = ListMoreMenu.serverFilterMenu(
+            servers: [
+                ServerFilterMenuItem(id: "s1", title: "Alpha", symbolName: "laptopcomputer"),
+                ServerFilterMenuItem(id: "s2", title: "Beta", symbolName: "server.rack"),
+            ],
+            selectedServerId: "s2",
+            onSelectServer: { picked = $0 }
+        )
+        let actions = menu.elements.compactMap { element -> MenuAction? in
+            if case .action(let action) = element.content { return action }
+            return nil
+        }
+        #expect(actions.map(\.title) == [L("全部", "All"), "Alpha", "Beta"])
+        #expect(actions.map(\.isChecked) == [false, false, true])
+        actions[1].handler()
+        #expect(picked == "s1")
+        actions[0].handler()
+        #expect(picked == nil)
     }
 
-    @Test("iOS 搜索页补齐项目活跃时间、部分命中加载行与多服顶栏筛选按钮")
-    func iosSearchRowDateLoadingAndServerFilter() throws {
+    @Test("两端复用共享筛选菜单、聚焦连接与制品空态/菜单，并补齐搜索时间与加载行")
+    func sharedWiringAcrossMacAndIOS() throws {
+        let botList = try Self.repoFile("Apps/iOS/LuluBotiOS/BotListView.swift")
+        #expect(botList.contains("filter.focusedConnection(in: connections)"))
+        #expect(botList.contains("ListMoreMenu.serverFilterMenu("))
+        #expect(botList.contains("showsServerName ? state.serverTitle(for: $0.connection.id) : nil"))
+        #expect(botList.components(separatedBy: "func projectEmptyOverlay()").dropFirst().joined().contains("if activeServerFilterId != nil"))
+
         let searchSource = try Self.repoFile("Apps/iOS/LuluBotiOS/HomeSearchView.swift")
         #expect(searchSource.contains("date: row.latestActivity"))
         #expect(searchSource.contains("if isAwaitingResults && (!projects.isEmpty || !artifacts.isEmpty || !resultGroups.isEmpty)"))
 
         let navSource = try Self.repoFile("Apps/iOS/LuluBotiOS/ConversationNavigationHost.swift")
         #expect(navSource.contains("searchFilterBarItem"))
-        #expect(navSource.contains("syncSearchFilterButton("))
-    }
+        #expect(navSource.contains("ListMoreMenu.serverFilterMenu("))
 
-    @Test("Mac 侧栏空态检查快照加载与项目单服筛选，双端制品页补齐按类型筛空提示与 Mac 复制反馈")
-    func emptyStatesAndArtifactCopyToastParity() throws {
-        let macSidebar = try Self.repoFile("Sources/LuluBot/UI/SidebarLists.swift")
-        #expect(macSidebar.contains("hasLoadedSnapshot"))
-        let projectsCase = macSidebar.components(separatedBy: "case .projects:").dropFirst().joined()
-        #expect(projectsCase.contains("state.activeServerFilterId != nil"))
+        let macSidebarChrome = try Self.repoFile("Sources/LuluBot/UI/SidebarChrome.swift")
+        #expect(macSidebarChrome.contains("state.homeFilter.focusedConnection(in: connections)"))
+        #expect(macSidebarChrome.contains("ListMoreMenu.serverFilterMenu("))
+
+        let macSidebarLists = try Self.repoFile("Sources/LuluBot/UI/SidebarLists.swift")
+        #expect(macSidebarLists.contains("hasLoadedSnapshot"))
+        #expect(macSidebarLists.components(separatedBy: "case .projects:").dropFirst().joined().contains("state.activeServerFilterId != nil"))
 
         let macArtifacts = try Self.repoFile("Sources/LuluBot/UI/ArtifactsMacView.swift")
-        #expect(macArtifacts.contains("model.selectedKind != .all"))
-        #expect(macArtifacts.contains("已复制网页链接"))
+        #expect(macArtifacts.contains("ArtifactEmptyStateView("))
+        #expect(macArtifacts.contains("ArtifactCardMenu.model("))
 
         let iosArtifacts = try Self.repoFile("Apps/iOS/LuluBotiOS/ArtifactsView.swift")
-        #expect(iosArtifacts.contains("model.selectedKind != .all"))
+        #expect(iosArtifacts.contains("ArtifactEmptyStateView("))
+        #expect(iosArtifacts.contains("ArtifactCardMenu.model("))
     }
 }

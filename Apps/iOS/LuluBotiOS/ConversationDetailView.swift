@@ -55,7 +55,7 @@ struct ConversationDetailView: View {
         let status = mirror.status(of: bot)
         let schedules = mirror.schedules(for: bot)
         let toolGroups = BotToolGroup.availableGroups(magpieEnabled: mirror.serverSettings.magpieEnabled)
-        let isDisconnected = session.isRemote && session.remoteConnected != true
+        let isDisconnected = session.isRemoteDisconnected
         return Form {
             Section {
                 VStack(spacing: DS.Spacing.md) {

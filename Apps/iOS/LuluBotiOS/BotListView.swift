@@ -450,24 +450,20 @@ struct BotListView: View {
         }
     }
 
-    /// 顶栏筛选菜单：「全部」加每台服务器（当前选中项带勾选态）
+    /// 顶栏筛选菜单：「全部」加每台服务器（与搜索 Tab、Mac 侧栏共用 `ListMoreMenu.serverFilterMenu`）
     private func toolbarFilterMenu() -> MenuModel {
-        let selected = activeServerFilterId
-        var elements: [MenuElement] = [
-            .action(title: L("全部", "All"), icon: .systemImage(ServerIcon.cloud.symbolName), isChecked: selected == nil) {
-                filter.selectedServerId = nil
-            }
-        ]
-        for connection in connections {
-            elements.append(.action(
+        let servers = connections.map { connection in
+            ServerFilterMenuItem(
+                id: connection.id,
                 title: state.serverTitle(for: connection.id),
-                icon: .systemImage(state.icon(for: connection.address).symbolName),
-                isChecked: selected == connection.id
-            ) {
-                filter.selectedServerId = connection.id
-            })
+                symbolName: state.icon(for: connection.address).symbolName
+            )
         }
-        return MenuModel(elements: elements)
+        return ListMoreMenu.serverFilterMenu(
+            servers: servers,
+            selectedServerId: activeServerFilterId,
+            onSelectServer: { filter.selectedServerId = $0 }
+        )
     }
 
     /// 顶栏「+」菜单：对话分区只列新建 Bot（多服按服务器分组）；项目分区只列各服务器的「新建项目」
@@ -530,18 +526,9 @@ struct BotListView: View {
         }
     }
 
-    /// 当前用于顶栏状态按钮的单台连接（多服按单服筛选时切到该单服，单服时即唯一连接）
-    private var displayedStatusConnection: ServerConnection<ConversationModels>? {
-        if let activeId = activeServerFilterId,
-           let connection = state.pool.connection(for: activeId) {
-            return connection
-        }
-        return connections.count == 1 ? connections.first : nil
-    }
-
     /// 首页连接状态按钮展示的服务器图标：单服或已筛选单服沿用该服务器图标，其余使用云端图标
     private var homeServerIcon: ServerIcon {
-        if let connection = displayedStatusConnection {
+        if let connection = filter.focusedConnection(in: connections) {
             return state.icon(for: connection.address)
         }
         return .cloud
@@ -549,7 +536,7 @@ struct BotListView: View {
 
     /// 顶部栏连接状态：单服或已筛选单服沿用单连接状态，其余按多服汇总状态展示
     private var toolbarStatus: ServerConnectionStatus {
-        if let connection = displayedStatusConnection {
+        if let connection = filter.focusedConnection(in: connections) {
             return ServerConnectionStatus(session: connection.session)
         }
         return ServerConnectionStatus(sessions: connections.map(\.session))

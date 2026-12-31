@@ -156,36 +156,14 @@ struct ArtifactsView: View {
 
     // MARK: - 空态
 
-    @ViewBuilder
     private var emptyOverlay: some View {
-        if connections.isEmpty {
-            ContentUnavailableView {
-                Label(L("未连接服务端", "Not Connected"), systemImage: ServerSettingsView.symbolName)
-            } description: {
-                Text(L("连接服务端后查看制品。", "Connect a server to view artifacts."))
-            } actions: {
-                Button(L("连接服务端", "Connect Server"), action: onOpenSettings)
-                    .buttonStyle(.borderedProminent)
-            }
-        } else if activeServerFilterId != nil {
-            ContentUnavailableView(
-                L("暂无制品", "No Artifacts"),
-                systemImage: "line.3.horizontal.decrease.circle",
-                description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
-            )
-        } else if model.selectedKind != .all {
-            ContentUnavailableView(
-                L("暂无\(model.selectedKind.title)", "No \(model.selectedKind.title)"),
-                systemImage: model.selectedKind.symbolName,
-                description: Text(L("切换筛选查看其他类型", "Switch filter to view other types"))
-            )
-        } else {
-            ContentUnavailableView(
-                L("暂无制品", "No Artifacts"),
-                systemImage: "square.grid.2x2",
-                description: Text(L("Bot 生成的网页、图片和视频会显示在这里。", "Web pages, images, and videos from Bots appear here."))
-            )
-        }
+        ArtifactEmptyStateView(
+            hasConnections: !connections.isEmpty,
+            activeServerFilterId: activeServerFilterId,
+            selectedKind: model.selectedKind,
+            disconnectedSymbol: ServerSettingsView.symbolName,
+            onConnectServer: onOpenSettings
+        )
     }
 
     // MARK: - 按 kind 分派点击行为
@@ -270,41 +248,11 @@ struct ArtifactsView: View {
     // MARK: - 长按菜单
 
     private func contextMenu(for entry: ArtifactEntry<ConversationModels>) -> MenuModel {
-        let presentation = ArtifactPresentation(kind: entry.meta.kind)
-        var elements: [MenuElement] = [
-            .action(
-                title: presentation == .web ? L("打开预览", "Open Preview") : L("打开", "Open"),
-                icon: .systemImage(presentation.symbolName)
-            ) {
-                open(entry)
-            },
-        ]
-        if presentation == .web {
-            if entry.meta.versions.count > 1 {
-                let versionElements = entry.meta.versions
-                    .sorted { $0.version > $1.version }
-                    .map { item in
-                        MenuElement.action(
-                            title: "v\(item.version) · \(item.createdAt.formatted(date: .abbreviated, time: .shortened))"
-                        ) {
-                            openWeb(entry, version: item.version)
-                        }
-                    }
-                elements.append(.submenu(
-                    title: L("历史版本", "Version History"),
-                    icon: .systemImage("clock.arrow.circlepath"),
-                    elements: versionElements
-                ))
-            }
-            elements.append(.action(title: L("复制链接", "Copy Link"), icon: .systemImage("link")) {
-                UIPasteboard.general.string = entry.meta.canonicalURLString
-                entry.connection.session.toast = L("已复制网页链接", "Web link copied")
-            })
-        }
-        elements.append(.separator)
-        elements.append(.action(title: L("删除", "Delete"), icon: .systemImage("trash"), role: .destructive) {
-            pendingDelete = entry
-        })
-        return MenuModel(elements: elements)
+        ArtifactCardMenu.model(
+            for: entry,
+            onOpen: { open(entry) },
+            onOpenWebVersion: { openWeb(entry, version: $0) },
+            onDelete: { pendingDelete = entry }
+        )
     }
 }

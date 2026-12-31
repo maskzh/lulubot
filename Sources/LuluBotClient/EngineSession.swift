@@ -84,6 +84,9 @@ public final class EngineSession {
         mentionCatalog = { [unowned mirror] in mirror.mentionCatalog(for: $0) }
     }
 
+    /// 远程连接当前是否处于未连接态（Mac 与 iOS 共用，用于断连时禁用依赖服务端的配置项）
+    public var isRemoteDisconnected: Bool { isRemote && remoteConnected != true }
+
     /// 开始连接（回调设置好之后调用）
     public func start() {
         attach(client)
