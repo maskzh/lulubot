@@ -453,6 +453,11 @@ public struct ArtifactWebView: NSViewRepresentable {
 #elseif os(iOS)
 /// 网页铺满顶部（页面背景延伸到顶栏之下，不绘制顶栏底色），用根元素上内边距让出顶部安全区，避让关闭与刷新按钮；边距随页面滚动，不常驻占位
 private final class ArtifactInsetWebView: WKWebView {
+    /// 尚未挂到窗口时暂存的加载请求；确定后先注入文档起始脚本再加载，避免页面先渲染再整体下移
+    private var pendingRequest: URLRequest?
+    /// 是否已注入文档起始的顶部边距脚本（脚本只注入一次，后续变化靠 `applyTopMargin` 更新）
+    private var hasInstalledStartScript = false
+
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {
         super.init(frame: frame, configuration: configuration)
         scrollView.contentInsetAdjustmentBehavior = .never
@@ -462,9 +467,40 @@ private final class ArtifactInsetWebView: WKWebView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func load(_ request: URLRequest) -> WKNavigation? {
+        // 尚未挂到窗口时安全区还不可信，先暂存，首次布局后再加载
+        guard hasInstalledStartScript || window != nil else {
+            pendingRequest = request
+            return nil
+        }
+        installStartScriptIfNeeded()
+        return super.load(request)
+    }
+
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         applyTopMargin()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 首次布局时安全区已就绪（即便为 0 也照常加载），冲掉暂存的请求
+        if let request = pendingRequest, window != nil {
+            pendingRequest = nil
+            _ = load(request)
+        }
+    }
+
+    /// 文档起始就写入顶部内边距，首帧即在正确位置
+    private func installStartScriptIfNeeded() {
+        guard !hasInstalledStartScript else { return }
+        hasInstalledStartScript = true
+        let script = WKUserScript(
+            source: "document.documentElement.style.setProperty('padding-top','\(safeAreaInsets.top)px','important')",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        configuration.userContentController.addUserScript(script)
     }
 
     /// 把顶部安全区写成根元素上内边距（页面背景属于画布，会自然铺进边距）；页面加载完成与安全区变化时都要调用
