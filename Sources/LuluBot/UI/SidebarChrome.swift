@@ -48,7 +48,7 @@ enum SidebarMetrics {
     static let createButtonSize: CGFloat = DS.FontSize.xl + DS.Spacing.xl
     /// 项目树父行右端折叠指示占位宽度
     static let projectTreeDisclosureWidth: CGFloat = DS.FontSize.lg
-    /// 项目行与项目会话行（主窗口项目树与项目独立窗口复用）图标 / 头像边长
+    /// 项目会话行（主窗口项目树与项目独立窗口复用）头像边长
     static let projectTreeAvatarSize: CGFloat = DS.Avatar.lg
     /// 项目会话行（两处复用）垂直内边距
     static let projectTreeRowVerticalPadding: CGFloat = DS.Spacing.sm

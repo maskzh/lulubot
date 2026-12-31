@@ -133,56 +133,14 @@ public enum ArtifactMoreMenu {
     }
 }
 
-/// 项目圆角方形图标（与长期 Bot 圆形头像区分；品牌浅底 + 项目名首字，空名回退文件夹符号，只有等你确认时显示静态橙色圆点，不显示忙碌呼吸角标）
-public struct ProjectIcon: View {
-    let name: String
-    let size: CGFloat
-    /// 是否存在等你确认的话题（静态橙色圆点）
-    let hasWaitingConfirmation: Bool
-    /// 首字字号占图标边长的比例
-    public static let initialFontRatio: CGFloat = 0.46
-    /// 空项目名回退文件夹符号占图标边长的比例
-    public static let symbolRatio: CGFloat = 0.46
-    /// 圆角半径占图标边长的比例（连续圆角方形，区别于 Bot 圆形头像；全端统一不开放覆盖）
-    public static let cornerRadiusRatio: CGFloat = 0.24
-    /// 按图标边长等比派生的连续圆角半径
-    var cornerRadius: CGFloat { size * Self.cornerRadiusRatio }
-    public init(
-        name: String,
-        size: CGFloat,
-        hasWaitingConfirmation: Bool = false
-    ) {
-        self.name = name
-        self.size = size
-        self.hasWaitingConfirmation = hasWaitingConfirmation
-    }
-    /// 项目名首字：去首尾空白后取首字符，拉丁字母转大写；空串返回 nil
-    public static func initial(for name: String) -> String? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first else { return nil }
-        return String(first).uppercased()
-    }
-    /// 项目图标徽标状态：仅等你确认时为阻塞橙点，其余无状态角标（不显示忙碌呼吸态）
-    var badgeState: BotRuntimeState {
-        hasWaitingConfirmation ? .blocked : .offline
-    }
+/// 项目名旁「有等你确认的会话」静态橙点（项目不再使用图标，只靠它提示待确认）
+public struct ProjectWaitingDot: View {
+    public init() {}
     public var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(BrandTheme.subtleTintFill)
-            .frame(width: size, height: size)
-            .overlay {
-                if let initial = Self.initial(for: name) {
-                    Text(initial)
-                        .font(.system(size: size * Self.initialFontRatio, weight: .semibold, design: .rounded))
-                        .foregroundStyle(BrandTheme.accent)
-                        .lineLimit(1)
-                } else {
-                    Image(systemName: "folder.fill")
-                        .font(.system(size: size * Self.symbolRatio, weight: .semibold))
-                        .foregroundStyle(BrandTheme.accent)
-                }
-            }
-            .botStatusBadge(state: badgeState, avatarSize: size).accessibilityHidden(true)
+        Circle()
+            .fill(Color.orange)
+            .frame(width: DS.Control.projectWaitingDotSize, height: DS.Control.projectWaitingDotSize)
+            .accessibilityLabel(L("有等你确认的会话", "Needs your confirmation"))
     }
 }
 
@@ -218,7 +176,7 @@ public struct ProjectReadOnlyNotice: View {
     }
 }
 
-/// 项目列表行（共享）：圆角方形图标、名称、副标题、时间、未读与归档标记
+/// 项目列表行（共享）：名称（待确认时附橙点）、副标题、时间、未读与归档标记
 public struct ProjectListRow: View {
     let project: Project
     let subtitle: String
@@ -228,8 +186,6 @@ public struct ProjectListRow: View {
     let unreadCount: Int
     let hasWaitingConfirmation: Bool
     let isArchived: Bool
-    /// 列表头像直径（对齐 iOS 首页会话列表行）
-    private static var iconSize: CGFloat { DS.Avatar.xl }
     /// 摘要预览固定行数
     private static let previewLineLimit = 2
     public init(
@@ -246,40 +202,34 @@ public struct ProjectListRow: View {
         self.hasWaitingConfirmation = hasWaitingConfirmation; self.isArchived = isArchived
     }
     public var body: some View {
-        HStack(alignment: .center, spacing: DS.Spacing.lg) {
-            ProjectIcon(
-                name: project.name,
-                size: Self.iconSize,
-                hasWaitingConfirmation: hasWaitingConfirmation
-            )
-            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                HStack(alignment: .center, spacing: DS.Spacing.md) {
-                    Text(project.name).font(.headline).foregroundStyle(.primary).lineLimit(1).layoutPriority(1)
-                    if isArchived {
-                        Text(L("已归档", "Archived")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                            .padding(.horizontal, DS.Spacing.sm).padding(.vertical, DS.Spacing.xxs)
-                            .background(.fill.tertiary, in: Capsule()).fixedSize()
-                    }
-                    Spacer(minLength: DS.Spacing.xs)
-                    if let date {
-                        Text(ChatTimeFormat.listStamp(date)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                    }
+        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+            HStack(alignment: .center, spacing: DS.Spacing.md) {
+                Text(project.name).font(.headline).foregroundStyle(.primary).lineLimit(1).layoutPriority(1)
+                if hasWaitingConfirmation { ProjectWaitingDot() }
+                if isArchived {
+                    Text(L("已归档", "Archived")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, DS.Spacing.sm).padding(.vertical, DS.Spacing.xxs)
+                        .background(.fill.tertiary, in: Capsule()).fixedSize()
                 }
-                HStack(alignment: .center, spacing: DS.Spacing.md) {
-                    if let secondarySubtitle {
-                        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                            Text(subtitle).lineLimit(1)
-                            Text(secondarySubtitle).lineLimit(1)
-                        }
-                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        Text(subtitle)
-                            .foregroundStyle(.secondary)
-                            .fixedPreviewLines(Self.previewLineLimit, font: .subheadline)
-                    }
-                    if unreadCount > 0 { UnreadCountBadge(count: unreadCount) }
+                Spacer(minLength: DS.Spacing.xs)
+                if let date {
+                    Text(ChatTimeFormat.listStamp(date)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
+            }
+            HStack(alignment: .center, spacing: DS.Spacing.md) {
+                if let secondarySubtitle {
+                    VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                        Text(subtitle).lineLimit(1)
+                        Text(secondarySubtitle).lineLimit(1)
+                    }
+                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(subtitle)
+                        .foregroundStyle(.secondary)
+                        .fixedPreviewLines(Self.previewLineLimit, font: .subheadline)
+                }
+                if unreadCount > 0 { UnreadCountBadge(count: unreadCount) }
             }
         }
     }

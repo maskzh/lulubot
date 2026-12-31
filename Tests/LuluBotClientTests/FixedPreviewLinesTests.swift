@@ -61,41 +61,6 @@ struct FixedPreviewLinesTests {
         #expect(twoLineDetail == expected)
     }
 
-    @Test("ProjectIcon 首字派生：去首尾空白取首字符、拉丁字母大写、空串回退")
-    func projectIconInitialDerivation() {
-        #expect(ProjectIcon.initial(for: "lulubot") == "L")
-        #expect(ProjectIcon.initial(for: "有赞龙虾") == "有")
-        #expect(ProjectIcon.initial(for: "  spaced name ") == "S")
-        #expect(ProjectIcon.initial(for: "  \n ") == nil)
-        #expect(ProjectIcon.initial(for: "") == nil)
-        // 空项目名渲染回退分支不崩溃且保持图标尺寸
-        let emptyHeight = Self.measureHeight(ProjectIcon(name: "", size: DS.Avatar.md))
-        let initialHeight = Self.measureHeight(ProjectIcon(name: "lulubot", size: DS.Avatar.md))
-        #expect(emptyHeight > 0)
-        #expect(emptyHeight == initialHeight)
-    }
-
-    @Test("ProjectIcon 圆角恒按 0.24 比例从边长派生，跨尺寸保持统一几何比例")
-    func projectIconCornerRadius() {
-        for size in [DS.Avatar.xs, DS.Avatar.md, DS.Avatar.lg, DS.Avatar.xl] {
-            let icon = ProjectIcon(name: "lulubot", size: size)
-            #expect(icon.cornerRadius == size * ProjectIcon.cornerRadiusRatio)
-            #expect(icon.cornerRadius > 0)
-            #expect(icon.cornerRadius < size / 2)
-        }
-        #expect(DS.Popover.iconSize == DS.Avatar.lg)
-    }
-
-    @Test("ProjectIcon 徽标状态：无忙碌呼吸态，仅等你确认时为阻塞橙点")
-    func projectIconBadgeState() {
-        let idle = ProjectIcon(name: "lulubot", size: DS.Avatar.md)
-        #expect(idle.badgeState == .offline)
-        #expect(BotStatusBadgeKind.resolve(state: idle.badgeState) == .none)
-        let waiting = ProjectIcon(name: "lulubot", size: DS.Avatar.md, hasWaitingConfirmation: true)
-        #expect(waiting.badgeState == .blocked)
-        #expect(BotStatusBadgeKind.resolve(state: waiting.badgeState) == .blocked)
-    }
-
     @Test("ProjectHomeRow 展示前缀统一：派单取 prefixText，普通会话取负责成员名")
     func projectHomeRowDisplayText() {
         let bot = Bot(id: "bot-lumi", name: "Lumi", agentId: "codex", workspacePath: "/tmp/lumi")

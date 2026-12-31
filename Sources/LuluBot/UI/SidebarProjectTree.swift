@@ -27,17 +27,11 @@ struct SidebarProjectParentRow: View {
         HStack(spacing: 0) {
             Button(action: onToggleExpand) {
                 HStack(spacing: DS.Spacing.xs) {
-                    ProjectIcon(
-                        name: data.project.name,
-                        size: SidebarMetrics.projectTreeAvatarSize,
-                        hasWaitingConfirmation: data.hasWaitingConfirmation
-                    )
                     Text(data.project.name)
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                        // 图标与项目名间距 8pt（外层 xs 4pt 再加 xs 4pt）
-                        .padding(.leading, DS.Spacing.xs)
+                    if data.hasWaitingConfirmation { ProjectWaitingDot() }
                     // 未读红点紧跟项目名，与右侧快捷按钮保持舒适间距，长标题正常截断
                     if data.unreadCount > 0 {
                         UnreadCountBadge(count: data.unreadCount)

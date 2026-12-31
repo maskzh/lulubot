@@ -521,6 +521,8 @@ public enum DS {
 
     /// 标准控件尺寸规范
     public enum Control {
+        /// 项目「等你确认」橙点直径（项目名旁的静态提示点）
+        public static let projectWaitingDotSize: CGFloat = pt(7)
         /// 顶部玻璃胶囊与底部输入框单行高度（严格等高）
         public static let capsuleHeight: CGFloat = pt(36)
         /// 顶栏会话胶囊左侧内边距（24pt 头像置入 36pt 胶囊：上/下/左均为 6pt，12 + 6 = 18 严格同心）

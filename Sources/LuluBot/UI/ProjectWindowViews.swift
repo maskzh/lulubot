@@ -122,7 +122,7 @@ struct ProjectWindowSidebar: View {
         )
     }
 
-    /// 项目信息行：圆角方形图标 + 单行项目名，点击弹出项目信息 Sheet
+    /// 项目信息行：单行项目名（待确认时附橙点），点击弹出项目信息 Sheet
     private func projectInfoRow(project: Project, connection: MacConnection) -> some View {
         let overview = connection.session.mirror.projectOverview(projectId: project.id)
         let shape = RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
@@ -130,16 +130,12 @@ struct ProjectWindowSidebar: View {
             isProjectInfoPresented.toggle()
         } label: {
             HStack(spacing: DS.Spacing.md) {
-                ProjectIcon(
-                    name: project.name,
-                    size: SidebarMetrics.projectTreeAvatarSize,
-                    hasWaitingConfirmation: overview?.hasWaitingConfirmation ?? false
-                )
                 Text(project.name)
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                if overview?.hasWaitingConfirmation ?? false { ProjectWaitingDot() }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)

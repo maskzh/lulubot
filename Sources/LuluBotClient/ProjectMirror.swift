@@ -24,7 +24,7 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
     public let project: Project
     public let leadName: String?
     public let memberCount: Int
-    /// 是否存在等你确认的话题（侧栏项目图标橙点）
+    /// 是否存在等你确认的话题（项目名旁橙点）
     public let hasWaitingConfirmation: Bool
     public let isBusy: Bool
     public let unreadCount: Int
@@ -353,7 +353,7 @@ extension EngineMirror {
         project(id: projectId)?.status == .active && projectThreads(projectId: projectId).contains { isThreadBusy($0.id) }
     }
 
-    /// 项目是否存在等你确认的话题（侧栏项目图标橙点）
+    /// 项目是否存在等你确认的话题（项目名旁橙点）
     public func hasWaitingConfirmation(projectId: String) -> Bool {
         guard project(id: projectId)?.status == .active else { return false }
         return projectThreads(projectId: projectId).contains {

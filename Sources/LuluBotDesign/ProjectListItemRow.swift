@@ -8,9 +8,6 @@ public struct ProjectListItemRow: View {
     /// 多服务器且未按单服筛选时展示在元信息末尾的服务器名
     let serverName: String?
 
-    /// 行头部项目图标边长（跨端对齐 Mac 项目树父行与独立窗口项目行）
-    private static var iconSize: CGFloat { DS.Avatar.lg }
-
     public init(data: ProjectListItemData, serverName: String? = nil) {
         self.data = data
         self.serverName = serverName
@@ -33,14 +30,9 @@ public struct ProjectListItemRow: View {
         .contentShape(Rectangle())
     }
 
-    /// 头部：小号首字项目图标 + 项目名 + 最近活跃时间
+    /// 头部：项目名 + 最近活跃时间
     private var headerRow: some View {
         HStack(alignment: .center, spacing: DS.Spacing.md) {
-            ProjectIcon(
-                name: project.name,
-                size: Self.iconSize,
-                hasWaitingConfirmation: overview.hasWaitingConfirmation
-            )
             Text(project.name)
                 .font(.headline)
                 .foregroundStyle(.primary)

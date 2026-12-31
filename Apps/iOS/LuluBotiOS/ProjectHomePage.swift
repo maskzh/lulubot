@@ -63,7 +63,7 @@ struct ProjectHomePage: View {
     }
 }
 
-/// iOS 项目主页顶栏中部项目标题（直接展示项目图标与项目名，无外层胶囊）
+/// iOS 项目主页顶栏中部项目标题（直接展示项目名，无外层胶囊）
 struct ProjectHomeTitleView: View {
     let session: EngineSession
     let projectId: String
@@ -71,7 +71,6 @@ struct ProjectHomeTitleView: View {
     var body: some View {
         if let project = session.mirror.project(id: projectId) {
             HStack(spacing: DS.Spacing.sm) {
-                ProjectIcon(name: project.name, size: DS.Avatar.md)
                 Text(project.name)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.primary)

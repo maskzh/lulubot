@@ -143,17 +143,13 @@ struct SidebarProjectRow: View, Equatable {
 
     private var rowContent: some View {
         HStack(alignment: .center, spacing: DS.Spacing.lg) {
-            ProjectIcon(
-                name: data.project.name,
-                size: SidebarMetrics.avatarSize,
-                hasWaitingConfirmation: data.hasWaitingConfirmation
-            )
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     Text(data.project.name)
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                    if data.hasWaitingConfirmation { ProjectWaitingDot() }
                     Spacer(minLength: DS.Spacing.xxs)
                     if let date = data.latestActivity {
                         Text(ChatTimeFormat.listStamp(date))
