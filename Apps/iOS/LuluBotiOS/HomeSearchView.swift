@@ -121,36 +121,15 @@ struct HomeSearchView: View {
         .listRowBackground(DS.Surface.pageBackground)
     }
 
-    /// 制品搜索结果行：类型图标 + 标题 + 类型 / Bot / 服务器摘要，点击按 kind 预览
+    /// 制品搜索结果行：复用共享 ArtifactSearchRow，点击按 kind 预览
     private func artifactRow(_ entry: ArtifactEntry<ConversationModels>) -> some View {
-        let presentation = ArtifactPresentation(kind: entry.meta.kind)
-        let subtitleParts: [String] = [
-            presentation.kindLabel,
-            entry.meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines),
-            (connections.count >= 2 && activeServerFilterId == nil) ? entry.serverName : nil,
-        ].compactMap { $0 }.filter { !$0.isEmpty }
-        return Button {
+        Button {
             onOpenArtifact(entry)
         } label: {
-            HStack(spacing: DS.Spacing.md) {
-                Image(systemName: presentation.symbolName)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(BrandTheme.accent)
-                    .frame(width: DS.Avatar.md, height: DS.Avatar.md)
-                    .background(DS.Surface.artifactCoverFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
-                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                    Text(entry.meta.title.isEmpty ? entry.meta.id : entry.meta.title)
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(subtitleParts.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
+            ArtifactSearchRow(
+                entry: entry,
+                showsServerName: connections.count >= 2 && activeServerFilterId == nil
+            )
         }
         .buttonStyle(.plain)
         .tint(.primary)

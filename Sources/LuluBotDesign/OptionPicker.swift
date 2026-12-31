@@ -11,6 +11,20 @@ public enum BotModelPickerOptions {
     /// 「跟随 Agent 默认」哨兵选项 ID
     public static let defaultOptionId = ""
 
+    /// 将当前存储的可选值规范化为选择器选中 ID（空或纯空白回退为默认哨兵）
+    public static func selectedOptionId(from raw: String?) -> String {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? defaultOptionId : trimmed
+    }
+
+    /// 无服务端模型目录时的手动输入占位文案（Mac 与 iOS 共用）
+    public static func fallbackPlaceholder(reportedModel: String?) -> String {
+        if let reported = reportedModel?.trimmingCharacters(in: .whitespacesAndNewlines), !reported.isEmpty {
+            return L("默认（\(reported)）", "Default (\(reported))")
+        }
+        return L("默认（留空跟随 Agent 配置）", "Default (leave empty)")
+    }
+
     /// 构建模型下拉选项：首项为「默认（含当前 Hook 上报模型名）」，其余来自服务端探测目录
     public static func modelOptions(
         selectedModel: String?,

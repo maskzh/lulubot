@@ -95,4 +95,72 @@ struct HomeFilterSearchParityTests {
         #expect(iosArtifacts.contains("ArtifactEmptyStateView("))
         #expect(iosArtifacts.contains("ArtifactCardMenu.model("))
     }
+
+    @Test("模型选项规范化、占位文案与制品文件引用解析双端共享一致")
+    func sharedModelPlaceholderAndArtifactFileReference() {
+        #expect(BotModelPickerOptions.selectedOptionId(from: nil) == BotModelPickerOptions.defaultOptionId)
+        #expect(BotModelPickerOptions.selectedOptionId(from: "   ") == BotModelPickerOptions.defaultOptionId)
+        #expect(BotModelPickerOptions.selectedOptionId(from: " gpt-5 ") == "gpt-5")
+        #expect(BotModelPickerOptions.fallbackPlaceholder(reportedModel: "claude-opus").contains("claude-opus"))
+        #expect(BotModelPickerOptions.fallbackPlaceholder(reportedModel: " ") == L("默认（留空跟随 Agent 配置）", "Default (leave empty)"))
+
+        let meta = ArtifactMeta(
+            id: "vid-1",
+            kind: ArtifactKind.video,
+            title: "演示",
+            currentVersion: 2,
+            versions: [
+                ArtifactVersion(version: 1, createdAt: Date(timeIntervalSince1970: 100), entryFile: "v1.mp4", fileCount: 1, totalBytes: 1024),
+                ArtifactVersion(version: 2, createdAt: Date(timeIntervalSince1970: 200), entryFile: "v2.mp4", fileCount: 1, totalBytes: 2048),
+            ]
+        )
+        let resolvedDefault = ArtifactReference(id: "vid-1").resolvedFileReference(meta: meta)
+        #expect(resolvedDefault.version == 2)
+        #expect(resolvedDefault.assetPath == "v2.mp4")
+
+        let explicit = ArtifactReference(id: "vid-1", version: 1, assetPath: "custom.mp4")
+        #expect(explicit.resolvedFileReference(meta: meta) == explicit)
+
+        let usage = BotUsage(contextUsedPercent: 42, fiveHourUsedPercent: 18, sevenDayUsedPercent: 60)
+        #expect(usage.displayItems.map(\.id) == ["context", "5h", "7d"])
+        #expect(usage.displayItems.first?.value == "42%")
+    }
+
+    @Test("第 4 批双端 DRY 收口与细节对齐回归")
+    func batch4ParityAndDRYContract() throws {
+        let macSidebarRows = try Self.repoFile("Sources/LuluBot/UI/SidebarRows.swift")
+        #expect(!macSidebarRows.contains("struct SidebarArtifactRow"))
+        let macSidebarLists = try Self.repoFile("Sources/LuluBot/UI/SidebarLists.swift")
+        #expect(macSidebarLists.contains("ArtifactSearchRow("))
+        let iosSearch = try Self.repoFile("Apps/iOS/LuluBotiOS/HomeSearchView.swift")
+        #expect(iosSearch.contains("ArtifactSearchRow("))
+
+        let iosDetail = try Self.repoFile("Apps/iOS/LuluBotiOS/ConversationDetailView.swift")
+        #expect(iosDetail.contains("BotToolGroupsDisclosureView("))
+        #expect(iosDetail.contains("request(.refreshBotStates)"))
+        #expect(iosDetail.contains("BotModelPickerOptions.fallbackPlaceholder("))
+        let iosNav = try Self.repoFile("Apps/iOS/LuluBotiOS/ConversationNavigationHost.swift")
+        #expect(iosNav.contains("state.connections.count >= 2 ? state.serverTitle(for: connection.id) : \"\""))
+
+        let iosBotList = try Self.repoFile("Apps/iOS/LuluBotiOS/BotListView.swift")
+        let createMenuBody = iosBotList.components(separatedBy: "func toolbarCreateMenu()").dropFirst().joined()
+        #expect(createMenuBody.contains("filteredConnections.map"))
+        #expect(createMenuBody.contains("showsEmptyAgentHintInSingleServer: true"))
+
+        let iosChatVC = try Self.repoFile("Apps/iOS/LuluBotiOS/ChatViewController.swift")
+        #expect(iosChatVC.contains("L(\"对话已删除\", \"Chat Deleted\")"))
+        let iosDock = try Self.repoFile("Apps/iOS/LuluBotiOS/ChatBottomDock.swift")
+        #expect(iosDock.contains("icon: .systemImage(\"doc\")"))
+
+        let macTranscript = try Self.repoFile("Sources/LuluBot/UI/ChatTranscriptView.swift")
+        #expect(macTranscript.contains("MacArtifactOpener.open(artifact"))
+        #expect(!macTranscript.contains("static func openArtifact("))
+        let macServers = try Self.repoFile("Sources/LuluBot/Services/AppState+Servers.swift")
+        #expect(macServers.contains("ArtifactWebWindowController.shared.closeIfServerRemoved(removed.id)"))
+
+        let mdPreview = try Self.repoFile("Sources/LuluBotDesign/MarkdownFilePreviewView.swift")
+        #expect(mdPreview.contains("copyToPasteboard(markdown)"))
+        let videoPlayer = try Self.repoFile("Apps/iOS/LuluBotiOS/ArtifactVideoPlayer.swift")
+        #expect(videoPlayer.contains("RemoteMedia.presentShareSheet(localURL: localURL)"))
+    }
 }

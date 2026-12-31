@@ -230,6 +230,7 @@ extension AppState {
             ServerCacheCleanup.purge(for: removed.endpoint)
             mainNavigation.removeServer(removed.id)
             syncProjectWindows(for: removed.id)
+            ArtifactWebWindowController.shared.closeIfServerRemoved(removed.id)
         }
         for connection in pool.connections {
             configureConnection(connection)

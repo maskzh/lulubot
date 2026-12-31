@@ -205,7 +205,12 @@ struct SidebarSearchArtifactCell: View {
                     entry.connection.session.toast = message
                 }
             } label: {
-                SidebarArtifactRow(entry: entry, showsServerName: state.isMultiServer)
+                ArtifactSearchRow(
+                    entry: entry,
+                    showsServerName: state.isMultiServer && state.activeServerFilterId == nil
+                )
+                .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
+                .padding(.vertical, SidebarMetrics.rowVerticalPadding)
             }
             .buttonStyle(.plain)
             .hoverSidebarRow(in: shape, isSelected: false)

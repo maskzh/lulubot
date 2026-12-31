@@ -13,8 +13,9 @@ struct ConversationDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var pendingAgent: ExternalAgent?
-    @State private var isConfirmingMakeLead = false
-    @State private var isConfirmingDelete = false
+    @State private var isToolGroupsExpanded = false
+    @State private var pendingMakeLeadBot: Bot?
+    @State private var pendingDeleteBot: Bot?
 
     private var mirror: EngineMirror { session.mirror }
 
@@ -33,7 +34,7 @@ struct ConversationDetailView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         dismissKeyboard()
-                        isConfirmingMakeLead = true
+                        pendingMakeLeadBot = bot
                     } label: {
                         Image(systemName: "star")
                             .foregroundStyle(Color.primary)
@@ -144,7 +145,7 @@ struct ConversationDetailView: View {
                             catalog: catalog,
                             reportedModel: reported
                         )
-                        let selected = bot.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+                        let selected = BotModelPickerOptions.selectedOptionId(from: bot.model)
                         OptionPicker(
                             options: options,
                             selectedId: selected,
@@ -158,11 +159,7 @@ struct ConversationDetailView: View {
                             session.perform(.updateBot(updated))
                         }
                     } else {
-                        let placeholder: String = if let reported, !reported.isEmpty {
-                            L("默认（\(reported)）", "Default (\(reported))")
-                        } else {
-                            L("默认", "Default")
-                        }
+                        let placeholder = BotModelPickerOptions.fallbackPlaceholder(reportedModel: reported)
                         InlineEditableField(
                             label: L("模型", "Model"),
                             placeholder: placeholder,
@@ -191,7 +188,7 @@ struct ConversationDetailView: View {
                             integration: effortIntegration,
                             selectedEffort: bot.effort
                         )
-                        let selected = bot.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+                        let selected = BotModelPickerOptions.selectedOptionId(from: bot.effort)
                         OptionPicker(
                             options: options,
                             selectedId: selected,
@@ -207,44 +204,21 @@ struct ConversationDetailView: View {
                     }
                 }
                 if let usage = mirror.botUsages[bot.id] {
-                    if let context = usage.contextUsedPercent {
-                        usageRow(L("上下文", "Context"), value: "\(context)%")
-                    }
-                    if let fiveHour = usage.fiveHourUsedPercent {
-                        usageRow(
-                            L("5 小时用量", "5-Hour Usage"),
-                            value: BotUsage.formatQuota(usedPercent: fiveHour, resetsAt: usage.fiveHourResetsAt)
-                        )
-                    }
-                    if let sevenDay = usage.sevenDayUsedPercent {
-                        usageRow(
-                            L("7 天用量", "7-Day Usage"),
-                            value: BotUsage.formatQuota(usedPercent: sevenDay, resetsAt: usage.sevenDayResetsAt)
-                        )
+                    ForEach(usage.displayItems) { item in
+                        usageRow(item.label, value: item.value)
                     }
                 }
             }
             Section {
-                DisclosureGroup {
-                    ForEach(toolGroups) { group in
-                        Toggle(isOn: Binding(
-                            get: { bot.isToolGroupEnabled(group) },
-                            set: { session.perform(.updateBot(bot.togglingToolGroup(group, enabled: $0))) }
-                        )) {
-                            Label {
-                                Text(group.title)
-                            } icon: {
-                                Image(systemName: group.systemImage)
-                                    .foregroundStyle(Color.secondary)
-                            }
-                        }
-                    }
-                } label: {
-                    let enabledCount = toolGroups.filter { bot.isToolGroupEnabled($0) }.count
-                    LabeledContent(L("内置能力", "Built-in Tools"), value: "\(enabledCount)/\(toolGroups.count)")
+                BotToolGroupsDisclosureView(
+                    bot: bot,
+                    isExpanded: $isToolGroupsExpanded,
+                    availableGroups: toolGroups
+                ) { group, enabled in
+                    session.perform(.updateBot(bot.togglingToolGroup(group, enabled: enabled)))
                 }
             } footer: {
-                Text(L("调整后在新会话或开启新话题后生效。", "Changes take effect in a new session or after starting a new topic."))
+                Text(BotToolGroupsDisclosureView.effectFooterText)
             }
             if !schedules.isEmpty {
                 scheduleSection(for: bot, schedules: schedules, isDisconnected: isDisconnected)
@@ -253,50 +227,31 @@ struct ConversationDetailView: View {
                 Section {
                     Button(L("删除 Bot", "Delete Bot"), role: .destructive) {
                         dismissKeyboard()
-                        isConfirmingDelete = true
+                        pendingDeleteBot = bot
                     }
                 }
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .task(id: conversationId) {
+            _ = try? await session.request(.refreshBotStates)
+        }
         .task(id: [bot.id, bot.agentId]) {
             if mirror.agent(for: bot)?.integration.supportsUsageRefresh == true {
                 session.perform(.refreshBotUsage(botId: bot.id))
             }
         }
-        .alert(
-            L("切换为 \(pendingAgent?.name ?? "")？", "Switch to \(pendingAgent?.name ?? "")?"),
-            isPresented: Binding(get: { pendingAgent != nil }, set: { if !$0 { pendingAgent = nil } })
-        ) {
-            Button(L("切换并开启新话题", "Switch & Start New Topic")) {
-                if let pendingAgent { session.perform(.switchBotAgent(bot, agent: pendingAgent)) }
-            }
-            Button(L("取消", "Cancel"), role: .cancel) {}
-        } message: {
-            Text(L("切换后会开启新话题，聊天记录和记忆都会保留。", "Switching the Agent starts a new topic. Chat history and memory are kept."))
-        }
-        .alert(L("将「\(bot.name)」设为总管？", "Set \"\(bot.name)\" as Lead?"), isPresented: $isConfirmingMakeLead) {
-            Button(L("设为总管", "Set as Lead")) {
-                session.perform(.makeLead(bot))
-            }
-            Button(L("取消", "Cancel"), role: .cancel) {}
-        } message: {
-            Text(L("当前总管会转为普通成员，由「\(bot.name)」接任总管。", "The current Lead will become a regular member, and \"\(bot.name)\" will become the new Lead."))
-        }
-        // 居中标准确认弹框（confirmationDialog 在 iOS 26 会呈现底部/气泡样式）
-        .alert(L("删除「\(bot.name)」？", "Delete \"\(bot.name)\"?"), isPresented: $isConfirmingDelete) {
-            Button(L("仅删除记录", "Remove Bot Only"), role: .destructive) {
-                session.perform(.deleteBot(bot, purgeData: false))
+        .modifier(BotDetailConfirmationsModifier(
+            pendingMakeLeadBot: $pendingMakeLeadBot,
+            pendingSwitchAgent: $pendingAgent,
+            pendingDeleteBot: $pendingDeleteBot,
+            onMakeLead: { session.perform(.makeLead($0)) },
+            onSwitchAgent: { session.perform(.switchBotAgent(bot, agent: $0)) },
+            onDelete: { target, purgeData in
+                session.perform(.deleteBot(target, purgeData: purgeData))
                 dismiss()
             }
-            Button(L("删除并清理目录和记忆", "Delete with Workspace & Memory"), role: .destructive) {
-                session.perform(.deleteBot(bot, purgeData: true))
-                dismiss()
-            }
-            Button(L("取消", "Cancel"), role: .cancel) {}
-        } message: {
-            Text(L("可仅移除 Bot，或一并永久删除其文件与记忆。", "Remove only the Bot, or permanently delete its files and memory too."))
-        }
+        ))
     }
 
     /// 定时任务区块：标题左对齐；仅展示真实定时任务行，执行中/阻塞/异常状态放对应任务行右侧

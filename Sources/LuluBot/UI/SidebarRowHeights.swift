@@ -138,11 +138,15 @@ enum SidebarRowHeights {
                 onSelect: {}
             ))
         case .searchArtifact:
-            return AnyView(SidebarArtifactRow(
-                kind: ArtifactKind.web,
-                title: "示例制品",
-                subtitle: "网页 · 示例 Bot"
-            ))
+            return AnyView(
+                ArtifactSearchRow(
+                    kind: ArtifactKind.web,
+                    title: "示例制品",
+                    subtitle: "网页 · 示例 Bot"
+                )
+                .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
+                .padding(.vertical, SidebarMetrics.rowVerticalPadding)
+            )
         case .searchMessageGroup:
             let group = MessageSearchGroup(
                 ref: ConversationRef(serverId: "local", conversationId: "sample-bot"),

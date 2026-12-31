@@ -786,7 +786,7 @@ final class ConversationStackContainerController: UIViewController {
         let detail = NavigationStack {
             ConversationDetailView(
                 session: connection.session,
-                serverName: state.serverTitle(for: connection.id),
+                serverName: state.connections.count >= 2 ? state.serverTitle(for: connection.id) : "",
                 conversationId: ref.conversationId
             )
         }

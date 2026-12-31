@@ -610,7 +610,7 @@ final class ChatViewController: UIViewController, PHPickerViewControllerDelegate
         } else {
             syncReadOnlyNotice(nil)
             var config = UIContentUnavailableConfiguration.empty()
-            config.text = L("会话不存在", "Session Not Found")
+            config.text = L("对话已删除", "Chat Deleted")
             config.image = UIImage(systemName: "person.crop.circle.badge.xmark")
             contentUnavailableConfiguration = config
         }

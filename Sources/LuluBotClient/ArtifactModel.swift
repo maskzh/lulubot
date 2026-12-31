@@ -65,6 +65,15 @@ public struct ArtifactEntry<Models: ServerConversationModels>: Identifiable {
     }
 }
 
+public extension ArtifactReference {
+    /// 解析制品文件资源引用：显式带资源路径时原样使用，否则优先取对应版本入口文件
+    func resolvedFileReference(meta: ArtifactMeta?) -> ArtifactReference {
+        if assetPath != nil { return self }
+        if let fileRef = meta?.fileReference(version: version) { return fileRef }
+        return self
+    }
+}
+
 /// 制品在界面上的呈现方式：按 kind 分派，已知三类各有封面样式，未知类型走通用文件卡，便于后续扩展
 public enum ArtifactPresentation: Equatable, Sendable {
     case web

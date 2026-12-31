@@ -220,58 +220,6 @@ struct SidebarFilterRow: View {
     }
 }
 
-/// 侧栏搜索结果中的制品行：类型图标 + 标题 + 类型 / Bot / 服务器摘要
-struct SidebarArtifactRow: View {
-    let kind: String
-    let title: String
-    let subtitle: String
-
-    init(entry: ArtifactEntry<ConversationModels>, showsServerName: Bool) {
-        let presentation = ArtifactPresentation(kind: entry.meta.kind)
-        let parts: [String] = [
-            presentation.kindLabel,
-            entry.meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines),
-            showsServerName ? entry.serverName : nil,
-        ].compactMap { $0 }.filter { !$0.isEmpty }
-        self.init(
-            kind: entry.meta.kind,
-            title: entry.meta.title.isEmpty ? entry.meta.id : entry.meta.title,
-            subtitle: parts.joined(separator: " · ")
-        )
-    }
-
-    /// 供行高测量使用的纯展示数据初始化
-    init(kind: String, title: String, subtitle: String) {
-        self.kind = kind
-        self.title = title
-        self.subtitle = subtitle
-    }
-
-    var body: some View {
-        HStack(spacing: DS.Spacing.lg) {
-            Image(systemName: ArtifactPresentation(kind: kind).symbolName)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(BrandTheme.accent)
-                .frame(width: SidebarMetrics.avatarSize, height: SidebarMetrics.avatarSize)
-                .background(DS.Surface.artifactCoverFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-        .padding(.vertical, SidebarMetrics.rowVerticalPadding)
-        .contentShape(Rectangle())
-    }
-}
-
 /// 侧栏列表空态提示：图标 + 一句话（不占用主区）
 struct SidebarEmptyHint: View {
     let symbol: String

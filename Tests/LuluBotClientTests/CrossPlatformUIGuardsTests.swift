@@ -109,7 +109,9 @@ struct CrossPlatformUIGuardsTests {
         #expect(source.contains("mirror.switchableAgents(for: bot)"))
         #expect(source.contains("mirror.agent(for: bot)?.name ?? bot.agentId"))
         #expect(source.contains("isEnabled: choices.count > 1 && !isDisconnected"))
-        #expect(source.contains("切换为 \\(pendingAgent?.name ?? \"\")？"))
+        #expect(source.contains("BotDetailConfirmationsModifier("))
+        let shared = try Self.repoFile("Sources/LuluBotDesign/BotToolGroupsDisclosureView.swift")
+        #expect(shared.contains("切换为 \\(pendingSwitchAgent?.name ?? \"\")？"))
     }
 
     @Test("iOS 聊天页区分归档状态变化并在已连接无菜单项时隐藏更多按钮")

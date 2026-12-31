@@ -20,6 +20,7 @@ final class ArtifactWebWindowController: NSObject, NSToolbarDelegate {
 
     @Observable
     fileprivate final class ViewerState {
+        var serverId: String?
         var reference: ArtifactReference?
         var url: URL?
         var reloadToken = 0
@@ -34,7 +35,8 @@ final class ArtifactWebWindowController: NSObject, NSToolbarDelegate {
         super.init()
     }
 
-    func open(reference: ArtifactReference, url: URL) {
+    func open(reference: ArtifactReference, url: URL, serverId: String) {
+        viewerState.serverId = serverId
         viewerState.reference = reference
         viewerState.url = url
         viewerState.reloadToken += 1
@@ -45,6 +47,15 @@ final class ArtifactWebWindowController: NSObject, NSToolbarDelegate {
         applyCurrentAppearance(to: targetWindow)
         targetWindow.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    /// 移出远程服务器时关闭该服对应的已打开网页预览窗，避免残留失效连接
+    func closeIfServerRemoved(_ serverId: String) {
+        guard viewerState.serverId == serverId else { return }
+        viewerState.serverId = nil
+        viewerState.reference = nil
+        viewerState.url = nil
+        window?.close()
     }
 
     private func ensureWindow() -> NSWindow {

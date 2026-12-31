@@ -257,7 +257,7 @@ enum RemoteMedia {
     }
 
     /// 以系统分享面板打开文本类文件（可存储到文件或用其他应用打开，不在应用内自建预览）
-    private static func presentShareSheet(localURL: URL) {
+    static func presentShareSheet(localURL: URL) {
         guard let presenter = topViewController() else { return }
         dismissActiveKeyboard()
         let controller = UIActivityViewController(activityItems: [localURL], applicationActivities: nil)

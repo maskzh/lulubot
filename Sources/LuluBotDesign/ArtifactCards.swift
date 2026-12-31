@@ -520,3 +520,77 @@ public enum ArtifactCardMenu {
         return MenuModel(elements: elements)
     }
 }
+
+public extension View {
+    /// 制品删除二次确认弹窗（Mac 与 iOS 制品网格共用）
+    func artifactDeleteAlert(pendingDelete: Binding<ArtifactEntry<ConversationModels>?>) -> some View {
+        alert(
+            L("删除制品？", "Delete Artifact?"),
+            isPresented: Binding(
+                get: { pendingDelete.wrappedValue != nil },
+                set: { if !$0 { pendingDelete.wrappedValue = nil } }
+            ),
+            presenting: pendingDelete.wrappedValue
+        ) { entry in
+            Button(L("删除", "Delete"), role: .destructive) {
+                entry.connection.session.perform(.deleteArtifact(id: entry.meta.id))
+                pendingDelete.wrappedValue = nil
+            }
+            Button(L("取消", "Cancel"), role: .cancel) {
+                pendingDelete.wrappedValue = nil
+            }
+        } message: { entry in
+            Text(L("将永久删除「\(entry.meta.title)」及其全部历史版本。", "Permanently delete \"\(entry.meta.title)\" and all its versions."))
+        }
+    }
+}
+
+/// 全局搜索结果中的制品行（Mac 侧栏与 iOS 搜索 Tab 共用）：类型图标 + 标题 + 类型 / Bot / 服务器摘要
+public struct ArtifactSearchRow: View {
+    public let kind: String
+    public let title: String
+    public let subtitle: String
+
+    public init(entry: ArtifactEntry<ConversationModels>, showsServerName: Bool) {
+        let presentation = ArtifactPresentation(kind: entry.meta.kind)
+        let parts: [String] = [
+            presentation.kindLabel,
+            entry.meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines),
+            showsServerName ? entry.serverName : nil,
+        ].compactMap { $0 }.filter { !$0.isEmpty }
+        self.init(
+            kind: entry.meta.kind,
+            title: entry.meta.title.isEmpty ? entry.meta.id : entry.meta.title,
+            subtitle: parts.joined(separator: " · ")
+        )
+    }
+
+    /// 供行高测量或预览使用的纯展示数据初始化
+    public init(kind: String, title: String, subtitle: String) {
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    public var body: some View {
+        HStack(spacing: DS.Spacing.lg) {
+            Image(systemName: ArtifactPresentation(kind: kind).symbolName)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(BrandTheme.accent)
+                .frame(width: DS.Avatar.md, height: DS.Avatar.md)
+                .background(DS.Surface.artifactCoverFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+    }
+}

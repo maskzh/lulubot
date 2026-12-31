@@ -55,6 +55,42 @@ public struct BotUsage: Codable, Equatable, Sendable {
         contextUsedPercent == nil && fiveHourUsedPercent == nil && sevenDayUsedPercent == nil
     }
 
+    /// 详情页用量只读行条目（Mac 与 iOS 共用展示口径）
+    public struct DisplayItem: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let label: String
+        public let value: String
+
+        public init(id: String, label: String, value: String) {
+            self.id = id
+            self.label = label
+            self.value = value
+        }
+    }
+
+    /// 按固定顺序（上下文 → 5 小时用量 → 7 天用量）导出可展示的用量行
+    public var displayItems: [DisplayItem] {
+        var items: [DisplayItem] = []
+        if let contextUsedPercent {
+            items.append(DisplayItem(id: "context", label: L("上下文", "Context"), value: "\(contextUsedPercent)%"))
+        }
+        if let fiveHourUsedPercent {
+            items.append(DisplayItem(
+                id: "5h",
+                label: L("5 小时用量", "5-Hour Usage"),
+                value: Self.formatQuota(usedPercent: fiveHourUsedPercent, resetsAt: fiveHourResetsAt)
+            ))
+        }
+        if let sevenDayUsedPercent {
+            items.append(DisplayItem(
+                id: "7d",
+                label: L("7 天用量", "7-Day Usage"),
+                value: Self.formatQuota(usedPercent: sevenDayUsedPercent, resetsAt: sevenDayResetsAt)
+            ))
+        }
+        return items
+    }
+
     /// 忽略 updatedAt 比较用量百分比与重置时间是否一致（用于避免无实质变化时的重复广播）
     public func hasSamePercentages(as other: BotUsage?) -> Bool {
         guard let other else { return false }

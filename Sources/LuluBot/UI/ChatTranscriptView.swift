@@ -30,7 +30,7 @@ enum ChatTranscriptView {
     private static func handleOpenURL(_ url: URL, state: AppState, connection: MacConnection) -> OpenURLAction.Result {
         let remoteFiles = connection.session.remoteFiles
         if let artifact = ArtifactReference.parse(url) {
-            openArtifact(artifact, connection: connection)
+            MacArtifactOpener.open(artifact, connection: connection) { connection.session.toast = $0 }
             return .handled
         }
         guard url.isFileURL else {
@@ -57,44 +57,6 @@ enum ChatTranscriptView {
             QuickLookPresenter.shared.preview(url: url, remoteFiles: remoteFiles)
         }
         return .handled
-    }
-
-    /// 制品点击按 kind 分派：网页走沙箱预览窗，图片 / 视频 / 未知类型下载到缓存后交给 Quick Look
-    @MainActor
-    static func openArtifact(_ reference: ArtifactReference, connection: MacConnection) {
-        let session = connection.session
-        let meta = session.mirror.artifact(id: reference.id)
-        switch ArtifactPresentation(kind: meta?.kind ?? "") {
-        case .web:
-            let target = reference.assetPath == nil ? (meta?.webReference(version: reference.version) ?? reference) : reference
-            guard let url = session.resolveArtifactHTTPURL(for: target) else {
-                session.toast = L("无法打开预览：服务端地址未就绪", "Can't open preview: server address unavailable")
-                return
-            }
-            ArtifactWebWindowController.shared.open(reference: target, url: url)
-        case .image, .video, .file:
-            let target = resolvedFileReference(reference, meta: meta)
-            guard let url = session.resolveArtifactHTTPURL(for: target) else {
-                session.toast = L("无法打开内容：服务端地址未就绪", "Can't open content: server address unavailable")
-                return
-            }
-            let title = meta?.title ?? reference.id
-            let serverId = connection.id
-            Task { @MainActor in
-                guard let localURL = await ArtifactMediaCache.localURL(for: url, serverId: serverId) else {
-                    session.toast = L("无法打开「\(title)」", "Can't open \"\(title)\"")
-                    return
-                }
-                QuickLookPresenter.shared.preview(url: localURL, isLocal: true)
-            }
-        }
-    }
-
-    /// 解析制品资源引用：显式带资源路径时原样使用，否则优先取当前版本入口文件
-    static func resolvedFileReference(_ reference: ArtifactReference, meta: ArtifactMeta?) -> ArtifactReference {
-        if reference.assetPath != nil { return reference }
-        if let fileRef = meta?.fileReference(version: reference.version) { return fileRef }
-        return reference
     }
 }
 

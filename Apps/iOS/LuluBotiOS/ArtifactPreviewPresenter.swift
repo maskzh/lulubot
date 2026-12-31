@@ -23,7 +23,7 @@ enum ArtifactPreviewPresenter {
         case .image:
             presentImage(reference: reference, meta: resolvedMeta, serverId: serverId, session: session)
         case .video:
-            presentVideo(reference: reference, meta: resolvedMeta, session: session, from: presenter, dynamicTypeSize: dynamicTypeSize)
+            presentVideo(reference: reference, meta: resolvedMeta, serverId: serverId, session: session, from: presenter, dynamicTypeSize: dynamicTypeSize)
         case .file:
             presentFileFallback(reference: reference, meta: resolvedMeta, serverId: serverId, session: session)
         }
@@ -61,7 +61,7 @@ enum ArtifactPreviewPresenter {
         serverId: String,
         session: EngineSession
     ) {
-        let target = resolvedFileReference(reference, meta: meta)
+        let target = reference.resolvedFileReference(meta: meta)
         guard let url = session.resolveArtifactHTTPURL(for: target) else {
             session.toast = L("无法打开图片：服务端地址未就绪", "Can't open image: server address unavailable")
             return
@@ -78,17 +78,19 @@ enum ArtifactPreviewPresenter {
     private static func presentVideo(
         reference: ArtifactReference,
         meta: ArtifactMeta?,
+        serverId: String,
         session: EngineSession,
         from presenter: UIViewController,
         dynamicTypeSize: DynamicTypeSize
     ) {
-        let target = resolvedFileReference(reference, meta: meta)
+        let target = reference.resolvedFileReference(meta: meta)
         guard let url = session.resolveArtifactHTTPURL(for: target) else {
             session.toast = L("无法播放视频：服务端地址未就绪", "Can't play video: server address unavailable")
             return
         }
         let sheet = ArtifactVideoPlayerSheet(
             url: url,
+            serverId: serverId,
             title: meta?.title ?? reference.id,
             onClose: { [weak presenter] in presenter?.dismiss(animated: true) }
         )
@@ -106,7 +108,7 @@ enum ArtifactPreviewPresenter {
         serverId: String,
         session: EngineSession
     ) {
-        let target = resolvedFileReference(reference, meta: meta)
+        let target = reference.resolvedFileReference(meta: meta)
         guard let url = session.resolveArtifactHTTPURL(for: target) else {
             session.toast = L("无法打开内容：服务端地址未就绪", "Can't open content: server address unavailable")
             return
@@ -119,12 +121,5 @@ enum ArtifactPreviewPresenter {
             }
             RemoteMedia.previewLocal(localURL, displayName: title)
         }
-    }
-
-    /// 解析制品资源引用：显式带资源路径时原样使用，否则优先取指定版本入口文件
-    private static func resolvedFileReference(_ reference: ArtifactReference, meta: ArtifactMeta?) -> ArtifactReference {
-        if reference.assetPath != nil { return reference }
-        if let fileRef = meta?.fileReference(version: reference.version) { return fileRef }
-        return reference
     }
 }

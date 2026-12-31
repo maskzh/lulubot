@@ -57,7 +57,7 @@ struct BotInfoSheet: View {
                 await state.refreshBotUsage(botId: botId, on: connection)
             }
         }
-        .modifier(BotInfoSheetConfirmationsModifier(
+        .modifier(BotDetailConfirmationsModifier(
             pendingMakeLeadBot: $pendingMakeLeadBot,
             pendingSwitchAgent: $pendingSwitchAgent,
             pendingDeleteBot: $pendingDeleteBot,
@@ -176,20 +176,8 @@ struct BotInfoSheet: View {
                     effortSwitchRow(for: bot)
                 }
                 if let usage = mirror.botUsages[bot.id] {
-                    if let context = usage.contextUsedPercent {
-                        usageRow(label: L("上下文", "Context"), value: "\(context)%")
-                    }
-                    if let fiveHour = usage.fiveHourUsedPercent {
-                        usageRow(
-                            label: L("5 小时用量", "5-Hour Usage"),
-                            value: BotUsage.formatQuota(usedPercent: fiveHour, resetsAt: usage.fiveHourResetsAt)
-                        )
-                    }
-                    if let sevenDay = usage.sevenDayUsedPercent {
-                        usageRow(
-                            label: L("7 天用量", "7-Day Usage"),
-                            value: BotUsage.formatQuota(usedPercent: sevenDay, resetsAt: usage.sevenDayResetsAt)
-                        )
+                    ForEach(usage.displayItems) { item in
+                        usageRow(label: item.label, value: item.value)
                     }
                 }
                 hotKeyRow(for: bot)
@@ -265,7 +253,7 @@ struct BotInfoSheet: View {
                 catalog: catalog,
                 reportedModel: reported
             )
-            let selected = bot.model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+            let selected = BotModelPickerOptions.selectedOptionId(from: bot.model)
             HStack(spacing: DS.Spacing.md) {
                 Text(L("模型", "Model"))
                     .font(.subheadline)
@@ -286,11 +274,7 @@ struct BotInfoSheet: View {
             }
             .frame(minHeight: DS.Control.editableRowMinHeight)
         } else {
-            let placeholder: String = if let reported, !reported.isEmpty {
-                L("默认（\(reported)）", "Default (\(reported))")
-            } else {
-                L("默认（留空跟随 Agent 配置）", "Default (leave empty)")
-            }
+            let placeholder = BotModelPickerOptions.fallbackPlaceholder(reportedModel: reported)
             profileRow(label: L("模型", "Model"), placeholder: placeholder, value: bot.model ?? "", allowsEmpty: true) { newModel in
                 let normalized: String? = newModel.isEmpty ? nil : newModel
                 guard normalized != bot.model else { return true }
@@ -309,7 +293,7 @@ struct BotInfoSheet: View {
             integration: integration,
             selectedEffort: bot.effort
         )
-        let selected = bot.effort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? BotModelPickerOptions.defaultOptionId
+        let selected = BotModelPickerOptions.selectedOptionId(from: bot.effort)
         return HStack(spacing: DS.Spacing.md) {
             Text(L("思考等级", "Effort"))
                 .font(.subheadline)

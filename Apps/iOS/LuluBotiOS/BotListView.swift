@@ -466,10 +466,10 @@ struct BotListView: View {
         )
     }
 
-    /// 顶栏「+」菜单：对话分区只列新建 Bot（多服按服务器分组）；项目分区只列各服务器的「新建项目」
+    /// 顶栏「+」菜单：遵循当前服务器筛选，对话分区列新建 Bot，项目分区列「新建项目」
     private func toolbarCreateMenu() -> MenuModel {
         let isProjects = section == .projects
-        let servers = connections.map { connection -> ServerCreateMenuServer in
+        let servers = filteredConnections.map { connection -> ServerCreateMenuServer in
             ServerCreateMenuServer(
                 id: connection.id,
                 title: state.serverTitle(for: connection.id),
@@ -479,7 +479,7 @@ struct BotListView: View {
                 onCreateProject: isProjects ? { newProjectConnection = connection } : nil
             )
         }
-        return ServerCreateMenu.model(servers: servers)
+        return ServerCreateMenu.model(servers: servers, showsEmptyAgentHintInSingleServer: true)
     }
 
     /// 项目分区单选服务器（单服或已按某台服务器筛选）时「+」直接弹出新建项目表单，多服未筛选时走菜单选服务器

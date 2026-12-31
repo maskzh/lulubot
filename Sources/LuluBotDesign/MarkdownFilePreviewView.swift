@@ -85,7 +85,7 @@ public struct MarkdownFilePreviewContent: View {
 }
 
 #if os(iOS)
-/// iOS 端 Markdown 文件 `.pageSheet` 预览页（标题栏左侧关闭、右侧系统分享）
+/// iOS 端 Markdown 文件 `.pageSheet` 预览页（标题栏左侧关闭、右侧拷贝原文与系统分享）
 public struct MarkdownFilePreviewSheet: View {
     let title: String
     let markdown: String
@@ -93,6 +93,11 @@ public struct MarkdownFilePreviewSheet: View {
     let fileURL: URL
     let onOpenURL: (URL) -> Void
     let onClose: () -> Void
+
+    @State private var copied = false
+
+    /// 拷贝成功图标的短暂停留时长（秒）
+    private static let copiedFeedbackDuration: TimeInterval = 1.5
 
     public init(
         title: String,
@@ -124,7 +129,18 @@ public struct MarkdownFilePreviewSheet: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button(role: .close, action: onClose)
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button {
+                            copyToPasteboard(markdown)
+                            copied = true
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(Self.copiedFeedbackDuration))
+                                copied = false
+                            }
+                        } label: {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        }
+                        .accessibilityLabel(L("拷贝原文", "Copy Source"))
                         ShareLink(item: fileURL) {
                             Image(systemName: "square.and.arrow.up")
                         }

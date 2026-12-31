@@ -49,24 +49,7 @@ struct ArtifactsMacView: View {
         .onChange(of: state.sortedConnections.map(\.id), initial: true) { _, _ in
             state.reconcileServerFilter()
         }
-        .alert(
-            L("删除制品？", "Delete Artifact?"),
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
-            ),
-            presenting: pendingDelete
-        ) { entry in
-            Button(L("删除", "Delete"), role: .destructive) {
-                entry.connection.session.perform(.deleteArtifact(id: entry.meta.id))
-                pendingDelete = nil
-            }
-            Button(L("取消", "Cancel"), role: .cancel) {
-                pendingDelete = nil
-            }
-        } message: { entry in
-            Text(L("将永久删除「\(entry.meta.title)」及其全部历史版本。", "Permanently delete \"\(entry.meta.title)\" and all its versions."))
-        }
+        .artifactDeleteAlert(pendingDelete: $pendingDelete)
         .alert(
             L("无法打开", "Can't Open"),
             isPresented: Binding(
