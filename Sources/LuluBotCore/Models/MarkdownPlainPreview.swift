@@ -124,6 +124,10 @@ private struct PlainPreviewBuilder {
     private var isStopped = false
     var isFull: Bool { count >= limit || isStopped }
 
+    init(limit: Int) {
+        self.limit = limit
+    }
+
     mutating func append(_ string: String) {
         for char in string {
             if isFull { break }
