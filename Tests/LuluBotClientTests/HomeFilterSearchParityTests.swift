@@ -68,7 +68,7 @@ struct HomeFilterSearchParityTests {
         let botList = try Self.repoFile("Apps/iOS/LuluBotiOS/BotListView.swift")
         #expect(botList.contains("filter.focusedConnection(in: connections)"))
         #expect(botList.contains("ListMoreMenu.serverFilterMenu("))
-        #expect(botList.contains("showsServerName ? state.serverTitle(for: $0.connection.id) : nil"))
+        #expect(botList.contains("showsServerName ? state.serverTitle(for: item.connection.id) : nil"))
         #expect(botList.components(separatedBy: "func projectEmptyOverlay()").dropFirst().joined().contains("if activeServerFilterId != nil"))
 
         let searchSource = try Self.repoFile("Apps/iOS/LuluBotiOS/HomeSearchView.swift")

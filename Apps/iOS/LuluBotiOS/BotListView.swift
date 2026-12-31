@@ -13,11 +13,12 @@ enum HomeSection {
 }
 
 /// 会话列表根页：对话分区只展示长期 Bot 跨服务器扁平混排（沿用「信息」风格，按最近更新时间倒序，支持多服务器筛选）；
-/// 项目分区只展示活跃项目与已归档只读入口，点击项目一律进入项目主页
+/// 项目分区为可展开项目会话树（与 Mac 侧栏同构）：活跃项目及其会话子行，末尾可折叠的已归档分区
 struct BotListView: View {
     @Bindable var state: MobileState
     let section: HomeSection
     @Bindable var filter: HomeFilterState
+    let projectTree: ProjectTreeState
     let onSelectConversation: (ConversationRef) -> Void
     let onOpenConversationFromRoot: (ConversationRef) -> Void
     let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
@@ -28,19 +29,25 @@ struct BotListView: View {
     /// 在当前页顶栏原地展开搜索框
     let onOpenSearch: () -> Void
     @State private var didOpenDebugInitialBot = false
-    @State private var didOpenDebugProject = false
     @State private var didPresentDebugCreateProject = false
     /// 正在新建项目的服务器连接
     @State private var newProjectConnection: ServerConnection<ConversationModels>?
     /// 长按项目行打开「项目信息」sheet 对应的项目引用
     @State private var projectInfoTarget: ProjectInfoTarget?
-    /// 已归档项目只读列表 sheet 是否展开
-    @State private var isArchivedSheetPresented = false
+    /// 项目会话行左滑 / 长按「重命名」待编辑的会话
+    @State private var pendingRename: PendingRename?
+    /// 重命名输入框文本
+    @State private var renameTitle = ""
     /// 对话列表长按「删除 Bot」待二次确认的目标
     @State private var pendingDeleteBot: PendingDeleteBot?
 
     private struct PendingDeleteBot {
         let bot: Bot
+        let session: EngineSession
+    }
+
+    private struct PendingRename {
+        let thread: BotThread
         let session: EngineSession
     }
 
@@ -87,15 +94,6 @@ struct BotListView: View {
         ProcessInfo.processInfo.environment["LULUBOT_DEBUG_OPEN_BOT"]
         #else
         nil
-        #endif
-    }
-
-    /// 调试构建：环境变量 LULUBOT_DEBUG_OPEN_PROJECT 为 1 时自动打开首个活跃项目（截图验收用）
-    private static var debugOpensProject: Bool {
-        #if DEBUG
-        ProcessInfo.processInfo.environment["LULUBOT_DEBUG_OPEN_PROJECT"] == "1"
-        #else
-        false
         #endif
     }
 
@@ -175,17 +173,21 @@ struct BotListView: View {
             }
             .environment(\.remoteFiles, target.connection.session.remoteFiles)
         }
-        .sheet(isPresented: $isArchivedSheetPresented) {
-            let items = filteredArchivedItems()
-            let showsServerName = isMultiServer && activeServerFilterId == nil
-            ArchivedProjectsSheet(
-                items: items,
-                serverName: { showsServerName ? state.serverTitle(for: $0.connection.id) : nil },
-                onSelect: { item in
-                    isArchivedSheetPresented = false
-                    onOpenProject(item.connection, item.project.id)
-                }
-            )
+        .alert(
+            L("重命名会话", "Rename Session"),
+            isPresented: Binding(
+                get: { pendingRename != nil },
+                set: { if !$0 { pendingRename = nil } }
+            ),
+            presenting: pendingRename
+        ) { target in
+            TextField(L("会话名称", "Session Name"), text: $renameTitle)
+            Button(L("取消", "Cancel"), role: .cancel) { pendingRename = nil }
+            Button(L("确定", "OK")) {
+                let trimmed = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { target.session.perform(.renameThread(threadId: target.thread.id, title: trimmed)) }
+                pendingRename = nil
+            }
         }
         .botDeleteAlert(
             pendingDelete: Binding(
@@ -196,10 +198,9 @@ struct BotListView: View {
             pendingDeleteBot?.session.perform(.deleteBot(target, purgeData: purgeData))
             pendingDeleteBot = nil
         }
-        // 调试构建：拿到快照后直接打开指定 Bot / 首个项目或展开新建项目表单
+        // 调试构建：拿到快照后直接打开指定 Bot 或展开新建项目表单
         .onChange(of: state.snapshotLoadedServerIds, initial: true) { _, _ in
             openDebugInitialBotIfNeeded()
-            openDebugProjectIfNeeded()
             presentDebugCreateProjectIfNeeded()
         }
     }
@@ -238,81 +239,110 @@ struct BotListView: View {
 
     // MARK: - 项目分区
 
-    /// 项目分区：与对话分区同款通栏行，每个活跃项目一行，末尾按需附归档入口
+    /// 项目分区：可展开项目会话树，活跃项目在前，末尾附可折叠的已归档分区；定位请求滚到目标项目行
     private var projectList: some View {
         let activeProjects = filteredProjectItems()
-        let archivedCount = filteredConnections.reduce(0) { $0 + $1.session.mirror.archivedProjects.count }
+        let archivedProjects = filteredArchivedItems()
         let showsServerName = isMultiServer && activeServerFilterId == nil
-        return List {
-            ForEach(activeProjects, id: \.id) { item in
-                projectButton(
-                    item,
-                    serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil,
-                    isFirst: item.id == activeProjects.first?.id
-                )
+        return ScrollViewReader { proxy in
+            List {
+                ForEach(activeProjects, id: \.id) { item in
+                    projectTreeRows(
+                        item,
+                        serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil,
+                        isFirst: item.id == activeProjects.first?.id
+                    )
+                }
+                if !archivedProjects.isEmpty {
+                    ProjectTreeArchivedHeaderRow(
+                        count: archivedProjects.count,
+                        isExpanded: projectTree.showsArchived,
+                        onToggle: { withAnimation(DS.Motion.standard) { projectTree.showsArchived.toggle() } }
+                    )
+                    .projectTreeRowChrome(isFirst: activeProjects.isEmpty)
+                    if projectTree.showsArchived {
+                        ForEach(archivedProjects, id: \.id) { item in
+                            projectTreeRows(
+                                item,
+                                serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil,
+                                isFirst: false
+                            )
+                        }
+                    }
+                }
             }
-            if archivedCount > 0 {
-                archivedEntryButton(count: archivedCount, isFirst: activeProjects.isEmpty)
+            .onChange(of: projectTree.revealTarget, initial: true) { _, target in
+                guard let target else { return }
+                projectTree.revealTarget = nil
+                // 等展开后的行插入列表再滚动
+                Task { @MainActor in
+                    withAnimation(DS.Motion.standard) { proxy.scrollTo(target.compositeKey, anchor: .top) }
+                }
             }
         }
         .overlay {
-            if activeProjects.isEmpty && archivedCount == 0 {
+            if activeProjects.isEmpty && archivedProjects.isEmpty {
                 projectEmptyOverlay()
             }
         }
     }
 
-    private func projectButton(
+    /// 单个项目的树行：父行 + 展开时的会话子行（暂无会话时为占位行）
+    @ViewBuilder
+    private func projectTreeRows(
         _ item: ServerProjectItem<ConversationModels>,
         serverName: String?,
         isFirst: Bool
     ) -> some View {
-        Button {
-            onOpenProject(item.connection, item.project.id)
-        } label: {
-            ProjectListItemRow(data: item.listItem, serverName: serverName)
-                .equatable()
-                // 分隔线两端对齐行正文，与对话分区一致
-                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-                .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
-        }
-        .tint(.primary)
-        .environment(\.remoteFiles, item.connection.session.remoteFiles)
-        .listRowInsets(Self.rowInsets)
-        // 列表顶部不画分隔线
-        .listRowSeparator(.hidden, edges: isFirst ? .top : [])
-        .listRowBackground(DS.Surface.pageBackground)
+        let connection = item.connection
+        let session = connection.session
+        let projectId = item.project.id
+        let home = ProjectHomeRef(serverId: connection.id, projectId: projectId)
+        let isExpanded = projectTree.expansion.isExpanded(home, in: session.mirror)
+        let rows = isExpanded ? session.mirror.projectWindowRows(projectId: projectId) : []
+        ProjectTreeParentRow(
+            data: item.listItem,
+            serverName: serverName,
+            isExpanded: isExpanded,
+            members: session.mirror.members(of: projectId),
+            remoteFiles: session.remoteFiles,
+            onToggle: {
+                withAnimation(DS.Motion.standard) { projectTree.expansion.toggle(home, in: session.mirror) }
+            },
+            onNewThread: { bot in onNewProjectThread(connection, projectId, bot) }
+        )
+        .id(home.compositeKey)
+        .environment(\.remoteFiles, session.remoteFiles)
+        .projectTreeRowChrome(isFirst: isFirst, hidesBottomSeparator: isExpanded)
         .nativeContextActions {
-            projectContextMenu(connection: item.connection, project: item.project)
+            projectContextMenu(connection: connection, project: item.project)
         }
-    }
-
-    /// 列表末尾的已归档项目入口行
-    private func archivedEntryButton(count: Int, isFirst: Bool) -> some View {
-        Button {
-            isArchivedSheetPresented = true
-        } label: {
-            HStack(spacing: DS.Spacing.md) {
-                Image(systemName: "archivebox")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                Text(L("已归档项目", "Archived Projects"))
-                    .foregroundStyle(.primary)
-                Spacer(minLength: DS.Spacing.xs)
-                Text("\(count)")
-                    .font(.body.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+        // 展开后预热最前几条会话的聊天模型，点开即达
+        .onChange(of: rows.map(\.id), initial: true) { _, ids in
+            if !ids.isEmpty { connection.conversationModels.prewarmProject(projectId) }
+        }
+        if isExpanded {
+            if rows.isEmpty {
+                ProjectTreeEmptyRow()
+                    .projectTreeRowChrome(isFirst: false)
+            } else {
+                ForEach(rows) { row in
+                    ProjectTreeThreadRow(
+                        session: session,
+                        row: row,
+                        isProjectActive: item.project.status == .active,
+                        onOpen: { onOpenProjectThread(connection, projectId, row.id) },
+                        onRename: { thread in
+                            renameTitle = thread.title
+                            pendingRename = PendingRename(thread: thread, session: session)
+                        }
+                    )
+                    .environment(\.remoteFiles, session.remoteFiles)
+                    .listRowInsets(BotListRowMetrics.projectThreadRowInsets)
+                    .listRowBackground(DS.Surface.pageBackground)
+                }
             }
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
         }
-        .tint(.primary)
-        .listRowInsets(Self.rowInsets)
-        .listRowSeparator(.hidden, edges: isFirst ? .top : [])
-        .listRowBackground(DS.Surface.pageBackground)
     }
 
     private func filteredProjectItems() -> [ServerProjectItem<ConversationModels>] {
@@ -545,13 +575,6 @@ struct BotListView: View {
             onOpenConversationFromRoot(ConversationRef(serverId: connection.id, conversationId: id))
             return
         }
-    }
-
-    private func openDebugProjectIfNeeded() {
-        guard !didOpenDebugProject, Self.debugOpensProject, section == .projects else { return }
-        guard let first = filteredProjectItems().first else { return }
-        didOpenDebugProject = true
-        onOpenProject(first.connection, first.project.id)
     }
 
     private func presentDebugCreateProjectIfNeeded() {

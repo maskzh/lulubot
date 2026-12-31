@@ -10,11 +10,13 @@ public struct NativeMenuButton: View {
     private let accessibilityLabel: String
     private let help: String?
     private let isEnabled: Bool
+    private let isSecondary: Bool
     private let menu: @MainActor () -> MenuModel
 
     /// - Parameters:
     ///   - iconSize: 图标视觉尺寸
     ///   - hitSize: 点击热区边长（默认与图标同尺寸）
+    ///   - isSecondary: 图标用次要色（列表行内辅助按钮），默认主色
     ///   - menu: 菜单打开前调用的构建闭包
     public init(
         icon: MenuIcon,
@@ -23,6 +25,7 @@ public struct NativeMenuButton: View {
         accessibilityLabel: String,
         help: String? = nil,
         isEnabled: Bool = true,
+        isSecondary: Bool = false,
         menu: @escaping @MainActor () -> MenuModel
     ) {
         self.icon = icon
@@ -31,6 +34,7 @@ public struct NativeMenuButton: View {
         self.accessibilityLabel = accessibilityLabel
         self.help = help
         self.isEnabled = isEnabled
+        self.isSecondary = isSecondary
         self.menu = menu
     }
 
@@ -41,6 +45,7 @@ public struct NativeMenuButton: View {
             iconSize: iconSize,
             accessibilityLabel: accessibilityLabel,
             isEnabled: isEnabled,
+            isSecondary: isSecondary,
             menu: menu
         )
         .frame(width: hitSize, height: hitSize)
@@ -51,6 +56,7 @@ public struct NativeMenuButton: View {
             accessibilityLabel: accessibilityLabel,
             help: help,
             isEnabled: isEnabled,
+            isSecondary: isSecondary,
             menu: menu
         )
         .frame(width: hitSize, height: hitSize)
@@ -65,6 +71,7 @@ private struct UIKitMenuButton: UIViewRepresentable {
     let iconSize: CGFloat
     let accessibilityLabel: String
     let isEnabled: Bool
+    let isSecondary: Bool
     let menu: @MainActor () -> MenuModel
 
     func makeCoordinator() -> Coordinator {
@@ -73,7 +80,7 @@ private struct UIKitMenuButton: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
-        button.tintColor = .label
+        button.tintColor = isSecondary ? .secondaryLabel : .label
         button.showsMenuAsPrimaryAction = true
         button.accessibilityLabel = accessibilityLabel
         context.coordinator.button = button
@@ -147,6 +154,7 @@ private struct AppKitMenuButton: NSViewRepresentable {
     let accessibilityLabel: String
     let help: String?
     let isEnabled: Bool
+    let isSecondary: Bool
     let menu: @MainActor () -> MenuModel
 
     func makeNSView(context: Context) -> PopUpMenuButton {
@@ -155,7 +163,7 @@ private struct AppKitMenuButton: NSViewRepresentable {
         button.imagePosition = .imageOnly
         button.imageScaling = .scaleProportionallyDown
         button.focusRingType = .none
-        button.contentTintColor = .labelColor
+        button.contentTintColor = isSecondary ? .secondaryLabelColor : .labelColor
         button.setAccessibilityElement(true)
         button.setAccessibilityRole(.button)
         button.setAccessibilityLabel(accessibilityLabel)

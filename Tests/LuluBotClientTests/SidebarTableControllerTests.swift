@@ -614,7 +614,7 @@ struct SidebarTableControllerTests {
         #expect(!treeSource.contains("projectTreeChevronWidth"))
         #expect(!treeSource.contains("projectTreeIndent"))
         #expect(!treeSource.contains("ProjectIcon"))
-        #expect(treeSource.contains("ProjectWaitingDot()"))
+        #expect(treeSource.contains("ProjectTreeHeaderLabel(data: data, isExpanded: isExpanded)"))
         #expect(!treeSource.contains("isHovering || !isExpanded"))
         #expect(treeSource.contains("rotationEffect(.degrees(isExpanded ? 90 : 0))"))
         #expect(treeSource.contains(".padding(.trailing, DS.Spacing.xs)"))
@@ -922,9 +922,9 @@ struct SidebarTableControllerTests {
 
     @Test("项目行未读数字：折叠时显示，展开时隐藏，无未读不显示")
     func projectRowUnreadBadgeHiddenWhenExpanded() {
-        #expect(SidebarProjectParentRow.showsUnreadBadge(unreadCount: 3, isExpanded: false))
-        #expect(!SidebarProjectParentRow.showsUnreadBadge(unreadCount: 3, isExpanded: true))
-        #expect(!SidebarProjectParentRow.showsUnreadBadge(unreadCount: 0, isExpanded: false))
+        #expect(ProjectTreeHeaderLabel.showsUnreadBadge(unreadCount: 3, isExpanded: false))
+        #expect(!ProjectTreeHeaderLabel.showsUnreadBadge(unreadCount: 3, isExpanded: true))
+        #expect(!ProjectTreeHeaderLabel.showsUnreadBadge(unreadCount: 0, isExpanded: false))
     }
 
     @Test("侧栏分段切换器角标：激活分段不显示未读，未激活分段显示")
@@ -1506,7 +1506,7 @@ struct SidebarTableControllerTests {
 
         // iOS 项目行长按菜单走 plain 列表的 nativeContextActions，菜单模型与 Mac 共用 ProjectRowMenu（四段式在共享实现里）
         let iosListSource = try Self.codeLines("Apps/iOS/LuluBotiOS/BotListView.swift")
-        #expect(iosListSource.contains("projectContextMenu(connection: item.connection, project: item.project)"))
+        #expect(iosListSource.contains("projectContextMenu(connection: connection, project: item.project)"))
         #expect(iosListSource.contains("ProjectRowMenu.model("))
         let projectRowMenuSource = try Self.codeLines("Sources/LuluBotDesign/HomeListComponents.swift")
         #expect(projectRowMenuSource.contains("MenuModel.sectioned([createSection, infoSection"))

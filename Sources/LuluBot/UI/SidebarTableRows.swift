@@ -432,15 +432,4 @@ final class SidebarDialogsModel {
 final class SidebarTreeStateModel {
     /// 已归档分区是否展开
     var showsArchived = false
-    /// 用户手动展开的已归档项目键（已归档项目默认折叠）
-    var expandedArchivedKeys: Set<String> = []
-
-    /// 切换某个已归档项目的展开 / 折叠
-    func toggleArchived(_ home: ProjectHomeRef) {
-        if expandedArchivedKeys.contains(home.compositeKey) {
-            expandedArchivedKeys.remove(home.compositeKey)
-        } else {
-            expandedArchivedKeys.insert(home.compositeKey)
-        }
-    }
 }

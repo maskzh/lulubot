@@ -1,21 +1,6 @@
 import Foundation
 import LuluBotCore
 
-/// 已归档项目列表副标题文案（归档列表专用）
-public enum ProjectSubtitle {
-    /// 已归档项目列表第一行副标题：已归档 + 负责人 + 服务器名
-    public static func forArchived(overview: ProjectOverview, serverName: String?) -> String {
-        var parts: [String] = [L("已归档", "Archived")]
-        if let lead = overview.leadName { parts.append(L("负责人：\(lead)", "Lead: \(lead)")) }
-        if let serverName, !serverName.isEmpty { parts.append(serverName) }
-        return parts.joined(separator: " · ")
-    }
-    /// 已归档项目第二行：纯项目级成员数
-    public static func secondaryForArchived(_ overview: ProjectOverview) -> String {
-        L("\(overview.memberCount) 位成员", "\(overview.memberCount) members")
-    }
-}
-
 /// 对话列表行展示数据（Mac 侧栏与 iOS 对话列表共用）：从 Bot 与引擎镜像一次性派生，便于 SwiftUI `Equatable` 差量刷新
 public struct ConversationListItemData: Equatable, Sendable {
     public let bot: Bot

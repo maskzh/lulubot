@@ -130,6 +130,8 @@ final class ConversationStackContainerController: UIViewController {
     private var searchControllers: [HomeTabID: UISearchController] = [:]
     /// 所有 Tab 共用的服务器筛选状态
     private let filterState: HomeFilterState
+    /// 项目 Tab 会话树展开与定位状态
+    private let projectTree = ProjectTreeState()
     /// 首页搜索共享聚合模型（项目 / 制品 / 对话消息）
     private let searchModel: HomeSearchModel<ConversationModels>
     /// 调试构建：环境变量 LULUBOT_DEBUG_SEARCH_QUERY 指定初始搜索词（截图验收用）
@@ -455,9 +457,6 @@ final class ConversationStackContainerController: UIViewController {
                 for vc in nav.viewControllers.compactMap({ $0 as? ArtifactsViewController }) {
                     vc.updateDynamicTypeSize(dynamicTypeSize)
                 }
-                for vc in nav.viewControllers.compactMap({ $0 as? ProjectHomeHostingController }) {
-                    vc.updateDynamicTypeSize(dynamicTypeSize)
-                }
             }
             evictInactiveControllers()
         }
@@ -473,7 +472,7 @@ final class ConversationStackContainerController: UIViewController {
             }
         }
 
-        // 已删除 Bot / 会话的栈内聊天页先收模态页再退栈：保留其下页面（单聊回列表、项目会话回项目主页）
+        // 已删除 Bot / 会话的栈内聊天页先收模态页再退栈：保留其下页面（回到所在 Tab 的根列表）
         for nav in allNavigationControllers {
             let staleChats = nav.viewControllers.compactMap { $0 as? ChatViewController }.filter { chat in
                 guard let connection = state.pool.connection(for: chat.serverId),
@@ -547,85 +546,48 @@ final class ConversationStackContainerController: UIViewController {
         finishJump()
     }
 
-    /// 推入项目主页（点项目列表行、搜索命中、归档项目与新建项目完成后的统一落点）
-    func pushProjectHome(for connection: ServerConnection<ConversationModels>, projectId: String) {
-        let nav = activeNavigationController
-        if let top = nav.topViewController as? ProjectHomeHostingController,
-           top.serverId == connection.id, top.projectId == projectId {
-            return
+    /// 定位项目（搜索命中、深链与新建项目完成后的统一落点）：切到项目 Tab 根列表，展开并滚动到该项目行
+    func revealProject(for connection: ServerConnection<ConversationModels>, projectId: String) {
+        guard let entry = tabEntry(.projects) else { return }
+        let nav = entry.navigationController
+        for controller in searchControllers.values where controller.isActive {
+            controller.isActive = false
         }
-        if let existing = nav.viewControllers.last(where: {
-            guard let page = $0 as? ProjectHomeHostingController else { return false }
-            return page.serverId == connection.id && page.projectId == projectId
-        }) {
-            nav.popToViewController(existing, animated: true)
-            return
-        }
-        nav.pushViewController(makeProjectHomeController(for: connection, projectId: projectId), animated: true)
+        dismissPresentedModals(for: nav)
+        selectHomeTab(entry.tab)
+        setNavigationStack([entry.rootController], on: nav)
+        let isArchived = connection.session.mirror.project(id: projectId)?.status == .archived
+        projectTree.reveal(ProjectHomeRef(serverId: connection.id, projectId: projectId), isArchived: isArchived)
+        syncVisibleConversation()
     }
 
-    /// 构造项目主页宿主控制器（列表跳转与深链规范三层栈共用）
-    private func makeProjectHomeController(
-        for connection: ServerConnection<ConversationModels>,
-        projectId: String
-    ) -> ProjectHomeHostingController {
-        let headerModel = ProjectHomeHeaderModel()
-        let page = ProjectHomePage(
-            session: connection.session,
-            projectId: projectId,
-            models: connection.conversationModels,
-            onOpenThread: { [weak self] thread in
-                self?.pushConversation(ConversationRef(serverId: connection.id, conversationId: thread.id))
-            },
-            headerModel: headerModel
-        )
-        .dynamicTypeSize(dynamicTypeSize)
-        .environment(\.remoteFiles, connection.session.remoteFiles)
-        let vc = ProjectHomeHostingController(
-            serverId: connection.id,
-            projectId: projectId,
-            session: connection.session,
-            dynamicTypeSize: dynamicTypeSize,
-            headerModel: headerModel,
-            onNewThread: { [weak self] bot in
-                self?.openProjectDraft(projectId: projectId, bot: bot, connection: connection)
-            },
-            rootView: AnyView(page)
-        )
-        vc.navigationItem.largeTitleDisplayMode = .never
-        vc.navigationItem.backButtonDisplayMode = .minimal
-        vc.hidesBottomBarWhenPushed = true
-        return vc
-    }
-
-    /// 从项目列表长按直接开新会话：一步推入 `[根页, 项目主页, 草稿聊天页]`，返回落回项目主页
+    /// 从项目行「+」或长按菜单开新会话：展开项目并推入本地懒创建草稿聊天页（发出首条消息前不产生服务端会话）
     func pushProjectDraft(for connection: ServerConnection<ConversationModels>, projectId: String, bot: Bot) {
         guard let draft = connection.session.beginProjectDraft(projectId: projectId, botId: bot.id) else { return }
         pushProjectConversation(for: connection, projectId: projectId, conversationId: draft.id)
     }
 
-    /// 从项目列表项目信息页打开指定项目会话：保持 `[根页, 项目主页, 会话聊天页]` 三层导航栈
+    /// 打开项目会话（项目树会话行、项目信息页）：展开所属项目，导航栈为 `[根页, 聊天页]`
     func pushProjectConversation(
         for connection: ServerConnection<ConversationModels>,
         projectId: String,
         conversationId: String
     ) {
-        let ref = ConversationRef(serverId: connection.id, conversationId: conversationId)
-        guard let chatVC = dequeueController(for: ref) else { return }
-        let nav = activeNavigationController
-        detachFromOtherNavigationStackIfNeeded(chatVC, target: nav)
-        let homeVC = makeProjectHomeController(for: connection, projectId: projectId)
-        if let root = nav.viewControllers.first {
-            nav.setViewControllers([root, homeVC, chatVC], animated: true)
-        } else {
-            nav.setViewControllers([homeVC, chatVC], animated: true)
-        }
+        projectTree.expansion.expand(ProjectHomeRef(serverId: connection.id, projectId: projectId))
+        pushConversation(ConversationRef(serverId: connection.id, conversationId: conversationId), resetToRoot: true)
     }
 
-    /// 为项目成员开启懒创建草稿话题并推入其聊天页（发出首条消息前不产生服务端话题）
-    private func openProjectDraft(projectId: String, bot: Bot, connection: ServerConnection<ConversationModels>) {
-        guard let draft = connection.session.beginProjectDraft(projectId: projectId, botId: bot.id) else { return }
-        pushConversation(ConversationRef(serverId: connection.id, conversationId: draft.id))
+    /// 回到项目 Tab 根列表时丢弃不在任何导航栈中的未发送草稿会话，不留空会话
+    private func discardDetachedProjectDrafts() {
+        let stackedIds = Set(allNavigationControllers.flatMap(\.viewControllers)
+            .compactMap { ($0 as? ChatViewController)?.conversationId })
+        for connection in state.connections {
+            let session = connection.session
+            let projectIds = Set(session.mirror.draftThreads.values.compactMap(\.projectId))
+            for projectId in projectIds {
+                session.discardDraftThreads(projectId: projectId, excluding: stackedIds)
+            }
+        }
     }
 
     /// 为各连接安装懒创建草稿转正回调：首条消息发出并创建真实话题后替换栈顶草稿聊天页
@@ -711,7 +673,7 @@ final class ConversationStackContainerController: UIViewController {
         handleNavigationRequest(pendingTarget)
     }
 
-    /// 统一处理导航请求：项目会话重建规范三层栈，单聊会话重建两层栈，项目回退直达项目主页
+    /// 统一处理导航请求：会话重建两层栈（项目会话落在项目 Tab 并展开所属项目），项目直达项目 Tab 并定位到该项目
     private func handleNavigationRequest(_ target: NavigationRequestTarget) {
         switch target {
         case .conversation(let ref, let projectId):
@@ -719,49 +681,23 @@ final class ConversationStackContainerController: UIViewController {
                   let connection = state.pool.connection(for: resolved),
                   let chat = dequeueController(for: resolved) else { return }
             let thread = connection.session.mirror.thread(id: resolved.conversationId)
-            if let effectiveProjectId = thread?.projectId ?? projectId, !effectiveProjectId.isEmpty,
-               let entry = tabEntry(.projects) {
-                let nav = entry.navigationController
-                dismissPresentedModals(for: nav)
-                let home = existingProjectHomeController(
-                    serverId: connection.id,
-                    projectId: effectiveProjectId,
-                    target: nav
-                ) ?? makeProjectHomeController(for: connection, projectId: effectiveProjectId)
-                home.updateDynamicTypeSize(dynamicTypeSize)
-                detachFromOtherNavigationStackIfNeeded(chat, target: nav)
-                selectHomeTab(entry.tab)
-                setNavigationStack([entry.rootController, home, chat], on: nav)
-            } else if let entry = tabEntry(.chats) {
-                let nav = entry.navigationController
-                dismissPresentedModals(for: nav)
-                detachFromOtherNavigationStackIfNeeded(chat, target: nav)
-                selectHomeTab(entry.tab)
-                setNavigationStack([entry.rootController, chat], on: nav)
-            } else {
-                return
+            let effectiveProjectId = (thread?.projectId ?? projectId).flatMap { $0.isEmpty ? nil : $0 }
+            guard let entry = tabEntry(effectiveProjectId == nil ? .chats : .projects) else { return }
+            if let effectiveProjectId {
+                projectTree.expansion.expand(ProjectHomeRef(serverId: connection.id, projectId: effectiveProjectId))
             }
+            let nav = entry.navigationController
+            dismissPresentedModals(for: nav)
+            detachFromOtherNavigationStackIfNeeded(chat, target: nav)
+            selectHomeTab(entry.tab)
+            setNavigationStack([entry.rootController, chat], on: nav)
             syncVisibleConversation()
             pruneStaleCachedControllers()
             scheduleIdlePrewarmIfNeeded()
         case .project(let homeRef):
             let serverId = homeRef.serverId.isEmpty ? state.connections.first?.id : homeRef.serverId
-            guard let serverId,
-                  let connection = state.pool.connection(for: serverId),
-                  let entry = tabEntry(.projects) else { return }
-            let nav = entry.navigationController
-            dismissPresentedModals(for: nav)
-            let home = existingProjectHomeController(
-                serverId: connection.id,
-                projectId: homeRef.projectId,
-                target: nav
-            ) ?? makeProjectHomeController(for: connection, projectId: homeRef.projectId)
-            home.updateDynamicTypeSize(dynamicTypeSize)
-            selectHomeTab(entry.tab)
-            setNavigationStack([entry.rootController, home], on: nav)
-            syncVisibleConversation()
-            pruneStaleCachedControllers()
-            scheduleIdlePrewarmIfNeeded()
+            guard let serverId, let connection = state.pool.connection(for: serverId) else { return }
+            revealProject(for: connection, projectId: homeRef.projectId)
         }
     }
 
@@ -770,28 +706,6 @@ final class ConversationStackContainerController: UIViewController {
         if nav.presentedViewController != nil { nav.dismiss(animated: false) }
         if homeTabs.presentedViewController != nil { homeTabs.dismiss(animated: false) }
         if presentedViewController != nil { dismiss(animated: false) }
-    }
-
-    /// 复用既有项目主页控制器（若挂在其他 Tab 栈先摘除），避免深链重建页面
-    private func existingProjectHomeController(
-        serverId: String,
-        projectId: String,
-        target nav: UINavigationController
-    ) -> ProjectHomeHostingController? {
-        for candidateNav in allNavigationControllers {
-            guard let index = candidateNav.viewControllers.firstIndex(where: {
-                guard let page = $0 as? ProjectHomeHostingController else { return false }
-                return page.serverId == serverId && page.projectId == projectId
-            }) else { continue }
-            let page = candidateNav.viewControllers[index] as? ProjectHomeHostingController
-            if candidateNav !== nav {
-                var stack = candidateNav.viewControllers
-                stack.remove(at: index)
-                candidateNav.setViewControllers(stack, animated: false)
-            }
-            return page
-        }
-        return nil
     }
 
     /// 重建导航栈：实例序列一致时跳过，统一禁用动画避免跨栈过渡期残留旧页
@@ -849,6 +763,7 @@ final class ConversationStackContainerController: UIViewController {
                 state: state,
                 section: section,
                 filter: filterState,
+                projectTree: projectTree,
                 onSelectConversation: { [weak self] ref in
                     self?.pushConversation(ref)
                 },
@@ -859,7 +774,7 @@ final class ConversationStackContainerController: UIViewController {
                     self?.pushConversation(ref, jumpTarget: target)
                 },
                 onOpenProject: { [weak self] connection, projectId in
-                    self?.pushProjectHome(for: connection, projectId: projectId)
+                    self?.revealProject(for: connection, projectId: projectId)
                 },
                 onNewProjectThread: { [weak self] connection, projectId, bot in
                     self?.pushProjectDraft(for: connection, projectId: projectId, bot: bot)
@@ -892,7 +807,7 @@ final class ConversationStackContainerController: UIViewController {
                     self?.pushConversation(ref, jumpTarget: target)
                 },
                 onOpenProject: { [weak self] connection, projectId in
-                    self?.pushProjectHome(for: connection, projectId: projectId)
+                    self?.revealProject(for: connection, projectId: projectId)
                 },
                 onOpenArtifact: { [weak self] entry in
                     self?.presentArtifact(entry)
@@ -1101,6 +1016,9 @@ extension ConversationStackContainerController: UINavigationControllerDelegate {
 
     /// 页面切换完成（含侧滑返回取消）后记下最上层聊天页的会话，并清理已退出导航栈的失效缓存控制器
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        if viewController === tabEntry(.projects)?.rootController {
+            discardDetachedProjectDrafts()
+        }
         syncVisibleConversation()
         pruneStaleCachedControllers()
         scheduleIdlePrewarmIfNeeded()

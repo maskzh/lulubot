@@ -89,31 +89,6 @@ struct FixedPreviewLinesTests {
         #expect(idle.displayText == "Lumi\(L("：", ": "))最新回复")
     }
 
-    @Test("ProjectListItemRow 未读角标取项目整体未读：headline 未读为 0 而其他会话未读为 2 时显示 2")
-    func projectCardViewUnreadUsesProjectOverview() {
-        let project = Project(id: "prj-card", name: "测试项目", leadBotId: "lead")
-        let members = [
-            Bot(id: "lead", name: "成员0", agentId: "codex", workspacePath: "/tmp/lead", isLead: true),
-            Bot(id: "member", name: "成员1", agentId: "codex", workspacePath: "/tmp/member"),
-        ]
-        let thread = BotThread(id: "t-1", botId: "member", projectId: project.id, title: "会话", kind: .user)
-        let headline = ProjectHomeRow(
-            thread: thread, bot: members[1], dispatcher: nil, statusLevel: .working,
-            statusText: "思考中", prefixText: nil, summary: "", unreadCount: 0,
-            isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1)
-        )
-        let overview = ProjectOverview(
-            project: project, leadName: members[0].name, memberCount: members.count,
-            isBusy: true, unreadCount: 2,
-            openThreadCount: 2, workingThreadCount: 1,
-            headline: headline, memberBots: members
-        )
-        let data = ProjectListItemData(project: project, overview: overview, latestActivity: Date(timeIntervalSince1970: 1))
-        let card = ProjectListItemRow(data: data)
-        #expect(headline.unreadCount == 0)
-        #expect(card.unreadBadgeCount == 2)
-    }
-
     @Test("TabBar 角标：激活的 Tab 不显示未读，未激活 Tab 显示，无未读不显示")
     func tabBadgeHiddenWhenSelected() {
         #expect(UnreadCountBadge.tabBadgeValue(for: 5, isSelected: true) == nil)
@@ -140,77 +115,6 @@ struct FixedPreviewLinesTests {
         #expect(oneLineEN == twoLineZH)
         #expect(twoLineEN == twoLineZH)
         #expect(oneLineZH == twoLineZH)
-    }
-
-    @Test("ProjectListItemRow 在无会话、归档中、多状态并存与成员超出三种时均可正常排版")
-    func projectCardViewBoundaryStatesMeasure() {
-        let project = Project(id: "prj-card", name: "测试项目", leadBotId: "lead")
-        let members = (0..<5).map { index in
-            Bot(id: "bot-\(index)", name: "成员\(index)", agentId: "codex", workspacePath: "/tmp/\(index)", isLead: index == 0)
-        }
-        func card(
-            project: Project = project,
-            headline: ProjectHomeRow? = nil,
-            waiting: Int = 0,
-            working: Int = 0,
-            open: Int = 0,
-            schedules: Int = 0,
-            failedSchedule: Bool = false,
-            serverName: String? = nil
-        ) -> some View {
-            let overview = ProjectOverview(
-                project: project,
-                leadName: "成员0",
-                memberCount: members.count,
-                hasWaitingConfirmation: waiting > 0,
-                isBusy: working > 0,
-                unreadCount: 0,
-                openThreadCount: open,
-                waitingConfirmationCount: waiting,
-                workingThreadCount: working,
-                headline: headline,
-                memberBots: members,
-                enabledScheduleCount: schedules,
-                hasFailedSchedule: failedSchedule
-            )
-            let data = ProjectListItemData(project: project, overview: overview, latestActivity: Date(timeIntervalSince1970: 1_800_000_000))
-            return ProjectListItemRow(data: data, serverName: serverName).frame(width: 320)
-        }
-        let thread = BotThread(id: "t-1", botId: "bot-1", projectId: project.id, title: "会话", kind: .user)
-        let waitingRow = ProjectHomeRow(
-            thread: thread, bot: members[1], dispatcher: nil, statusLevel: .waitingConfirmation,
-            statusText: "等你确认", prefixText: nil, summary: "", unreadCount: 2,
-            isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1_800_000_000)
-        )
-        let workingRow = ProjectHomeRow(
-            thread: thread, bot: members[1], dispatcher: members[0], statusLevel: .working,
-            statusText: "正在编码…", prefixText: "成员0 → 成员1", summary: "", unreadCount: 0,
-            isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1_800_000_000)
-        )
-        var archiving = project
-        archiving.status = .archiving
-
-        let states: [CGFloat] = [
-            Self.measureHeight(card()),
-            Self.measureHeight(card(headline: waitingRow, waiting: 1, working: 1, open: 5, schedules: 2, failedSchedule: true, serverName: "远程服务器")),
-            Self.measureHeight(card(headline: workingRow, working: 1, open: 1)),
-            Self.measureHeight(card(project: archiving)),
-        ]
-        #expect(states.allSatisfy { $0 > 0 })
-    }
-
-    @Test("ProjectListItemRow 无计数时不留空底行：还没有会话的行比带计数的行矮")
-    func projectListItemRowCompactsWithoutMeta() {
-        let project = Project(id: "prj-compact", name: "测试项目", leadBotId: "lead")
-        let members = [Bot(id: "lead", name: "成员0", agentId: "codex", workspacePath: "/tmp/lead", isLead: true)]
-        func row(open: Int) -> some View {
-            let overview = ProjectOverview(
-                project: project, leadName: "成员0", memberCount: members.count,
-                isBusy: false, unreadCount: 0, openThreadCount: open, memberBots: members
-            )
-            return ProjectListItemRow(data: ProjectListItemData(project: project, overview: overview, latestActivity: nil))
-        }
-        #expect(Self.measureHeight(row(open: 0)) < Self.measureHeight(row(open: 1)))
     }
 
     @Test("BotAvatar emoji 相对圆底比例按尺寸自动收敛，始终与首页大头像留白对齐")

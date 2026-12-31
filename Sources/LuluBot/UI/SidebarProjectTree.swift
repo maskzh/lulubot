@@ -23,24 +23,11 @@ struct SidebarProjectParentRow: View {
         RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
     }
 
-    /// 项目行未读数字：展开时未读已在会话行上展示，项目行不再重复显示
-    static func showsUnreadBadge(unreadCount: Int, isExpanded: Bool) -> Bool {
-        unreadCount > 0 && !isExpanded
-    }
-
     var body: some View {
         HStack(spacing: 0) {
             Button(action: onToggleExpand) {
                 HStack(spacing: DS.Spacing.xs) {
-                    Text(data.project.name)
-                        .font(DS.Typography.listTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if data.hasWaitingConfirmation { ProjectWaitingDot() }
-                    // 未读红点紧跟项目名，与右侧快捷按钮保持舒适间距，长标题正常截断
-                    if Self.showsUnreadBadge(unreadCount: data.unreadCount, isExpanded: isExpanded) {
-                        UnreadCountBadge(count: data.unreadCount)
-                    }
+                    ProjectTreeHeaderLabel(data: data, isExpanded: isExpanded)
                     Spacer(minLength: DS.Spacing.xs)
                 }
                 .padding(.leading, SidebarMetrics.rowHorizontalPadding)
@@ -110,8 +97,6 @@ struct SidebarProjectParentRow: View {
 struct SidebarProjectCell: View {
     let state: AppState
     let home: ProjectHomeRef
-    let isArchived: Bool
-    let treeState: SidebarTreeStateModel
     let onShowInfo: () -> Void
 
     @State private var newThreadMenuAnchor = NativeMenuAnchorBox()
@@ -123,9 +108,7 @@ struct SidebarProjectCell: View {
             let item = ServerProjectItem(connection: connection, project: project, overview: overview)
             let data = item.listItem
             let isProjectActive = project.status == .active
-            let isExpanded = isArchived
-                ? treeState.expandedArchivedKeys.contains(home.compositeKey)
-                : state.isProjectExpanded(home)
+            let isExpanded = state.isProjectExpanded(home)
             let isSelected = state.mainProjectHome?.compositeKey == home.compositeKey && state.selectedConversationRef == nil
             SidebarProjectParentRow(
                 data: data,
@@ -134,13 +117,7 @@ struct SidebarProjectCell: View {
                 isProjectActive: isProjectActive,
                 helpText: helpText(data: data, connection: connection),
                 newThreadMenuAnchor: newThreadMenuAnchor,
-                onToggleExpand: {
-                    if isArchived {
-                        treeState.toggleArchived(home)
-                    } else {
-                        state.toggleProjectExpanded(home)
-                    }
-                },
+                onToggleExpand: { state.toggleProjectExpanded(home) },
                 onNewThread: { presentNewThread(on: connection, projectId: project.id) },
                 onShowInfo: onShowInfo
             )

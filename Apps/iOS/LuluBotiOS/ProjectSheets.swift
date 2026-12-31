@@ -18,26 +18,3 @@ struct ProjectCreateSheet: View {
         }
     }
 }
-
-/// iOS 已归档项目只读列表 sheet
-struct ArchivedProjectsSheet: View {
-    let items: [ServerProjectItem<ConversationModels>]
-    let serverName: (ServerProjectItem<ConversationModels>) -> String?
-    let onSelect: (ServerProjectItem<ConversationModels>) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ArchivedProjectsView(items: items, serverName: serverName) { item in
-                onSelect(item)
-            }
-            .navigationTitle(L("已归档项目", "Archived Projects"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(role: .close) { dismiss() }
-                }
-            }
-        }
-    }
-}

@@ -412,8 +412,7 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
             }
             let archived = state.filteredArchivedProjectItems.map { projectItem -> SidebarProjectBuildItem in
                 let home = ProjectHomeRef(serverId: projectItem.connection.id, projectId: projectItem.project.id)
-                let isExpanded = (treeState?.showsArchived ?? false)
-                    && (treeState?.expandedArchivedKeys.contains(home.compositeKey) ?? false)
+                let isExpanded = (treeState?.showsArchived ?? false) && state.isProjectExpanded(home)
                 let threadIds: [String] = isExpanded
                     ? projectItem.connection.session.mirror.projectWindowRows(projectId: projectItem.project.id).map(\.id)
                     : []
@@ -424,7 +423,7 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
                 archived: archived,
                 collapsedActiveKeys: Set(active.map(\.home).filter { !state.isProjectExpanded($0) }.map(\.compositeKey)),
                 showsArchived: treeState?.showsArchived ?? false,
-                expandedArchivedKeys: treeState?.expandedArchivedKeys ?? []
+                expandedArchivedKeys: Set(archived.map(\.home).filter { state.isProjectExpanded($0) }.map(\.compositeKey))
             )
         case .projectWindow(let home):
             guard let connection = state.pool.connection(for: home.serverId),
@@ -542,10 +541,8 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         case .conversation(let ref):
             let openWindow = actions?.onOpenWindow
             content = AnyView(SidebarConversationCell(state: state, ref: ref, onOpenWindow: { openWindow?($0) }))
-        case .project(let home):
-            content = AnyView(projectCell(for: home, isArchived: false))
-        case .archivedProject(let home):
-            content = AnyView(projectCell(for: home, isArchived: true))
+        case .project(let home), .archivedProject(let home):
+            content = AnyView(projectCell(for: home))
         case .projectThread(let home, let threadId):
             content = AnyView(SidebarProjectThreadCell(
                 state: state,
@@ -580,13 +577,11 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
     }
 
     /// 项目父行单元格：弹窗动作由表格/宿主提供，单元格自身不持有弹窗状态
-    private func projectCell(for home: ProjectHomeRef, isArchived: Bool) -> some View {
+    private func projectCell(for home: ProjectHomeRef) -> some View {
         let dialogs = self.dialogs
         return SidebarProjectCell(
             state: state,
             home: home,
-            isArchived: isArchived,
-            treeState: treeState ?? SidebarTreeStateModel(),
             onShowInfo: { dialogs.projectInfoHome = home }
         )
     }

@@ -36,16 +36,12 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
     public let workingThreadCount: Int
     /// 最紧要的一条会话动态（活跃项目取 projectHomeRows 首条，非活跃项目为 nil）
     public let headline: ProjectHomeRow?
-    /// 工作中的会话动态（活跃项目按行排序取前 `maxWorkingRows` 条，非活跃项目为空）
-    public let workingRows: [ProjectHomeRow]
     /// 项目成员 Bot（负责人在前）
     public let memberBots: [Bot]
     /// 已启用的项目定时任务数
     public let enabledScheduleCount: Int
     /// 项目定时任务是否存在触发失败
     public let hasFailedSchedule: Bool
-    /// 项目列表行最多展示的工作中会话数
-    public static let maxWorkingRows = 3
     public var id: String { project.id }
     public init(
         project: Project,
@@ -58,7 +54,6 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
         waitingConfirmationCount: Int = 0,
         workingThreadCount: Int = 0,
         headline: ProjectHomeRow? = nil,
-        workingRows: [ProjectHomeRow] = [],
         memberBots: [Bot] = [],
         enabledScheduleCount: Int = 0,
         hasFailedSchedule: Bool = false
@@ -73,7 +68,6 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
         self.waitingConfirmationCount = waitingConfirmationCount
         self.workingThreadCount = workingThreadCount
         self.headline = headline
-        self.workingRows = workingRows
         self.memberBots = memberBots
         self.enabledScheduleCount = enabledScheduleCount
         self.hasFailedSchedule = hasFailedSchedule
@@ -415,9 +409,6 @@ extension EngineMirror {
             waitingConfirmationCount: isActive ? rows.filter { $0.statusLevel == .waitingConfirmation }.count : 0,
             workingThreadCount: isActive ? rows.filter { $0.statusLevel == .working }.count : 0,
             headline: isActive ? rows.first : nil,
-            workingRows: isActive
-                ? Array(rows.filter { $0.statusLevel == .working }.prefix(ProjectOverview.maxWorkingRows))
-                : [],
             memberBots: projectMembers.map(\.bot),
             enabledScheduleCount: enabledScheduleCount,
             hasFailedSchedule: hasFailedSchedule

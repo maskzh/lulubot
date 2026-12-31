@@ -515,7 +515,6 @@ struct ProjectClientTests {
         #expect(archived.waitingConfirmationCount == 0)
         #expect(archived.workingThreadCount == 0)
         #expect(archived.headline == nil)
-        #expect(ProjectSubtitle.secondaryForArchived(archived) == L("2 位成员", "2 members"))
     }
 
     @Test("ProjectOverview 默认值、归档副标题与定时任务无失败分支")
@@ -528,16 +527,6 @@ struct ProjectClientTests {
             isBusy: false, unreadCount: 0,
             openThreadCount: 3, waitingConfirmationCount: 1, workingThreadCount: 1
         )
-        // 已归档第二行固定显示成员数，不展示任何单会话动态
-        #expect(
-            ProjectSubtitle.secondaryForArchived(archivedOverview)
-                == L("4 位成员", "4 members")
-        )
-        #expect(
-            ProjectSubtitle.forArchived(overview: archivedOverview, serverName: "本机")
-                == L("已归档 · 负责人：Lumi · 本机", "Archived · Lead: Lumi · 本机")
-        )
-
         // 省略计数时默认全部为 0，新字段为空
         let defaults = ProjectOverview(
             project: active, leadName: nil, memberCount: 1, isBusy: false, unreadCount: 0

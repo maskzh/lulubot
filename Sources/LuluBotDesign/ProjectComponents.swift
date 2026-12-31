@@ -180,3 +180,33 @@ public enum ProjectArchivePrompt {
     /// 确认按钮文案
     public static let confirmTitle = L("归档", "Archive")
 }
+
+/// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：项目名 + 等你确认橙点 + 折叠时的项目未读数
+public struct ProjectTreeHeaderLabel: View, Equatable {
+    let data: ProjectListItemData
+    let isExpanded: Bool
+
+    public init(data: ProjectListItemData, isExpanded: Bool) {
+        self.data = data
+        self.isExpanded = isExpanded
+    }
+
+    /// 项目行未读数字：展开时未读已在会话行上展示，项目行不再重复显示
+    public static func showsUnreadBadge(unreadCount: Int, isExpanded: Bool) -> Bool {
+        unreadCount > 0 && !isExpanded
+    }
+
+    public var body: some View {
+        HStack(spacing: DS.Spacing.xs) {
+            Text(data.project.name)
+                .font(DS.Typography.listTitle)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if data.hasWaitingConfirmation { ProjectWaitingDot() }
+            // 未读红点紧跟项目名，与右侧快捷按钮保持舒适间距，长标题正常截断
+            if Self.showsUnreadBadge(unreadCount: data.unreadCount, isExpanded: isExpanded) {
+                UnreadCountBadge(count: data.unreadCount)
+            }
+        }
+    }
+}
