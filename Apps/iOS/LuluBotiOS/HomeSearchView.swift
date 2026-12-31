@@ -6,6 +6,7 @@ import SwiftUI
 /// 首页搜索 Tab：对活跃项目、制品与会话消息统一搜索，点击结果直接进入项目、制品或定位消息
 struct HomeSearchView: View {
     @Bindable var state: MobileState
+    @Bindable var filter: HomeFilterState
     @Bindable var search: HomeSearchModel<ConversationModels>
     let onSelectConversation: (ConversationRef) -> Void
     let onLocateMessage: (ConversationRef, TranscriptJumpTarget) -> Void
@@ -16,6 +17,7 @@ struct HomeSearchView: View {
     static let placeholder = L("搜索对话、项目与制品", "Search Chats, Projects & Artifacts")
 
     private var connections: [ServerConnection<ConversationModels>] { state.connections }
+    private var activeServerFilterId: String? { filter.activeServerId(in: connections) }
 
     var body: some View {
         let trimmedQuery = search.trimmedQuery
@@ -56,6 +58,15 @@ struct HomeSearchView: View {
                         SearchResultGroupHeader(group: group)
                     }
                 }
+                if isAwaitingResults && (!projects.isEmpty || !artifacts.isEmpty || !resultGroups.isEmpty) {
+                    HStack {
+                        Spacer(minLength: 0)
+                        ProgressView()
+                        Spacer(minLength: 0)
+                    }
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(DS.Surface.pageBackground)
+                }
             }
         }
         .listStyle(.plain)
@@ -65,10 +76,18 @@ struct HomeSearchView: View {
         .scrollDismissesKeyboard(.interactively)
         .overlay {
             if !isSearchActive {
+                let descriptionText: String = if let activeServerFilterId {
+                    L(
+                        "在「\(state.serverTitle(for: activeServerFilterId))」中搜索对话消息、项目与制品",
+                        "Search chats, messages, projects and artifacts in \(state.serverTitle(for: activeServerFilterId))"
+                    )
+                } else {
+                    L("搜索对话消息、项目与制品", "Search chats, messages, projects and artifacts")
+                }
                 ContentUnavailableView(
                     L("搜索", "Search"),
                     systemImage: "magnifyingglass",
-                    description: Text(L("搜索对话消息、项目与制品", "Search chats, messages, projects and artifacts"))
+                    description: Text(descriptionText)
                 )
             } else if projects.isEmpty && artifacts.isEmpty && resultGroups.isEmpty {
                 if isAwaitingResults {
@@ -91,6 +110,7 @@ struct HomeSearchView: View {
             ProjectListRow(
                 project: row.project,
                 subtitle: row.cleanSubtitle,
+                date: row.latestActivity,
                 unreadCount: row.unreadCount,
                 hasWaitingConfirmation: row.hasWaitingConfirmation
             )
@@ -107,7 +127,7 @@ struct HomeSearchView: View {
         let subtitleParts: [String] = [
             presentation.kindLabel,
             entry.meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines),
-            connections.count >= 2 ? entry.serverName : nil,
+            (connections.count >= 2 && activeServerFilterId == nil) ? entry.serverName : nil,
         ].compactMap { $0 }.filter { !$0.isEmpty }
         return Button {
             onOpenArtifact(entry)

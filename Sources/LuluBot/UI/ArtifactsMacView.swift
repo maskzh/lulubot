@@ -132,6 +132,12 @@ struct ArtifactsMacView: View {
                 systemImage: "line.3.horizontal.decrease.circle",
                 description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
             )
+        } else if model.selectedKind != .all {
+            ContentUnavailableView(
+                L("暂无\(model.selectedKind.title)", "No \(model.selectedKind.title)"),
+                systemImage: model.selectedKind.symbolName,
+                description: Text(L("切换筛选查看其他类型", "Switch filter to view other types"))
+            )
         } else {
             ContentUnavailableView(
                 L("暂无制品", "No Artifacts"),
@@ -183,6 +189,7 @@ struct ArtifactsMacView: View {
             elements.append(.action(title: L("复制链接", "Copy Link"), icon: .systemImage("link")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(entry.meta.canonicalURLString, forType: .string)
+                entry.connection.session.toast = L("已复制网页链接", "Link Copied")
             })
         }
         elements.append(.separator)

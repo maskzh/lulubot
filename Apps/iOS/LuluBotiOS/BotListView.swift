@@ -168,9 +168,10 @@ struct BotListView: View {
         }
         .sheet(isPresented: $isArchivedSheetPresented) {
             let items = filteredArchivedItems()
+            let showsServerName = isMultiServer && activeServerFilterId == nil
             ArchivedProjectsSheet(
                 items: items,
-                serverName: { state.serverTitle(for: $0.connection.id) },
+                serverName: { showsServerName ? state.serverTitle(for: $0.connection.id) : nil },
                 onSelect: { item in
                     isArchivedSheetPresented = false
                     onOpenProject(item.connection, item.project.id)
@@ -355,7 +356,13 @@ struct BotListView: View {
 
     @ViewBuilder
     private func projectEmptyOverlay() -> some View {
-        if !connections.isEmpty && connections.allSatisfy({ $0.session.mirror.hasLoadedSnapshot }) {
+        if activeServerFilterId != nil {
+            ContentUnavailableView(
+                L("暂无项目", "No Projects"),
+                systemImage: "line.3.horizontal.decrease.circle",
+                description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
+            )
+        } else if !connections.isEmpty && connections.allSatisfy({ $0.session.mirror.hasLoadedSnapshot }) {
             ContentUnavailableView(
                 L("还没有项目", "No Projects Yet"),
                 systemImage: "folder.badge.plus",
@@ -523,17 +530,26 @@ struct BotListView: View {
         }
     }
 
-    /// 首页连接状态按钮展示的服务器图标：单服沿用该服务器图标，多服或未连接时使用云端图标
+    /// 当前用于顶栏状态按钮的单台连接（多服按单服筛选时切到该单服，单服时即唯一连接）
+    private var displayedStatusConnection: ServerConnection<ConversationModels>? {
+        if let activeId = activeServerFilterId,
+           let connection = state.pool.connection(for: activeId) {
+            return connection
+        }
+        return connections.count == 1 ? connections.first : nil
+    }
+
+    /// 首页连接状态按钮展示的服务器图标：单服或已筛选单服沿用该服务器图标，其余使用云端图标
     private var homeServerIcon: ServerIcon {
-        if connections.count == 1, let connection = connections.first {
+        if let connection = displayedStatusConnection {
             return state.icon(for: connection.address)
         }
         return .cloud
     }
 
-    /// 顶部栏连接状态：单服沿用单连接状态，多服按汇总状态展示
+    /// 顶部栏连接状态：单服或已筛选单服沿用单连接状态，其余按多服汇总状态展示
     private var toolbarStatus: ServerConnectionStatus {
-        if connections.count == 1, let connection = connections.first {
+        if let connection = displayedStatusConnection {
             return ServerConnectionStatus(session: connection.session)
         }
         return ServerConnectionStatus(sessions: connections.map(\.session))

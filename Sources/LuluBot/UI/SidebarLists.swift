@@ -306,6 +306,12 @@ struct SidebarListEmptyOverlay: View {
     let state: AppState
     let mode: SidebarListMode
 
+    /// 当前全部连接是否已完成首份快照加载（避免连接尚未就绪时误报「还没有 Bot/项目」）
+    private var allSnapshotsLoaded: Bool {
+        let connections = state.sortedConnections
+        return !connections.isEmpty && connections.allSatisfy { $0.session.mirror.hasLoadedSnapshot }
+    }
+
     var body: some View {
         Group {
             switch mode {
@@ -317,7 +323,7 @@ struct SidebarListEmptyOverlay: View {
                             title: L("暂无对话", "No Chats"),
                             message: L("切换筛选查看其他服务端", "Switch filter to view other servers")
                         )
-                    } else {
+                    } else if allSnapshotsLoaded {
                         SidebarEmptyHint(
                             symbol: "person.crop.circle.badge.plus",
                             title: L("还没有 Bot", "No Bots Yet"),
@@ -327,11 +333,19 @@ struct SidebarListEmptyOverlay: View {
                 }
             case .projects:
                 if state.filteredActiveProjectItems.isEmpty && state.filteredArchivedProjectItems.isEmpty {
-                    SidebarEmptyHint(
-                        symbol: "folder.badge.plus",
-                        title: L("还没有项目", "No Projects Yet"),
-                        message: L("点右上角 + 新建一个项目", "Click + at the top to create a project")
-                    )
+                    if state.activeServerFilterId != nil {
+                        SidebarEmptyHint(
+                            symbol: "line.3.horizontal.decrease.circle",
+                            title: L("暂无项目", "No Projects"),
+                            message: L("切换筛选查看其他服务端", "Switch filter to view other servers")
+                        )
+                    } else if allSnapshotsLoaded {
+                        SidebarEmptyHint(
+                            symbol: "folder.badge.plus",
+                            title: L("还没有项目", "No Projects Yet"),
+                            message: L("点右上角 + 新建一个项目", "Click + at the top to create a project")
+                        )
+                    }
                 }
             case .projectWindow, .search:
                 EmptyView()

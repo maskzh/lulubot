@@ -87,6 +87,17 @@ final class ConversationStackContainerController: UIViewController {
     private var tabEntries: [HomeTabEntry] = []
     /// 搜索 Tab 的原生搜索控制器（在 setupTabs 阶段就挂到搜索根页，首次点搜索即可激活）
     private var searchController: UISearchController?
+    /// 搜索 Tab 顶栏多服筛选按钮（仅多服时挂载，幂等更新选中与着色避免触发 UIKit 刷新循环）
+    private lazy var searchFilterBarItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(
+            image: UIImage(systemName: ToolbarFilterButtonStyle.symbolName),
+            menu: makeDeferredToolbarMenu { [weak self] in
+                self?.buildSearchFilterMenu() ?? MenuModel(elements: [])
+            }
+        )
+        item.accessibilityLabel = L("筛选服务端", "Filter Server")
+        return item
+    }()
     /// 所有 Tab 共用的服务器筛选状态
     private let filterState: HomeFilterState
     /// 搜索 Tab 共享搜索聚合模型（项目 / 制品 / 对话消息）
@@ -589,13 +600,15 @@ final class ConversationStackContainerController: UIViewController {
         }
     }
 
-    /// 监听对话与活跃项目未读总数（跟随当前服务器筛选）并同步到底部原生 Tab 角标
+    /// 监听对话与活跃项目未读总数（跟随当前服务器筛选）并同步到底部原生 Tab 角标及搜索页筛选按钮
     private func startObservingTabBadges() {
-        let (chatsCount, projectsCount) = withObservationTracking {
+        let (chatsCount, projectsCount, connectionCount, activeServerId) = withObservationTracking {
             let connections = state.connections
             return (
                 filterState.chatUnreadCount(in: connections),
-                filterState.projectUnreadCount(in: connections)
+                filterState.projectUnreadCount(in: connections),
+                connections.count,
+                filterState.activeServerId(in: connections)
             )
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -603,6 +616,43 @@ final class ConversationStackContainerController: UIViewController {
             }
         }
         applyTabBadges(chats: chatsCount, projects: projectsCount)
+        syncSearchFilterButton(isMultiServer: connectionCount >= 2, activeServerId: activeServerId)
+    }
+
+    /// 同步搜索 Tab 顶栏多服筛选按钮（仅多服时显示，单服筛选态高亮品牌色）
+    private func syncSearchFilterButton(isMultiServer: Bool, activeServerId: String?) {
+        guard let searchRoot = tabEntry(.search)?.rootController else { return }
+        guard isMultiServer else {
+            searchRoot.navigationItem.setRightBarButtonItemsIfChanged([])
+            return
+        }
+        let isFiltered = activeServerId != nil
+        let label = activeServerId.map {
+            L("已筛选：\(state.serverTitle(for: $0))", "Filtered: \(state.serverTitle(for: $0))")
+        } ?? L("筛选服务端", "Filter Server")
+        searchFilterBarItem.setSelectedIfChanged(isFiltered, tint: isFiltered ? ToolbarFilterButtonStyle.activeTintColor : nil)
+        searchFilterBarItem.setAccessibilityLabelIfChanged(label)
+        searchRoot.navigationItem.setRightBarButtonItemsIfChanged([searchFilterBarItem])
+    }
+
+    /// 搜索 Tab 顶栏多服筛选菜单（与对话 / 项目 / 制品共享 `filterState`）
+    private func buildSearchFilterMenu() -> MenuModel {
+        let selected = filterState.activeServerId(in: state.connections)
+        var elements: [MenuElement] = [
+            .action(title: L("全部", "All"), icon: .systemImage(ServerIcon.cloud.symbolName), isChecked: selected == nil) { [weak self] in
+                self?.filterState.selectedServerId = nil
+            },
+        ]
+        for connection in state.connections {
+            elements.append(.action(
+                title: state.serverTitle(for: connection.id),
+                icon: .systemImage(state.icon(for: connection.address).symbolName),
+                isChecked: selected == connection.id
+            ) { [weak self] in
+                self?.filterState.selectedServerId = connection.id
+            })
+        }
+        return MenuModel(elements: elements)
     }
 
     /// 把未读计数写入「对话 / 项目」原生 UITab 角标（值未变时跳过，避免无谓触碰 UIKit TabBar 布局）
@@ -799,6 +849,7 @@ final class ConversationStackContainerController: UIViewController {
         AnyView(
             HomeSearchView(
                 state: state,
+                filter: filterState,
                 search: searchModel,
                 onSelectConversation: { [weak self] ref in
                     self?.pushConversation(ref)

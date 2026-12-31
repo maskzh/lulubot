@@ -145,8 +145,8 @@ public final class ArtifactModel<Models: ServerConversationModels> {
     /// 当前全部服务器连接
     public var connections: [ServerConnection<Models>] { pool.connections }
 
-    /// 是否展示服务器名（多服务器汇总时展示）
-    public var showsServerName: Bool { connections.count >= 2 }
+    /// 是否展示服务器名（多服务器且未按单服筛选时展示）
+    public var showsServerName: Bool { connections.count >= 2 && selectedServerId == nil }
 
     /// 是否展示 Bot 名（汇总时展示）
     public var showsBotName: Bool { true }
@@ -205,7 +205,7 @@ public final class ArtifactModel<Models: ServerConversationModels> {
                 || entry.meta.id.lowercased().contains(query)
                 || (entry.meta.description?.lowercased().contains(query) ?? false)
                 || (entry.meta.botName?.lowercased().contains(query) ?? false)
-                || (showsServerName && entry.serverName.lowercased().contains(query))
+                || (connections.count >= 2 && entry.serverName.lowercased().contains(query))
         }
     }
 

@@ -167,13 +167,17 @@ struct ArtifactsView: View {
                 Button(L("连接服务端", "Connect Server"), action: onOpenSettings)
                     .buttonStyle(.borderedProminent)
             }
-        } else if !model.trimmedSearchText.isEmpty {
-            ContentUnavailableView.search(text: model.searchText)
         } else if activeServerFilterId != nil {
             ContentUnavailableView(
                 L("暂无制品", "No Artifacts"),
                 systemImage: "line.3.horizontal.decrease.circle",
                 description: Text(L("切换筛选查看其他服务端", "Switch filter to view other servers"))
+            )
+        } else if model.selectedKind != .all {
+            ContentUnavailableView(
+                L("暂无\(model.selectedKind.title)", "No \(model.selectedKind.title)"),
+                systemImage: model.selectedKind.symbolName,
+                description: Text(L("切换筛选查看其他类型", "Switch filter to view other types"))
             )
         } else {
             ContentUnavailableView(
