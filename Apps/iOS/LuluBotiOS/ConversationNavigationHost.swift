@@ -44,6 +44,33 @@ private enum HomeTabID: String {
     case search
 }
 
+/// Tab 图标栅格化使用的符号字号（与系统 Tab Bar 图标视觉大小一致）
+private let homeTabIconPointSize: CGFloat = 24
+
+/// 把 SF Symbol 栅格化成普通位图模板图：系统 Tab Bar 不再对其自动套用实心（fill）变体，从而保持镂空
+private func homeTabRasterIcon(_ symbolName: String) -> UIImage? {
+    let configuration = UIImage.SymbolConfiguration(pointSize: homeTabIconPointSize, weight: .regular)
+    guard let symbol = UIImage(systemName: symbolName, withConfiguration: configuration) else { return nil }
+    return UIGraphicsImageRenderer(size: symbol.size).image { _ in
+        symbol.withTintColor(.black, renderingMode: .alwaysOriginal).draw(at: .zero)
+    }.withRenderingMode(.alwaysTemplate)
+}
+
+/// 首页内容 Tab：未激活为镂空图标；激活时（iOS 26.1+ 的 `selectedImage`）换成对应实心图标
+@MainActor
+private func makeHomeContentTab(
+    id: HomeTabID,
+    title: String,
+    symbol: String,
+    navigationController nav: UINavigationController
+) -> UITab {
+    let tab = UITab(title: title, image: homeTabRasterIcon(symbol), identifier: id.rawValue) { _ in nav }
+    if #available(iOS 26.1, *) {
+        tab.selectedImage = homeTabRasterIcon("\(symbol).fill")
+    }
+    return tab
+}
+
 /// 首页 Tab 登记项：导航栈、根页、Tab 与字号刷新回调统一登记，新增 Tab 只在这里追加
 @MainActor
 private struct HomeTabEntry {
@@ -155,11 +182,12 @@ final class ConversationStackContainerController: UIViewController {
             id: .chats,
             rootTitle: L10n.appName,
             makeTab: { nav in
-                UITab(
+                makeHomeContentTab(
+                    id: .chats,
                     title: L("对话", "Chats"),
-                    image: UIImage(systemName: "bubble.left.and.bubble.right"),
-                    identifier: HomeTabID.chats.rawValue
-                ) { _ in nav }
+                    symbol: "bubble.left.and.bubble.right",
+                    navigationController: nav
+                )
             },
             makeRoot: { [weak self] in self?.makeRootView(section: .chats) ?? AnyView(EmptyView()) }
         )
@@ -167,11 +195,12 @@ final class ConversationStackContainerController: UIViewController {
             id: .projects,
             rootTitle: L("项目", "Projects"),
             makeTab: { nav in
-                UITab(
+                makeHomeContentTab(
+                    id: .projects,
                     title: L("项目", "Projects"),
-                    image: UIImage(systemName: "folder"),
-                    identifier: HomeTabID.projects.rawValue
-                ) { _ in nav }
+                    symbol: "folder",
+                    navigationController: nav
+                )
             },
             makeRoot: { [weak self] in self?.makeRootView(section: .projects) ?? AnyView(EmptyView()) }
         )
@@ -251,11 +280,12 @@ final class ConversationStackContainerController: UIViewController {
         nav.view.backgroundColor = DS.Surface.pageBackgroundUIColor
         nav.navigationBar.tintColor = .label
         nav.delegate = self
-        let tab = UITab(
+        let tab = makeHomeContentTab(
+            id: .artifacts,
             title: L("制品", "Artifacts"),
-            image: UIImage(systemName: "square.grid.2x2"),
-            identifier: HomeTabID.artifacts.rawValue
-        ) { _ in nav }
+            symbol: "square.grid.2x2",
+            navigationController: nav
+        )
         return HomeTabEntry(
             id: .artifacts,
             navigationController: nav,
