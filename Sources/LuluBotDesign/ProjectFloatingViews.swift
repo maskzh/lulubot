@@ -13,6 +13,8 @@ public struct ProjectInfoView: View {
     @State private var isAddMembersExpanded = false
     /// 待确认的新负责人（活跃项目成员行触发）
     @State private var pendingLeadChange: ProjectMember?
+    /// 项目目录路径为保持一行允许缩小到的最小字号比例
+    private static let directoryMinimumScale: CGFloat = 0.6
 
     public init(
         session: EngineSession,
@@ -87,6 +89,10 @@ public struct ProjectInfoView: View {
                     Text(project.dir ?? L("未绑定目录", "No directory bound"))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
+                        // 路径固定一行：先缩小字号，仍放不下再中间截断，避免在斜杠处断成两行
+                        .lineLimit(1)
+                        .minimumScaleFactor(Self.directoryMinimumScale)
+                        .truncationMode(.middle)
                         .textSelection(.enabled)
                         #if os(macOS)
                         .help(project.dir ?? "")
