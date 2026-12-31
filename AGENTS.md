@@ -60,6 +60,8 @@
 
 ## 2. 设计系统与 macOS 27 HIG 硬性红线
 
+完整设计规范（色彩、尺寸、组件清单与交互状态）见 `docs/design-system.md`，总览图 `docs/screenshots/design-system.png`；本节只列硬性红线。
+
 所有间距、圆角、描边、动效、控件高度、语义色**唯一数据源**在 `Sources/LuluBotDesign/`（`BrandTheme` / `DS.*`，Mac 与 iOS 共用一套规范）；`Sources/LuluBot/UI/DesignSystem.swift` 只放 Mac 专属部分（`WindowLayout`、`nsAccent` / `nsColor` 等 AppKit 桥接）。新增 UI 禁止散落魔法数字，两端都能用的组件放进 `LuluBotDesign`。
 
 **尺寸令牌与平台倍率（类似 Tailwind 的档位表）**：
