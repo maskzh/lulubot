@@ -85,12 +85,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             QuickLookPresenter.shared.preview(url: url, remoteFiles: remoteFiles)
         }
         // 按视图环境中的连接隔离读取头像：读到 RemoteFiles.revision 让远程头像下载完成后重新渲染
-        BotAvatarImages.loadForFiles = { [weak self] path, remoteFiles in
+        BotAvatarImages.loadForFiles = { [weak self] path, remoteFiles, _ in
             guard let self else { return nil }
             _ = remoteFiles.revision
             return AvatarImageCache.image(at: path, remoteFiles: remoteFiles).map(Image.init(nsImage:))
         }
-        BotAvatarImages.load = { [weak self] path in
+        BotAvatarImages.load = { [weak self] path, _ in
             guard let self else { return nil }
             let remoteFiles = self.appState.localConnection.session.remoteFiles
             return AvatarImageCache.image(at: path, remoteFiles: remoteFiles).map(Image.init(nsImage:))

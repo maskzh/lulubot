@@ -2,8 +2,9 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目主页单条话题行（Mac 与 iOS 共用）：成员大头像 + 标题 + 时间，第二行状态/摘要（跨 Bot 派单时带「派单方 → 成员：」前缀），右侧未读数
-public struct ProjectThreadRow: View {
+/// 项目主页单条话题行（Mac 与 iOS 共用）：成员大头像 + 标题 + 时间，第二行状态/摘要（跨 Bot 派单时带「派单方 → 成员：」前缀），右侧未读数；
+/// 按行数据判等，项目内其他会话推送时未变化的行跳过重建
+public struct ProjectThreadRow: View, Equatable {
     let row: ProjectHomeRow
 
     public init(row: ProjectHomeRow) {

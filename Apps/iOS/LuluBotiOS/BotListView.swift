@@ -48,7 +48,6 @@ struct BotListView: View {
         let projectId: String
     }
 
-    private static var avatarSize: CGFloat { BotListRowMetrics.avatarSize }
     private static var rowInsets: EdgeInsets { BotListRowMetrics.rowInsets }
 
     private var connections: [ServerConnection<ConversationModels>] { state.connections }
@@ -269,6 +268,7 @@ struct BotListView: View {
             onOpenProject(item.connection, item.project.id)
         } label: {
             ProjectListItemRow(data: item.listItem, serverName: serverName)
+                .equatable()
                 // 分隔线两端对齐行正文，与对话分区一致
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
@@ -383,7 +383,8 @@ struct BotListView: View {
         return Button {
             onSelectConversation(entry.ref)
         } label: {
-            row(ServerConversationItem(ref: entry.ref, connection: entry.connection, target: entry.target))
+            BotListRow(data: ServerConversationItem(ref: entry.ref, connection: entry.connection, target: entry.target).listItem)
+                .equatable()
         }
         .tint(.primary)
         .environment(\.remoteFiles, session.remoteFiles)
@@ -557,16 +558,22 @@ struct BotListView: View {
         newProjectConnection = connection
     }
 
-    private func row(_ item: ServerConversationItem<ConversationModels>) -> some View {
-        let data = item.listItem
-        return ConversationRow(
+}
+
+/// 对话列表的一行：只依赖派生好的展示数据，数据不变时跳过重建（与 Mac `SidebarConversationRow` 同构），
+/// 后台其他 Bot 推送状态或摘要时不再牵连整屏可见行
+private struct BotListRow: View, Equatable {
+    let data: ConversationListItemData
+
+    var body: some View {
+        ConversationRow(
             title: data.bot.name,
             subtitle: data.subtitle,
             date: data.lastActivity,
             isPinned: data.isPinned,
             unreadCount: data.unreadCount
         ) {
-            BotAvatar(bot: data.bot, size: Self.avatarSize, status: data.badgeState)
+            BotAvatar(bot: data.bot, size: BotListRowMetrics.avatarSize, status: data.badgeState)
         } titleAccessory: {
             if let agent = data.agent {
                 AgentBrandIcon(agent: agent, size: BotListRowMetrics.agentIconSize)

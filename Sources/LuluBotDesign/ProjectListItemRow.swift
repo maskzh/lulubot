@@ -2,8 +2,9 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// iOS 项目 Tab 列表行（与 Bot 列表同为 `.plain` 通栏行）：名称与时间、最紧要会话动态、态势计数与成员头像组
-public struct ProjectListItemRow: View {
+/// iOS 项目 Tab 列表行（与 Bot 列表同为 `.plain` 通栏行）：名称与时间、最紧要会话动态、态势计数与成员头像组；
+/// 按展示数据判等，后台推送时未变化的行跳过重建
+public struct ProjectListItemRow: View, Equatable {
     let data: ProjectListItemData
     /// 多服务器且未按单服筛选时展示在元信息末尾的服务器名
     let serverName: String?
