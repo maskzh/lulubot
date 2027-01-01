@@ -80,8 +80,9 @@ iPhone / Mac ──tailnet / wss──▶ lulubot server（进程内 tsnet 节�
 LuluBotiOS ──明文──▶ 127.0.0.1:<转发口>（App 内 tsnet）──tailnet / TLS──▶ lulubot.<tailnet>.ts.net:443
 ```
 
-- **静态库**：`Tools/tailnet/mobile` 用 `-buildmode=c-archive` 编成 `LuluBotTailnet.xcframework`（真机 + 模拟器 arm64，各约 25 MB，`scripts/build-ios-tailnet.sh` 构建，不入库）。导出 `LuluTailnetStart / Stop / Logout / Status / Proxy / Free`；与 Mac 辅助进程共用 `Tools/tailnet/node`（状态、登录监听、双向转发、回环转发口）。
+- **静态库**：`Tools/tailnet/mobile` 用 `-buildmode=c-archive` 编成 `LuluBotTailnet.xcframework`（真机 + 模拟器 arm64，各约 25 MB，`scripts/build-ios-tailnet.sh` 构建，不入库）。导出 `LuluTailnetStart / Stop / Logout / Status / Proxy / ResetProxies / NetworkChanged / Peers / Free`；与 Mac 辅助进程共用 `Tools/tailnet/node`（状态、登录监听、双向转发、回环转发口）。
 - **接入**：`FrameConnection.tunnel` 改道——开启后连 tailnet 地址（`*.ts.net`、100.64.0.0/10，`EngineEndpoint.isTailnetHost`）先向静态库要一个回环转发口再明文连它，加密地址由转发口完成 TLS（按域名校验证书）；其余地址直连。
+- **网络切换**：App 不是 VPN 扩展，节点自己感知不到 WiFi / 蜂窝互切。`BuiltInTailnet` 用 `NWPathMonitor` 监听系统路径，默认网卡变化或断网恢复时（判定在 `TailnetPathTracker`）调用 `LuluTailnetNetworkChanged`：与官方 iOS 客户端一样调用 `netmon.UpdateLastKnownDefaultRouteInterface` 并 `InjectEvent`（`node.NotifyNetworkChange`），节点重绑 UDP、重连控制面与 DERP；同时关掉旧网络上的回环转发口，随后重连全部 server 连接。
 - **状态**：`TailnetStatus(statusLine:)` 解析与卡片文案在 `LuluBotCore`，「连接」各行在 `LuluBotDesign`（`TailnetConnectionRows`），Mac 与 iOS 共用；iOS 状态变化写系统日志（category `tailnet`）。
 - **界面**（服务器设置）：节点卡片、「使用内置 Tailscale」、机器名（默认「设备名-lulubot」）、连接、退出登录。
 - **限制**：分享扩展是独立进程，用不了 App 内的节点，仍直连。

@@ -232,3 +232,23 @@ public struct TailnetNodeInfo: Codable, Equatable, Sendable {
         self.peerCount = peerCount
     }
 }
+
+/// iOS 内置节点的网络路径跟踪：默认网卡切换（WiFi / 蜂窝互切）或断网后恢复时，需要通知节点重绑网卡
+public struct TailnetPathTracker: Sendable {
+    private var lastInterface: String?
+    private var wasSatisfied = false
+    private var hasBaseline = false
+
+    public init() {}
+
+    /// 记录一次系统路径更新，返回需要通知节点的新默认网卡名；首次路径只作基准，无需通知时返回 nil
+    public mutating func update(isSatisfied: Bool, interfaceName: String?) -> String? {
+        defer { wasSatisfied = isSatisfied }
+        guard isSatisfied, let interfaceName else { return nil }
+        let isFirst = !hasBaseline
+        let changed = interfaceName != lastInterface || !wasSatisfied
+        hasBaseline = true
+        lastInterface = interfaceName
+        return !isFirst && changed ? interfaceName : nil
+    }
+}
