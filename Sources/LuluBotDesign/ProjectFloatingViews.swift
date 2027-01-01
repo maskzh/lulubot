@@ -2,12 +2,16 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目信息（共享）：原生分组表单展示项目信息、成员（头像、名称、角色徽标与移除）、添加成员与归档预检 → 原生确认弹窗 → 确认归档
+/// 项目信息（共享）：原生分组表单展示项目信息、成员（头像、名称、角色徽标与移除）、添加成员与归档预检 → 原生确认弹窗 → 确认归档；项目可二次确认后完整删除（未归档的先停止运行中的会话）
 public struct ProjectInfoView: View {
     let session: EngineSession
     let projectId: String
     let onOpenThread: ((String) -> Void)?
+    /// 项目删除成功后的回调（宿主据此关闭信息页）
+    let onDeleted: (() -> Void)?
     @State private var pendingArchive: ProjectResult?
+    @State private var isConfirmingDelete = false
+    @State private var isDeleting = false
     @State private var isPrechecking = false
     /// 添加成员列表是否展开（默认折叠）
     @State private var isAddMembersExpanded = false
@@ -19,11 +23,13 @@ public struct ProjectInfoView: View {
     public init(
         session: EngineSession,
         projectId: String,
-        onOpenThread: ((String) -> Void)? = nil
+        onOpenThread: ((String) -> Void)? = nil,
+        onDeleted: (() -> Void)? = nil
     ) {
         self.session = session
         self.projectId = projectId
         self.onOpenThread = onOpenThread
+        self.onDeleted = onDeleted
     }
 
     private var mirror: EngineMirror { session.mirror }
@@ -45,6 +51,15 @@ public struct ProjectInfoView: View {
             }
             Button(L("取消", "Cancel"), role: .cancel) { pendingArchive = nil }
         } message: { Text(ProjectArchivePrompt.message(for: $0)) }
+        .alert(
+            L("删除项目？", "Delete Project?"),
+            isPresented: $isConfirmingDelete
+        ) {
+            Button(L("删除", "Delete"), role: .destructive) { deleteProject() }
+            Button(L("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("项目的会话、看板、项目角色与记忆将被永久删除，无法恢复；项目绑定的本地目录不受影响。", "The project's sessions, board, roles and memory will be permanently deleted. The bound local folder is not affected."))
+        }
         .alert(
             L("更换负责人？", "Change Lead?"),
             isPresented: Binding(get: { pendingLeadChange != nil }, set: { if !$0 { pendingLeadChange = nil } }),
@@ -69,6 +84,30 @@ public struct ProjectInfoView: View {
             defer { isPrechecking = false }
             guard let result = await session.precheckArchiveProject(projectId: projectId), !result.archived else { return }
             pendingArchive = result
+        }
+    }
+
+    /// 项目删除入口：独立分组，紧跟在归档分组下方；未归档项目删除时会先停止运行中的会话
+    private func deleteSection(_ project: Project) -> some View {
+        Section {
+            Button(role: .destructive) { isConfirmingDelete = true } label: {
+                Label(L("删除项目", "Delete Project"), systemImage: "trash")
+            }
+            .buttonStyle(.plain)
+            .disabled(isDeleting)
+        } footer: {
+            if project.status != .archived {
+                Text(L("未归档的项目删除时，运行中的会话会被立即停止。", "Running sessions are stopped immediately when deleting a project that is not archived."))
+            }
+        }
+    }
+
+    private func deleteProject() {
+        guard !isDeleting else { return }
+        isDeleting = true
+        Task { @MainActor in
+            defer { isDeleting = false }
+            if await session.deleteProject(projectId: projectId) { onDeleted?() }
         }
     }
 
@@ -102,6 +141,7 @@ public struct ProjectInfoView: View {
             membersSection(project)
             ProjectScheduleSectionView(session: session, project: project, onOpenThread: onOpenThread)
             archiveSection(project)
+            deleteSection(project)
         }
         #if os(macOS)
         .formStyle(.grouped)

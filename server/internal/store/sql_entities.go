@@ -63,7 +63,6 @@ func (s *SQLStore) UpsertBot(bot protocol.Bot) error {
 	return nil
 }
 func deleteBotRowsTx(tx *sql.Tx, id string) (DeletedBot, *string, error) {
-	var result DeletedBot
 	var avatarToRemove *string
 	var body string
 	err := tx.QueryRow(`SELECT body FROM bots WHERE id=?`, id).Scan(&body)
@@ -91,26 +90,66 @@ func deleteBotRowsTx(tx *sql.Tx, id string) (DeletedBot, *string, error) {
 	if err != nil {
 		return DeletedBot{}, nil, err
 	}
-	if err := deleteByIDSet(tx, "surfaces", "id", surfaceIDs); err != nil {
-		return DeletedBot{}, nil, err
-	}
-	if err := deleteByIDSet(tx, "tasks", "id", taskIDs); err != nil {
-		return DeletedBot{}, nil, err
-	}
-	if _, err := tx.Exec(`DELETE FROM read_cursors WHERE thread_id=? OR thread_id IN (SELECT id FROM threads WHERE bot_id=?)`, id, id); err != nil {
-		return DeletedBot{}, nil, err
-	}
-	if _, err := tx.Exec(`DELETE FROM schedules WHERE bot_id=?`, id); err != nil {
-		return DeletedBot{}, nil, err
-	}
-	if _, err := tx.Exec(`DELETE FROM threads WHERE bot_id=?`, id); err != nil {
+	result := DeletedBot{ThreadIDs: threadIDs, TaskIDs: taskIDs, SurfaceIDs: surfaceIDs, ScheduleIDs: scheduleIDs}
+	// 主会话 ID 等于 Bot ID，已读游标按 Bot ID 一并清理
+	if err := deleteCollectedRowsTx(tx, result, id); err != nil {
 		return DeletedBot{}, nil, err
 	}
 	if _, err := tx.Exec(`DELETE FROM bots WHERE id=?`, id); err != nil {
 		return DeletedBot{}, nil, err
 	}
-	result = DeletedBot{ThreadIDs: threadIDs, TaskIDs: taskIDs, SurfaceIDs: surfaceIDs, ScheduleIDs: scheduleIDs}
 	return result, avatarToRemove, nil
+}
+
+// deleteCollectedRowsTx 按收集到的 ID 删除卡片、任务、已读游标、定时任务与会话行（顺序满足外键约束）。
+func deleteCollectedRowsTx(tx *sql.Tx, r DeletedBot, extraCursorIDs ...string) error {
+	if err := deleteByIDSet(tx, "surfaces", "id", r.SurfaceIDs); err != nil {
+		return err
+	}
+	if err := deleteByIDSet(tx, "tasks", "id", r.TaskIDs); err != nil {
+		return err
+	}
+	if err := deleteByIDSet(tx, "read_cursors", "thread_id", append(append([]string(nil), r.ThreadIDs...), extraCursorIDs...)); err != nil {
+		return err
+	}
+	if err := deleteByIDSet(tx, "schedules", "id", r.ScheduleIDs); err != nil {
+		return err
+	}
+	return deleteByIDSet(tx, "threads", "id", r.ThreadIDs)
+}
+
+// deleteProjectRowsTx 删除项目行及其会话、任务、卡片、定时任务与看板数据（投递台账随会话与看板外键级联）。
+func deleteProjectRowsTx(tx *sql.Tx, projectID string) (DeletedBot, error) {
+	threadIDs, err := queryStrings(tx, `SELECT id FROM threads WHERE project_id=? ORDER BY ord ASC`, projectID)
+	if err != nil {
+		return DeletedBot{}, err
+	}
+	taskIDs, err := queryStrings(tx, `SELECT id FROM tasks WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?) ORDER BY seq ASC`, projectID)
+	if err != nil {
+		return DeletedBot{}, err
+	}
+	surfaceIDs, err := queryStrings(tx, `SELECT id FROM surfaces WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?) OR archived_task_id IN (SELECT id FROM tasks WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)) ORDER BY ord ASC`, projectID, projectID)
+	if err != nil {
+		return DeletedBot{}, err
+	}
+	scheduleIDs, err := queryStrings(tx, `SELECT id FROM schedules WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?) ORDER BY ord ASC`, projectID)
+	if err != nil {
+		return DeletedBot{}, err
+	}
+	result := DeletedBot{ThreadIDs: threadIDs, TaskIDs: taskIDs, SurfaceIDs: surfaceIDs, ScheduleIDs: scheduleIDs}
+	if err := deleteCollectedRowsTx(tx, result); err != nil {
+		return DeletedBot{}, err
+	}
+	for _, stmt := range []string{
+		`DELETE FROM board_deliveries WHERE board_key=?`,
+		`DELETE FROM board_state WHERE board_key=?`,
+		`DELETE FROM projects WHERE id=?`,
+	} {
+		if _, err := tx.Exec(stmt, projectID); err != nil {
+			return DeletedBot{}, err
+		}
+	}
+	return result, nil
 }
 func (s *SQLStore) DeleteBotWithResult(id string) (DeletedBot, error) {
 	var result DeletedBot
@@ -142,6 +181,25 @@ func (t *taskTxImpl) DeleteBotWithResult(id string) (r1 DeletedBot, retErr error
 		return DeletedBot{}, err
 	}
 	deleted, _, err := deleteBotRowsTx(t.tx, id)
+	if err != nil {
+		return DeletedBot{}, err
+	}
+	t.result.DeletedBot = &deleted
+	for _, tid := range deleted.TaskIDs {
+		t.recordDelete(tid)
+	}
+	for _, thID := range deleted.ThreadIDs {
+		delete(t.touchedThread, thID)
+	}
+	t.changed = true
+	return deleted, nil
+}
+func (t *taskTxImpl) DeleteProjectWithResult(projectID string) (r1 DeletedBot, retErr error) {
+	defer func() { t.latch(retErr) }()
+	if err := t.s.runTxOpHook("delete_project"); err != nil {
+		return DeletedBot{}, err
+	}
+	deleted, err := deleteProjectRowsTx(t.tx, projectID)
 	if err != nil {
 		return DeletedBot{}, err
 	}

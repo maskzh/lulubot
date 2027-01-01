@@ -139,6 +139,8 @@ public enum EngineRequest: Sendable {
     case removeProjectMember(projectId: String, botId: String)
     /// 归档项目：`confirm` 为空 / false 时只返回阻塞项与 `needsConfirm`，true 时执行安全归档，应答 `.project`
     case archiveProject(projectId: String, confirm: Bool? = nil)
+    /// 完整删除项目（未归档的先归档；服务端级联清理会话、看板、角色 Bot 与项目数据，不可恢复）
+    case deleteProject(projectId: String)
 
     /// 设置话题的置顶状态（置顶状态仍落盘在 Bot 上，协议按话题寻址）
     case setConversationPinned(threadId: String, pinned: Bool)

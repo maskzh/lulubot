@@ -21,7 +21,8 @@ struct ProjectInfoSheet: View {
                 onOpenThread: { threadId in
                     onClose()
                     onOpenThread(threadId)
-                }
+                },
+                onDeleted: onClose
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

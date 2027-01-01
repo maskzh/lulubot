@@ -158,7 +158,8 @@ struct BotListView: View {
                     onOpenThread: { threadId in
                         projectInfoTarget = nil
                         onOpenProjectThread(target.connection, target.projectId, threadId)
-                    }
+                    },
+                    onDeleted: { projectInfoTarget = nil }
                 )
                 .navigationTitle(L("项目信息", "Project Info"))
                 .navigationBarTitleDisplayMode(.inline)

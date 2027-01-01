@@ -233,6 +233,8 @@ const (
 	MethodRemoveProjectMember = "removeProjectMember"
 	// MethodArchiveProject 预检并确认归档项目方法。
 	MethodArchiveProject = "archiveProject"
+	// MethodDeleteProject 完整删除项目方法（未归档的先归档再删除）。
+	MethodDeleteProject = "deleteProject"
 )
 
 // 客户端平台标识常量（用于 updateClientPresence 上报与 Bark 智能抑制）。

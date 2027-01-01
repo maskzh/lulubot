@@ -58,6 +58,17 @@ extension EngineSession {
         )
     }
 
+    /// 删除项目（未归档的服务端先归档再级联清理，不可恢复）；成功返回 true
+    public func deleteProject(projectId: String) async -> Bool {
+        do {
+            _ = try await request(.deleteProject(projectId: projectId))
+            return true
+        } catch {
+            toast = "\(L("删除项目失败", "Failed to delete project"))：\(error.localizedDescription)"
+            return false
+        }
+    }
+
     /// 在项目内为指定成员新建话题（显式创建，保留给 CLI / 测试使用）
     public func createProjectThread(botId: String, projectId: String, title: String? = nil, targetDir: String? = nil) async -> BotThread? {
         await createThread(botId: botId, title: title, targetDir: targetDir, projectId: projectId)

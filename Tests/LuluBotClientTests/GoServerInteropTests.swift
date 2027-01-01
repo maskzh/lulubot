@@ -740,6 +740,12 @@ struct GoServerInteropTests {
         let secondArchivedAt = try #require(archivedAgain.project.archivedAt)
         #expect(abs(firstArchivedAt.timeIntervalSince(secondArchivedAt)) < 1)
 
+        // 完整删除已归档项目：项目与项目话题从镜像消失，长期 Bot 私聊保留
+        #expect(await projectSession.deleteProject(projectId: createdProject.id))
+        #expect(try await waitUntil { projectSession.mirror.project(id: createdProject.id) == nil })
+        #expect(try await waitUntil { projectSession.mirror.thread(id: projectThread.id) == nil })
+        #expect(projectSession.mirror.thread(id: privateThread.id) != nil)
+
         // 14. shutdownServer 真正发出 .shutdown 并优雅退出 Go Server 进程（回归验证 isStopped 不再吞掉 .shutdown）
         await unixClient.shutdownServer()
         wsClient.stop()

@@ -720,6 +720,16 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		}
 		return replyPtr(protocol.EngineReply{Kind: protocol.ReplyKindProject, Project: &result}), transport.StopReasonNone
 
+	case protocol.MethodDeleteProject:
+		var params deleteProjectParams
+		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.ProjectID) == "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "deleteProject 缺少有效 projectId")), transport.StopReasonNone
+		}
+		if err := e.deleteProject(params); err != nil {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone
+		}
+		return replyPtr(protocol.OKReply()), transport.StopReasonNone
+
 	case protocol.MethodDeleteArtifact:
 		var params struct {
 			ID string `json:"id"`

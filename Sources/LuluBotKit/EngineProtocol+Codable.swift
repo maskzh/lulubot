@@ -77,6 +77,7 @@ extension EngineRequest: Codable {
         case inviteProjectMember
         case removeProjectMember
         case archiveProject
+        case deleteProject
         case runScheduleNow
         case toggleScheduleEnabled
         case deleteSchedule
@@ -337,6 +338,9 @@ extension EngineRequest: Codable {
             var p = try begin(.archiveProject)
             try p.encode(projectId, forKey: .projectId)
             try p.encodeIfPresent(confirm, forKey: .confirm)
+        case .deleteProject(let projectId):
+            var p = try begin(.deleteProject)
+            try p.encode(projectId, forKey: .projectId)
         case .setConversationPinned(let threadId, let pinned):
             var p = try begin(.setConversationPinned)
             try p.encode(threadId, forKey: .threadId)
@@ -598,6 +602,8 @@ extension EngineRequest: Codable {
                 projectId: try p.decode(String.self, forKey: .projectId),
                 confirm: try p.decodeIfPresent(Bool.self, forKey: .confirm)
             )
+        case .deleteProject:
+            return .deleteProject(projectId: try p.decode(String.self, forKey: .projectId))
         case .setConversationPinned:
             return .setConversationPinned(
                 threadId: try p.decode(String.self, forKey: .threadId),

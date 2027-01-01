@@ -288,7 +288,7 @@ var workerAllowedEngineCalls = map[string]bool{
 
 // allowedSpawnFuncs e.spawn 白名单函数。
 var allowedSpawnFuncs = map[string]bool{
-	"New": true, "deleteBot": true, "kickThreadWorkerLocked": true, "launchStartupReconcile": true,
+	"New": true, "deleteBot": true, "deleteProject": true, "kickThreadWorkerLocked": true, "launchStartupReconcile": true,
 	"retryConfirmQuery": true, "retryInterruptQuery": true, "forwardReplyToIMIfNeededLocked": true,
 	"forwardFailureToIMIfNeededLocked": true, "sendNewSurfaceToIMAsync": true, "patchSurfaceToIMAsync": true,
 	"SubagentStart": true, "SubagentStop": true, "stopSubagent": true, "reclaimIdleSessionsLocked": true,

@@ -125,6 +125,7 @@ struct ProjectClientTests {
             (.inviteProjectMember(projectId: "prj-1", botId: "bot-2"), "inviteProjectMember", ["projectId": "prj-1", "botId": "bot-2"]),
             (.removeProjectMember(projectId: "prj-1", botId: "bot-2"), "removeProjectMember", ["projectId": "prj-1", "botId": "bot-2"]),
             (.archiveProject(projectId: "prj-1", confirm: true), "archiveProject", ["projectId": "prj-1", "confirm": true]),
+            (.deleteProject(projectId: "prj-1"), "deleteProject", ["projectId": "prj-1"]),
             (.createThread(botId: "bot-1", title: "话题", projectId: "prj-1"), "createThread", ["botId": "bot-1", "title": "话题", "projectId": "prj-1"])
         ]
         for (request, method, expected) in cases {
@@ -600,6 +601,7 @@ private extension EngineRequest {
         case .inviteProjectMember: return "inviteProjectMember"
         case .removeProjectMember: return "removeProjectMember"
         case .archiveProject: return "archiveProject"
+        case .deleteProject: return "deleteProject"
         case .createThread: return "createThread"
         case .reopenThread: return "reopenThread"
         case .listClosedThreads: return "listClosedThreads"

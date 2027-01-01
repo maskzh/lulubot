@@ -13,6 +13,7 @@ type TaskTx interface {
 	UpsertBot(bot protocol.Bot) error
 	UpsertProject(project protocol.Project) error
 	DeleteBotWithResult(id string) (DeletedBot, error)
+	DeleteProjectWithResult(projectID string) (DeletedBot, error)
 	UpsertThread(thread protocol.Thread) error
 	PurgeBotStateForOverwrite(botID string) error
 	PutSurface(surface protocol.BotSurface, archivedTaskID *string) error
@@ -66,6 +67,7 @@ type TaskCommitResult struct {
 	DeletedBot        *DeletedBot
 }
 
+// DeletedBot 级联删除（Bot 或项目）移除的实体 ID 集合。
 type DeletedBot struct {
 	CommitSeq   uint64
 	ThreadIDs   []string

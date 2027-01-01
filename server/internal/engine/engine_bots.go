@@ -440,36 +440,15 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 	var sharedMemoryWithOther bool
 	if !e.doSync(func() {
 		for _, thID := range removeThreadIDs {
-			if at := e.activeAttempts[thID]; at != nil && at.cancel != nil {
-				at.cancel()
-			}
-			delete(e.activeAttempts, thID)
-			delete(e.workers, thID)
-			e.notifyThreadStoppedLocked(thID, 0, nil)
-			delete(e.threadStatuses, thID)
-			e.clearThreadProgressLocked(thID)
-			delete(e.subagentsByThread, thID)
-			delete(e.sessionTitles, thID)
-			delete(e.readCursors, thID)
-			delete(e.topicArchives, thID)
-			delete(e.activeMainScheduleIDs, thID)
-			e.turnState.cancelPostReplyGrace(thID)
-			e.turnState.cancelSettle(thID)
+			e.forgetThreadRuntimeLocked(thID)
 		}
 		e.applyDeletedBotEntitiesLocked(target.ID, deleted, removeThreadIDs)
 		delete(e.botModels, target.ID)
 		delete(e.botUsages, target.ID)
 		e.broadcastLocked(protocol.EventBots, protocol.BotsEventData{Bots: e.bots})
-		e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: removeThreadIDs})
-		e.broadcastLocked(protocol.EventSurfaces, protocol.SurfacesEventData{Surfaces: e.surfaces})
-		e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
 		e.broadcastLocked(protocol.EventBotModels, protocol.BotModelsEventData{BotModels: copyMap(e.botModels)})
 		e.broadcastLocked(protocol.EventBotUsages, protocol.BotUsagesEventData{BotUsages: copyMap(e.botUsages)})
-		e.broadcastReadCursorsLocked()
-		e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
-		e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
-		e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByThread: copySubagentsMap(e.subagentsByThread)})
-		e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
+		e.broadcastDeletedThreadsLocked(removeThreadIDs)
 
 		targetWorkspace := filepath.Clean(target.WorkspacePath)
 		targetNamespace := strings.TrimSpace(target.MemoryNamespace)
@@ -510,22 +489,46 @@ func (e *Engine) deleteBot(bot protocol.Bot, purgeData bool) error {
 	return nil
 }
 
-// applyDeletedBotEntitiesLocked 按 DeletedBot 结果同步清理内存实体与项目成员。
-func (e *Engine) applyDeletedBotEntitiesLocked(botID string, deleted store.DeletedBot, threadIDs []string) {
-	bots := make([]protocol.Bot, 0, len(e.bots))
-	for _, b := range e.bots {
-		if b.ID != botID {
-			bots = append(bots, b)
-		}
+// forgetThreadRuntimeLocked 清理已删除会话在内存里的运行态（取消执行、状态、进度、子 Agent 与游标）。
+func (e *Engine) forgetThreadRuntimeLocked(thID string) {
+	if at := e.activeAttempts[thID]; at != nil && at.cancel != nil {
+		at.cancel()
 	}
-	e.bots = bots
+	delete(e.activeAttempts, thID)
+	delete(e.workers, thID)
+	e.notifyThreadStoppedLocked(thID, 0, nil)
+	delete(e.threadStatuses, thID)
+	e.clearThreadProgressLocked(thID)
+	delete(e.subagentsByThread, thID)
+	delete(e.sessionTitles, thID)
+	delete(e.readCursors, thID)
+	delete(e.topicArchives, thID)
+	delete(e.activeMainScheduleIDs, thID)
+	e.turnState.cancelPostReplyGrace(thID)
+	e.turnState.cancelSettle(thID)
+}
+
+// broadcastDeletedThreadsLocked 广播会话移除后受影响的会话、卡片、定时任务与运行态快照。
+func (e *Engine) broadcastDeletedThreadsLocked(removedThreadIDs []string) {
+	e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: removedThreadIDs})
+	e.broadcastLocked(protocol.EventSurfaces, protocol.SurfacesEventData{Surfaces: e.surfaces})
+	e.broadcastLocked(protocol.EventSchedules, protocol.SchedulesEventData{Schedules: e.schedules})
+	e.broadcastReadCursorsLocked()
+	e.broadcastLocked(protocol.EventThreadStatuses, protocol.ThreadStatusesEventData{ThreadStatuses: copyMap(e.threadStatuses)})
+	e.broadcastLocked(protocol.EventThreadActivities, protocol.ThreadActivitiesEventData{ThreadActivities: copyMap(e.threadActivities)})
+	e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByThread: copySubagentsMap(e.subagentsByThread)})
+	e.broadcastLocked(protocol.EventSessionTitles, protocol.SessionTitlesEventData{SessionTitles: copyMap(e.sessionTitles)})
+}
+
+// removeDeletedEntitiesLocked 按级联删除结果清理内存里的会话、卡片与定时任务；botID 非空时同时清掉该 Bot 名下的残留。
+func (e *Engine) removeDeletedEntitiesLocked(botID string, deleted store.DeletedBot, threadIDs []string) {
 	threadSet := make(map[string]struct{}, len(threadIDs))
 	for _, id := range threadIDs {
 		threadSet[id] = struct{}{}
 	}
 	threads := make([]protocol.Thread, 0, len(e.threads))
 	for _, th := range e.threads {
-		if _, gone := threadSet[th.ID]; !gone && th.BotID != botID {
+		if _, gone := threadSet[th.ID]; !gone && (botID == "" || th.BotID != botID) {
 			threads = append(threads, th)
 		}
 	}
@@ -536,7 +539,7 @@ func (e *Engine) applyDeletedBotEntitiesLocked(botID string, deleted store.Delet
 	}
 	surfaces := make([]protocol.BotSurface, 0, len(e.surfaces))
 	for _, sf := range e.surfaces {
-		if _, gone := surfaceSet[sf.ID]; gone || sf.BotID == botID {
+		if _, gone := surfaceSet[sf.ID]; gone || (botID != "" && sf.BotID == botID) {
 			continue
 		}
 		surfaces = append(surfaces, sf)
@@ -548,15 +551,24 @@ func (e *Engine) applyDeletedBotEntitiesLocked(botID string, deleted store.Delet
 	}
 	schedules := make([]protocol.BotSchedule, 0, len(e.schedules))
 	for _, sc := range e.schedules {
-		if _, gone := scheduleSet[sc.ID]; gone || sc.BotID == botID {
+		if _, gone := scheduleSet[sc.ID]; gone || (botID != "" && sc.BotID == botID) {
 			continue
 		}
 		schedules = append(schedules, sc)
 	}
 	e.schedules = schedules
-	for _, thID := range threadIDs {
-		delete(e.readCursors, thID)
+}
+
+// applyDeletedBotEntitiesLocked 按 DeletedBot 结果同步清理内存实体与项目成员。
+func (e *Engine) applyDeletedBotEntitiesLocked(botID string, deleted store.DeletedBot, threadIDs []string) {
+	bots := make([]protocol.Bot, 0, len(e.bots))
+	for _, b := range e.bots {
+		if b.ID != botID {
+			bots = append(bots, b)
+		}
 	}
+	e.bots = bots
+	e.removeDeletedEntitiesLocked(botID, deleted, threadIDs)
 	projectsChanged := false
 	for i := range e.projects {
 		project := cloneProject(e.projects[i])
