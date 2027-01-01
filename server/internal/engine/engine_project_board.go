@@ -30,6 +30,18 @@ const (
 	projectBoardStateWorkingLabel = "工作中"
 	// projectBoardStateIdleLabel 空闲会话状态标签。
 	projectBoardStateIdleLabel = "空闲"
+	// projectBoardEndedThreadLimit 态势快照最多展示的最近已结束会话条数。
+	projectBoardEndedThreadLimit = 3
+	// projectBoardSnapshotEndedHeader 态势快照「最近已结束」分节标题。
+	projectBoardSnapshotEndedHeader = "最近已结束："
+	// projectBoardEndedDoneLabel 已结束会话最后一个任务已完成时的结果标签。
+	projectBoardEndedDoneLabel = "已完成"
+	// projectBoardEndedAbortedLabel 已结束会话最后一个任务被取消（关闭时仍有未做完的活）时的结果标签。
+	projectBoardEndedAbortedLabel = "已中止"
+	// projectBoardEndedFailedLabel 已结束会话最后一个任务失败时的结果标签。
+	projectBoardEndedFailedLabel = "失败"
+	// projectBoardEndedClosedLabel 已结束会话没有任务可判断结果时的标签。
+	projectBoardEndedClosedLabel = "已关闭"
 	// projectBoardSnapshotThreadLimit 冷启动态势快照最多展示的开放会话条数。
 	projectBoardSnapshotThreadLimit = 15
 	// projectBoardSnapshotNoteLimit 冷启动态势快照最多展示的最近协作要点条数。
@@ -63,6 +75,55 @@ const (
 	// threadBoardStateIdle 空闲。
 	threadBoardStateIdle
 )
+
+// endedThreadOutcomeLocked 按会话最后一个任务的状态派生结束结果标签（关闭会取消未做完的任务，故已取消即中止）。
+// 已关闭会话的任务不在内存窗口里，只对最多 projectBoardEndedThreadLimit 条展示行回查存储。
+func (e *Engine) endedThreadOutcomeLocked(threadID string) string {
+	records, err := e.store.LoadThreadTasksWithSeq(threadID)
+	if err != nil || len(records) == 0 {
+		return projectBoardEndedClosedLabel
+	}
+	// 记录按创建时间倒序，首条即最后一个任务
+	switch records[0].Task.Status {
+	case protocol.TaskStatusCompleted:
+		return projectBoardEndedDoneLabel
+	case protocol.TaskStatusCancelled:
+		return projectBoardEndedAbortedLabel
+	case protocol.TaskStatusFailed:
+		return projectBoardEndedFailedLabel
+	default:
+		return projectBoardEndedClosedLabel
+	}
+}
+
+// projectEndedThreadLinesLocked 派生指定观察者可见的最近已结束会话行（与开放会话同一可见性：Lead 看全部，成员只看自己的；不含主会话与定时任务会话）。
+func (e *Engine) projectEndedThreadLinesLocked(project protocol.Project, viewerBotID string, now time.Time) []string {
+	isLead := viewerBotID == project.LeadBotID
+	ended := make([]protocol.Thread, 0)
+	for _, th := range e.threads {
+		if ptrValue(th.ProjectID) != project.ID || th.IsOpen() || th.Kind == protocol.ThreadKindDefault || th.Kind == protocol.ThreadKindSchedule {
+			continue
+		}
+		if isLead || th.BotID == viewerBotID {
+			ended = append(ended, th)
+		}
+	}
+	sort.SliceStable(ended, func(i, j int) bool {
+		if !ended[i].UpdatedAt.Equal(ended[j].UpdatedAt) {
+			return ended[i].UpdatedAt.After(ended[j].UpdatedAt.Time)
+		}
+		return ended[i].ID < ended[j].ID
+	})
+	if len(ended) > projectBoardEndedThreadLimit {
+		ended = ended[:projectBoardEndedThreadLimit]
+	}
+	lines := make([]string, 0, len(ended))
+	for _, th := range ended {
+		lines = append(lines, fmt.Sprintf("- [%s] %s｜%s｜%s｜%s",
+			e.endedThreadOutcomeLocked(th.ID), th.Title, e.botNameByID(th.BotID), th.ID, formatBoardRelativeTime(now, th.UpdatedAt.Time)))
+	}
+	return lines
+}
 
 func (e *Engine) projectBoardCallerLocked(caller mcp.Caller) (protocol.Thread, protocol.Project, error) {
 	th, _, ok := e.findThreadLocked(caller.ThreadID)
@@ -312,6 +373,7 @@ func (b *engineMCPBackend) BoardSnapshot(_ context.Context, caller mcp.Caller) (
 			ThreadLimit: projectBoardThreadLimit,
 			MaxRunes:    maxBoardEnvelopeRunes,
 			OverflowFmt: projectBoardToolOverflowFmt,
+			EndedLines:  b.eng.projectEndedThreadLinesLocked(project, caller.Bot.ID, now),
 		})
 
 		lastRead, maxSeq := state.ReadSeqByThread[th.ID], state.ReadSeqByThread[th.ID]
@@ -374,6 +436,8 @@ type projectSnapshotRenderConfig struct {
 	EscapeClosing bool
 	// OverflowFmt 会话超出展示上限时的省略提示格式（%d 为数量）。
 	OverflowFmt string
+	// EndedLines 最近已结束会话行（已带结果标签），排在协作要点之后（预算不足时最先被省略），首行放不下则整段省略。
+	EndedLines []string
 }
 
 // renderProjectSnapshotBody 公共态势渲染：按配置拼装标题、开放会话与最近协作要点，严格控制字符预算。
@@ -473,6 +537,25 @@ func renderProjectSnapshotBody(header string, threads []projectBoardThreadLine, 
 			}
 		}
 	}
+	if len(cfg.EndedLines) > 0 {
+		endedHeader := formatLine(projectBoardSnapshotEndedHeader, 0)
+		headerCost := lineCost(endedHeader)
+		firstLine := formatLine(cfg.EndedLines[0], cfg.LineRunes)
+		// 标题与首行必须一起放得下才输出，避免只剩光秃秃的标题
+		if cfg.MaxRunes <= 0 || used+headerCost+1+utf8.RuneCountInString(firstLine) <= cfg.MaxRunes {
+			lines = append(lines, endedHeader)
+			used += headerCost
+			for _, raw := range cfg.EndedLines {
+				line := formatLine(raw, cfg.LineRunes)
+				cost := lineCost(line)
+				if cfg.MaxRunes > 0 && used+cost > cfg.MaxRunes {
+					break
+				}
+				lines = append(lines, line)
+				used += cost
+			}
+		}
+	}
 	body := strings.Join(lines, "\n")
 	// 兜底保证正文严格不超过预算（防止单行标题本身超长）
 	if cfg.MaxRunes > 0 && utf8.RuneCountInString(body) > cfg.MaxRunes {
@@ -568,6 +651,7 @@ func (e *Engine) projectBoardSnapshotSectionLocked(project protocol.Project, rec
 		MaxRunes:      bodyBudget,
 		EscapeClosing: true,
 		OverflowFmt:   projectBoardSnapshotOverflowFmt,
+		EndedLines:    e.projectEndedThreadLinesLocked(project, recipient.ID, now),
 	})
 	return envelope.FormatElement(boardSnapshotTag, attrs, body)
 }
