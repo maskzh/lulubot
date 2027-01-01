@@ -3,28 +3,8 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 首页搜索范围：各 Tab 只搜自己的内容
-enum HomeSearchScope {
-    /// 对话 Tab：搜单聊与群聊消息
-    case chats
-    /// 项目 Tab：搜活跃项目名与项目会话消息
-    case projects
-    /// 制品 Tab：搜制品
-    case artifacts
-
-    /// 搜索框占位文案
-    var placeholder: String {
-        switch self {
-        case .chats: L("搜索对话", "Search Chats")
-        case .projects: L("搜索项目", "Search Projects")
-        case .artifacts: L("搜索制品", "Search Artifacts")
-        }
-    }
-}
-
-/// 首页搜索结果：按所在 Tab 的范围搜索对话消息、项目（含项目会话消息）或制品，点击结果直接定位消息、进入项目或预览制品
+/// 首页搜索 Tab：对活跃项目、制品、对话消息与项目会话消息统一搜索，点击结果直接进入项目、制品或定位消息
 struct HomeSearchView: View {
-    let scope: HomeSearchScope
     @Bindable var state: MobileState
     @Bindable var filter: HomeFilterState
     @Bindable var search: HomeSearchModel<ConversationModels>
@@ -33,23 +13,19 @@ struct HomeSearchView: View {
     let onOpenProject: (ServerConnection<ConversationModels>, String) -> Void
     let onOpenArtifact: (ArtifactEntry<ConversationModels>) -> Void
 
+    /// 搜索框占位文案
+    static let placeholder = L("搜索对话、项目与制品", "Search Chats, Projects & Artifacts")
+
     private var connections: [ServerConnection<ConversationModels>] { state.connections }
+    private var activeServerFilterId: String? { filter.activeServerId(in: connections) }
 
     var body: some View {
         let trimmedQuery = search.trimmedQuery
         let isSearchActive = search.isSearchActive
-        let projects = scope == .projects ? search.matchedProjects : []
-        let artifacts = scope == .artifacts ? search.matchedArtifacts : []
-        let resultGroups = switch scope {
-        case .chats: search.messageGroups
-        case .projects: search.projectMessageGroups
-        case .artifacts: [MessageSearchGroup]()
-        }
-        let isAwaitingResults = switch scope {
-        case .chats: search.isAwaitingMessageResults
-        case .projects: search.isAwaitingProjectMessageResults
-        case .artifacts: false
-        }
+        let projects = search.matchedProjects
+        let artifacts = search.matchedArtifacts
+        let resultGroups = search.messageGroups + search.projectMessageGroups
+        let isAwaitingResults = search.isAwaitingMessageResults || search.isAwaitingProjectMessageResults
 
         List {
             if isSearchActive {
@@ -63,9 +39,15 @@ struct HomeSearchView: View {
                             .textCase(nil)
                     }
                 }
-                // 制品页只有这一组结果，不再加分组标题
-                ForEach(artifacts) { item in
-                    artifactRow(item)
+                if !artifacts.isEmpty {
+                    Section {
+                        ForEach(artifacts) { item in
+                            artifactRow(item)
+                        }
+                    } header: {
+                        Text(L("制品", "Artifacts"))
+                            .textCase(nil)
+                    }
                 }
                 ForEach(resultGroups) { group in
                     Section {
@@ -93,7 +75,21 @@ struct HomeSearchView: View {
         .background(DS.Surface.pageBackground)
         .scrollDismissesKeyboard(.interactively)
         .overlay {
-            if isSearchActive && projects.isEmpty && artifacts.isEmpty && resultGroups.isEmpty {
+            if !isSearchActive {
+                let descriptionText: String = if let activeServerFilterId {
+                    L(
+                        "在「\(state.serverTitle(for: activeServerFilterId))」中搜索对话消息、项目与制品",
+                        "Search chats, messages, projects and artifacts in \(state.serverTitle(for: activeServerFilterId))"
+                    )
+                } else {
+                    L("搜索对话消息、项目与制品", "Search chats, messages, projects and artifacts")
+                }
+                ContentUnavailableView(
+                    L("搜索", "Search"),
+                    systemImage: "magnifyingglass",
+                    description: Text(descriptionText)
+                )
+            } else if projects.isEmpty && artifacts.isEmpty && resultGroups.isEmpty {
                 if isAwaitingResults {
                     ProgressView()
                 } else {
@@ -102,12 +98,9 @@ struct HomeSearchView: View {
             }
         }
         .task(id: search.searchKey) {
-            switch scope {
-            case .chats: await search.update()
-            case .projects: await search.updateProjectMessages()
-            // 制品范围不需要向服务端发起消息搜索
-            case .artifacts: break
-            }
+            async let messages: Void = search.update()
+            async let projectMessages: Void = search.updateProjectMessages()
+            _ = await (messages, projectMessages)
         }
     }
 

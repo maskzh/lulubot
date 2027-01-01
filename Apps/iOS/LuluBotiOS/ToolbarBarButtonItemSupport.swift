@@ -1,4 +1,3 @@
-import LuluBotCore
 import LuluBotDesign
 import UIKit
 
@@ -79,15 +78,4 @@ func makeDeferredToolbarMenu(_ model: @escaping @MainActor () -> MenuModel) -> U
             }
         }
     ])
-}
-
-/// 首页顶栏搜索按钮：放在右侧按钮组最左位，与「更多」/「服务器 + 筛选」共享同一玻璃背景
-@MainActor
-func makeHomeSearchBarItem(action: @escaping @MainActor () -> Void) -> UIBarButtonItem {
-    let item = UIBarButtonItem(
-        image: UIImage(systemName: "magnifyingglass"),
-        primaryAction: UIAction { _ in action() }
-    )
-    item.accessibilityLabel = L("搜索", "Search")
-    return item
 }

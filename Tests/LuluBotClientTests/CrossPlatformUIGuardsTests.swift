@@ -152,4 +152,13 @@ struct CrossPlatformUIGuardsTests {
         #expect(!source.contains("didSelect tab: UITab"))
         #expect(source.contains("didSelectTab selectedTab: UITab, previousTab: UITab?"))
     }
+
+    @Test("iOS 搜索入口是 Tab Bar 独立搜索按钮，统一全局搜索，首页顶栏不放搜索")
+    func iosSearchLivesInDedicatedTab() throws {
+        let host = try Self.repoFile("Apps/iOS/LuluBotiOS/ConversationNavigationHost.swift")
+        #expect(host.contains("UISearchTab"))
+        #expect(!host.contains("searchBarPlacementBarButtonItem"))
+        #expect(!(try Self.repoFile("Apps/iOS/LuluBotiOS/BotListToolbarBridge.swift")).contains("magnifyingglass"))
+        #expect(!(try Self.repoFile("Apps/iOS/LuluBotiOS/HomeSearchView.swift")).contains("HomeSearchScope"))
+    }
 }

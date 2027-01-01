@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 /// 制品页原生控制器：作为首页「制品」Tab 根页，复用 `ArtifactsView` 渲染跨服务器制品网格，
-/// 并唯一持有 `navigationItem` 右上角「搜索 + 更多」按钮组（更多收口排序方式、类型筛选与多服服务器筛选）；
+/// 并唯一持有 `navigationItem` 右上角「更多」按钮（排序方式、类型筛选与多服服务器筛选统一收口）；
 /// 根页规范（28pt 左对齐标题、字号刷新）由 `ConversationNavigationHost` 统一配置
 @MainActor
 final class ArtifactsViewController: UIHostingController<AnyView> {
@@ -13,17 +13,14 @@ final class ArtifactsViewController: UIHostingController<AnyView> {
     private let filter: HomeFilterState
     private let model: ArtifactModel<ConversationModels>
     private let onOpenSettings: () -> Void
-    private let onOpenSearch: () -> Void
     private var dynamicTypeSize: DynamicTypeSize
     private var moreItem: UIBarButtonItem?
-    private lazy var searchItem = makeHomeSearchBarItem { [weak self] in self?.onOpenSearch() }
 
     init(
         state: MobileState,
         filter: HomeFilterState,
         dynamicTypeSize: DynamicTypeSize,
-        onOpenSettings: @escaping () -> Void,
-        onOpenSearch: @escaping () -> Void
+        onOpenSettings: @escaping () -> Void
     ) {
         self.state = state
         self.filter = filter
@@ -33,7 +30,6 @@ final class ArtifactsViewController: UIHostingController<AnyView> {
             sortOrder: state.clientPreferences.artifactSortOrder
         )
         self.onOpenSettings = onOpenSettings
-        self.onOpenSearch = onOpenSearch
         self.dynamicTypeSize = dynamicTypeSize
         super.init(rootView: AnyView(EmptyView()))
         rootView = makeRootView()
@@ -74,7 +70,7 @@ final class ArtifactsViewController: UIHostingController<AnyView> {
         )
     }
 
-    /// 按连接与筛选状态同步右上角「搜索 + 更多」按钮组（有连接时显示，选中具体服务器或非「全部」类型时「更多」呈激活品牌色）
+    /// 按连接与筛选状态同步右上角单个「更多」按钮（有连接时显示，选中具体服务器或非「全部」类型时呈激活品牌色）
     private func syncToolbarItems() {
         let connections = state.connections
         guard !connections.isEmpty else {
@@ -98,7 +94,7 @@ final class ArtifactsViewController: UIHostingController<AnyView> {
             isActive,
             tint: isActive ? ToolbarFilterButtonStyle.activeTintColor : nil
         )
-        navigationItem.setRightBarButtonItemsIfChanged([moreItem, searchItem].compactMap { $0 })
+        navigationItem.setRightBarButtonItemsIfChanged(moreItem.map { [$0] } ?? [])
     }
 
     /// 制品页「更多」菜单（排序、类型与多服筛选统一收口，与 Mac 共用 ArtifactMoreMenu）
