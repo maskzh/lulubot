@@ -25,11 +25,13 @@ enum ServerStatusBarIcon {
             .foregroundStyle(Color.primary)
             .frame(width: Self.canvasSize, height: Self.canvasSize)
             .overlay(alignment: .bottomTrailing) {
-                Circle()
-                    .fill(status.badgeColor)
-                    .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
-                    .overlay(Circle().stroke(DS.Surface.pageBackground, lineWidth: Self.dotRingWidth))
-                    .offset(x: Self.dotOffset.width, y: Self.dotOffset.height)
+                if status != .connected {
+                    Circle()
+                        .fill(status.badgeColor)
+                        .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
+                        .overlay(Circle().stroke(DS.Surface.pageBackground, lineWidth: Self.dotRingWidth))
+                        .offset(x: Self.dotOffset.width, y: Self.dotOffset.height)
+                }
             }
             .environment(\.colorScheme, style == .dark ? .dark : .light)
         let renderer = ImageRenderer(content: content)

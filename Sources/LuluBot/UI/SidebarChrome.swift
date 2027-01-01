@@ -506,13 +506,15 @@ struct SidebarServerStatusIcon: View {
             .foregroundStyle(.secondary)
             .frame(width: SidebarMetrics.footerStatusIconSize, height: SidebarMetrics.footerStatusIconSize)
             .overlay(alignment: .bottomTrailing) {
-                Circle()
-                    .fill(status.badgeColor)
-                    .frame(width: SidebarMetrics.footerStatusDotSize, height: SidebarMetrics.footerStatusDotSize)
-                    .overlay {
-                        Circle().strokeBorder(DS.Surface.sidebarBackground, lineWidth: DS.Stroke.hairline)
-                    }
-                    .offset(x: SidebarMetrics.footerStatusDotOffset, y: SidebarMetrics.footerStatusDotOffset)
+                if status != .connected {
+                    Circle()
+                        .fill(status.badgeColor)
+                        .frame(width: SidebarMetrics.footerStatusDotSize, height: SidebarMetrics.footerStatusDotSize)
+                        .overlay {
+                            Circle().strokeBorder(DS.Surface.sidebarBackground, lineWidth: DS.Stroke.hairline)
+                        }
+                        .offset(x: SidebarMetrics.footerStatusDotOffset, y: SidebarMetrics.footerStatusDotOffset)
+                }
             }
     }
 }
