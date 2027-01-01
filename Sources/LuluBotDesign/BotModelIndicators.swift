@@ -199,7 +199,7 @@ public struct BotEffortIcon: View {
 }
 
 // 模型厂商图标来自 LobeHub Icons（MIT License）：https://github.com/lobehub/lobe-icons
-// 取 gemini-color / deepseek-color / openai / claude-color 矢量 SVG 转出的矢量 PDF；OpenAI 为单色标识，按模板渲染跟随外观着色
+// 取 gemini-color / deepseek-color / openai / claude-color 矢量 SVG 转出的矢量 PDF；OpenAI 为单色标识，按模板渲染为次要灰，与旁边模型名同一灰阶
 
 /// 模型厂商品牌图标（未知厂商不展示）；未显式指定尺寸时按所在行语义字号的大写字高自动缩放，并按各图标自带留白做视觉补偿
 public struct ModelProviderIcon: View {
@@ -248,7 +248,7 @@ public struct ModelProviderIcon: View {
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
-                .foregroundStyle(.primary)
+                .foregroundStyle(.secondary)
                 .frame(width: size, height: size)
         }
     }
@@ -266,17 +266,15 @@ public struct BotModelTag: View {
         HStack(spacing: DS.Control.modelTagIconSpacing) {
             ModelProviderIcon(provider: summary.provider)
             Text(summary.displayName)
-                .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let effort = summary.effort {
                 BotEffortIcon(effort: effort)
             }
         }
+        .foregroundStyle(.secondary)
         .modelIndicatorFont(.caption, weight: .medium)
-        .padding(.horizontal, DS.Control.modelTagHorizontalPadding)
-        .padding(.vertical, DS.Control.modelTagVerticalPadding)
-        .background(DS.Surface.infoBadgeFill, in: Capsule())
+        .infoChip()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(summary.detailLabel)
     }

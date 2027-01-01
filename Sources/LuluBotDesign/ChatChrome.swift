@@ -16,19 +16,15 @@ public struct BotScheduleBadge: View {
 
     public var body: some View {
         if enabledCount > 0 || alertLevel != nil {
-            HStack(spacing: DS.Spacing.xxs) {
+            HStack(spacing: DS.Control.modelTagIconSpacing) {
                 Image(systemName: enabledCount > 0 ? "clock" : "clock.badge.exclamationmark.fill")
-                    .font(.caption2.weight(.medium))
-                    .frame(height: DS.FontSize.xs)
                 if enabledCount > 0 {
                     Text("\(enabledCount)")
-                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .monospacedDigit()
                 }
             }
             .foregroundStyle(foregroundStyle)
-            .padding(.horizontal, DS.Spacing.sm)
-            .padding(.vertical, DS.Control.modelTagVerticalPadding)
-            .background(backgroundStyle, in: Capsule())
+            .infoChip(fill: backgroundStyle)
             .fixedSize()
         }
     }
@@ -64,17 +60,13 @@ public struct BotThreadBadge: View {
 
     public var body: some View {
         if openCount > 1 {
-            HStack(spacing: DS.Spacing.xxs) {
+            HStack(spacing: DS.Control.modelTagIconSpacing) {
                 Image(systemName: "bubble.left")
-                    .font(.caption2.weight(.medium))
-                    .frame(height: DS.FontSize.xs)
                 Text("\(openCount)")
-                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .monospacedDigit()
             }
             .foregroundStyle(hasOtherActivity ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, DS.Spacing.sm)
-            .padding(.vertical, DS.Control.modelTagVerticalPadding)
-            .background(hasOtherActivity ? BrandTheme.subtleTintFill : DS.Surface.infoBadgeFill, in: Capsule())
+            .infoChip(fill: hasOtherActivity ? BrandTheme.subtleTintFill : DS.Surface.infoBadgeFill)
             .fixedSize()
             .accessibilityLabel(
                 hasOtherActivity

@@ -86,14 +86,14 @@ struct ProjectTreeParentRow: View {
     }
 }
 
-/// 折叠箭头：同系统 `DisclosureGroup` 的 `chevron.right`，展开时转向下
+/// 折叠箭头：同系统列表 disclosure 指示器（footnote 半粗 + 三级灰），与 Mac 侧栏折叠箭头同一灰阶，展开时转向下
 struct ProjectTreeChevron: View {
     let isExpanded: Bool
 
     var body: some View {
         Image(systemName: "chevron.right")
-            .font(.body.weight(.medium))
-            .foregroundStyle(Color.primary)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
             .rotationEffect(.degrees(isExpanded ? 90 : 0))
     }
 }
