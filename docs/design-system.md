@@ -95,7 +95,7 @@
 |---|---|---|---|
 | `DS.Surface.pageBackground` | `#FFFFFF` | 系统 `windowBackground` / `systemBackground` | 内容页底（聊天、制品） |
 | `DS.Surface.listBackgroundUIColor`（iOS） | 系统 `systemGroupedBackground` | 同左 | 列表页底（会话、项目、搜索结果），与 Mac 灰底侧栏对齐 |
-| `DS.Surface.sidebarBackground` | `#F3F3F5` | `0.145 / 0.145 / 0.153` | 纯色侧栏 |
+| `DS.Surface.sidebarBackground` | `#F2F2F7`（= iOS `systemGroupedBackground`） | `0.145 / 0.145 / 0.153`（Mac 深色分层：侧栏深灰、主区更暗，不跟 iOS 纯黑） | 纯色侧栏 |
 | `DS.Surface.sidebarSegmentTrackFill` | `#E8E8EB` | `0.196 / 0.196 / 0.204` | 侧栏三段切换器外轨 |
 | `DS.Surface.sidebarSegmentFill` | 白 | `0.294 / 0.294 / 0.306` | 切换器选中胶囊 |
 | `DS.Surface.groupedCardBackground` | 白 | `#1C1C1E` | 对齐 iOS `.insetGrouped` 卡片 |

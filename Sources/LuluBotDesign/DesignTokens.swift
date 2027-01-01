@@ -383,8 +383,8 @@ public enum DS {
     public enum Surface {
         /// 全局页面底色的浅色值：纯白 sRGB #FFFFFF，与 emoji 头像 8% 黑灰底搭配最和谐
         private static let pageBackgroundLight = InlineTokenRGBA(1, 1, 1, 1)
-        /// 纯色侧栏底色的浅色值：柔和浅灰，与主区 #FFFFFF 形成克制层级
-        private static let sidebarBackgroundLight = InlineTokenRGBA(243.0 / 255.0, 243.0 / 255.0, 245.0 / 255.0, 1)
+        /// 纯色侧栏底色的浅色值：对齐 iOS systemGroupedBackground #F2F2F7，与 iOS 列表页灰底同值
+        private static let sidebarBackgroundLight = InlineTokenRGBA(242.0 / 255.0, 242.0 / 255.0, 247.0 / 255.0, 1)
         /// 纯色侧栏底色的深色值：不透明深灰，与主区自然分层
         private static let sidebarBackgroundDark = InlineTokenRGBA(0.145, 0.145, 0.153, 1)
         /// 全局页面底色：浅色为 sRGB #FFFFFF，深色自动回退原生系统背景（iOS systemBackground / macOS windowBackgroundColor）
