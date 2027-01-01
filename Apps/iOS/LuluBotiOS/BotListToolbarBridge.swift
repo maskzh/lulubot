@@ -4,7 +4,7 @@ import LuluBotDesign
 import SwiftUI
 import UIKit
 
-/// iOS 首页导航栏桥接：右侧为「+」独立按钮与「搜索 + 服务器 + 筛选」/「搜索 + 更多」按钮组；菜单用 deferred 构建避免被 SwiftUI 刷新打断
+/// iOS 首页导航栏桥接：右侧为「+」独立按钮与「服务器 + 筛选」/「更多」按钮组；菜单用 deferred 构建避免被 SwiftUI 刷新打断
 struct BotListToolbarBridge: UIViewControllerRepresentable {
     let serverIcon: ServerIcon
     let status: ServerConnectionStatus
@@ -28,8 +28,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
     let isMoreActive: Bool
     /// 「更多」菜单构建闭包
     let moreMenu: (@MainActor () -> MenuModel)?
-    /// 在当前页顶栏原地展开搜索框
-    let onOpenSearch: () -> Void
 
     func makeUIViewController(context: Context) -> Controller {
         Controller()
@@ -51,8 +49,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             showsServerStatus: showsServerStatus,
             showsMore: showsMore,
             isMoreActive: isMoreActive,
-            moreMenu: moreMenu,
-            onOpenSearch: onOpenSearch
+            moreMenu: moreMenu
         )
     }
 
@@ -80,8 +77,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var showsMore = false
         private var isMoreActive = false
         private var moreMenu: (@MainActor () -> MenuModel)?
-        private var onOpenSearch: () -> Void = {}
-        private var searchItem: UIBarButtonItem?
         private var statusItem: UIBarButtonItem?
         private var renderedStatusIcon: StatusIconState?
         private var createItem: UIBarButtonItem?
@@ -141,8 +136,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             showsServerStatus: Bool,
             showsMore: Bool,
             isMoreActive: Bool,
-            moreMenu: (@MainActor () -> MenuModel)?,
-            onOpenSearch: @escaping () -> Void
+            moreMenu: (@MainActor () -> MenuModel)?
         ) {
             self.serverIcon = serverIcon
             self.status = status
@@ -159,31 +153,21 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             self.showsMore = showsMore
             self.isMoreActive = isMoreActive
             self.moreMenu = moreMenu
-            self.onOpenSearch = onOpenSearch
             applyToolbarIfAttached()
         }
 
-        /// 组装首页导航栏右侧按钮：对话页为「+」、搜索、服务器、筛选；项目页为「+」、搜索、更多
+        /// 组装首页导航栏右侧按钮：对话页为「+」、服务器、筛选；项目页为「+」、更多
         private func applyToolbarIfAttached() {
             guard let parent else { return }
             let navItem = parent.navigationItem
-            // rightBarButtonItems 第一个最靠右：对话页视觉为「+」、搜索、服务器、筛选；项目页视觉为「+」、搜索、更多
+            // rightBarButtonItems 第一个最靠右：对话页视觉为「+」、服务器、筛选；项目页视觉为「+」、更多
             let rightItems = [
                 makeMoreItem(),
                 makeFilterItem(),
                 showsServerStatus ? makeStatusItem() : nil,
-                makeSearchItem(),
                 makeCreateItem(),
             ].compactMap { $0 }
             navItem.setRightBarButtonItemsIfChanged(rightItems)
-        }
-
-        /// 搜索按钮（右侧按钮组最左位，共享玻璃背景）
-        private func makeSearchItem() -> UIBarButtonItem {
-            if let searchItem { return searchItem }
-            let item = makeHomeSearchBarItem { [weak self] in self?.onOpenSearch() }
-            searchItem = item
-            return item
         }
 
         /// 连接状态按钮（顶栏右侧「服务器 + 筛选」按钮组的左位）：标准 UIBarButtonItem，图标与角标渲染成图片
