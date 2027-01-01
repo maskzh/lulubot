@@ -144,4 +144,12 @@ struct CrossPlatformUIGuardsTests {
         #expect(body.contains("removeEdgeEffectTransitionFade()"))
         #expect(source.contains("removeAnimation(forKey: Self.edgeEffectFadeAnimationKey)"))
     }
+
+    @Test("iOS 底部 Tab 切换走 UITab 代理回调，离开的 Tab 能重新显示未读角标")
+    func iosTabSwitchUsesUITabDelegateCallback() throws {
+        let source = try Self.repoFile("Apps/iOS/LuluBotiOS/ConversationNavigationHost.swift")
+        // UIKit 中不存在 didSelect tab: UITab 签名，写成它时回调永远不会触发
+        #expect(!source.contains("didSelect tab: UITab"))
+        #expect(source.contains("didSelectTab selectedTab: UITab, previousTab: UITab?"))
+    }
 }
