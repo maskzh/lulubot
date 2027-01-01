@@ -29,6 +29,15 @@ public struct ShortcutKeycap: View {
 }
 
 extension View {
+    /// 信息微胶囊外壳（模型标签、定时任务数、话题数共用）：统一语义字号、内边距与胶囊底，同排并列时等高同灰
+    public func infoChip(fill: AnyShapeStyle = DS.Surface.infoBadgeFill) -> some View {
+        self
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, DS.Control.infoChipHorizontalPadding)
+            .padding(.vertical, DS.Control.infoChipVerticalPadding)
+            .background(fill, in: Capsule())
+    }
+
     /// 统一浮动菜单项行背景与热区（同心 10pt 圆角 + 中性浅灰高亮）
     public func popoverRowSurface(isSelected: Bool) -> some View {
         let fill: AnyShapeStyle = isSelected ? DS.Surface.menuHighlightFill : AnyShapeStyle(.clear)

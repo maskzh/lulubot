@@ -187,6 +187,7 @@
 | `.brandProminentButtonStyle()` | 内容内唯一的主按钮样式（品牌实心）；系统默认按钮仍跟随用户的系统强调色 |
 | `.neutralBorderedButtonStyle()` | 中性次要按钮（拒绝、退出登录）：系统 bordered 灰底，标签文字用 `.primary` |
 | `.tint(.primary)` / `.tint(.secondary)` | 无边框按钮、菜单按钮、`Toggle` 等系统控件不想带品牌色时的中性着色约定 |
+| `.infoChip(fill:)` | 信息微胶囊外壳（模型标签、定时任务数、话题数）：`.caption` 中等字重 + 统一内边距 + `infoBadgeFill` 胶囊；内容整体 `.secondary`（含厂商图标），同排并列时等高同灰，告警 / 活跃态只换前景与底色 |
 | `RoleBadge(title:kind:)` | 身份标签：lead = `accent` + `subtleTintFill`；member = `.secondary` + `infoBadgeFill` |
 | `ServerIconTile(icon:isSelected:)` | 服务器图标格子：选中 = `accent` + `selectionTintFill`，不加描边；未选中为中性 |
 | `UnreadCountBadge(count:)` | 未读数角标，上限 99+；当前激活的 Tab / 分段 / 展开的项目不显示 |

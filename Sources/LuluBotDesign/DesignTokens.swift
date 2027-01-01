@@ -607,10 +607,10 @@ public enum DS {
         public static let sessionHeaderTitleMaxWidth: CGFloat = pt(140)
         /// iOS 聊天页顶栏标题左右各预留的安全空间（覆盖系统按钮边距、玻璃圆按钮与呼吸间距，iOS 约 79pt）
         public static let sessionHeaderNavSideClearance: CGFloat = pt(64)
-        /// 列表模型微标签的水平内边距
-        public static let modelTagHorizontalPadding: CGFloat = pt(4)
-        /// 列表模型微标签的垂直内边距
-        public static let modelTagVerticalPadding: CGFloat = pt(1.5)
+        /// 信息微胶囊（模型 / 定时任务 / 话题数）的水平内边距
+        public static let infoChipHorizontalPadding: CGFloat = Spacing.sm
+        /// 信息微胶囊（模型 / 定时任务 / 话题数）的垂直内边距
+        public static let infoChipVerticalPadding: CGFloat = pt(1.5)
         /// 列表模型微标签内图标与文字间距
         public static let modelTagIconSpacing: CGFloat = pt(2.5)
         /// 思考等级仪表盘弧线与指针线宽（Mac 0.8pt，iOS 1pt）
