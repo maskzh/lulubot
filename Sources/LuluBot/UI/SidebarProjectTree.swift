@@ -57,9 +57,10 @@ struct SidebarProjectParentRow: View {
             trailingAccessories
         }
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
-        .padding(.top, SidebarMetrics.projectGroupSpacing)
         .hoverRow(in: shape, isSelected: isSelected)
         .onHover { isHovering = $0 }
+        // 组间留白放在悬停高亮与悬停区域之外，高亮块只包住项目行本身
+        .padding(.top, SidebarMetrics.projectGroupSpacing)
     }
 
     /// 右侧辅助区：悬停显示「+ / ⓘ」，折叠指示无论展开或折叠均常驻最右端

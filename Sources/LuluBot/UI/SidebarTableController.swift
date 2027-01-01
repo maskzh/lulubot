@@ -21,6 +21,8 @@ final class SidebarTableView: NSTableView {
     private(set) var contextMenuRow: Int = -1
     /// 当前正在展示右键圆角高亮框的行索引（-1 表示未展示）
     private(set) var highlightedContextMenuRow: Int = -1
+    /// 当前高亮行顶部不属于行卡片的留白（项目父行的组间留白）
+    private var highlightedContextMenuTopInset: CGFloat = 0
     /// 贴合行卡片圆角的右键高亮框图层
     private let contextMenuHighlightLayer = CAShapeLayer()
 
@@ -34,17 +36,20 @@ final class SidebarTableView: NSTableView {
         configureHighlightLayer()
     }
 
-    /// 按表格行区域推算贴合卡片内缩与内描边的圆角矩形（纯几何计算，便于单测验证）
-    nonisolated static func contextMenuHighlightRect(forRowRect rowRect: CGRect) -> CGRect {
+    /// 按表格行区域推算贴合卡片内缩与内描边的圆角矩形，扣除行顶部不属于卡片的留白（纯几何计算，便于单测验证）
+    nonisolated static func contextMenuHighlightRect(forRowRect rowRect: CGRect, topInset: CGFloat = 0) -> CGRect {
         let inset = SidebarMetrics.listHorizontalPadding
         let halfLine = contextMenuHighlightLineWidth / 2
-        let cardRect = rowRect.insetBy(dx: inset, dy: 0)
+        var cardRect = rowRect.insetBy(dx: inset, dy: 0)
+        cardRect.origin.y += topInset
+        cardRect.size.height -= topInset
         return cardRect.insetBy(dx: halfLine, dy: halfLine)
     }
 
-    /// 更新当前展示右键圆角高亮框的行索引（传 -1 隐藏）
-    func setHighlightedContextMenuRow(_ row: Int) {
+    /// 更新当前展示右键圆角高亮框的行索引（传 -1 隐藏）与该行顶部留白
+    func setHighlightedContextMenuRow(_ row: Int, topInset: CGFloat = 0) {
         highlightedContextMenuRow = row
+        highlightedContextMenuTopInset = topInset
         updateContextMenuHighlightLayer()
     }
 
@@ -109,7 +114,7 @@ final class SidebarTableView: NSTableView {
             contextMenuHighlightLayer.path = nil
             return
         }
-        let strokeRect = Self.contextMenuHighlightRect(forRowRect: rect(ofRow: highlightedContextMenuRow))
+        let strokeRect = Self.contextMenuHighlightRect(forRowRect: rect(ofRow: highlightedContextMenuRow), topInset: highlightedContextMenuTopInset)
         guard strokeRect.width > 0, strokeRect.height > 0 else {
             contextMenuHighlightLayer.isHidden = true
             return
@@ -263,7 +268,9 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         super.viewDidLoad()
         tableMenu.clickedRowProvider = { [weak self] in self?.tableView.contextMenuRow ?? -1 }
         tableMenu.onHighlightRowChange = { [weak self] row in
-            self?.tableView.setHighlightedContextMenuRow(row)
+            guard let self else { return }
+            let topInset = self.rows.indices.contains(row) ? self.rows[row].contentTopInset : 0
+            self.tableView.setHighlightedContextMenuRow(row, topInset: topInset)
         }
         tableMenu.modelProvider = { [weak self] row in
             guard let self else { return nil }

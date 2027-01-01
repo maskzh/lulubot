@@ -53,6 +53,16 @@ enum SidebarRow: Hashable {
     case searchLoading
 }
 
+extension SidebarRow {
+    /// 行顶部不属于行卡片的留白：项目父行（活跃与已归档）上方的组间留白，右键高亮框需扣除
+    var contentTopInset: CGFloat {
+        switch self {
+        case .project, .archivedProject: return SidebarMetrics.projectGroupSpacing
+        default: return 0
+        }
+    }
+}
+
 /// 项目树展平输入：项目与其展开后要展示的会话 id 顺序
 struct SidebarProjectBuildItem: Equatable {
     /// 项目跨服引用

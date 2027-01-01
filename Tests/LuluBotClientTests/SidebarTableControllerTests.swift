@@ -593,6 +593,27 @@ struct SidebarTableControllerTests {
         #expect(expanded <= fixedHeight, "父行高度(\(expanded)) 超过固定行高(\(fixedHeight))")
     }
 
+    @Test("项目父行组间留白在悬停高亮与悬停区域之外，高亮块上下对称")
+    func projectParentRowGroupSpacingOutsideHover() throws {
+        let source = try Self.codeLines("Sources/LuluBot/UI/SidebarProjectTree.swift")
+        let spacing = try #require(source.range(of: ".padding(.top, SidebarMetrics.projectGroupSpacing)"))
+        let hover = try #require(source.range(of: ".hoverRow(in: shape, isSelected: isSelected)"))
+        let onHover = try #require(source.range(of: ".onHover { isHovering = $0 }"))
+        #expect(hover.lowerBound < spacing.lowerBound)
+        #expect(onHover.lowerBound < spacing.lowerBound)
+
+        // 右键圆角高亮框同样扣除项目父行顶部的组间留白（活跃与已归档项目父行），其余行不扣
+        let home = ProjectHomeRef(serverId: "local", projectId: "prj-1")
+        #expect(SidebarRow.project(home).contentTopInset == SidebarMetrics.projectGroupSpacing)
+        #expect(SidebarRow.archivedProject(home).contentTopInset == SidebarMetrics.projectGroupSpacing)
+        #expect(SidebarRow.projectThread(home, "t-1").contentTopInset == 0)
+        let rowRect = CGRect(x: 0, y: 20, width: 260, height: 60)
+        let halfLine = SidebarTableView.contextMenuHighlightLineWidth / 2
+        let inset = SidebarTableView.contextMenuHighlightRect(forRowRect: rowRect, topInset: SidebarMetrics.projectGroupSpacing)
+        #expect(inset.minY == 20 + SidebarMetrics.projectGroupSpacing + halfLine)
+        #expect(inset.maxY == 80 - halfLine)
+    }
+
     @Test("项目树与项目独立窗口左对齐参数契约：无缩进且 28pt 图标与标题同列")
     func projectTreeAlignmentContract() throws {
         #expect(SidebarMetrics.projectTreeDisclosureWidth == DS.FontSize.lg)
