@@ -452,19 +452,6 @@ public enum DS {
             light: InlineTokenRGBA(0.949, 0.949, 0.969, 1),
             dark: InlineTokenRGBA(0.110, 0.110, 0.118, 1)
         )
-        /// 原生分组列表卡片底色的浅色值（对齐 iOS .insetGrouped 纯白卡片）
-        private static let groupedCardLight = InlineTokenRGBA(1, 1, 1, 1)
-        /// 原生分组列表卡片底色的深色值（对齐 iOS .insetGrouped 深色 #1C1C1E 卡片）
-        private static let groupedCardDark = InlineTokenRGBA(0.110, 0.110, 0.118, 1)
-        /// 原生分组列表卡片按压态的浅色值（纯白卡面上的极轻柔和灰，避免系统默认重灰选态过沉）
-        private static let groupedCardPressedLight = InlineTokenRGBA(0.957, 0.957, 0.965, 1)
-        /// 原生分组列表卡片按压态的深色值（#1C1C1E 卡面上的轻微抬亮）
-        private static let groupedCardPressedDark = InlineTokenRGBA(0.149, 0.149, 0.161, 1)
-        /// 原生分组列表卡片底色（对齐 iOS .insetGrouped 的卡片：浅色白、深色 #1C1C1E）
-        public static let groupedCardBackground = dynamicColor(
-            light: groupedCardLight,
-            dark: groupedCardDark
-        )
         /// 制品卡片角标底色（等效 iOS 的 systemBackground 88% 不透明：浅色白、深色黑）
         public static let artifactBadgeFill = dynamicColor(
             light: InlineTokenRGBA(1, 1, 1, 0.88),
@@ -933,16 +920,6 @@ public extension DS.Surface {
             let c = DS.Surface.pageBackgroundLight
             return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
         }
-    }
-
-    /// 原生分组列表卡片底色的 UIKit 取值（与 `DS.Surface.groupedCardBackground` 同源：浅色纯白、深色 #1C1C1E）
-    static var groupedCardBackgroundUIColor: UIColor {
-        DS.SemanticColor.makeDynamicUIColor(light: DS.Surface.groupedCardLight, dark: DS.Surface.groupedCardDark)
-    }
-
-    /// 原生分组列表卡片按压态的 UIKit 取值（浅色极轻柔灰、深色轻微抬亮，替代系统过重的默认选中灰底）
-    static var groupedCardPressedBackgroundUIColor: UIColor {
-        DS.SemanticColor.makeDynamicUIColor(light: DS.Surface.groupedCardPressedLight, dark: DS.Surface.groupedCardPressedDark)
     }
 }
 

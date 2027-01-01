@@ -97,12 +97,11 @@
 | `DS.Surface.sidebarBackground`（Mac） | 系统 `underPageBackgroundColor`（#F6F6F6） | 同左（#282828，比主区 #1E1E1E 亮一档） | 纯色侧栏 |
 | `DS.Surface.sidebarSegmentTrackFill` | `#EBEBEB`（中性灰，比侧栏深一档） | `0.196 / 0.196 / 0.204` | 侧栏三段切换器外轨 |
 | `DS.Surface.sidebarSegmentFill` | 白 | `0.294 / 0.294 / 0.306` | 切换器选中胶囊 |
-| `DS.Surface.groupedCardBackground` | 白 | `#1C1C1E` | 对齐 iOS `.insetGrouped` 卡片 |
 | `DS.Surface.artifactCoverFill` | systemGray6 | `#1C1C1E` | 制品封面占位 |
 | `DS.Surface.avatarNeutralFill` | 黑 8% | 白 14% | Emoji 头像圆底（不受 vibrant 影响） |
 | `DS.Surface.artifactBadgeFill` | 白 88% | 黑 88% | 制品卡片角标 |
 
-**嵌套规则**：容器里的元素只能沿半透明梯度往深走一档（`blockFill` / `subtleFill` 容器里的图标底、角标用 `infoBadgeFill`）；不透明中性面（`artifactCoverFill`、`groupedCardBackground` 等）只能直接铺在页面或作整幅封面，**不得嵌进半透明容器**，否则会出现比容器还浅、偏冷的「浮片」。
+**嵌套规则**：容器里的元素只能沿半透明梯度往深走一档（`blockFill` / `subtleFill` 容器里的图标底、角标用 `infoBadgeFill`）；不透明中性面（`artifactCoverFill` 等）只能直接铺在页面或作整幅封面，**不得嵌进半透明容器**，否则会出现比容器还浅、偏冷的「浮片」。
 
 **蒙层与玻璃**
 

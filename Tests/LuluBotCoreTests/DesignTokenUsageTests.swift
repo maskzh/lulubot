@@ -275,11 +275,10 @@ struct DesignTokenUsageTests {
         swiftFiles(in: Self.menuScanDirectories)
     }
 
-    @Test("原生分组项目卡片所需令牌集中定义在 DesignTokens（卡片底色与角标镂空缝隙）")
-    func groupedProjectCardTokens() throws {
+    @Test("项目图标角标镂空缝隙令牌集中定义在 DesignTokens")
+    func projectIconRimToken() throws {
         let tokenURL = Self.repoRoot.appendingPathComponent(Self.tokenFile)
         let source = try String(contentsOf: tokenURL, encoding: .utf8)
-        #expect(source.contains("public static let groupedCardBackground = dynamicColor("))
         #expect(source.contains("public static let stackedRimWidth: CGFloat = pt(1.5)"))
     }
 
