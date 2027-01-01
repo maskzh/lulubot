@@ -153,7 +153,7 @@ public struct ThreadSwitcherList: View {
                                 Button(L("关闭", "Close")) {
                                     onClose(item.thread)
                                 }
-                                .tint(DS.SwipeAction.neutral)
+                                .tint(DS.SwipeAction.primary)
                             }
                         }
                         #endif
