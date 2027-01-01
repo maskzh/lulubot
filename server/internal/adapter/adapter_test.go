@@ -729,6 +729,9 @@ func TestRenderProjectInstructionsConventionPointers(t *testing.T) {
 	if !strings.Contains(out, "记忆归属") {
 		t.Fatalf("即使没有规范文件也应保留记忆归属指引:\n%s", out)
 	}
+	if !strings.Contains(out, "bot_memory_update") || !strings.Contains(out, "删除对应记忆") {
+		t.Fatalf("记忆归属应要求同主题原地更新、落文档后删除记忆:\n%s", out)
+	}
 
 	// 两者都存在：都输出
 	bothDir := t.TempDir()
