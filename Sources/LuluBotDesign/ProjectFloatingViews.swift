@@ -92,8 +92,10 @@ public struct ProjectInfoView: View {
         Section {
             Button(role: .destructive) { isConfirmingDelete = true } label: {
                 Label(L("删除项目", "Delete Project"), systemImage: "trash")
+                    .foregroundStyle(DS.StatusColor.destructive)
             }
             .buttonStyle(.plain)
+            .tint(DS.StatusColor.destructive)
             .disabled(isDeleting)
         } footer: {
             if project.status != .archived {
