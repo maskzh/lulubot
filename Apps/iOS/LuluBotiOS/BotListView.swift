@@ -270,6 +270,8 @@ struct BotListView: View {
             .listStyle(.insetGrouped)
             // 项目卡片之间用系统紧凑分区间距
             .listSectionSpacing(.compact)
+            // 首张卡片顶部去掉分组列表首个空表头的大留白，只留略大于卡片间距的呼吸
+            .contentMargins(.top, DS.Spacing.lg, for: .scrollContent)
             .onChange(of: projectTree.revealTarget, initial: true) { _, target in
                 guard let target else { return }
                 projectTree.revealTarget = nil
