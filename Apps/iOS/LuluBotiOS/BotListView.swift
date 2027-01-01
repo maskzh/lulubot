@@ -248,24 +248,27 @@ struct BotListView: View {
         let showsServerName = isMultiServer && activeServerFilterId == nil
         return ScrollViewReader { proxy in
             List {
-                ForEach(activeProjects, id: \.id) { item in
-                    Section {
-                        projectRows(item, serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil)
-                    }
-                }
-                if !archivedProjects.isEmpty {
-                    Section {
-                        ProjectTreeArchivedRow(count: archivedProjects.count, isExpanded: projectTree.showsArchived) {
-                            withAnimation(DS.Motion.standard) { projectTree.showsArchived.toggle() }
+                Group {
+                    ForEach(activeProjects, id: \.id) { item in
+                        Section {
+                            projectRows(item, showsServerName: showsServerName)
                         }
-                        .listRowInsets(.leading, BotListRowMetrics.rowHorizontalInset)
-                        if projectTree.showsArchived {
-                            ForEach(archivedProjects, id: \.id) { item in
-                                projectRows(item, serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil)
+                    }
+                    if !archivedProjects.isEmpty {
+                        Section {
+                            ProjectTreeArchivedRow(count: archivedProjects.count, isExpanded: projectTree.showsArchived) {
+                                withAnimation(DS.Motion.standard) { projectTree.showsArchived.toggle() }
+                            }
+                            if projectTree.showsArchived {
+                                ForEach(archivedProjects, id: \.id) { item in
+                                    projectRows(item, showsServerName: showsServerName)
+                                }
                             }
                         }
                     }
                 }
+                // 所有行（项目行、会话子行、已归档行）同一左边距：会话头像与项目图标同列
+                .listRowInsets(.leading, BotListRowMetrics.rowHorizontalInset)
             }
             .listStyle(.insetGrouped)
             // 项目卡片之间用系统紧凑分区间距
@@ -290,7 +293,7 @@ struct BotListView: View {
 
     /// 单个项目的行：项目行（图标、名称与元信息、+、折叠箭头，点按折叠，长按项目菜单），展开时其后平铺会话子行
     @ViewBuilder
-    private func projectRows(_ item: ServerProjectItem<ConversationModels>, serverName: String?) -> some View {
+    private func projectRows(_ item: ServerProjectItem<ConversationModels>, showsServerName: Bool) -> some View {
         let connection = item.connection
         let session = connection.session
         let projectId = item.project.id
@@ -299,7 +302,7 @@ struct BotListView: View {
         let rows = isExpanded ? session.mirror.projectWindowRows(projectId: projectId) : []
         ProjectTreeParentRow(
             data: item.listItem,
-            serverName: serverName,
+            serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil,
             isExpanded: isExpanded,
             members: session.mirror.members(of: projectId),
             remoteFiles: session.remoteFiles,
@@ -309,7 +312,6 @@ struct BotListView: View {
             }
         )
         .environment(\.remoteFiles, session.remoteFiles)
-        .listRowInsets(.leading, BotListRowMetrics.rowHorizontalInset)
         .nativeContextActions {
             projectContextMenu(connection: connection, project: item.project)
         }
@@ -321,7 +323,6 @@ struct BotListView: View {
         if isExpanded {
             if rows.isEmpty {
                 ProjectTreeEmptyRow()
-                    .listRowInsets(.leading, BotListRowMetrics.rowHorizontalInset)
             } else {
                 ForEach(rows) { row in
                     ProjectTreeThreadRow(
@@ -335,7 +336,6 @@ struct BotListView: View {
                         }
                     )
                     .environment(\.remoteFiles, session.remoteFiles)
-                    .listRowInsets(.leading, BotListRowMetrics.rowHorizontalInset)
                 }
             }
         }

@@ -48,7 +48,7 @@ struct ProjectTreeParentRow: View {
                 avatarColumnWidth: DS.Avatar.xl,
                 avatarSpacing: DS.Spacing.lg,
                 rimColor: DS.Surface.groupedCardBackground,
-                subtitle: data.treeSubtitle(serverName: serverName)
+                serverName: serverName
             )
             .frame(maxWidth: .infinity, alignment: .leading)
             if data.project.status == .active {

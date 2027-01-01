@@ -231,9 +231,9 @@ public struct ProjectIconTile: View {
     }
 }
 
-/// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：项目图标 + 项目名 + 等你确认橙点 + 折叠时的项目未读数 + 定时任务标签，可选第二行元信息；
+/// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：项目图标 + 项目名 + 等你确认橙点 + 折叠时的项目未读数 + 定时任务标签，第二行元信息；
 /// 图标在与会话行头像同宽的列内居中，项目名与会话标题同列对齐
-public struct ProjectTreeHeaderLabel: View, Equatable {
+public struct ProjectTreeHeaderLabel: View {
     let data: ProjectListItemData
     let isExpanded: Bool
     /// 项目图标边长（比会话行头像小一档，靠尺寸与形状区分层级）
@@ -244,8 +244,8 @@ public struct ProjectTreeHeaderLabel: View, Equatable {
     let avatarSpacing: CGFloat
     /// 项目图标角标描边色（与所在行底色一致）
     let rimColor: Color
-    /// 第二行元信息（会话数等），nil 时单行
-    let subtitle: String?
+    /// 第二行元信息末尾的服务器名（多服务器且未筛选时传入）
+    let serverName: String?
 
     public init(
         data: ProjectListItemData,
@@ -254,7 +254,7 @@ public struct ProjectTreeHeaderLabel: View, Equatable {
         avatarColumnWidth: CGFloat,
         avatarSpacing: CGFloat,
         rimColor: Color,
-        subtitle: String? = nil
+        serverName: String?
     ) {
         self.data = data
         self.isExpanded = isExpanded
@@ -262,7 +262,7 @@ public struct ProjectTreeHeaderLabel: View, Equatable {
         self.avatarColumnWidth = avatarColumnWidth
         self.avatarSpacing = avatarSpacing
         self.rimColor = rimColor
-        self.subtitle = subtitle
+        self.serverName = serverName
     }
 
     /// 项目负责人（缺失时回退成员首位）
@@ -281,12 +281,10 @@ public struct ProjectTreeHeaderLabel: View, Equatable {
                 .frame(width: avatarColumnWidth)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 titleRow
-                if let subtitle {
-                    Text(subtitle)
-                        .font(DS.Typography.listMeta)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                Text(data.treeSubtitle(serverName: serverName))
+                    .font(DS.Typography.listMeta)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
     }
