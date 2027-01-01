@@ -168,7 +168,7 @@ struct BotStatusBadge: View {
     private var dotSize: CGFloat { max(Self.minDotSize, avatarSize * Self.dotRatio) }
     private var cutoutWidth: CGFloat { dotSize * Self.cutoutRatio }
     private var starSize: CGFloat { dotSize * Self.starScale }
-    private var unreadOuterHeight: CGFloat { max(DS.Control.unreadBadgeHeight + cutoutWidth * 2, dotSize * Self.unreadCapsuleScale) }
+    var unreadOuterHeight: CGFloat { max(DS.Control.unreadBadgeHeight + cutoutWidth * 2, dotSize * Self.unreadCapsuleScale) }
     private var unreadInnerHeight: CGFloat { unreadOuterHeight - cutoutWidth * 2 }
 
     private var dotColor: Color? {
@@ -219,7 +219,7 @@ struct BotStatusBadge: View {
     private var starPadding: CGFloat { starSize * Self.starRounding / 2 + cutoutWidth }
 
     /// 头像右下角未读数字胶囊（红底白字，外留 `cutoutWidth` 透明环与镂空严格重合）
-    private func unreadCapsule(count: Int) -> some View {
+    func unreadCapsule(count: Int) -> some View {
         let text = UnreadCountBadge.label(for: count)
         let isSingleDigit = count < 10
         return Text(text)
@@ -235,7 +235,7 @@ struct BotStatusBadge: View {
     }
 
     /// 与 `unreadCapsule` 严格同尺寸的外扩胶囊镂空形状
-    private func unreadCapsuleCutout(count: Int) -> some View {
+    func unreadCapsuleCutout(count: Int) -> some View {
         let text = UnreadCountBadge.label(for: count)
         let isSingleDigit = count < 10
         return Text(text)
