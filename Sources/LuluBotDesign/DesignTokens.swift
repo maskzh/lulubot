@@ -367,13 +367,13 @@ public enum DS {
         public static let hoverBorder: Color = .primary.opacity(0.22)
     }
 
-    /// 列表左右滑（Swipe Actions）抽屉背景色：唯一数据源；破坏性删除走系统 `role: .destructive`，不在此重复定义红色
+    /// 列表左右滑（Swipe Actions）抽屉背景色：唯一数据源；系统抽屉文字恒为白色，不能用随明暗反转的黑 / 白底；破坏性删除走系统 `role: .destructive`，不在此重复定义红色
     public enum SwipeAction {
-        /// 主操作：置顶、立即执行
+        /// 主操作：置顶、完成 / 关闭会话、立即执行
         public static let primary: Color = BrandTheme.accent
-        /// 状态切换：暂停 / 启用（靛蓝，避开右滑主操作的品牌焦糖色）
+        /// 状态切换：暂停 / 启用（靛蓝，避开主操作的品牌焦糖色）
         public static let toggle: Color = .indigo
-        /// 中性操作：取消置顶、重命名、完成 / 关闭会话
+        /// 次要操作：取消置顶、重命名
         public static let neutral: Color = .gray
     }
 

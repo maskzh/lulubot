@@ -140,10 +140,10 @@ struct ProjectTreeThreadRow: View {
         }
         .buttonStyle(.plain)
         .tint(.primary)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if canComplete {
                 Button(L("完成", "Complete"), action: complete)
-                    .tint(DS.SwipeAction.neutral)
+                    .tint(DS.SwipeAction.primary)
             }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {

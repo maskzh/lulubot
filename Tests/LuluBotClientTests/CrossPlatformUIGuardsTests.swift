@@ -100,6 +100,10 @@ struct CrossPlatformUIGuardsTests {
         let source = try Self.repoFile("Apps/iOS/LuluBotiOS/ProjectTreeList.swift")
         #expect(source.contains("isProjectActive && !row.thread.isDefault && !row.thread.isDraft"))
         #expect(source.contains("isProjectActive && session.mirror.canRenameThread(row.thread)"))
+        // 左滑「完成」为主操作、可一滑到底；右滑「重命名」为次要操作
+        #expect(source.contains(".swipeActions(edge: .trailing, allowsFullSwipe: true)"))
+        #expect(source.contains("Button(L(\"完成\", \"Complete\"), action: complete)\n                    .tint(DS.SwipeAction.primary)"))
+        #expect(source.contains("{ onRename(row.thread) }\n                    .tint(DS.SwipeAction.neutral)"))
     }
 
     @Test("iOS 首页列表与项目会话列表行左右边距共用 DS.Spacing.xxl，与顶栏 / Tab 栏对齐")
