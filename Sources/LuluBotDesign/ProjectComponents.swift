@@ -108,60 +108,58 @@ public struct ProjectReadOnlyNotice: View {
     }
 }
 
-/// 项目列表行（共享）：名称（待确认时附橙点）、副标题、时间、未读与归档标记
+/// 项目搜索结果行内容（Mac 侧栏搜索与 iOS 搜索共用）：项目图标 + 名称（待确认时附橙点）+ 最近活跃时间，第二行最紧要会话动态 + 未读；
+/// 两端只在尺寸档位上不同，选中 / 悬停等交互外壳由各端包裹
 public struct ProjectListRow: View {
-    let project: Project
-    let subtitle: String
-    /// 结构化第二行摘要；为空时副标题按固定两行占位展示
-    let secondarySubtitle: String?
-    let date: Date?
-    let unreadCount: Int
-    let hasWaitingConfirmation: Bool
-    let isArchived: Bool
-    /// 摘要预览固定行数
-    private static let previewLineLimit = 2
-    public init(
-        project: Project,
-        subtitle: String,
-        secondarySubtitle: String? = nil,
-        date: Date? = nil,
-        unreadCount: Int = 0,
-        hasWaitingConfirmation: Bool = false,
-        isArchived: Bool = false
-    ) {
-        self.project = project; self.subtitle = subtitle; self.secondarySubtitle = secondarySubtitle
-        self.date = date; self.unreadCount = unreadCount
-        self.hasWaitingConfirmation = hasWaitingConfirmation; self.isArchived = isArchived
+    /// 行尺寸档位
+    public struct Metrics: Equatable, Sendable {
+        /// 图标列宽（与同列表其他结果行的头像 / 图标列对齐）
+        let iconColumnWidth: CGFloat
+        /// 项目图标边长（比图标列小一档，给负责人角标留出溢出空间）
+        let iconSize: CGFloat
+        /// 标题行与第二行间距
+        let lineSpacing: CGFloat
+        /// 行内元素间距
+        let itemSpacing: CGFloat
+        /// 第二行摘要固定行数
+        let previewLineLimit: Int
+
+        /// iOS 搜索：宽松间距、两行摘要（对齐会话搜索结果的两行节奏）
+        public static let list = Metrics(iconColumnWidth: DS.Avatar.xl, iconSize: DS.Avatar.lg, lineSpacing: DS.Spacing.xs, itemSpacing: DS.Spacing.md, previewLineLimit: 2)
+        /// Mac 侧栏搜索：紧凑间距、单行摘要
+        public static let sidebar = Metrics(iconColumnWidth: DS.Avatar.xl, iconSize: DS.Avatar.lg, lineSpacing: DS.Spacing.xxs, itemSpacing: DS.Spacing.xs, previewLineLimit: 1)
     }
+
+    let data: ProjectListItemData
+    let metrics: Metrics
+    /// 负责人角标描边色（与所在行底色一致）
+    let rimColor: Color
+
+    public init(data: ProjectListItemData, metrics: Metrics, rimColor: Color) {
+        self.data = data
+        self.metrics = metrics
+        self.rimColor = rimColor
+    }
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-            HStack(alignment: .center, spacing: DS.Spacing.md) {
-                Text(project.name).font(.headline).foregroundStyle(.primary).lineLimit(1).layoutPriority(1)
-                if hasWaitingConfirmation { ProjectWaitingDot() }
-                if isArchived {
-                    Text(L("已归档", "Archived")).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, DS.Spacing.sm).padding(.vertical, DS.Spacing.xxs)
-                        .background(DS.Surface.infoBadgeFill, in: Capsule()).fixedSize()
-                }
-                Spacer(minLength: DS.Spacing.xs)
-                if let date {
-                    Text(ChatTimeFormat.listStamp(date)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                }
-            }
-            HStack(alignment: .center, spacing: DS.Spacing.md) {
-                if let secondarySubtitle {
-                    VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                        Text(subtitle).lineLimit(1)
-                        Text(secondarySubtitle).lineLimit(1)
+        HStack(alignment: .center, spacing: DS.Spacing.lg) {
+            ProjectIconTile(overview: data.overview, size: metrics.iconSize, rimColor: rimColor)
+                .frame(width: metrics.iconColumnWidth)
+            VStack(alignment: .leading, spacing: metrics.lineSpacing) {
+                HStack(alignment: .center, spacing: metrics.itemSpacing) {
+                    Text(data.project.name).font(.headline).foregroundStyle(.primary).lineLimit(1).layoutPriority(1)
+                    if data.hasWaitingConfirmation { ProjectWaitingDot() }
+                    Spacer(minLength: metrics.itemSpacing)
+                    if let date = data.latestActivity {
+                        Text(ChatTimeFormat.listStamp(date)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                     }
-                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Text(subtitle)
-                        .foregroundStyle(.secondary)
-                        .fixedPreviewLines(Self.previewLineLimit, font: .subheadline)
                 }
-                if unreadCount > 0 { UnreadCountBadge(count: unreadCount) }
+                HStack(alignment: .center, spacing: metrics.itemSpacing) {
+                    Text(data.cleanSubtitle)
+                        .foregroundStyle(.secondary)
+                        .fixedPreviewLines(metrics.previewLineLimit, font: .subheadline)
+                    if data.unreadCount > 0 { UnreadCountBadge(count: data.unreadCount) }
+                }
             }
         }
     }
@@ -179,56 +177,6 @@ public enum ProjectArchivePrompt {
     }
     /// 确认按钮文案
     public static let confirmTitle = L("归档", "Archive")
-}
-
-/// 项目图标（Mac 与 iOS 共用）：连续圆角方块（与 Bot 圆形头像从形状上区分层级）+ 项目名首字，右下角叠负责人小头像角标
-public struct ProjectIconTile: View {
-    let name: String
-    let lead: Bot?
-    let size: CGFloat
-    /// 角标描边色（与所在行底色一致，让角标与方块之间留出缝隙）
-    let rimColor: Color
-
-    /// 方块圆角占边长比例（连续圆角，接近系统 App 图标观感）
-    private static let cornerRatio: CGFloat = 0.28
-    /// 首字字号占边长比例
-    private static let glyphRatio: CGFloat = 0.46
-    /// 负责人角标直径占边长比例
-    private static let badgeRatio: CGFloat = 0.42
-    /// 角标向右下溢出方块的距离占边长比例
-    private static let badgeOverhangRatio: CGFloat = 0.2
-
-    public init(name: String, lead: Bot?, size: CGFloat, rimColor: Color) {
-        self.name = name
-        self.lead = lead
-        self.size = size
-        self.rimColor = rimColor
-    }
-
-    /// 项目名首字（去掉首尾空白，拉丁字母转大写）
-    private var initial: String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() } ?? ""
-    }
-
-    public var body: some View {
-        RoundedRectangle(cornerRadius: size * Self.cornerRatio, style: .continuous)
-            .fill(DS.Surface.iconTileFill)
-            .overlay {
-                Text(initial)
-                    .font(.system(size: size * Self.glyphRatio, weight: .semibold))
-                    .foregroundStyle(.primary)
-            }
-            .frame(width: size, height: size)
-            .overlay(alignment: .bottomTrailing) {
-                if let lead {
-                    BotAvatar(bot: lead, size: size * Self.badgeRatio)
-                        .padding(DS.Avatar.stackedRimWidth)
-                        .background(rimColor, in: Circle())
-                        .offset(x: size * Self.badgeOverhangRatio, y: size * Self.badgeOverhangRatio)
-                }
-            }
-            .accessibilityHidden(true)
-    }
 }
 
 /// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：项目图标 + 项目名 + 等你确认橙点 + 折叠时的项目未读数 + 定时任务标签，第二行元信息；
@@ -265,11 +213,6 @@ public struct ProjectTreeHeaderLabel: View {
         self.serverName = serverName
     }
 
-    /// 项目负责人（缺失时回退成员首位）
-    private var leadBot: Bot? {
-        data.memberBots.first { $0.id == data.project.leadBotId } ?? data.memberBots.first
-    }
-
     /// 项目行未读数字：展开时未读已在会话行上展示，项目行不再重复显示
     public static func showsUnreadBadge(unreadCount: Int, isExpanded: Bool) -> Bool {
         unreadCount > 0 && !isExpanded
@@ -277,7 +220,7 @@ public struct ProjectTreeHeaderLabel: View {
 
     public var body: some View {
         HStack(spacing: avatarSpacing) {
-            ProjectIconTile(name: data.project.name, lead: leadBot, size: avatarSize, rimColor: rimColor)
+            ProjectIconTile(overview: data.overview, size: avatarSize, rimColor: rimColor)
                 .frame(width: avatarColumnWidth)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 titleRow

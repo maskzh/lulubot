@@ -111,19 +111,23 @@ public enum MenuBarIPC {
         public let unreadCount: Int
         /// 项目状态标记（「待处理」「工作中」），空闲或离线时为 nil
         public let activity: String?
+        /// 项目负责人头像（项目图标右下角角标；旧数据缺省时只画首字方块）
+        public let lead: AvatarDescriptor?
 
         public init(
             id: String,
             serverId: String? = nil,
             name: String,
             unreadCount: Int,
-            activity: String? = nil
+            activity: String? = nil,
+            lead: AvatarDescriptor? = nil
         ) {
             self.id = id
             self.serverId = serverId
             self.name = name
             self.unreadCount = unreadCount
             self.activity = activity
+            self.lead = lead
         }
 
         /// 由项目汇总派生状态标记：有等你确认 → 待处理，否则有工作中 → 工作中，其余不显示

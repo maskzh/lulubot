@@ -43,6 +43,10 @@ public struct ProjectOverview: Identifiable, Equatable, Sendable {
     /// 项目定时任务是否存在触发失败
     public let hasFailedSchedule: Bool
     public var id: String { project.id }
+    /// 项目负责人 Bot（缺失时回退成员首位），作项目图标角标
+    public var leadBot: Bot? {
+        memberBots.first { $0.id == project.leadBotId } ?? memberBots.first
+    }
     public init(
         project: Project,
         leadName: String?,

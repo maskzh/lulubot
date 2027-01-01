@@ -2,45 +2,63 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目主页单条话题行（Mac 与 iOS 共用）：成员大头像 + 标题 + 时间，第二行状态/摘要（跨 Bot 派单时带「派单方 → 成员：」前缀），右侧未读数；
-/// 按行数据判等，项目内其他会话推送时未变化的行跳过重建
+/// 项目会话行内容（Mac 侧栏与 iOS 项目 Tab 共用）：成员头像 + 标题 + 时间，第二行状态 / 摘要（跨 Bot 派单时带「派单方 → 成员：」前缀），右侧未读数；
+/// 两端只在尺寸档位上不同，选中 / 悬停 / 滑动等交互外壳由各端包裹；按行数据判等，项目内其他会话推送时未变化的行跳过重建
 public struct ProjectThreadRow: View, Equatable {
-    let row: ProjectHomeRow
+    /// 行尺寸档位
+    public struct Metrics: Equatable, Sendable {
+        /// 成员头像边长
+        public let avatarSize: CGFloat
+        /// 头像与正文间距
+        let avatarSpacing: CGFloat
+        /// 标题行与第二行间距
+        let lineSpacing: CGFloat
+        /// 行内元素（标题与时间、摘要与未读）间距
+        let itemSpacing: CGFloat
 
-    public init(row: ProjectHomeRow) {
+        /// iOS 项目 Tab：大头像、宽松间距
+        public static let list = Metrics(avatarSize: DS.Avatar.xl, avatarSpacing: DS.Spacing.lg, lineSpacing: DS.Spacing.xs, itemSpacing: DS.Spacing.md)
+        /// Mac 侧栏：小一档头像、紧凑间距
+        public static let sidebar = Metrics(avatarSize: DS.Avatar.lg, avatarSpacing: DS.Spacing.md, lineSpacing: DS.Spacing.xxs, itemSpacing: DS.Spacing.xs)
+    }
+
+    let row: ProjectHomeRow
+    let metrics: Metrics
+
+    public init(row: ProjectHomeRow, metrics: Metrics) {
         self.row = row
+        self.metrics = metrics
     }
 
     public var body: some View {
-        HStack(alignment: .center, spacing: DS.Spacing.lg) {
+        HStack(alignment: .center, spacing: metrics.avatarSpacing) {
             avatar
-            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                HStack(alignment: .center, spacing: DS.Spacing.md) {
-                    // 会话嵌套在项目下：标题用 body 常规字重，有未读升 semibold，与项目名（headline）拉开层级（同 Mac 项目树）
+            VStack(alignment: .leading, spacing: metrics.lineSpacing) {
+                HStack(alignment: .center, spacing: metrics.itemSpacing) {
+                    // 会话嵌套在项目下：标题用 body 常规字重，有未读升 semibold，与项目名（headline）拉开层级
                     Text(row.thread.title)
                         .font(row.unreadCount > 0 ? DS.Typography.listItemTitleUnread : DS.Typography.listItemTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .layoutPriority(1)
-                    Spacer(minLength: DS.Spacing.xs)
+                    Spacer(minLength: metrics.itemSpacing)
                     Text(ChatTimeFormat.listStamp(row.lastActiveAt))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
                 }
-                HStack(alignment: .center, spacing: DS.Spacing.md) {
+                HStack(alignment: .center, spacing: metrics.itemSpacing) {
                     row.detailLine
-                        .font(.subheadline)
-                        .lineLimit(1)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedPreviewLines(1, font: .subheadline)
                     if row.unreadCount > 0 {
                         UnreadCountBadge(count: row.unreadCount)
                     }
                 }
+                // 单行预览低于未读角标高度时由本行补足，出现角标不引起行高跳动
+                .frame(minHeight: DS.Control.unreadBadgeHeight)
             }
-            // 分隔线两端分别对齐右侧正文左缘与右缘，与首页会话列表一致
+            // 分隔线两端分别对齐右侧正文左缘与右缘（iOS 列表生效，Mac 侧栏无分隔线）
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
         }
@@ -51,10 +69,10 @@ public struct ProjectThreadRow: View, Equatable {
     @ViewBuilder
     private var avatar: some View {
         if let bot = row.bot {
-            BotAvatar(bot: bot, size: DS.Avatar.xl, status: row.avatarStatus)
+            BotAvatar(bot: bot, size: metrics.avatarSize, status: row.avatarStatus)
         } else {
             AvatarNeutralCircle()
-                .frame(width: DS.Avatar.xl, height: DS.Avatar.xl)
+                .frame(width: metrics.avatarSize, height: metrics.avatarSize)
         }
     }
 }

@@ -135,7 +135,7 @@ struct ProjectTreeThreadRow: View {
 
     var body: some View {
         Button(action: onOpen) {
-            ProjectThreadRow(row: row)
+            ProjectThreadRow(row: row, metrics: .list)
                 .equatable()
                 .contentShape(Rectangle())
         }

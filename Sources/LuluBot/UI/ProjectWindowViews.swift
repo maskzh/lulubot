@@ -122,7 +122,7 @@ struct ProjectWindowSidebar: View {
         )
     }
 
-    /// 项目信息行：单行项目名（待确认时附橙点），点击弹出项目信息 Sheet
+    /// 项目信息行：与主窗口侧栏项目行同一标题（项目图标 + 名称 / 元信息），点击弹出项目信息 Sheet
     private func projectInfoRow(project: Project, connection: MacConnection) -> some View {
         let overview = connection.session.mirror.projectOverview(projectId: project.id)
         let shape = RoundedRectangle(cornerRadius: SidebarMetrics.rowCornerRadius, style: .continuous)
@@ -130,12 +130,14 @@ struct ProjectWindowSidebar: View {
             isProjectInfoPresented.toggle()
         } label: {
             HStack(spacing: DS.Spacing.md) {
-                Text(project.name)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if overview?.hasWaitingConfirmation ?? false { ProjectWaitingDot() }
+                if let overview {
+                    ProjectTreeHeaderLabel.sidebar(
+                        data: ServerProjectItem(connection: connection, project: project, overview: overview).listItem,
+                        isExpanded: true
+                    )
+                } else {
+                    Text(project.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
@@ -217,7 +219,7 @@ struct ProjectWindowSidebar: View {
     }
 }
 
-/// 项目侧栏会话行（项目独立窗口与主窗口侧栏项目会话树共用）：成员头像 + 状态点、会话标题、相对时间、实时动态 / 等你确认橙色突出、未读角标，悬停右侧显示飞书风「完成」钩号按钮
+/// 项目侧栏会话行（项目独立窗口与主窗口侧栏项目会话树共用）：内容为共享 `ProjectThreadRow`（侧栏档），外壳提供选中 / 悬停底与悬停右侧「完成」钩号按钮
 /// 右键菜单由外层 `SidebarTableController` 统一提供，行本身不再挂载 `NativeContextMenuOverlay`
 struct ProjectWindowThreadRow: View, Equatable {
     let row: ProjectHomeRow
@@ -308,47 +310,11 @@ struct ProjectWindowThreadRow: View, Equatable {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .center, spacing: DS.Spacing.md) {
-            avatar
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                HStack(alignment: .center, spacing: DS.Spacing.xs) {
-                    Text(row.thread.title)
-                        .font(row.unreadCount > 0 ? DS.Typography.listItemTitleUnread : DS.Typography.listItemTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    Spacer(minLength: DS.Spacing.xxs)
-                    Text(ChatTimeFormat.listStamp(row.lastActiveAt))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                HStack(alignment: .center, spacing: DS.Spacing.xs) {
-                    row.detailLine
-                        .fixedPreviewLines(SidebarMetrics.projectTreePreviewLineLimit, font: .subheadline)
-                    if row.unreadCount > 0 {
-                        UnreadCountBadge(count: row.unreadCount)
-                    }
-                }
-                // 单行预览低于未读角标高度时由本行补足，出现角标不引起行高跳动
-                .frame(minHeight: DS.Control.unreadBadgeHeight)
-            }
-        }
-        .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-        .padding(.vertical, SidebarMetrics.projectTreeRowVerticalPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(shape)
-    }
-
-    @ViewBuilder
-    private var avatar: some View {
-        if let bot = row.bot {
-            BotAvatar(bot: bot, size: SidebarMetrics.projectTreeAvatarSize, status: row.avatarStatus)
-        } else {
-            AvatarNeutralCircle()
-                .frame(width: SidebarMetrics.projectTreeAvatarSize, height: SidebarMetrics.projectTreeAvatarSize)
-        }
+        ProjectThreadRow(row: row, metrics: .sidebar)
+            .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
+            .padding(.vertical, SidebarMetrics.projectTreeRowVerticalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(shape)
     }
 }
 

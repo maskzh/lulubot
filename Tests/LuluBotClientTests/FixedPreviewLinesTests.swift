@@ -96,20 +96,29 @@ struct FixedPreviewLinesTests {
         #expect(UnreadCountBadge.tabBadgeValue(for: 0, isSelected: false) == nil)
     }
 
-    @Test("ProjectListRow 单行、两行与空描述高度完全一致")
+    @Test("ProjectListRow 单行、两行与无会话占位高度完全一致")
     func projectListRowMatchesHeightAcrossLineCounts() {
         let project = Self.makeProject()
-        let emptyHeight = Self.measureHeight(ProjectListRow(project: project, subtitle: ""))
-        let oneLineEN = Self.measureHeight(ProjectListRow(project: project, subtitle: "Ready"))
-        let twoLineEN = Self.measureHeight(ProjectListRow(
-            project: project,
-            subtitle: "This is a fairly long English preview description that wraps across two lines"
-        ))
-        let oneLineZH = Self.measureHeight(ProjectListRow(project: project, subtitle: "准备就绪"))
-        let twoLineZH = Self.measureHeight(ProjectListRow(
-            project: project,
-            subtitle: "这是一段较长的中文列表预览描述用于验证折行成两行后的实际渲染高度"
-        ))
+        func row(_ summary: String?) -> ProjectListRow {
+            let headline = summary.map {
+                ProjectHomeRow(
+                    thread: BotThread(id: "t-1", botId: "bot-lead", projectId: project.id, title: "会话", kind: .user),
+                    bot: nil, dispatcher: nil, statusLevel: .idle, statusText: "", prefixText: nil,
+                    summary: $0, unreadCount: 0, lastActiveAt: Date(timeIntervalSince1970: 1)
+                )
+            }
+            let overview = ProjectOverview(project: project, leadName: nil, memberCount: 1, isBusy: false, unreadCount: 0, headline: headline)
+            return ProjectListRow(
+                data: ProjectListItemData(project: project, overview: overview, latestActivity: nil),
+                metrics: .list,
+                rimColor: DS.Surface.pageBackground
+            )
+        }
+        let emptyHeight = Self.measureHeight(row(nil))
+        let oneLineEN = Self.measureHeight(row("Ready"))
+        let twoLineEN = Self.measureHeight(row("This is a fairly long English preview description that wraps across two lines"))
+        let oneLineZH = Self.measureHeight(row("准备就绪"))
+        let twoLineZH = Self.measureHeight(row("这是一段较长的中文列表预览描述用于验证折行成两行后的实际渲染高度"))
 
         #expect(emptyHeight == twoLineZH)
         #expect(oneLineEN == twoLineZH)

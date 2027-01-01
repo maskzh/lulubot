@@ -50,12 +50,10 @@ enum SidebarMetrics {
     static let createButtonSize: CGFloat = DS.FontSize.xl + DS.Spacing.xl
     /// 项目树父行右端折叠指示占位宽度
     static let projectTreeDisclosureWidth: CGFloat = DS.FontSize.lg
-    /// 项目会话行（主窗口项目树与项目独立窗口复用）头像边长
-    static let projectTreeAvatarSize: CGFloat = DS.Avatar.lg
+    /// 项目会话行头像边长（取共享会话行侧栏档，项目行图标列宽与之对齐）
+    static let projectTreeAvatarSize: CGFloat = ProjectThreadRow.Metrics.sidebar.avatarSize
     /// 项目会话行（两处复用）垂直内边距
     static let projectTreeRowVerticalPadding: CGFloat = DS.Spacing.sm
-    /// 项目会话行（两处复用）预览固定占位行数
-    static let projectTreePreviewLineLimit = 1
     /// 项目会话行悬停右侧「完成」钩号按钮热区边长
     static let completeActionButtonSize: CGFloat = 28
     /// 项目会话行悬停右侧「完成」按钮的完全留白遮罩宽度（覆盖按钮与右内边距，避免文字重叠）

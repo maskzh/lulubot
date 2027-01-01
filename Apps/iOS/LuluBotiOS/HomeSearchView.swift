@@ -113,17 +113,10 @@ struct HomeSearchView: View {
     }
 
     private func projectRow(_ item: ServerProjectItem<ConversationModels>) -> some View {
-        let row = item.listItem
-        return Button {
+        Button {
             onOpenProject(item.connection, item.project.id)
         } label: {
-            ProjectListRow(
-                project: row.project,
-                subtitle: row.cleanSubtitle,
-                date: row.latestActivity,
-                unreadCount: row.unreadCount,
-                hasWaitingConfirmation: row.hasWaitingConfirmation
-            )
+            ProjectListRow(data: item.listItem, metrics: .list, rimColor: DS.Surface.pageBackground)
         }
         .buttonStyle(.plain)
         .tint(.primary)

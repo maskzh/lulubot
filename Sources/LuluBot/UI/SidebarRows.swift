@@ -105,7 +105,7 @@ struct SidebarConversationRow: View, Equatable {
     }
 }
 
-/// 侧栏活跃项目行：圆角方形图标（等你确认橙点 / 忙碌点）、名称、负责人与成员数、汇总、活跃时间与未读
+/// 侧栏搜索结果项目行：内容为共享 `ProjectListRow`（侧栏档），外壳提供选中 / 悬停底与悬停提示
 /// 右键菜单由侧栏表格统一提供，行本身不再挂载 `NativeContextMenuOverlay`
 struct SidebarProjectRow: View, Equatable {
     let data: ProjectListItemData
@@ -142,39 +142,11 @@ struct SidebarProjectRow: View, Equatable {
     }
 
     private var rowContent: some View {
-        HStack(alignment: .center, spacing: DS.Spacing.lg) {
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                HStack(alignment: .center, spacing: DS.Spacing.xs) {
-                    Text(data.project.name)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if data.hasWaitingConfirmation { ProjectWaitingDot() }
-                    Spacer(minLength: DS.Spacing.xxs)
-                    if let date = data.latestActivity {
-                        Text(ChatTimeFormat.listStamp(date))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                }
-                HStack(alignment: .center, spacing: DS.Spacing.xs) {
-                    Text(data.cleanSubtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if data.unreadCount > 0 {
-                        UnreadCountBadge(count: data.unreadCount)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-        .padding(.vertical, SidebarMetrics.rowVerticalPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(shape)
+        ProjectListRow(data: data, metrics: .sidebar, rimColor: DS.Surface.sidebarBackground)
+            .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
+            .padding(.vertical, SidebarMetrics.rowVerticalPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(shape)
     }
 }
 

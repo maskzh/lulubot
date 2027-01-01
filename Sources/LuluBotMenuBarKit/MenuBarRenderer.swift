@@ -131,14 +131,13 @@ public enum MenuBarMenuBuilder {
     private static let emojiFontRatio: CGFloat = 0.44
     /// 首字母头像字号占头像直径比例（对齐 `BotAvatarView`）
     private static let initialFontRatio: CGFloat = 0.42
-    /// 项目图标占位边长（pt，与 Bot 头像列对齐）
-    public static let projectIconSize: CGFloat = 16
-    /// 项目图标文件夹符号点尺寸（pt，缩放进占位后视觉与 Bot 头像等重）
-    private static let projectIconPointSize: CGFloat = 16
+    /// 项目图标方块边长占画布比例：方块 + 负责人角标向右下的溢出恰好铺满画布
+    private static let projectTileCanvasRatio: CGFloat = 1 / (1 + ProjectIconGeometry.badgeOverhangRatio)
+    /// 负责人角标与方块之间的镂空缝隙（pt，对应 SwiftUI 版的角标描边）
+    private static let projectBadgeGap: CGFloat = 1
 
     private static var symbolCache: [String: NSImage] = [:]
     private static var avatarCache: [String: NSImage] = [:]
-    private static var projectIconCache: NSImage?
 
     /// 填充下拉菜单：打开主窗口 + 全部 Bot（左侧头像 + 名称 + 右侧未读数字）+ 活跃项目 + 设置 + 退出
     public static func populate(
@@ -197,7 +196,7 @@ public enum MenuBarMenuBuilder {
                 )
                 item.target = target
                 item.tag = index
-                item.image = projectIcon()
+                item.image = projectIcon(for: project)
                 item.alwaysShowImage()
                 // 工作状态优先占用徽标位，不在工作时显示未读数
                 if let activity = project.activity {
@@ -247,27 +246,53 @@ public enum MenuBarMenuBuilder {
         return image
     }
 
-    /// 绘制统一的 16pt 单色模板项目图标（`folder`，所有项目共用同一张；系统菜单自动随外观着色）
-    public static func projectIcon() -> NSImage {
-        if let cached = projectIconCache { return cached }
-        let image = renderAvatarBitmap(size: projectIconSize) { _, bounds in
-            let config = NSImage.SymbolConfiguration(pointSize: projectIconPointSize, weight: .regular)
-            guard let glyph = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)?
-                .withSymbolConfiguration(config) else { return }
-            // 按符号自然尺寸居中绘制，超界才等比收缩
-            let src = glyph.size
-            let scale = min(1, bounds.width / max(src.width, 1), bounds.height / max(src.height, 1))
-            let size = NSSize(width: src.width * scale, height: src.height * scale)
-            let rect = NSRect(
-                x: bounds.midX - size.width / 2,
-                y: bounds.midY - size.height / 2,
-                width: size.width,
-                height: size.height
-            )
-            glyph.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+    /// 渲染项目图标（与 Bot 头像同画布 @2x）：连续圆角方块 + 项目名首字 + 右下角负责人小头像角标，几何规格与 SwiftUI `ProjectIconTile` 共用；
+    /// 方块与首字取系统语义色，按当前外观分别缓存
+    public static func projectIcon(for project: MenuBarIPC.ProjectItem) -> NSImage {
+        let appearance = NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing()
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let initial = ProjectIconGeometry.initial(of: project.name)
+        let key = "p|\(initial)|\(project.lead?.name ?? "")|\(project.lead?.avatar ?? "")|\(isDark)"
+        if let cached = avatarCache[key] { return cached }
+        if avatarCache.count >= maxAvatarCacheCount {
+            avatarCache.removeAll(keepingCapacity: true)
         }
-        image.isTemplate = true
-        projectIconCache = image
+
+        var image = NSImage()
+        appearance.performAsCurrentDrawingAppearance {
+            image = renderAvatarBitmap(size: itemIconSize) { ctx, bounds in
+                // Cocoa 坐标 y 向上：方块贴左上，角标向右下溢出到画布边缘
+                let tile = bounds.width * projectTileCanvasRatio
+                let tileRect = NSRect(x: bounds.minX, y: bounds.maxY - tile, width: tile, height: tile)
+                let radius = tile * ProjectIconGeometry.cornerRatio
+                NSColor.quaternaryLabelColor.setFill()
+                NSBezierPath(roundedRect: tileRect, xRadius: radius, yRadius: radius).fill()
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: tile * ProjectIconGeometry.glyphRatio, weight: .semibold),
+                    .foregroundColor: NSColor.labelColor,
+                ]
+                let str = NSAttributedString(string: initial, attributes: attrs)
+                let s = str.size()
+                str.draw(at: NSPoint(x: tileRect.midX - s.width / 2, y: tileRect.midY - s.height / 2))
+
+                guard let lead = project.lead else { return }
+                let diameter = tile * ProjectIconGeometry.badgeRatio
+                let overhang = tile * ProjectIconGeometry.badgeOverhangRatio
+                let badgeRect = NSRect(
+                    x: tileRect.maxX - diameter + overhang,
+                    y: tileRect.minY - overhang,
+                    width: diameter,
+                    height: diameter
+                )
+                // 先镂空一圈缝隙，角标在任何菜单底色上都与方块分开
+                ctx.saveGState()
+                ctx.setBlendMode(.clear)
+                ctx.fillEllipse(in: badgeRect.insetBy(dx: -projectBadgeGap, dy: -projectBadgeGap))
+                ctx.restoreGState()
+                drawSingleAvatar(lead, in: badgeRect, ctx: ctx)
+            }
+        }
+        avatarCache[key] = image
         return image
     }
 

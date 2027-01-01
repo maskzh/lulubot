@@ -306,6 +306,9 @@ final class AppState {
         }
         let projects: [MenuBarIPC.ProjectItem] = activeProjectItems.map { item in
             let overview = item.overview
+            let lead = overview.leadBot.map {
+                MenuBarIPC.AvatarDescriptor(name: $0.name, avatar: resolvedMenuBarAvatar($0.avatar, remoteFiles: item.connection.session.remoteFiles))
+            }
             return MenuBarIPC.ProjectItem(
                 id: item.project.id,
                 serverId: item.connection.id,
@@ -314,7 +317,8 @@ final class AppState {
                 activity: MenuBarIPC.ProjectItem.activityText(
                     hasWaitingConfirmation: overview.hasWaitingConfirmation,
                     workingCount: overview.workingThreadCount
-                )
+                ),
+                lead: lead
             )
         }
         return MenuBarIPC.StatePayload(

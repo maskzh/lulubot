@@ -598,7 +598,6 @@ struct SidebarTableControllerTests {
         #expect(SidebarMetrics.projectTreeDisclosureWidth == DS.FontSize.lg)
         #expect(SidebarMetrics.projectTreeAvatarSize == DS.Avatar.lg)
         #expect(SidebarMetrics.projectTreeRowVerticalPadding == DS.Spacing.sm)
-        #expect(SidebarMetrics.projectTreePreviewLineLimit == 1)
 
         // 主窗口项目树父行、子行与项目独立窗口头部 / 列表行共用同一外缘 8 + 内边距 6 = 14，
         // 图标 / 头像 14..42（28pt），间距 8 后标题统一起于 50
@@ -621,10 +620,8 @@ struct SidebarTableControllerTests {
         #expect(!viewsSource.contains("enum Style"))
         #expect(!viewsSource.contains("leadingInset"))
         #expect(viewsSource.contains(".padding(.horizontal, SidebarMetrics.rowHorizontalPadding)"))
-        #expect(viewsSource.contains(".frame(minHeight: DS.Control.unreadBadgeHeight)"))
-        #expect(viewsSource.contains("size: SidebarMetrics.projectTreeAvatarSize"))
+        #expect(viewsSource.contains("ProjectThreadRow(row: row, metrics: .sidebar)"))
         #expect(viewsSource.contains(".padding(.vertical, SidebarMetrics.projectTreeRowVerticalPadding)"))
-        #expect(viewsSource.contains(".fixedPreviewLines(SidebarMetrics.projectTreePreviewLineLimit"))
         // 顶行保留 12pt 外边距，projectInfoRow 与归档提示共用 8pt 外缘，列表外缘由复用的 SidebarTableCellView 提供
         #expect(viewsSource.contains(".padding(.horizontal, SidebarMetrics.horizontalPadding)"))
         let listHorizontalPaddingUses = viewsSource.components(separatedBy: ".padding(.horizontal, SidebarMetrics.listHorizontalPadding)").count - 1

@@ -72,7 +72,8 @@ struct HomeFilterSearchParityTests {
         #expect(botList.components(separatedBy: "func projectEmptyOverlay()").dropFirst().joined().contains("if activeServerFilterId != nil"))
 
         let searchSource = try Self.repoFile("Apps/iOS/LuluBotiOS/HomeSearchView.swift")
-        #expect(searchSource.contains("date: row.latestActivity"))
+        #expect(searchSource.contains("ProjectListRow(data: item.listItem, metrics: .list"))
+        #expect(try Self.repoFile("Sources/LuluBotDesign/ProjectComponents.swift").contains("if let date = data.latestActivity"))
         #expect(searchSource.contains("if isAwaitingResults && (!projects.isEmpty || !artifacts.isEmpty || !resultGroups.isEmpty)"))
 
         let macSidebarChrome = try Self.repoFile("Sources/LuluBot/UI/SidebarChrome.swift")

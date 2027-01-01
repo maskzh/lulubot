@@ -4,6 +4,21 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
+extension ProjectTreeHeaderLabel {
+    /// Mac 侧栏档项目标题（主窗口项目树父行与项目独立窗口头部共用）：图标列与会话行头像同宽，标题与会话标题同列
+    static func sidebar(data: ProjectListItemData, isExpanded: Bool) -> ProjectTreeHeaderLabel {
+        ProjectTreeHeaderLabel(
+            data: data,
+            isExpanded: isExpanded,
+            avatarSize: DS.Avatar.sm,
+            avatarColumnWidth: SidebarMetrics.projectTreeAvatarSize,
+            avatarSpacing: DS.Spacing.md,
+            rimColor: DS.Surface.sidebarBackground,
+            serverName: nil
+        )
+    }
+}
+
 /// 侧栏项目父行（活跃与已归档共用）：项目图标 + 名称 / 元信息 + 未读 + 悬停展开的右侧操作与常驻折叠指示；
 /// Mac 侧栏本身是灰底且选中态也是灰底，项目行不铺底色（避免与选中混淆），靠组间留白 + 方块图标 + 两行层级区分项目
 struct SidebarProjectParentRow: View {
@@ -28,15 +43,7 @@ struct SidebarProjectParentRow: View {
         HStack(spacing: 0) {
             Button(action: onToggleExpand) {
                 HStack(spacing: DS.Spacing.xs) {
-                    ProjectTreeHeaderLabel(
-                        data: data,
-                        isExpanded: isExpanded,
-                        avatarSize: DS.Avatar.sm,
-                        avatarColumnWidth: SidebarMetrics.projectTreeAvatarSize,
-                        avatarSpacing: DS.Spacing.md,
-                        rimColor: DS.Surface.sidebarBackground,
-                        serverName: nil
-                    )
+                    ProjectTreeHeaderLabel.sidebar(data: data, isExpanded: isExpanded)
                     Spacer(minLength: DS.Spacing.xs)
                 }
                 .padding(.leading, SidebarMetrics.rowHorizontalPadding)
