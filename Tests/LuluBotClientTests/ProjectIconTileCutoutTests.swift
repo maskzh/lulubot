@@ -17,11 +17,11 @@ struct ProjectIconTileCutoutTests {
     private static let scale: CGFloat = 4
 
     /// 以红底渲染项目图标并取 (x, y) 处像素（坐标相对方块左上角，单位 pt）
-    private static func pixel(atX x: CGFloat, y: CGFloat) throws -> NSColor {
+    private static func pixel(atX x: CGFloat, y: CGFloat, unreadCount: Int = 0, background: Color = Color(red: 1, green: 0, blue: 0)) throws -> NSColor {
         let lead = Bot(id: "bot-lead", name: "Lead", agentId: "codex", workspacePath: "/tmp/lead", avatar: "🦊")
-        let view = ProjectIconTile(name: "测试", lead: lead, size: size)
+        let view = ProjectIconTile(name: "测试", lead: lead, size: size, unreadCount: unreadCount)
             .padding(inset)
-            .background(Color(red: 1, green: 0, blue: 0))
+            .background(background)
             .environment(\.colorScheme, .light)
         let renderer = ImageRenderer(content: view)
         renderer.scale = scale
@@ -52,6 +52,17 @@ struct ProjectIconTileCutoutTests {
         // 方块本体仍叠着中性灰，不被误挖
         let tile = try Self.pixel(atX: Self.size / 4, y: Self.size / 4)
         #expect(!Self.isSame(tile, background))
+    }
+
+    @Test("未读数字挂在图标右上角，无未读时不显示")
+    func unreadBadgeSitsOnTopTrailingCorner() throws {
+        let green = Color(red: 0, green: 1, blue: 0)
+        // 取胶囊圆心正下方、避开白色数字字形的位置
+        let below = DS.Control.unreadBadgeHeight * 0.4
+        let badge = try Self.pixel(atX: Self.size, y: below, unreadCount: 3, background: green)
+        #expect(badge.redComponent > 0.8 && badge.greenComponent < 0.4)
+        let plain = try Self.pixel(atX: Self.size, y: below, background: green)
+        #expect(!(plain.redComponent > 0.8 && plain.greenComponent < 0.4))
     }
 }
 #endif

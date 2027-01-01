@@ -108,7 +108,7 @@ public struct ProjectReadOnlyNotice: View {
     }
 }
 
-/// 项目搜索结果行内容（Mac 侧栏搜索与 iOS 搜索共用）：项目图标 + 名称（待确认时附橙点）+ 最近活跃时间，第二行最紧要会话动态 + 未读；
+/// 项目搜索结果行内容（Mac 侧栏搜索与 iOS 搜索共用）：项目图标（右上角挂未读）+ 名称（待确认时附橙点）+ 最近活跃时间，第二行最紧要会话动态；
 /// 两端只在尺寸档位上不同，选中 / 悬停等交互外壳由各端包裹
 public struct ProjectListRow: View {
     /// 行尺寸档位
@@ -140,7 +140,7 @@ public struct ProjectListRow: View {
 
     public var body: some View {
         HStack(alignment: .center, spacing: DS.Spacing.lg) {
-            ProjectIconTile(overview: data.overview, size: metrics.iconSize)
+            ProjectIconTile(overview: data.overview, size: metrics.iconSize, unreadCount: data.unreadCount)
                 .frame(width: metrics.iconColumnWidth)
             VStack(alignment: .leading, spacing: metrics.lineSpacing) {
                 HStack(alignment: .center, spacing: metrics.itemSpacing) {
@@ -155,7 +155,6 @@ public struct ProjectListRow: View {
                     Text(data.cleanSubtitle)
                         .foregroundStyle(.secondary)
                         .fixedPreviewLines(metrics.previewLineLimit, font: .subheadline)
-                    if data.unreadCount > 0 { UnreadCountBadge(count: data.unreadCount) }
                 }
             }
         }
@@ -176,7 +175,7 @@ public enum ProjectArchivePrompt {
     public static let confirmTitle = L("归档", "Archive")
 }
 
-/// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：项目图标 + 项目名 + 等你确认橙点 + 折叠时的项目未读数 + 定时任务标签，第二行元信息；
+/// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：项目图标 + 项目名 + 等你确认橙点 + 定时任务标签（折叠时的项目未读数挂在图标右上角），第二行元信息；
 /// 图标在与会话行头像同宽的列内居中，项目名与会话标题同列对齐
 public struct ProjectTreeHeaderLabel: View {
     let data: ProjectListItemData
@@ -213,7 +212,11 @@ public struct ProjectTreeHeaderLabel: View {
 
     public var body: some View {
         HStack(spacing: avatarSpacing) {
-            ProjectIconTile(overview: data.overview, size: avatarSize)
+            ProjectIconTile(
+                overview: data.overview,
+                size: avatarSize,
+                unreadCount: Self.showsUnreadBadge(unreadCount: data.unreadCount, isExpanded: isExpanded) ? data.unreadCount : 0
+            )
                 .frame(width: avatarColumnWidth)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 titleRow
@@ -232,10 +235,6 @@ public struct ProjectTreeHeaderLabel: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             if data.hasWaitingConfirmation { ProjectWaitingDot() }
-            // 未读红点紧跟项目名，与右侧快捷按钮保持舒适间距，长标题正常截断
-            if Self.showsUnreadBadge(unreadCount: data.unreadCount, isExpanded: isExpanded) {
-                UnreadCountBadge(count: data.unreadCount)
-            }
             BotScheduleBadge(
                 enabledCount: data.enabledScheduleCount,
                 alertLevel: data.hasFailedSchedule ? .warning : nil
