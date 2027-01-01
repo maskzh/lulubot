@@ -239,7 +239,7 @@ struct BotListView: View {
 
     // MARK: - 项目分区
 
-    /// 项目分区：原生可折叠分区（`Section(isExpanded:)`）承载项目会话树，分区头即项目行（系统折叠箭头与动画），
+    /// 项目分区：与「对话」同款 plain 列表，每个项目一个分区，分组头吸顶（整条浅灰分组带），
     /// 活跃项目在前，末尾附可折叠的已归档分区；定位请求滚到目标项目分区
     private var projectList: some View {
         let activeProjects = filteredProjectItems()
@@ -251,14 +251,15 @@ struct BotListView: View {
                     projectSection(item, serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil)
                 }
                 if !archivedProjects.isEmpty {
-                    Section(isExpanded: Binding(
-                        get: { projectTree.showsArchived },
-                        set: { projectTree.showsArchived = $0 }
-                    )) {
+                    Section {
                         EmptyView()
                     } header: {
-                        Text(L("已归档 (\(archivedProjects.count))", "Archived (\(archivedProjects.count))"))
-                            .font(DS.Typography.sectionHeader)
+                        ProjectTreeArchivedHeader(
+                            count: archivedProjects.count,
+                            isExpanded: projectTree.showsArchived,
+                            onToggle: { withAnimation(DS.Motion.standard) { projectTree.showsArchived.toggle() } }
+                        )
+                        .listRowInsets(EdgeInsets())
                     }
                     if projectTree.showsArchived {
                         ForEach(archivedProjects, id: \.id) { item in
@@ -267,9 +268,6 @@ struct BotListView: View {
                     }
                 }
             }
-            .listStyle(.sidebar)
-            // sidebar 样式自带左右内容缩进，归零后由行内边距对齐「对话」列表的左右边缘
-            .contentMargins(.horizontal, 0, for: .scrollContent)
             .onChange(of: projectTree.revealTarget, initial: true) { _, target in
                 guard let target else { return }
                 projectTree.revealTarget = nil
@@ -286,7 +284,7 @@ struct BotListView: View {
         }
     }
 
-    /// 单个项目分区：分区头为项目行（名称、未读、行尾 +，长按项目菜单），展开时列出会话子行（暂无会话时为占位行）
+    /// 单个项目分区：分组头为项目行（图标、名称与元信息、圆形 +、折叠指示，长按项目菜单），展开时列出会话子行
     private func projectSection(_ item: ServerProjectItem<ConversationModels>, serverName: String?) -> some View {
         let connection = item.connection
         let session = connection.session
@@ -294,28 +292,31 @@ struct BotListView: View {
         let home = ProjectHomeRef(serverId: connection.id, projectId: projectId)
         let isExpanded = projectTree.expansion.isExpanded(home, in: session.mirror)
         let rows = isExpanded ? session.mirror.projectWindowRows(projectId: projectId) : []
-        return Section(isExpanded: Binding(
-            get: { projectTree.expansion.isExpanded(home, in: session.mirror) },
-            set: { if $0 != projectTree.expansion.isExpanded(home, in: session.mirror) { projectTree.expansion.toggle(home, in: session.mirror) } }
-        )) {
-            if rows.isEmpty {
-                ProjectTreeEmptyRow()
-                    .listRowBackground(DS.Surface.pageBackground)
-            } else {
-                ForEach(rows) { row in
-                    ProjectTreeThreadRow(
-                        session: session,
-                        row: row,
-                        isProjectActive: item.project.status == .active,
-                        onOpen: { onOpenProjectThread(connection, projectId, row.id) },
-                        onRename: { thread in
-                            renameTitle = thread.title
-                            pendingRename = PendingRename(thread: thread, session: session)
-                        }
-                    )
-                    .environment(\.remoteFiles, session.remoteFiles)
-                    .listRowInsets(BotListRowMetrics.projectThreadRowInsets)
-                    .listRowBackground(DS.Surface.pageBackground)
+        return Section {
+            if isExpanded {
+                if rows.isEmpty {
+                    ProjectTreeEmptyRow()
+                        .listRowInsets(BotListRowMetrics.projectThreadRowInsets)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(DS.Surface.pageBackground)
+                } else {
+                    ForEach(rows) { row in
+                        ProjectTreeThreadRow(
+                            session: session,
+                            row: row,
+                            isProjectActive: item.project.status == .active,
+                            onOpen: { onOpenProjectThread(connection, projectId, row.id) },
+                            onRename: { thread in
+                                renameTitle = thread.title
+                                pendingRename = PendingRename(thread: thread, session: session)
+                            }
+                        )
+                        .environment(\.remoteFiles, session.remoteFiles)
+                        .listRowInsets(BotListRowMetrics.projectThreadRowInsets)
+                        // 分区内首条与末条不画外侧分隔线，交给分组带区分
+                        .listRowSeparator(.hidden, edges: Self.outerSeparatorEdges(row.id, in: rows.map(\.id)))
+                        .listRowBackground(DS.Surface.pageBackground)
+                    }
                 }
             }
         } header: {
@@ -325,8 +326,12 @@ struct BotListView: View {
                 isExpanded: isExpanded,
                 members: session.mirror.members(of: projectId),
                 remoteFiles: session.remoteFiles,
+                onToggle: {
+                    withAnimation(DS.Motion.standard) { projectTree.expansion.toggle(home, in: session.mirror) }
+                },
                 onNewThread: { bot in onNewProjectThread(connection, projectId, bot) }
             )
+            .listRowInsets(EdgeInsets())
             .id(home.compositeKey)
             .environment(\.remoteFiles, session.remoteFiles)
             .nativeContextActions {
@@ -337,8 +342,16 @@ struct BotListView: View {
                 if !ids.isEmpty { connection.conversationModels.prewarmProject(projectId) }
             }
         }
-        // 项目名是一级标题：提升分区头显著度，系统改用主前景色而非次要灰
+        // 分区头默认压成次要灰：提升显著度，项目名与图标保持主前景
         .headerProminence(.increased)
+    }
+
+    /// 分区内首条会话隐藏上分隔线、末条隐藏下分隔线（其余不隐藏）
+    private static func outerSeparatorEdges(_ id: String, in ids: [String]) -> VerticalEdge.Set {
+        var edges: VerticalEdge.Set = []
+        if id == ids.first { edges.insert(.top) }
+        if id == ids.last { edges.insert(.bottom) }
+        return edges
     }
 
     private func filteredProjectItems() -> [ServerProjectItem<ConversationModels>] {

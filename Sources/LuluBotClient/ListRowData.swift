@@ -66,6 +66,20 @@ public struct ProjectListItemData: Equatable, Sendable {
     public var memberBots: [Bot] { overview.memberBots }
     public var enabledScheduleCount: Int { overview.enabledScheduleCount }
     public var hasFailedSchedule: Bool { overview.hasFailedSchedule }
+
+    /// 项目树项目行第二行元信息（Mac 侧栏与 iOS 项目 Tab 共用）：会话数 · 工作中数 · 服务器名，无会话时给出占位
+    public func treeSubtitle(serverName: String?) -> String {
+        var parts: [String] = []
+        let count = overview.openThreadCount
+        parts.append(count == 0
+            ? L("还没有会话", "No sessions yet")
+            : L("\(count) 个会话", count == 1 ? "1 session" : "\(count) sessions"))
+        if overview.workingThreadCount > 0 {
+            parts.append(L("\(overview.workingThreadCount) 个工作中", "\(overview.workingThreadCount) working"))
+        }
+        if let serverName, !serverName.isEmpty { parts.append(serverName) }
+        return parts.joined(separator: " · ")
+    }
 }
 
 public extension EngineMirror {

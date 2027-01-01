@@ -4,7 +4,8 @@ import LuluBotCore
 import LuluBotDesign
 import SwiftUI
 
-/// 侧栏项目父行（活跃与已归档共用）：项目图标 + 名称 + 未读 + 悬停展开的右侧操作与常驻折叠指示
+/// 侧栏项目父行（活跃与已归档共用）：项目图标 + 名称 / 元信息 + 未读 + 悬停展开的右侧操作与常驻折叠指示；
+/// Mac 侧栏本身是灰底且选中态也是灰底，项目行不铺底色（避免与选中混淆），靠组间留白 + 方块图标 + 两行层级区分项目
 struct SidebarProjectParentRow: View {
     let data: ProjectListItemData
     let isSelected: Bool
@@ -32,7 +33,9 @@ struct SidebarProjectParentRow: View {
                         isExpanded: isExpanded,
                         avatarSize: DS.Avatar.sm,
                         avatarColumnWidth: SidebarMetrics.projectTreeAvatarSize,
-                        avatarSpacing: DS.Spacing.md
+                        avatarSpacing: DS.Spacing.md,
+                        rimColor: DS.Surface.sidebarBackground,
+                        subtitle: data.treeSubtitle(serverName: nil)
                     )
                     Spacer(minLength: DS.Spacing.xs)
                 }
@@ -47,6 +50,7 @@ struct SidebarProjectParentRow: View {
             trailingAccessories
         }
         .background(isSelected ? DS.Surface.sidebarSelectionFill : AnyShapeStyle(.clear), in: shape)
+        .padding(.top, SidebarMetrics.projectGroupSpacing)
         .hoverRow(in: shape, isSelected: isSelected)
         .onHover { isHovering = $0 }
     }

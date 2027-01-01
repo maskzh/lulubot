@@ -181,30 +181,88 @@ public enum ProjectArchivePrompt {
     public static let confirmTitle = L("归档", "Archive")
 }
 
-/// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：负责人头像作项目图标 + 项目名 + 等你确认橙点 + 折叠时的项目未读数 + 定时任务标签；
-/// 头像在与会话行头像同宽的列内居中，项目名与会话标题同列对齐
+/// 项目图标（Mac 与 iOS 共用）：连续圆角方块（与 Bot 圆形头像从形状上区分层级）+ 项目名首字，右下角叠负责人小头像角标
+public struct ProjectIconTile: View {
+    let name: String
+    let lead: Bot?
+    let size: CGFloat
+    /// 角标描边色（与所在行底色一致，让角标与方块之间留出缝隙）
+    let rimColor: Color
+
+    /// 方块圆角占边长比例（连续圆角，接近系统 App 图标观感）
+    private static let cornerRatio: CGFloat = 0.28
+    /// 首字字号占边长比例
+    private static let glyphRatio: CGFloat = 0.46
+    /// 负责人角标直径占边长比例
+    private static let badgeRatio: CGFloat = 0.5
+    /// 角标向右下溢出方块的距离占边长比例
+    private static let badgeOverhangRatio: CGFloat = 0.14
+
+    public init(name: String, lead: Bot?, size: CGFloat, rimColor: Color) {
+        self.name = name
+        self.lead = lead
+        self.size = size
+        self.rimColor = rimColor
+    }
+
+    /// 项目名首字（去掉首尾空白，拉丁字母转大写）
+    private var initial: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() } ?? ""
+    }
+
+    public var body: some View {
+        RoundedRectangle(cornerRadius: size * Self.cornerRatio, style: .continuous)
+            .fill(DS.Surface.iconTileFill)
+            .overlay {
+                Text(initial)
+                    .font(.system(size: size * Self.glyphRatio, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            .frame(width: size, height: size)
+            .overlay(alignment: .bottomTrailing) {
+                if let lead {
+                    BotAvatar(bot: lead, size: size * Self.badgeRatio)
+                        .padding(DS.Avatar.stackedRimWidth)
+                        .background(rimColor, in: Circle())
+                        .offset(x: size * Self.badgeOverhangRatio, y: size * Self.badgeOverhangRatio)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：项目图标 + 项目名 + 等你确认橙点 + 折叠时的项目未读数 + 定时任务标签，可选第二行元信息；
+/// 图标在与会话行头像同宽的列内居中，项目名与会话标题同列对齐
 public struct ProjectTreeHeaderLabel: View, Equatable {
     let data: ProjectListItemData
     let isExpanded: Bool
-    /// 负责人头像尺寸（比会话行头像小一档，靠尺寸区分层级）
+    /// 项目图标边长（比会话行头像小一档，靠尺寸与形状区分层级）
     let avatarSize: CGFloat
     /// 头像列宽（等于会话行头像尺寸）
     let avatarColumnWidth: CGFloat
     /// 头像列与项目名间距（等于会话行头像与标题间距）
     let avatarSpacing: CGFloat
+    /// 项目图标角标描边色（与所在行底色一致）
+    let rimColor: Color
+    /// 第二行元信息（会话数等），nil 时单行
+    let subtitle: String?
 
     public init(
         data: ProjectListItemData,
         isExpanded: Bool,
         avatarSize: CGFloat,
         avatarColumnWidth: CGFloat,
-        avatarSpacing: CGFloat
+        avatarSpacing: CGFloat,
+        rimColor: Color,
+        subtitle: String? = nil
     ) {
         self.data = data
         self.isExpanded = isExpanded
         self.avatarSize = avatarSize
         self.avatarColumnWidth = avatarColumnWidth
         self.avatarSpacing = avatarSpacing
+        self.rimColor = rimColor
+        self.subtitle = subtitle
     }
 
     /// 项目负责人（缺失时回退成员首位）
@@ -219,30 +277,35 @@ public struct ProjectTreeHeaderLabel: View, Equatable {
 
     public var body: some View {
         HStack(spacing: avatarSpacing) {
-            Group {
-                if let leadBot {
-                    BotAvatar(bot: leadBot, size: avatarSize)
-                } else {
-                    AvatarNeutralCircle()
-                        .frame(width: avatarSize, height: avatarSize)
+            ProjectIconTile(name: data.project.name, lead: leadBot, size: avatarSize, rimColor: rimColor)
+                .frame(width: avatarColumnWidth)
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                titleRow
+                if let subtitle {
+                    Text(subtitle)
+                        .font(DS.Typography.listMeta)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
-            .frame(width: avatarColumnWidth)
-            HStack(spacing: DS.Spacing.xs) {
-                Text(data.project.name)
-                    .font(DS.Typography.listTitle)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if data.hasWaitingConfirmation { ProjectWaitingDot() }
-                // 未读红点紧跟项目名，与右侧快捷按钮保持舒适间距，长标题正常截断
-                if Self.showsUnreadBadge(unreadCount: data.unreadCount, isExpanded: isExpanded) {
-                    UnreadCountBadge(count: data.unreadCount)
-                }
-                BotScheduleBadge(
-                    enabledCount: data.enabledScheduleCount,
-                    alertLevel: data.hasFailedSchedule ? .warning : nil
-                )
+        }
+    }
+
+    private var titleRow: some View {
+        HStack(spacing: DS.Spacing.xs) {
+            Text(data.project.name)
+                .font(DS.Typography.listTitle)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if data.hasWaitingConfirmation { ProjectWaitingDot() }
+            // 未读红点紧跟项目名，与右侧快捷按钮保持舒适间距，长标题正常截断
+            if Self.showsUnreadBadge(unreadCount: data.unreadCount, isExpanded: isExpanded) {
+                UnreadCountBadge(count: data.unreadCount)
             }
+            BotScheduleBadge(
+                enabledCount: data.enabledScheduleCount,
+                alertLevel: data.hasFailedSchedule ? .warning : nil
+            )
         }
     }
 }

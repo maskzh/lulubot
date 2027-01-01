@@ -18,6 +18,8 @@ enum SidebarMetrics {
     static let rowVerticalPadding: CGFloat = DS.Spacing.md
     /// 单行圆角（与悬停 / 选中底同心）
     static let rowCornerRadius: CGFloat = DS.Radius.lg
+    /// 项目父行上方的组间留白（侧栏灰底上不用底色分组，靠留白把项目与项目隔开）
+    static let projectGroupSpacing: CGFloat = DS.Spacing.md
     /// 侧栏列表相邻行间距：让选中块与悬停块之间留出呼吸间隙，不紧贴
     static let rowSpacing: CGFloat = DS.Spacing.xs
     /// 侧栏搜索项目 / 制品列表行图标边长（`DS.Avatar.xl` = Mac 36pt）

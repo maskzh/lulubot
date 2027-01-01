@@ -22,8 +22,8 @@ final class ProjectTreeState {
     }
 }
 
-/// 项目分区头（项目行）：名称、等你确认橙点、折叠时的未读，活跃项目行尾常驻「+」新建会话；
-/// 折叠箭头、点按切换与动画由系统可折叠分区 `Section(isExpanded:)` 提供
+/// 项目分组头（吸顶）：整条不透明浅灰分组带，左侧项目图标 + 项目名 / 元信息（会话数 · 工作中 · 服务器），
+/// 右侧带圆底的「+」新建会话与折叠指示；点分组头其余区域展开 / 折叠
 struct ProjectTreeParentRow: View {
     let data: ProjectListItemData
     /// 多服务器且未按单服筛选时展示的服务器名
@@ -31,61 +31,110 @@ struct ProjectTreeParentRow: View {
     let isExpanded: Bool
     let members: [ProjectMember]
     let remoteFiles: RemoteFiles?
+    let onToggle: () -> Void
     let onNewThread: (Bot) -> Void
 
-    /// 行尾「+」点击热区高度（对齐 HIG 最小可点区域 44pt）
-    private static let accessoryHitSize: CGFloat = 44
-    /// 行尾「+」点击热区宽度：比高度窄，并与系统折叠箭头隔开，避免点箭头误触新建
-    private static let accessoryHitWidth: CGFloat = 32
-    /// 行尾「+」图标尺寸
+    /// 「+」圆形按钮直径（与输入框按钮同档，不压过项目图标）
+    private static let plusButtonSize: CGFloat = DS.Control.composerButtonSize
+    /// 「+」图标尺寸
     private static let plusIconSize: CGFloat = DS.FontSize.lg
+    /// 折叠指示宽度
+    private static let chevronWidth: CGFloat = DS.Spacing.xxl
 
     var body: some View {
-        HStack(spacing: DS.Spacing.xs) {
-            ProjectTreeHeaderLabel(
-                data: data,
-                isExpanded: isExpanded,
-                avatarSize: DS.Avatar.md,
-                avatarColumnWidth: DS.Avatar.xl,
-                avatarSpacing: DS.Spacing.lg
-            )
-            Spacer(minLength: DS.Spacing.xs)
-            if let serverName {
-                Text(serverName)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        HStack(spacing: DS.Spacing.md) {
+            Button(action: onToggle) {
+                ProjectTreeHeaderLabel(
+                    data: data,
+                    isExpanded: isExpanded,
+                    avatarSize: DS.Avatar.lg,
+                    avatarColumnWidth: DS.Avatar.xl,
+                    avatarSpacing: DS.Spacing.lg,
+                    rimColor: DS.Surface.groupHeaderFill,
+                    subtitle: data.treeSubtitle(serverName: serverName)
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             if data.project.status == .active {
                 newThreadButton
-                    .padding(.trailing, DS.Spacing.md)
             }
-        }
-        .textCase(nil)
-    }
-
-    /// 「+」：单成员直接开草稿，多成员点开原生成员菜单
-    @ViewBuilder
-    private var newThreadButton: some View {
-        if let bot = ProjectNewThreadMenu.directBot(for: members) {
-            Button { onNewThread(bot) } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: Self.plusIconSize, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: Self.accessoryHitWidth, height: Self.accessoryHitSize)
+            Button(action: onToggle) {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: Self.chevronWidth, height: Self.plusButtonSize)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(L("新建会话", "New Session"))
-        } else {
-            NativeMenuButton(
-                icon: .systemImage("plus"),
-                iconSize: Self.plusIconSize,
-                hitSize: Self.accessoryHitWidth,
-                accessibilityLabel: L("新建会话", "New Session"),
-                menu: { ProjectNewThreadMenu.model(members: members, remoteFiles: remoteFiles) { bot in onNewThread(bot) } }
-            )
+            .accessibilityLabel(isExpanded ? L("折叠", "Collapse") : L("展开", "Expand"))
         }
+        .padding(BotListRowMetrics.projectGroupHeaderPadding)
+        .frame(maxWidth: .infinity)
+        .background(DS.Surface.groupHeaderFill)
+        .textCase(nil)
+        // 分区头默认次要色：显式恢复主前景，项目名为一级标题
+        .foregroundStyle(.primary)
+    }
+
+    /// 「+」：抬起的圆形按钮（高频操作），单成员直接开草稿，多成员点开原生成员菜单
+    @ViewBuilder
+    private var newThreadButton: some View {
+        ZStack {
+            Circle().fill(DS.Surface.sidebarSegmentFill)
+            if let bot = ProjectNewThreadMenu.directBot(for: members) {
+                Button { onNewThread(bot) } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: Self.plusIconSize, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: Self.plusButtonSize, height: Self.plusButtonSize)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                NativeMenuButton(
+                    icon: .systemImage("plus"),
+                    iconSize: Self.plusIconSize,
+                    hitSize: Self.plusButtonSize,
+                    accessibilityLabel: L("新建会话", "New Session"),
+                    menu: { ProjectNewThreadMenu.model(members: members, remoteFiles: remoteFiles) { bot in onNewThread(bot) } }
+                )
+            }
+        }
+        .frame(width: Self.plusButtonSize, height: Self.plusButtonSize)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(L("新建会话", "New Session"))
+    }
+}
+
+/// 已归档分组头：次要色文字 + 折叠指示，点按展开 / 折叠已归档项目
+struct ProjectTreeArchivedHeader: View {
+    let count: Int
+    let isExpanded: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(spacing: DS.Spacing.xs) {
+                Text(L("已归档 (\(count))", "Archived (\(count))"))
+                    .font(DS.Typography.sectionHeader)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: DS.Spacing.xxl)
+            }
+            .foregroundStyle(.secondary)
+            .padding(BotListRowMetrics.projectGroupHeaderPadding)
+            .frame(maxWidth: .infinity)
+            .background(DS.Surface.pageBackground)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .textCase(nil)
+        .accessibilityValue(isExpanded ? L("已展开", "Expanded") : L("已折叠", "Collapsed"))
     }
 }
 
@@ -165,6 +214,13 @@ struct ProjectTreeEmptyRow: View {
 }
 
 extension BotListRowMetrics {
+    /// 项目分组头内边距：左对齐列表正文边缘，右侧收窄让折叠指示贴近右缘
+    static let projectGroupHeaderPadding = EdgeInsets(
+        top: DS.Spacing.md,
+        leading: rowHorizontalInset,
+        bottom: DS.Spacing.md,
+        trailing: DS.Spacing.lg
+    )
     /// 项目会话子行内边距（沿用原项目主页会话行的舒展节奏）
     static let projectThreadRowInsets = EdgeInsets(
         top: DS.Spacing.xl,
