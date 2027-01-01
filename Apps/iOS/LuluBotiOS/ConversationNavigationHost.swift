@@ -246,7 +246,7 @@ final class ConversationStackContainerController: UIViewController {
         let host = UIHostingController(rootView: makeRoot())
         let nav = UINavigationController(rootViewController: host)
         configureHomeRoot(host, title: rootTitle, navigationBar: nav.navigationBar)
-        nav.view.backgroundColor = DS.Surface.listBackgroundUIColor
+        nav.view.backgroundColor = DS.Surface.pageBackgroundUIColor
         nav.navigationBar.tintColor = .label
         nav.delegate = self
         return HomeTabEntry(
@@ -338,7 +338,7 @@ final class ConversationStackContainerController: UIViewController {
     /// 某个 Tab 的搜索控制器：结果页复用 `HomeSearchView` 并限定范围，查询词与共享 `searchModel` 双向同步
     private func makeSearchController(scope: HomeSearchScope) -> UISearchController {
         let results = UIHostingController(rootView: makeSearchRootView(scope: scope))
-        results.view.backgroundColor = DS.Surface.listBackgroundUIColor
+        results.view.backgroundColor = DS.Surface.pageBackgroundUIColor
         let controller = UISearchController(searchResultsController: results)
         controller.searchResultsUpdater = self
         controller.delegate = self

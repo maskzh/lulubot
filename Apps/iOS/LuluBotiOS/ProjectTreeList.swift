@@ -22,8 +22,8 @@ final class ProjectTreeState {
     }
 }
 
-/// 项目行（分组卡片首行，作 `DisclosureGroup` 标签）：项目图标 + 项目名 / 元信息（会话数 · 工作中 · 服务器），
-/// 活跃项目行尾系统纯图标「+」新建会话；折叠箭头、点按与动画由系统 `DisclosureGroup` 提供
+/// 项目行（分组卡片首行）：项目图标 + 项目名 / 元信息（会话数 · 工作中 · 服务器），
+/// 活跃项目行尾系统纯图标「+」新建会话，最右折叠箭头；点按整行（「+」以外）折叠 / 展开
 struct ProjectTreeParentRow: View {
     let data: ProjectListItemData
     /// 多服务器且未按单服筛选时展示的服务器名
@@ -32,6 +32,7 @@ struct ProjectTreeParentRow: View {
     let members: [ProjectMember]
     let remoteFiles: RemoteFiles?
     let onNewThread: (Bot) -> Void
+    let onToggle: () -> Void
 
     /// 「+」图标尺寸（两种实现同尺寸同字重）
     private static let plusIconSize: CGFloat = DS.FontSize.xl
@@ -53,7 +54,11 @@ struct ProjectTreeParentRow: View {
             if data.project.status == .active {
                 newThreadButton
             }
+            ProjectTreeChevron(isExpanded: isExpanded)
         }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onToggle)
+        .accessibilityAddTraits(.isButton)
     }
 
     /// 「+」：单成员直接开草稿，多成员点开原生成员菜单；两种实现都用常规字重系统图标、主前景色
@@ -78,6 +83,37 @@ struct ProjectTreeParentRow: View {
                 menu: { ProjectNewThreadMenu.model(members: members, remoteFiles: remoteFiles) { bot in onNewThread(bot) } }
             )
         }
+    }
+}
+
+/// 折叠箭头：同系统 `DisclosureGroup` 的 `chevron.right`，展开时转向下
+struct ProjectTreeChevron: View {
+    let isExpanded: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.body.weight(.medium))
+            .foregroundStyle(Color.primary)
+            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+    }
+}
+
+/// 已归档卡片首行：「已归档 (N)」+ 折叠箭头，点按整行折叠 / 展开
+struct ProjectTreeArchivedRow: View {
+    let count: Int
+    let isExpanded: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        HStack {
+            Text(L("已归档 (\(count))", "Archived (\(count))"))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ProjectTreeChevron(isExpanded: isExpanded)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onToggle)
+        .accessibilityAddTraits(.isButton)
     }
 }
 

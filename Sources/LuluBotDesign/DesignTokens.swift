@@ -944,9 +944,6 @@ public extension DS.Surface {
         }
     }
 
-    /// 列表页底色（会话、项目、搜索结果等）：系统分组灰底 systemGroupedBackground，与 Mac 灰底侧栏对齐；聊天页仍用 `pageBackgroundUIColor`
-    static var listBackgroundUIColor: UIColor { .systemGroupedBackground }
-
     /// 原生分组列表卡片底色的 UIKit 取值（与 `DS.Surface.groupedCardBackground` 同源：浅色纯白、深色 #1C1C1E）
     static var groupedCardBackgroundUIColor: UIColor {
         DS.SemanticColor.makeDynamicUIColor(light: DS.Surface.groupedCardLight, dark: DS.Surface.groupedCardDark)
