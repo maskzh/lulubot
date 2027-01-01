@@ -3,10 +3,10 @@ import Testing
 
 @Suite("iOS 内置 Tailscale：网络切换时通知节点重绑网卡")
 struct TailnetPathTrackerTests {
-    @Test("启动时第一次拿到的路径只记为基准，不通知")
-    func firstPathIsBaseline() {
+    @Test("启动时的网卡也要上报（netmon 的默认网卡是进程级的），网卡没变的重复回调不再上报")
+    func reportsStartupPathOnce() {
         var tracker = TailnetPathTracker()
-        #expect(tracker.update(isSatisfied: true, interfaceName: "en0") == nil)
+        #expect(tracker.update(isSatisfied: true, interfaceName: "en0") == "en0")
         #expect(tracker.update(isSatisfied: true, interfaceName: "en0") == nil)
     }
 
