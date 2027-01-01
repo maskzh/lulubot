@@ -2,6 +2,7 @@ import Foundation
 import LuluBotCore
 import LuluBotKit
 import LuluBotTailnet
+import Network
 import Observation
 import os
 import UIKit
@@ -21,12 +22,17 @@ final class BuiltInTailnet {
     private(set) var peers: [TailnetPeer] = []
     /// 节点刚上线时回调（用于立即重连 server，不等退避）
     @ObservationIgnored var onRunning: (() -> Void)?
+    /// 系统网络切换（WiFi / 蜂窝互切、断网恢复）并已通知节点重绑后回调（用于立即重连 server）
+    @ObservationIgnored var onNetworkChanged: (() -> Void)?
     /// 每次查找到可用后台服务后回调（用于第一次使用时自动选上唯一的一台）
     @ObservationIgnored var onDiscovered: (([TailnetPeer]) -> Void)?
     /// 节点名：设备名-lulubot（没有设备名授权时系统只给「iPhone」）
     private static var hostname: String { TailnetHostname.make(deviceName: UIDevice.current.name) }
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    /// 监听系统网络路径：官方 iOS 客户端同样靠 App 侧把默认网卡变化推给节点，节点自己感知不到
+    @ObservationIgnored private let pathMonitor = NWPathMonitor()
+    @ObservationIgnored private var pathTracker = TailnetPathTracker()
     /// 状态变化写系统日志，排查连接问题用（`log show --predicate 'category == "tailnet"'`）
     @ObservationIgnored private let logger = Logger(subsystem: "com.maskzh.LuluBot.iOS", category: "tailnet")
 
@@ -38,6 +44,7 @@ final class BuiltInTailnet {
             return localPort > 0 ? Int(localPort) : nil
         }
         start()
+        startPathMonitor()
     }
 
     /// 退出登录：节点从 tailnet 移除，随后重新启动等待登录
@@ -79,6 +86,25 @@ final class BuiltInTailnet {
                 try? await Task.sleep(for: isRunning ? TailnetDefaults.statusPollInterval : TailnetDefaults.startingPollInterval)
             }
         }
+    }
+
+    private func startPathMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let isSatisfied = path.status == .satisfied
+            let interfaceName = path.availableInterfaces.first?.name
+            Task { @MainActor [weak self] in
+                self?.handlePathUpdate(isSatisfied: isSatisfied, interfaceName: interfaceName)
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "com.maskzh.LuluBot.iOS.tailnet-path"))
+    }
+
+    /// 默认网卡切换或断网恢复：通知节点重绑网卡并关掉旧网络上的转发口，再让上层重连 server
+    private func handlePathUpdate(isSatisfied: Bool, interfaceName: String?) {
+        guard let name = pathTracker.update(isSatisfied: isSatisfied, interfaceName: interfaceName) else { return }
+        logger.notice("内置 Tailscale：网络切换到 \(name, privacy: .public)")
+        withMutableCString(name) { LuluTailnetNetworkChanged($0) }
+        onNetworkChanged?()
     }
 
     /// 读节点里的设备列表（本机状态，不走网络）

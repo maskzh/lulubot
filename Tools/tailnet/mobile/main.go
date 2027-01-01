@@ -19,6 +19,7 @@ import (
 	"unsafe"
 
 	"github.com/maskzh/lulubot/tools/tailnet/node"
+	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
 )
 
@@ -119,6 +120,24 @@ func LuluTailnetProxy(host *C.char, port C.int, useTLS C.int) C.int {
 //export LuluTailnetResetProxies
 func LuluTailnetResetProxies() {
 	proxies.Reset()
+}
+
+// LuluTailnetNetworkChanged 系统网络路径变化（默认网卡切换或断网恢复）时调用：通知节点重绑网卡，并关掉建在旧网络上的回环转发口
+//
+//export LuluTailnetNetworkChanged
+func LuluTailnetNetworkChanged(ifName *C.char) {
+	name := C.GoString(ifName)
+	mu.Lock()
+	s := srv
+	// 节点上线后 Sys 才就绪，启动中读取会与 Start 竞争
+	running := s != nil && status["state"] == "running"
+	mu.Unlock()
+	proxies.Reset()
+	var mon *netmon.Monitor
+	if running {
+		mon, _ = s.Sys().NetMon.GetOK()
+	}
+	node.NotifyNetworkChange(mon, name)
 }
 
 // LuluTailnetPeers 返回 tailnet 里其他设备的 JSON 数组（name、dnsName、address、online、os、direct、relay），节点未运行时为空数组；调用方用 LuluTailnetFree 释放
