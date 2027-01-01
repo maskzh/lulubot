@@ -70,9 +70,7 @@
 | 中 | `DS.Surface.iconHoverFill` | `.fill.tertiary` | 图标按钮悬停（即时出现） |
 | 中 | `DS.Surface.pressedFill` | `.fill.tertiary` | 按下态叠加（侧栏分段控件） |
 | 中 | `DS.Surface.menuHighlightFill` | `.fill.tertiary` | 自绘浮动菜单行高亮（`@` 菜单） |
-| 中 | `DS.Surface.groupHeaderFill` | `.fill.tertiary` | iOS 项目树圆角分组块（与系统 Tab Bar 选中胶囊同档，浅色叠白底约 #EFEFEF；吸顶时先铺页面底再叠本色） |
 | 深 | `DS.Surface.sidebarSelectionFill` | `.fill.secondary` | 侧栏列表选中 |
-| 深 | `DS.Surface.projectTileFill` | `.fill.secondary` | 项目方块图标底（嵌在中档分组块里往深走一档） |
 | 内容块 | `DS.Surface.blockFill` | 浅色黑 3.5% / 深色白 6% | 代码块、Markdown 表头、内容内卡片（A2UI 卡片、IM 配置面板、引导检测区）。这是唯一的固定 RGBA 填充：iOS List 单元格里的系统填充会被抬深，所以这里不用系统样式 |
 | 抬起 | `DS.Surface.fieldFill` | 浅色白 76% / 深色白 5.5% | 卡片内输入框（A2UI 文本框） |
 
@@ -95,7 +93,8 @@
 
 | 令牌 | 浅色 | 深色 | 用途 |
 |---|---|---|---|
-| `DS.Surface.pageBackground` | `#FFFFFF` | 系统 `windowBackground` / `systemBackground` | 全局页面底 |
+| `DS.Surface.pageBackground` | `#FFFFFF` | 系统 `windowBackground` / `systemBackground` | 内容页底（聊天、制品） |
+| `DS.Surface.listBackgroundUIColor`（iOS） | 系统 `systemGroupedBackground` | 同左 | 列表页底（会话、项目、搜索结果），与 Mac 灰底侧栏对齐 |
 | `DS.Surface.sidebarBackground` | `#F3F3F5` | `0.145 / 0.145 / 0.153` | 纯色侧栏 |
 | `DS.Surface.sidebarSegmentTrackFill` | `#E8E8EB` | `0.196 / 0.196 / 0.204` | 侧栏三段切换器外轨 |
 | `DS.Surface.sidebarSegmentFill` | 白 | `0.294 / 0.294 / 0.306` | 切换器选中胶囊 |
@@ -223,5 +222,5 @@
 ### 3.3 平台约定
 
 - **Mac**：长列表用 `NSTableView` 承载 SwiftUI 行；菜单一律用原生 `NSMenu`；浮层用 `.anchoredPanel`；窗口滚动边缘柔化用 `EdgeFade`。
-- **iOS**：独立页面以 Apple 自家 App 为准；原生分组表单（`Form` / `.insetGrouped`）保持系统分组灰底；通栏 `.plain` 列表用 `.scrollContentBackground(.hidden)` + `.background(DS.Surface.pageBackground)` + 行 `.listRowBackground(...)`。
+- **iOS**：独立页面以 Apple 自家 App 为准；**底色分两类，与 Mac 对齐**：列表页（会话、项目、搜索结果）一律用系统标准分组列表 `.insetGrouped`（系统灰底 + 圆角卡片，不改行底、不隐藏内容背景），对应 Mac 的灰底侧栏；内容页（聊天、制品）保持白底 `DS.Surface.pageBackground`，对应 Mac 的白色主区。原生分组表单（`Form`）同样保持系统分组灰底。
 - **Liquid Glass**：输入框 `+` 按钮与输入胶囊不放进同一个 `GlassEffectContainer`；浮层修饰符不挂在容器里面。

@@ -34,7 +34,7 @@ struct SidebarProjectParentRow: View {
                         avatarSize: DS.Avatar.sm,
                         avatarColumnWidth: SidebarMetrics.projectTreeAvatarSize,
                         avatarSpacing: DS.Spacing.md,
-                        rimStyles: [AnyShapeStyle(DS.Surface.sidebarBackground)],
+                        rimColor: DS.Surface.sidebarBackground,
                         subtitle: data.treeSubtitle(serverName: nil)
                     )
                     Spacer(minLength: DS.Spacing.xs)

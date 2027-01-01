@@ -186,23 +186,23 @@ public struct ProjectIconTile: View {
     let name: String
     let lead: Bot?
     let size: CGFloat
-    /// 角标描边底色层（自下而上叠放，合成后与所在行底色一致，让角标与方块之间留出缝隙）
-    let rimStyles: [AnyShapeStyle]
+    /// 角标描边色（与所在行底色一致，让角标与方块之间留出缝隙）
+    let rimColor: Color
 
     /// 方块圆角占边长比例（连续圆角，接近系统 App 图标观感）
     private static let cornerRatio: CGFloat = 0.28
     /// 首字字号占边长比例
     private static let glyphRatio: CGFloat = 0.46
     /// 负责人角标直径占边长比例
-    private static let badgeRatio: CGFloat = 0.5
+    private static let badgeRatio: CGFloat = 0.42
     /// 角标向右下溢出方块的距离占边长比例
-    private static let badgeOverhangRatio: CGFloat = 0.14
+    private static let badgeOverhangRatio: CGFloat = 0.2
 
-    public init(name: String, lead: Bot?, size: CGFloat, rimStyles: [AnyShapeStyle]) {
+    public init(name: String, lead: Bot?, size: CGFloat, rimColor: Color) {
         self.name = name
         self.lead = lead
         self.size = size
-        self.rimStyles = rimStyles
+        self.rimColor = rimColor
     }
 
     /// 项目名首字（去掉首尾空白，拉丁字母转大写）
@@ -212,7 +212,7 @@ public struct ProjectIconTile: View {
 
     public var body: some View {
         RoundedRectangle(cornerRadius: size * Self.cornerRatio, style: .continuous)
-            .fill(DS.Surface.projectTileFill)
+            .fill(DS.Surface.iconTileFill)
             .overlay {
                 Text(initial)
                     .font(.system(size: size * Self.glyphRatio, weight: .semibold))
@@ -223,11 +223,7 @@ public struct ProjectIconTile: View {
                 if let lead {
                     BotAvatar(bot: lead, size: size * Self.badgeRatio)
                         .padding(DS.Avatar.stackedRimWidth)
-                        .background {
-                            ZStack {
-                                ForEach(rimStyles.indices, id: \.self) { Circle().fill(rimStyles[$0]) }
-                            }
-                        }
+                        .background(rimColor, in: Circle())
                         .offset(x: size * Self.badgeOverhangRatio, y: size * Self.badgeOverhangRatio)
                 }
             }
@@ -237,7 +233,7 @@ public struct ProjectIconTile: View {
 
 /// 项目会话树父行标题（Mac 侧栏与 iOS 项目 Tab 共用）：项目图标 + 项目名 + 等你确认橙点 + 折叠时的项目未读数 + 定时任务标签，可选第二行元信息；
 /// 图标在与会话行头像同宽的列内居中，项目名与会话标题同列对齐
-public struct ProjectTreeHeaderLabel: View {
+public struct ProjectTreeHeaderLabel: View, Equatable {
     let data: ProjectListItemData
     let isExpanded: Bool
     /// 项目图标边长（比会话行头像小一档，靠尺寸与形状区分层级）
@@ -246,8 +242,8 @@ public struct ProjectTreeHeaderLabel: View {
     let avatarColumnWidth: CGFloat
     /// 头像列与项目名间距（等于会话行头像与标题间距）
     let avatarSpacing: CGFloat
-    /// 项目图标角标描边底色层（自下而上叠放，合成后与所在行底色一致）
-    let rimStyles: [AnyShapeStyle]
+    /// 项目图标角标描边色（与所在行底色一致）
+    let rimColor: Color
     /// 第二行元信息（会话数等），nil 时单行
     let subtitle: String?
 
@@ -257,7 +253,7 @@ public struct ProjectTreeHeaderLabel: View {
         avatarSize: CGFloat,
         avatarColumnWidth: CGFloat,
         avatarSpacing: CGFloat,
-        rimStyles: [AnyShapeStyle],
+        rimColor: Color,
         subtitle: String? = nil
     ) {
         self.data = data
@@ -265,7 +261,7 @@ public struct ProjectTreeHeaderLabel: View {
         self.avatarSize = avatarSize
         self.avatarColumnWidth = avatarColumnWidth
         self.avatarSpacing = avatarSpacing
-        self.rimStyles = rimStyles
+        self.rimColor = rimColor
         self.subtitle = subtitle
     }
 
@@ -281,7 +277,7 @@ public struct ProjectTreeHeaderLabel: View {
 
     public var body: some View {
         HStack(spacing: avatarSpacing) {
-            ProjectIconTile(name: data.project.name, lead: leadBot, size: avatarSize, rimStyles: rimStyles)
+            ProjectIconTile(name: data.project.name, lead: leadBot, size: avatarSize, rimColor: rimColor)
                 .frame(width: avatarColumnWidth)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 titleRow

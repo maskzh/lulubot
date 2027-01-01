@@ -84,14 +84,11 @@ struct HomeSearchView: View {
                         Spacer(minLength: 0)
                     }
                     .listRowSeparator(.hidden)
-                    .listRowBackground(DS.Surface.pageBackground)
-                }
+                            }
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
         .scrollEdgeEffectStyle(.soft, for: .top)
-        .scrollContentBackground(.hidden)
-        .background(DS.Surface.pageBackground)
         .scrollDismissesKeyboard(.interactively)
         .overlay {
             if isSearchActive && projects.isEmpty && artifacts.isEmpty && resultGroups.isEmpty {
@@ -128,7 +125,6 @@ struct HomeSearchView: View {
         .buttonStyle(.plain)
         .tint(.primary)
         .environment(\.remoteFiles, item.connection.session.remoteFiles)
-        .listRowBackground(DS.Surface.pageBackground)
     }
 
     /// 制品搜索结果行：复用共享 ArtifactSearchRow，点击按 kind 预览
@@ -143,7 +139,6 @@ struct HomeSearchView: View {
         }
         .buttonStyle(.plain)
         .tint(.primary)
-        .listRowBackground(DS.Surface.pageBackground)
     }
 
     private func hitRow(_ group: MessageSearchGroup, _ hit: SearchMessageHit, query: String) -> some View {
@@ -157,7 +152,6 @@ struct HomeSearchView: View {
         .buttonStyle(.plain)
         .tint(.primary)
         .disabled(!canOpen)
-        .listRowBackground(DS.Surface.pageBackground)
     }
 
 }

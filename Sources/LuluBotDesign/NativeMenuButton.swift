@@ -10,13 +10,11 @@ public struct NativeMenuButton: View {
     private let accessibilityLabel: String
     private let help: String?
     private let isEnabled: Bool
-    private let isBordered: Bool
     private let menu: @MainActor () -> MenuModel
 
     /// - Parameters:
     ///   - iconSize: 图标视觉尺寸
     ///   - hitSize: 点击热区边长（默认与图标同尺寸）
-    ///   - isBordered: iOS 使用系统 tinted 圆形按钮外观（等同 SwiftUI `.bordered` + `.circle`），默认纯图标
     ///   - menu: 菜单打开前调用的构建闭包
     public init(
         icon: MenuIcon,
@@ -25,7 +23,6 @@ public struct NativeMenuButton: View {
         accessibilityLabel: String,
         help: String? = nil,
         isEnabled: Bool = true,
-        isBordered: Bool = false,
         menu: @escaping @MainActor () -> MenuModel
     ) {
         self.icon = icon
@@ -34,7 +31,6 @@ public struct NativeMenuButton: View {
         self.accessibilityLabel = accessibilityLabel
         self.help = help
         self.isEnabled = isEnabled
-        self.isBordered = isBordered
         self.menu = menu
     }
 
@@ -45,7 +41,6 @@ public struct NativeMenuButton: View {
             iconSize: iconSize,
             accessibilityLabel: accessibilityLabel,
             isEnabled: isEnabled,
-            isBordered: isBordered,
             menu: menu
         )
         .frame(width: hitSize, height: hitSize)
@@ -70,7 +65,6 @@ private struct UIKitMenuButton: UIViewRepresentable {
     let iconSize: CGFloat
     let accessibilityLabel: String
     let isEnabled: Bool
-    let isBordered: Bool
     let menu: @MainActor () -> MenuModel
 
     func makeCoordinator() -> Coordinator {
@@ -78,17 +72,7 @@ private struct UIKitMenuButton: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIButton {
-        let button: UIButton
-        if isBordered {
-            // 系统 tinted 按钮 + 胶囊圆角：与 SwiftUI `.bordered` + `.tint(.primary)` 圆形按钮同一套系统外观
-            var configuration = UIButton.Configuration.tinted()
-            configuration.cornerStyle = .capsule
-            configuration.baseForegroundColor = .label
-            configuration.baseBackgroundColor = .label
-            button = UIButton(configuration: configuration)
-        } else {
-            button = UIButton(type: .system)
-        }
+        let button = UIButton(type: .system)
         button.tintColor = .label
         button.showsMenuAsPrimaryAction = true
         button.accessibilityLabel = accessibilityLabel
@@ -110,11 +94,6 @@ private struct UIKitMenuButton: UIViewRepresentable {
             }
         ])
         return button
-    }
-
-    /// 严格采用外层 `.frame` 提议的尺寸（系统 tinted 按钮的固有尺寸含内容边距，会撑大圆形）
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView _: UIButton, context _: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? iconSize, height: proposal.height ?? iconSize)
     }
 
     func updateUIView(_ button: UIButton, context: Context) {

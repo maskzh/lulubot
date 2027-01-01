@@ -107,7 +107,7 @@ struct CrossPlatformUIGuardsTests {
         let home = try Self.repoFile("Apps/iOS/LuluBotiOS/BotListView.swift")
         let project = try Self.repoFile("Apps/iOS/LuluBotiOS/ProjectTreeList.swift")
         #expect(home.contains("static let rowHorizontalInset: CGFloat = DS.Spacing.xxl"))
-        #expect(project.contains("leading: rowHorizontalInset"))
+        #expect(home.contains(".listStyle(.insetGrouped)"))
     }
 
     @Test("iOS Bot 详情隐藏总管删除、过滤可切 Agent 并支持断连禁用")
