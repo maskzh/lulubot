@@ -275,7 +275,7 @@ struct DesignTokenUsageTests {
         swiftFiles(in: Self.menuScanDirectories)
     }
 
-    @Test("原生分组项目卡片所需令牌集中定义在 DesignTokens（卡片底色与叠放头像描边）")
+    @Test("原生分组项目卡片所需令牌集中定义在 DesignTokens（卡片底色与角标镂空缝隙）")
     func groupedProjectCardTokens() throws {
         let tokenURL = Self.repoRoot.appendingPathComponent(Self.tokenFile)
         let source = try String(contentsOf: tokenURL, encoding: .utf8)

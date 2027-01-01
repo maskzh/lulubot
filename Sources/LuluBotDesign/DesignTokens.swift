@@ -173,7 +173,7 @@ public enum DS {
         public static let empty: CGFloat = pt(56)
         /// iOS 会话详情页顶部大头像（iOS 108pt）
         public static let detail: CGFloat = pt(88)
-        /// 叠放成员头像之间的卡片底色描边宽度（防止头像粘连并透出卡片底）
+        /// 项目图标负责人角标与方块之间的镂空缝隙宽度
         public static let stackedRimWidth: CGFloat = pt(1.5)
         /// 原生菜单项成员头像直径（Mac 18pt、iOS 24pt，与各端菜单行高相称）
         #if os(iOS)
@@ -193,8 +193,6 @@ public enum DS {
     public enum FontSize {
         /// 极紧凑行内状态圆点字号（元信息行里的「工作中」小圆点，略小于正文避免喧宾夺主）
         public static let xxs: CGFloat = pt(7.5)
-        /// 叠放头像组溢出计数（+N）字号，小巧舒展适配正圆
-        public static let avatarOverflow: CGFloat = pt(9)
         /// 角标、说明与卡片副标题（原 11.5 档已并入：iOS 换算后两档同为 14pt）
         public static let xs: CGFloat = pt(11)
         public static let md: CGFloat = pt(12.5)
@@ -548,8 +546,6 @@ public enum DS {
         public static let lineSpacing: CGFloat = pt(3)
         /// 代码块行距
         public static let codeLineSpacing: CGFloat = pt(2)
-        /// 单行紧凑元信息在窄屏或多段并存时的最小缩放比例（缩放后仍放不下才截断）
-        public static let compactMetaMinimumScale: CGFloat = 0.75
     }
 
     /// 所有浮动菜单（`+`、`@`、`⌘K`、侧栏新建 Bot）共享的同心几何规范

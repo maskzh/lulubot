@@ -136,16 +136,5 @@ struct FixedPreviewLinesTests {
         #expect(BotAvatarView.emojiScale(for: DS.Avatar.xl) == BotAvatarView.defaultEmojiScale)
         #expect(BotAvatarView.emojiScale(for: DS.Avatar.detail) == BotAvatarView.defaultEmojiScale)
     }
-
-    @Test("BotAvatarStack 正常排版含溢出 +N 胶囊与非溢出场景")
-    func botAvatarStackLayout() {
-        let bots = (0..<5).map {
-            Bot(id: "b-\($0)", name: "成员\($0)", agentId: "claude-code", workspacePath: "/tmp/b-\($0)", avatar: "🦊")
-        }
-        let overflowHeight = Self.measureHeight(BotAvatarStack(bots: bots, avatarSize: DS.Avatar.sm))
-        let exactHeight = Self.measureHeight(BotAvatarStack(bots: Array(bots.prefix(3)), avatarSize: DS.Avatar.sm))
-        #expect(overflowHeight > 0)
-        #expect(abs(overflowHeight - exactHeight) < 1)
-    }
 }
 #endif
