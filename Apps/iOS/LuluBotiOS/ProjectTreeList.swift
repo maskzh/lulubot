@@ -140,13 +140,13 @@ struct ProjectTreeThreadRow: View {
         }
         .buttonStyle(.plain)
         .tint(.primary)
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if canComplete {
                 Button(L("完成", "Complete"), action: complete)
                     .tint(DS.SwipeAction.primary)
             }
         }
-        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if canRename {
                 Button(L("重命名", "Rename")) { onRename(row.thread) }
                     .tint(DS.SwipeAction.neutral)

@@ -100,8 +100,9 @@ struct CrossPlatformUIGuardsTests {
         let source = try Self.repoFile("Apps/iOS/LuluBotiOS/ProjectTreeList.swift")
         #expect(source.contains("isProjectActive && !row.thread.isDefault && !row.thread.isDraft"))
         #expect(source.contains("isProjectActive && session.mirror.canRenameThread(row.thread)"))
-        // 左滑「完成」为主操作、可一滑到底；右滑「重命名」为次要操作
-        #expect(source.contains(".swipeActions(edge: .trailing, allowsFullSwipe: true)"))
+        // 右滑「完成」为主操作、可一滑到底；左滑「重命名」为次要操作
+        #expect(source.contains(".swipeActions(edge: .leading, allowsFullSwipe: true) {\n            if canComplete {"))
+        #expect(source.contains(".swipeActions(edge: .trailing, allowsFullSwipe: false) {\n            if canRename {"))
         #expect(source.contains("Button(L(\"完成\", \"Complete\"), action: complete)\n                    .tint(DS.SwipeAction.primary)"))
         #expect(source.contains("{ onRename(row.thread) }\n                    .tint(DS.SwipeAction.neutral)"))
     }
