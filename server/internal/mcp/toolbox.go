@@ -113,12 +113,12 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "reply",
 			Group:       protocol.ToolGroupCore,
-			Description: "完成任务（<lulubot task=\"…\"> 消息）后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。派单会话完成并回传后可传 close=true 关闭本会话。",
+			Description: "完成任务（<lulubot task=\"…\"> 消息）后回复结论（Markdown）：用户发的任务回复给用户，其他 Bot 发来的请求回传给那个 Bot。每个任务只回复一次，回复后任务即完成；其他 Bot 的请求之后需要更正或补充时，对同一任务再调用一次 reply。派单会话完成回传后默认自动关闭（仅显式传 close=false 才保持开放）；用户发起的任务和主会话不会被关闭。",
 			Properties: map[string]map[string]any{
 				"task_id": {"type": "string"},
 				"text":    {"type": "string"},
 				"title":   strProp("可选，主会话以外的新会话首次回复时可提供一个 6–12 字简短标题自动命名该会话"),
-				"close":   {"type": "boolean", "description": "可选，派单会话完成并回传结果后传 true，关闭本会话（事项完成）；用户发起的任务不会被关闭"},
+				"close":   {"type": "boolean", "description": "可选，缺省时派单会话满足条件会自动关闭；传 false 保持本会话开放以便继续补充回复；传 true 显式关闭，不满足条件时忽略并提示原因；用户发起的任务不会被关闭"},
 			},
 			Required: []string{"task_id", "text"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -137,11 +137,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 				if p := optionalTextArg(args, "title"); p != nil {
 					title = *p
 				}
-				closeThread := false
-				if p := optionalBoolArg(args, "close"); p != nil {
-					closeThread = *p
-				}
-				return backend.Reply(ctx, scope, taskID, text, title, closeThread)
+				return backend.Reply(ctx, scope, taskID, text, title, optionalBoolArg(args, "close"))
 			},
 		},
 		{
@@ -274,12 +270,12 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 		{
 			Name:        "bot_message_send",
 			Group:       protocol.ToolGroupCollaboration,
-			Description: "请另一个 Bot（也可以是自己）处理一件事（异步）。对方完成后，结论会作为新消息自动转交给你，无需等待或轮询。可传 thread 指定已有会话（同一会话内纠偏会并入排队任务或作为追问），默认新建会话。返回 {taskId, threadId}。长内容写共享目录传路径。",
+			Description: "请另一个 Bot（也可以是自己）处理一件事（异步）。对方完成后，结论会作为新消息自动转交给你，无需等待或轮询。同一事项多轮协作复用原 threadId（已关闭的派单会话会自动重开）；同一会话内纠偏会并入排队任务或作为追问，默认新建会话。返回 {taskId, threadId}。长内容写共享目录传路径。",
 			Properties: map[string]map[string]any{
 				"bot":     strProp("对方 Bot 的名字"),
 				"message": {"type": "string"},
 				"task_id": strProp("可选，当前正在处理的任务 ID，用于关联协作任务链与共享板"),
-				"thread":  strProp("可选，目标会话：\"new\" 或不传表示新建会话；传已有 threadId 表示投递到该会话"),
+				"thread":  strProp("可选，目标会话：\"new\" 或不传表示新建会话；传已有 threadId 复用该会话（已关闭的派单会话会自动重开，已关闭的用户会话不能重开），同一事项请复用原 threadId"),
 			},
 			Required: []string{"bot", "message"},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {

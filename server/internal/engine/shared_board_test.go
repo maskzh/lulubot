@@ -258,7 +258,7 @@ func TestBoardChainAndEnvelope(t *testing.T) {
 		t.Fatalf("Lead 结束派单轮失败: %+v", r)
 	}
 
-	replyAArgs, _ := json.Marshal(map[string]any{"task_id": taskA.ID, "text": "后端改动已确认完毕"})
+	replyAArgs, _ := json.Marshal(map[string]any{"task_id": taskA.ID, "text": "后端改动已确认完毕", "close": false})
 	if r := c.call(protocol.MethodMCPCall, map[string]any{
 		"botId": workerA.ID, "tool": "reply", "arguments": string(replyAArgs),
 	}); r.Kind != protocol.ReplyKindText {
@@ -456,6 +456,9 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 	}); r.Kind != protocol.ReplyKindText {
 		t.Fatalf("WorkerA 第一轮 reply 失败: %+v", r)
 	}
+	if loadThread(t, h, firstWorkerTask.ThreadID).IsOpen() {
+		t.Fatalf("第一轮派单默认 reply 后应自动关闭")
+	}
 
 	// 水位线已推进；再新增 1 条历史并做第二轮派单，二次投递应只包含新增那条，不再重复前 12 条
 	_, _, err := h.store.AppendBoardEntry(rootID, store.BoardEntry{
@@ -481,6 +484,9 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 	}
 
 	waitUntil(t, 2*time.Second, "WorkerA 收到第二轮派单", func() bool { return len(botMessages(h, h.runner, worker.ID)) == 2 })
+	if !loadThread(t, h, firstWorkerTask.ThreadID).IsOpen() {
+		t.Fatalf("第二轮派单应自动重开已关闭的派单会话")
+	}
 	msgs = botMessages(h, h.runner, worker.ID)
 	secondEnv := msgs[1]
 	if !strings.Contains(secondEnv, "仅有的新增增量消息") {
@@ -505,8 +511,12 @@ func TestBoardTruncateAndWatermark(t *testing.T) {
 	if secondTask.ID == "" {
 		t.Fatalf("未找到 WorkerA 第二轮运行中任务")
 	}
+	secondThread := loadThread(t, h, secondTask.ThreadID)
+	if secondThread.Run == nil || secondThread.Run.TerminalName == "" {
+		t.Fatalf("重开后的派单会话应已启动终端: %+v", secondThread)
+	}
 	h.runner.mu.Lock()
-	h.runner.turns[protocol.ThreadTerminalName(secondTask.ThreadID, 1)] += 5
+	h.runner.turns[secondThread.Run.TerminalName] += 5
 	h.runner.mu.Unlock()
 	if r := c.call(protocol.MethodRefreshBotStates, map[string]any{}); r.Kind != protocol.ReplyKindOK {
 		t.Fatalf("refreshBotStates 失败: %+v", r)

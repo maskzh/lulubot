@@ -329,7 +329,7 @@ func TestAuditRegression_LateFollowUpPostAndSecondReplyLinksSurfaces(t *testing.
 		t.Fatalf("追问阶段调用 post 应成功，实际报错: %v", err)
 	}
 	// 2. 再次 reply 应归档首次回复、按时间排序 PostReplies，并把新创建的 sf2 挂到新 Reply 上
-	if _, err := backend.Reply(context.Background(), caller, taskID, "补充后的最终回复", "", false); err != nil {
+	if _, err := backend.Reply(context.Background(), caller, taskID, "补充后的最终回复", "", closePtr(false)); err != nil {
 		t.Fatalf("追问阶段二次 reply 应成功，实际报错: %v", err)
 	}
 

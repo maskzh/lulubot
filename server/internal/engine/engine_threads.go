@@ -593,28 +593,34 @@ func (e *Engine) reopenThread(threadID string) (protocol.Thread, error) {
 			thread = th
 			return
 		}
-		updated, changed, mutateErr := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
-			if cur.IsOpen() {
-				return false
-			}
-			cur.Status = protocol.ThreadStatusOpen
-			return true
-		})
-		if mutateErr != nil {
-			err = mutateErr
-			return
-		}
-		if changed {
-			thread = updated
-			e.restoreThreadTasksLocked(threadID)
-			return
-		}
-		current, _, _ := e.findThreadLocked(threadID)
-		thread = current
+		thread, err = e.reopenThreadStatusLocked(threadID)
 	}) {
 		return protocol.Thread{}, fmt.Errorf("引擎正在停止")
 	}
 	return thread, err
+}
+
+// reopenThreadStatusLocked 将已关闭会话置为开放并持久化、广播 threads.upserted，同时恢复任务热内存窗口；对已开放会话幂等。
+func (e *Engine) reopenThreadStatusLocked(threadID string) (protocol.Thread, error) {
+	updated, changed, mutateErr := e.mutateThreadLocked(threadID, func(cur *protocol.Thread) bool {
+		if cur.IsOpen() {
+			return false
+		}
+		cur.Status = protocol.ThreadStatusOpen
+		return true
+	})
+	if mutateErr != nil {
+		return protocol.Thread{}, mutateErr
+	}
+	if changed {
+		e.restoreThreadTasksLocked(threadID)
+		return updated, nil
+	}
+	current, _, ok := e.findThreadLocked(threadID)
+	if !ok {
+		return protocol.Thread{}, fmt.Errorf("会话不存在：%s", threadID)
+	}
+	return current, nil
 }
 
 // restoreThreadTasksLocked 从 SQLite 按 (created_ms, seq) 重新载入重开会话的未归档任务到热内存，并广播最近窗口。

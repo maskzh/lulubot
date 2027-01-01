@@ -235,8 +235,13 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 			}
 		} else {
 			th, _, exists := b.eng.findThreadLocked(threadSpec)
-			if !exists || !th.IsOpen() || th.BotID != target.ID {
+			if !exists || th.BotID != target.ID {
 				actionErr = mcp.ToolError{Message: fmt.Sprintf("会话 %s 不存在或不属于「%s」", threadSpec, target.Name)}
+				return
+			}
+			// 只有派单会话允许 Bot 自动重开；已关闭的用户、定时等会话直接拒绝
+			if !th.IsOpen() && th.Kind != protocol.ThreadKindDispatch {
+				actionErr = mcp.ToolError{Message: fmt.Sprintf("会话 %s 已关闭且不是派单会话，不能由 Bot 重开", threadSpec)}
 				return
 			}
 			targetThread = th
@@ -287,6 +292,15 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 				actionErr = guardErr
 				return
 			}
+		}
+		if !creatingNewThread && !targetThread.IsOpen() {
+			// 全部权限与门禁校验通过后才重开已关闭派单会话；写盘失败直接返回，不建任务不写看板
+			reopened, reopenErr := b.eng.reopenThreadStatusLocked(targetThread.ID)
+			if reopenErr != nil {
+				actionErr = reopenErr
+				return
+			}
+			targetThread = reopened
 		}
 		if creatingNewThread {
 			var inheritedTarget *string

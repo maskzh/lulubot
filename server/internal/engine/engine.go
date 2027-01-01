@@ -234,6 +234,10 @@ type Engine struct {
 	topicArchives                 map[string]*topicArchiveWriter
 	refreshingSubagents           bool
 	needsSubagentRefresh          bool
+	// subagentStartPending 记录 subagent_start 成功但尚未被后续 refreshSubagents 观测覆盖的子代理（终端名 → 所属会话与待覆盖刷新序号）。
+	subagentStartPending map[string]pendingSubagentStart
+	// subagentRefreshSeq 子代理刷新起始序号，用于判断某次刷新是否已覆盖同步登记的启动。
+	subagentRefreshSeq int
 
 	eventLog        *transport.EventLog
 	subscribers     map[uint64]*transport.Conn
@@ -440,6 +444,7 @@ func New(st store.Store, opts Options) *Engine {
 		threadActivities:           map[string]protocol.BotActivity{},
 		threadProgress:             map[string]*threadProgressState{},
 		subagentsByThread:          map[string][]protocol.SubagentTerminalInfo{},
+		subagentStartPending:       map[string]pendingSubagentStart{},
 		imStatuses:                 []protocol.IMChannelStatusEntry{},
 		serverSettings:             protocol.DefaultServerSettings(),
 		sharedSkills:               []string{},

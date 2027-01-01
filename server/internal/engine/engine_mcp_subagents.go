@@ -137,6 +137,8 @@ func (b *engineMCPBackend) SubagentStart(ctx context.Context, caller mcp.Caller,
 		}
 		return "", mcp.ToolError{Message: err.Error()}
 	}
+	// 终端已启动并投递首条任务，返回前同步登记判活，覆盖到下一次 refreshSubagents 观测之间的窗口
+	b.eng.registerStartedSubagent(caller.ThreadID, termName)
 	if params.Async {
 		if err := b.eng.recordAsyncSubagentDispatch(caller.Bot, caller.ThreadID, caller.TerminalName, termName, agent.ID, resolvedCWD, trimmedTask, asyncBoardRoot, asyncParentID); err != nil {
 			b.eng.spawn(func(ctx context.Context) { b.eng.refreshSubagents(ctx) })

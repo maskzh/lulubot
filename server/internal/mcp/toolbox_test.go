@@ -19,7 +19,7 @@ type stubBackend struct {
 	lastReplyTaskID    string
 	lastReplyText      string
 	lastReplyTitle     string
-	lastReplyClose     bool
+	lastReplyClose     *bool
 	lastPostTaskID     string
 	lastPostLabel      string
 	lastRender         RenderCardParams
@@ -37,7 +37,7 @@ type stubBackend struct {
 	lastProjectArchive ProjectArchiveParams
 }
 
-func (b *stubBackend) Reply(_ context.Context, _ Caller, taskID, text, title string, closeThread bool) (string, error) {
+func (b *stubBackend) Reply(_ context.Context, _ Caller, taskID, text, title string, closeThread *bool) (string, error) {
 	b.lastReplyTaskID = taskID
 	b.lastReplyText = text
 	b.lastReplyTitle = title
@@ -678,20 +678,20 @@ func TestToolbox_ReplyAcceptsOptionalTitle(t *testing.T) {
 	if backend.lastReplyTitle != "" {
 		t.Fatalf("未传 title 应为空: %q", backend.lastReplyTitle)
 	}
-	if backend.lastReplyClose {
-		t.Fatalf("未传 close 应为 false")
+	if backend.lastReplyClose != nil {
+		t.Fatalf("未传 close 应透传 nil，实际 %v", *backend.lastReplyClose)
 	}
 	if _, err := tb.Call(context.Background(), "reply", `{"task_id":"t-3","text":"结论","close":true}`); err != nil {
 		t.Fatalf("reply 带 close 应成功: %v", err)
 	}
-	if !backend.lastReplyClose {
-		t.Fatalf("close=true 应透传给后端")
+	if backend.lastReplyClose == nil || !*backend.lastReplyClose {
+		t.Fatalf("close=true 应透传 *true 给后端")
 	}
 	if _, err := tb.Call(context.Background(), "reply", `{"task_id":"t-4","text":"结论","close":false}`); err != nil {
 		t.Fatalf("reply 带 close=false 应成功: %v", err)
 	}
-	if backend.lastReplyClose {
-		t.Fatalf("close=false 应透传 false")
+	if backend.lastReplyClose == nil || *backend.lastReplyClose {
+		t.Fatalf("close=false 应透传 *false 给后端")
 	}
 }
 

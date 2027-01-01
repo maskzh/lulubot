@@ -272,15 +272,15 @@ func TestADRStep1ReclaimProjectDispatchStopsTerminalOnly(t *testing.T) {
 
 	projectTerm := loadThread(t, h, projectDispatchThreadID).Run.TerminalName
 	privateTerm := loadThread(t, h, privateDispatchThreadID).Run.TerminalName
-	// 先在 working 状态下完成派单任务（不关闭话题）
+	// 先在 working 状态下完成派单任务（显式 close=false 保持开放）
 	h.runner.mu.Lock()
 	h.runner.liveStatus[projectTerm] = protocol.BotStateWorking
 	h.runner.liveStatus[privateTerm] = protocol.BotStateWorking
 	h.runner.mu.Unlock()
-	if r := mcpCallInThread(t, h, c, member.ID, projectDispatchThreadID, "reply", map[string]any{"task_id": projectTaskID, "text": "项目完成"}); r.Error != nil {
+	if r := mcpCallInThread(t, h, c, member.ID, projectDispatchThreadID, "reply", map[string]any{"task_id": projectTaskID, "text": "项目完成", "close": false}); r.Error != nil {
 		t.Fatalf("项目派单 reply 失败: %+v", r)
 	}
-	if r := mcpCallInThread(t, h, c, member.ID, privateDispatchThreadID, "reply", map[string]any{"task_id": privateTaskID, "text": "私聊完成"}); r.Error != nil {
+	if r := mcpCallInThread(t, h, c, member.ID, privateDispatchThreadID, "reply", map[string]any{"task_id": privateTaskID, "text": "私聊完成", "close": false}); r.Error != nil {
 		t.Fatalf("非项目派单 reply 失败: %+v", r)
 	}
 	// 模拟两个派单话题均已空闲超过回收时限

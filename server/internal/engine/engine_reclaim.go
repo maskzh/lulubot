@@ -6,6 +6,7 @@ import (
 	"log"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,47 @@ const (
 )
 
 // --- 子代理状态刷新与停止 ---
+
+// pendingSubagentStart 记录 subagent_start 已成功但尚未被后续 refreshSubagents 观测覆盖的子代理登记。
+type pendingSubagentStart struct {
+	threadID    string
+	requiredSeq int
+}
+
+// registerStartedSubagent 在 subagent_start 返回前同步登记启动结果，消除到下一次 refreshSubagents 观测之间的判活窗口。
+func (e *Engine) registerStartedSubagent(threadID, name string) {
+	if strings.TrimSpace(threadID) == "" || strings.TrimSpace(name) == "" {
+		return
+	}
+	e.doSync(func() {
+		if e.subagentStartPending == nil {
+			e.subagentStartPending = map[string]pendingSubagentStart{}
+		}
+		e.subagentStartPending[name] = pendingSubagentStart{threadID: threadID, requiredSeq: e.subagentRefreshSeq + 1}
+	})
+}
+
+// clearObservedSubagentStartsLocked 清除已被本次刷新（起始序号 refreshSeq）观测覆盖的同步启动登记。
+func (e *Engine) clearObservedSubagentStartsLocked(refreshSeq int) {
+	for name, pending := range e.subagentStartPending {
+		if pending.requiredSeq <= refreshSeq {
+			delete(e.subagentStartPending, name)
+		}
+	}
+}
+
+// threadHasLiveSubagentLocked 判断会话是否仍有运行中的子代理（含刚启动尚未被 refreshSubagents 观测到的）。
+func (e *Engine) threadHasLiveSubagentLocked(threadID string) bool {
+	if len(e.subagentsByThread[threadID]) > 0 {
+		return true
+	}
+	for _, pending := range e.subagentStartPending {
+		if pending.threadID == threadID {
+			return true
+		}
+	}
+	return false
+}
 
 func (e *Engine) refreshSubagents(ctx context.Context) {
 	if e.runtime == nil || !e.runtime.IsAvailable() {
@@ -64,8 +106,11 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 		targets                []subagentTarget
 		prevByName             map[string]protocol.SubagentTerminalInfo
 		shouldNotifyTransition bool
+		refreshSeq             int
 	)
 	if !e.doSync(func() {
+		e.subagentRefreshSeq++
+		refreshSeq = e.subagentRefreshSeq
 		prevByName = make(map[string]protocol.SubagentTerminalInfo)
 		for _, list := range e.subagentsByThread {
 			for _, item := range list {
@@ -175,6 +220,8 @@ func (e *Engine) loadSubagentsOnce(ctx context.Context) {
 			filtered[threadID] = items
 		}
 		nextMap = filtered
+		// 本次刷新列表开始于这些登记之后，已完整观测其结果，清除同步登记占位
+		e.clearObservedSubagentStartsLocked(refreshSeq)
 		if !reflect.DeepEqual(e.subagentsByThread, nextMap) {
 			e.subagentsByThread = nextMap
 			e.broadcastLocked(protocol.EventSubagents, protocol.SubagentsEventData{SubagentsByThread: copySubagentsMap(e.subagentsByThread)})
@@ -370,7 +417,7 @@ func (e *Engine) reclaimIdleSessionsLocked(now time.Time) {
 					if err := e.enqueueStopThread(threadID, gen, false, "reclaim-idle"); err != nil {
 						log.Printf("[reclaim] 回收空闲终端 %s 失败，将在下次检查重试：%v", termName, err)
 					} else {
-						// 仅非项目派单会话在空闲回收后顺带关闭；项目派单会话只停终端、保持 open 等 reply(close=true) 或用户关闭
+						// 仅非项目派单会话在空闲回收后顺带关闭；项目派单会话只停终端，保持 open 等 reply（默认回传即关，显式 close=false 时保持开放）或用户关闭
 						e.doSync(func() {
 							cur, _, ok := e.findThreadLocked(threadID)
 							if !ok || !cur.IsOpen() || cur.Kind != protocol.ThreadKindDispatch || ptrValue(cur.ProjectID) != "" || e.isThreadBusyLocked(threadID) || len(e.subagentsByThread[threadID]) > 0 || !e.projectThreadActiveLocked(cur) {

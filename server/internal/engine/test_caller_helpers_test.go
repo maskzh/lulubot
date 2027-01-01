@@ -170,3 +170,6 @@ func TestP1HookEmptySessionKeyDiscarded(t *testing.T) {
 		}
 	})
 }
+
+// closePtr 生成 reply 的 close 参数指针，供内部单测显式指定关闭语义。
+func closePtr(v bool) *bool { return &v }

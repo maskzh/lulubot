@@ -126,7 +126,7 @@ type ThreadRun struct {
 - **默认话题**：每个 Bot 恰好一条 `Kind=default`、不可关闭，对应现在的「主会话」。IM 渠道和主会话定时任务默认投递到这里。
 - **新话题**：现有「新话题 / 重置上下文」（轮换 `bot.sessionId`）语义改为「开一条新 Thread」，旧话题保留可找回；默认话题的重置仍是轮换其会话（`Session` 清空）。
 - **独立定时任务会话**：迁为 `Kind=schedule` 的 Thread；现有「每任务一条会话、跑满 `sessionRotateRuns` 轮换」改为「关闭旧 Thread、开新 Thread」。
-- **派单话题自动关闭**：`Kind=dispatch` 的派单话题在空闲回收停止终端成功后顺带置为 `closed` 并广播移除（回收已天然校验无未完成任务、无子代理、无待触发定时任务且空闲满时限）；任务 reply 后话题保持开放以支持补充回复与异步子代理收尾，历史记录保留可查，运行目录由回收机制清理。
+- **派单会话回传即关与复用**：`Kind=dispatch` 的派单会话在 `reply` 回传完成后默认自动关闭（仅显式 `close=false` 保持开放），非项目派单会话在空闲回收停止终端成功后仍顺带置为 `closed` 并广播移除（回收已天然校验无未完成任务、无子代理、无待触发定时任务且空闲满时限）；同一事项多轮协作由发起方用 `bot_message_send(thread=<threadId>)` 复用原会话，已关闭的派单会话会自动重开（先完成全部权限与门禁校验，任一失败不重开）；已关闭的用户、定时等非派单会话不允许 Bot 重开，历史记录保留可查，运行目录由回收机制清理。
 - 同一条 Thread 内串行；不同 Thread 并行（§3.5 暂不提供并发上限）。
 
 ### 2.4 Project（P2）
@@ -337,12 +337,12 @@ server 是唯一写者，在追加前校验。投影只包含 `lastSeq` + 各话
 
 | 工具 | 参数 | 说明 | 阶段 |
 | :--- | :--- | :--- | :--- |
-| `bot_message_send` | `to`, `text`, `task_id?`, `thread?: "new" \| <threadId>` | 给 Bot 派单，**可发给自己**以开并行话题；默认 `new`；返回 `{taskId, threadId}`；项目内受星型主干 + 单跳用户直派约束 | P1 |
+| `bot_message_send` | `to`, `text`, `task_id?`, `thread?: "new" \| <threadId>` | 给 Bot 派单，**可发给自己**以开并行会话；默认 `new`；传已有 `threadId` 复用同一事项的多轮协作（已关闭的派单会话会自动重开，非派单会话拒绝）；返回 `{taskId, threadId}`；项目内受星型主干 + 单跳用户直派约束 | P1 |
 | `bot_message_cancel` | `task_id`, `reason?` | 取消自己发起的派单 | P1 |
 | `bot_create` | `name`, `persona`, `agent`, `project?`, `template_bot?` | 带 `project` 建项目角色（仅该项目 lead 可调用） | P2 |
 | `board_post` | `text` | 唯一写板工具，只写 `note`（`card` 参数已移除，ADR） | P2 |
 | `board_snapshot` | — | 唯一读板工具，输出从 Thread 派生的开放话题 + 未读，按调用者裁剪（ADR §5.5） | P2 |
-| `reply` | 新增 `close?` | 派单话题完成并回传后关闭本话题；用户发起的任务不能被 Bot 关闭（ADR §5.2） | ADR Step 1 |
+| `reply` | 新增 `close?` | 三态：缺省时派单会话满足四条件即自动关闭（回传即关）；`close=false` 保持开放；`close=true` 显式关闭，不满足条件时提示已忽略；用户发起的任务不能被 Bot 关闭（ADR §5.2） | ADR Step 1 |
 | `subagent_*` | 不变 | 降级为内部一次性执行工具，见 §4.7 | 保留 |
 
 不新增 `project_role_*`、`board_task_upsert` 等平行工具。项目的创建、归档、成员邀请走客户端 UI 与 CLI（`lulubot project …`），P2 不开放为 MCP 工具，避免 Bot 自行开项目。
@@ -494,7 +494,7 @@ server 是唯一写者，在追加前校验。投影只包含 `lastSeq` + 各话
 | # | 任务 | 主要位置 |
 | :--- | :--- | :--- |
 | 1.1 | `Thread.DispatchedByBotID`（`dispatchedByBotId`），派单话题创建时写入 | `protocol/threads.go`、`engine_mcp_bots.go` |
-| 1.2 | `reply` 新增 `close?`：按 ADR §5.2 的四个条件校验；落盘 closed + 广播；不打断当前轮，本轮结束后回收终端；空闲回收兜底处理「closed 且 `Run != nil`」 | `mcp/toolbox.go`、`mcp/backend.go`、`engine_mcp.go`、`engine_reclaim.go` |
+| 1.2 | `reply` 新增 `close?`（三态）：缺省时派单会话按 ADR §5.2 四条件自动关闭（回传即关），`close=false` 保持开放，`close=true` 显式关闭并在不满足时提示忽略；落盘 closed + 广播；不打断当前轮，本轮结束后回收终端；空闲回收兜底处理「closed 且 `Run != nil`」；`bot_message_send(thread=<id>)` 复用已关闭派单会话时共用重开逻辑自动重开 | `mcp/toolbox.go`、`mcp/backend.go`、`engine_mcp.go`、`engine_threads.go`、`engine_mcp_bots.go`、`engine_reclaim.go` |
 | 1.3 | 空闲回收与孤儿回收只关闭**非项目**派单话题；项目派单话题只停终端 | `engine_reclaim.go` |
 | 1.4 | 新增 RPC `reopenThread`、`listClosedThreads`（分页契约见 ADR §5.3）；如果 `lulubot thread` CLI 已有 close，同步补上 `reopen` 与 `list --project --closed`，保持 CLI 与 RPC 对等 | `engine_rpc.go`、`engine_threads.go`、CLI |
 | 1.5 | `board_post` 移除 `card` 参数，只写 note；删除自动标题的「进展卡复用」分支（`autoTitleCardMaxRunes`） | `mcp/toolbox.go`、`engine_project_board.go`、`engine_auto_title.go` |
@@ -505,7 +505,8 @@ server 是唯一写者，在追加前校验。投影只包含 `lastSeq` + 各话
 验收：
 
 - [ ] 派单话题的 `dispatchedByBotId` = 发起 Bot；用户话题和存量话题没有这个字段。
-- [ ] `reply(close=true)`：只有「Bot 派单 + 本人开放派单话题 + 活跃项目 + 无其他未完成任务」时才关闭，其余情况 reply 成功、提示已忽略。用户发起的任务永远不会被关闭。
+- [ ] `reply` 的 close 三态：缺省时只有「Bot 派单 + 本人开放派单会话 + 活跃项目 + 无其他未完成任务」才自动关闭，其余情况静默保持开放；显式 `close=true` 不满足时 reply 成功并提示已忽略；显式 `close=false` 保持开放；用户发起的任务永远不会被关闭。
+- [ ] 已关闭派单会话经 `bot_message_send(thread=<id>)` 自动重开并投递（终端未回收 / 已回收均可），会话回到开放列表并广播、历史任务恢复热内存；已关闭的非派单会话以及权限或门禁被拒时不重开。
 - [ ] 关闭不中断当前轮（回归：reply 之后 Agent 还有收尾输出，不被杀掉）；本轮结束后终端被回收，话题从快照 `threads` 中移除。
 - [ ] 项目派单话题空闲超时后终端停止、话题仍然 open；非项目派单话题的行为不变。
 - [ ] `reopenThread`：只对活跃项目中非默认的 closed 话题生效，幂等；归档项目和默认话题被拒绝。

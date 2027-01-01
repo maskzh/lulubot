@@ -238,7 +238,7 @@ func TestP1DispatchThreadAutoClosesOnIdleReclaim(t *testing.T) {
 		t.Fatalf("派单话题初始应为开放派单话题: %+v", th)
 	}
 
-	replyChild, _ := json.Marshal(map[string]any{"task_id": childTaskID, "text": "派单完成"})
+	replyChild, _ := json.Marshal(map[string]any{"task_id": childTaskID, "text": "派单完成", "close": false})
 	if resp := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(replyChild)}); resp.Kind != protocol.ReplyKindText {
 		t.Fatalf("派单 reply 失败: %+v", resp)
 	}
@@ -251,11 +251,11 @@ func TestP1DispatchThreadAutoClosesOnIdleReclaim(t *testing.T) {
 		return false
 	})
 	if th := loadThread(t, h, childThreadID); !th.IsOpen() {
-		t.Fatalf("派单任务完成后话题不应立即关闭: %+v", th)
+		t.Fatalf("显式 close=false 时派单任务完成后会话应保持开放: %+v", th)
 	}
 
 	// 话题仍开放时支持对同一任务补充 reply
-	supplement, _ := json.Marshal(map[string]any{"task_id": childTaskID, "text": "派单补充"})
+	supplement, _ := json.Marshal(map[string]any{"task_id": childTaskID, "text": "派单补充", "close": false})
 	if resp := c.call(protocol.MethodMCPCall, map[string]any{"botId": lead.ID, "tool": "reply", "arguments": string(supplement)}); resp.Kind != protocol.ReplyKindText {
 		t.Fatalf("派单话题补充 reply 失败: %+v", resp)
 	}

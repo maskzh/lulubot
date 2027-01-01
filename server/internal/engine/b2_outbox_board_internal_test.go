@@ -105,7 +105,7 @@ func TestB2ReplyWakeAtomicAndRollback(t *testing.T) {
 		caller := installCallerOnThread(t, eng, member.ID, memberThread.ID)
 		beforeEntries, _ := eng.store.LoadBoardEntries(project.ID)
 		backend := &engineMCPBackend{eng: eng}
-		if _, err := backend.Reply(context.Background(), caller, task.ID, "完成结论", "", false); err != nil {
+		if _, err := backend.Reply(context.Background(), caller, task.ID, "完成结论", "", closePtr(false)); err != nil {
 			t.Fatalf("reply 失败: %v", err)
 		}
 		got, _ := stageATaskByID(t, eng.store, task.ID)
@@ -143,7 +143,7 @@ func TestB2ReplyWakeAtomicAndRollback(t *testing.T) {
 		beforeTasks := len(eng.store.LoadTasks())
 		fault.setFail("insert_board_delivery", 1)
 		backend := &engineMCPBackend{eng: eng}
-		if _, err := backend.Reply(context.Background(), caller, task.ID, "不应落库", "", false); err == nil {
+		if _, err := backend.Reply(context.Background(), caller, task.ID, "不应落库", "", closePtr(false)); err == nil {
 			t.Fatal("写库失败必须返回错误")
 		}
 		got, _ := stageATaskByID(t, eng.store, task.ID)
@@ -176,7 +176,7 @@ func TestB2FromThreadIDStrictRouting(t *testing.T) {
 	stageAUpsertTask(t, eng, task)
 	caller := installCallerOnThread(t, eng, member.ID, memberThread.ID)
 	backend := &engineMCPBackend{eng: eng}
-	result, err := backend.Reply(context.Background(), caller, task.ID, "回传关闭话题", "", false)
+	result, err := backend.Reply(context.Background(), caller, task.ID, "回传关闭话题", "", closePtr(false))
 	if err != nil {
 		t.Fatalf("来源话题关闭属永久不可达，reply 应正常结单不回滚: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestB2FromThreadIDStrictRouting(t *testing.T) {
 	// 后续开放话题仍可正常回传入队（queued 不被阻塞）
 	openTask := b2ProjectTask("task-open-after-closed", lead, member, leadThread2, memberThread, time.Now().UTC())
 	stageAUpsertTask(t, eng, openTask)
-	if result, err := backend.Reply(context.Background(), caller, openTask.ID, "开放话题回传", "", false); err != nil || strings.Contains(result, "未回传") {
+	if result, err := backend.Reply(context.Background(), caller, openTask.ID, "开放话题回传", "", closePtr(false)); err != nil || strings.Contains(result, "未回传") {
 		t.Fatalf("开放话题回传应正常成功: result=%q err=%v", result, err)
 	}
 	var openRows []store.BoardDelivery
@@ -247,7 +247,7 @@ func TestB2FromThreadIDStrictRouting(t *testing.T) {
 	taskNoFrom := b2ProjectTask("task-no-from", lead, member, leadThread, memberThread, time.Now().UTC())
 	taskNoFrom.FromThreadID = nil
 	stageAUpsertTask(t, eng, taskNoFrom)
-	noFromResult, err := backend.Reply(context.Background(), caller, taskNoFrom.ID, "缺少来源", "", false)
+	noFromResult, err := backend.Reply(context.Background(), caller, taskNoFrom.ID, "缺少来源", "", closePtr(false))
 	if err != nil {
 		t.Fatalf("缺少 FromThreadID 属永久不可达，应正常结单返回提示: %v", err)
 	}
@@ -269,7 +269,7 @@ func TestB2FromThreadIDStrictRouting(t *testing.T) {
 	ghostID := "ghost-bot-deleted"
 	ghostTask.FromBotID = &ghostID
 	stageAUpsertTask(t, eng, ghostTask)
-	ghostResult, err := backend.Reply(context.Background(), caller, ghostTask.ID, "上游已删除回传", "", false)
+	ghostResult, err := backend.Reply(context.Background(), caller, ghostTask.ID, "上游已删除回传", "", closePtr(false))
 	if err != nil || !strings.Contains(ghostResult, "结论已保存") || !strings.Contains(ghostResult, "未回传") {
 		t.Fatalf("上游 Bot 删除应正常结单并返回提示: result=%q err=%v", ghostResult, err)
 	}

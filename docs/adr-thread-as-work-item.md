@@ -54,7 +54,7 @@
 
 1. 项目内任何界面都看不到「卡片 / 进展卡」这类概念；项目主页的每一行只进入**它自己那条**话题，不存在多行跳到同一话题的情况。
 2. 事项状态只有一个来源：持久化的 `Thread.Status`（open/closed）加上运行时的 `threadStatuses` / 排队任务。任何 Agent 都不手工维护进度状态。
-3. 项目话题只有两种关闭方式：用户（`closeThread`），或负责 Bot 在**派单话题**上调用 `reply(close=true)`（`close` 缺省为 `false`，仅显式 `close=true` 才关闭）。空闲回收、归档、重启对账都不改变项目话题的 open/closed。
+3. 会话只有两种关闭方式：用户（`closeThread`），或负责 Bot 在**派单会话**上 `reply` 回传完成时自动关闭（缺省回传即关，显式 `close=false` 保持开放）。空闲回收、归档、重启对账都不改变项目会话的 open/closed。
 4. 看板中没有任何可变的投影实体。`board.jsonl` 只追加，从不改写历史。
 5. 对话记录只有两方（用户 ↔ 某个 Bot 的一条 Thread）这条硬规则不变。Lead 通过 `board_snapshot` 只能看到用户话题的标题和状态，看不到正文摘要。
 6. 新建话题采用懒创建：首条消息发出时才 `createThread`，不会留下空话题。
@@ -72,40 +72,46 @@ DispatchedByBotID *string `json:"dispatchedByBotId,omitempty"`
 - 零迁移：存量派单话题不回填，客户端为空时只显示成员名。
 - 发起方等于负责成员（Bot 给自己开话题）时，客户端只显示一个名字。
 
-### 5.2 `reply` 新增可选参数 `close`
+### 5.2 `reply` 可选参数 `close`（三态语义）
 
 ```text
 reply(task_id: string, text: string, title?: string, close?: boolean)
-close：可选，缺省 false；派单话题完成并回传结果后显式传 close=true 才关闭本话题（事项完成）
+close：可选，三态语义：
+- 不传（缺省）：派单会话满足全部四条件时自动关闭（回传即关），工具结果追加「已关闭本会话。」；不满足条件（用户任务、主会话、还有其他未完成任务、归档项目等）时静默保持开放，不追加忽略提示。
+- close=false：不关闭，也不追加关闭或忽略提示（需要保持开放继续补充回复时显式传入）。
+- close=true：按四条件校验，满足则关闭并追加「已关闭本会话。」；不满足时 reply 本身照常成功，工具结果追加「本会话不满足关闭条件，已忽略 close：<原因>」。
 ```
 
-生效条件（显式 `close=true` 且全部满足才关闭；任一不满足时，reply 本身照常成功，工具结果追加一句「本会话不满足关闭条件，已忽略 close：<原因>」）：
+关闭条件（全部满足才关闭）：
 
-1. 该任务是 Bot 发来的派单（`task.FromBotID != nil`）。**用户发起的任务不能被 Bot 关闭**，避免用户还没读的回复随话题关闭而从列表里消失。
-2. `task.ThreadID` 对应的话题 `Kind = dispatch`，`BotID = 调用方`，状态为 open。
-3. 话题属于活跃项目（`projectThreadActiveLocked`）。
-4. 该话题上除本任务外没有其他排队或运行中的任务。
+1. 该任务是 Bot 发来的派单（`task.FromBotID != nil`）。**用户发起的任务不能被 Bot 关闭**，避免用户还没读的回复随会话关闭而从列表里消失。
+2. `task.ThreadID` 对应的会话 `Kind = dispatch`，`BotID = 调用方`，状态为 open。
+3. 会话为非项目会话，或所属项目处于活跃状态（`projectThreadActiveLocked`）。
+4. 该会话上除本任务外没有其他排队或运行中的任务。
+5. 该会话上没有运行中的子代理（含 `subagent_start` 刚启动成功、尚未被下一次 `refreshSubagents` 观测覆盖的子代理），避免异步子代理尚未收尾时误关会话导致对账剔除并误杀子代理。
 
 执行语义：
 
 - reply 落盘后，在同一主循环临界区内把 `Thread.Status` 置为 `closed` 并广播 `threads.removedIds`。
-- **不打断当前轮**：不同步停止终端。当前代次的终端在本轮结束（Stop Hook / 进入 idle）后停止；兜底由空闲回收处理「已 closed 但 `Run != nil`」的话题。
-- 非项目派单话题（系统后台话题）维持现有空闲回收自动关闭的行为，不受影响。
+- **不打断当前轮**：不同步停止终端。当前代次的终端在本轮结束（Stop Hook / 进入 idle）后停止；兜底由空闲回收处理「已 closed 但 `Run != nil`」的会话。
+- 非项目派单会话（系统后台会话）维持现有空闲回收自动关闭的行为，不受影响。
+- **已关闭派单会话可复用**：发起方再次调用 `bot_message_send(thread=<threadId>)` 时会自动重开该派单会话（置 open、广播 `threads.upserted` 并恢复历史任务热内存），与用户侧 `reopenThread` 共用同一重开核心逻辑；覆盖项目内与非项目（系统后台）已关闭派单会话，而用户侧 `reopenThread` 仍只允许活跃项目内会话。所有权限与门禁校验（项目活跃、成员、单跳、熔断、预算）在重开之前完成，任一失败直接返回错误且不改动原会话；已关闭的非派单会话（用户、定时等）传给 `bot_message_send(thread=<id>)` 一律拒绝，Bot 不得擅自重开。
 
 ### 5.3 用户侧 RPC
 
 | `method` | `params` | 应答 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `closeThread` | `threadId` | `{"thread": Thread}` | 现有，语义不变 |
-| `reopenThread`（新增） | `threadId: string` | `{"thread": Thread}` | 只允许活跃项目中非默认的 closed 话题；置 open 并广播 `threads.upserted`；对已开放的话题幂等 |
+| `reopenThread`（新增） | `threadId: string` | `{"thread": Thread}` | 只允许活跃项目中非默认的 closed 会话；置 open 并广播 `threads.upserted`；对已开放的会话幂等 |
 | `listClosedThreads`（新增） | `projectId: string`, `cursor?: string`, `limit?: int` | `{"closedThreads": [Thread], "nextCursor"?: string}` | 按 `(updatedAt desc, id asc)` 分页，`limit` 缺省 30、上限 100，`cursor` 为上一页最后一条的 `id`；排除系统后台话题；活跃、归档中、已归档项目都可查 |
 
 - 快照 `threads` 仍然**只包含开放话题**，语义不变。已关闭话题由项目主页展开「已关闭」时按需分页拉取。
-- 在已关闭话题的聊天页发消息时，客户端先调 `reopenThread`，成功后再 `send`；发送路径本身不改。
+- 在已关闭会话的聊天页发消息时，客户端先调 `reopenThread`，成功后再 `send`；发送路径本身不改。
+- Bot 侧 `bot_message_send(thread=<threadId>)` 复用已关闭派单会话时，与 `reopenThread` 共用同一重开核心逻辑（持久化开放状态、广播并恢复任务热内存），同时覆盖项目内与非项目已关闭派单会话；用户侧 `reopenThread` 仍只允许活跃项目内会话。
 
 ### 5.4 空闲回收
 
-`engine_reclaim.go` 中「派单话题空闲回收后顺带关闭」以及 `reclaimOrphanDispatchThreadsLocked` 的关闭逻辑，**只对非项目派单话题生效**。项目派单话题空闲时只停终端，保持 open，等负责 Bot 的 `reply(close=true)`（`close` 缺省为 `false`）或用户关闭。
+`engine_reclaim.go` 中「派单会话空闲回收后顺带关闭」以及 `reclaimOrphanDispatchThreadsLocked` 的关闭逻辑，**只对非项目派单会话生效**。项目派单会话空闲时只停终端，保持 open，等负责 Bot 的 `reply`（默认回传即关，显式 `close=false` 时保持开放）或用户关闭。
 
 ### 5.5 `board_post` / `board_snapshot`
 
@@ -145,8 +151,8 @@ close：可选，缺省 false；派单话题完成并回传结果后显式传 cl
 
 ```text
 - 共享看板：<BoardPath>（board_post 记录协作要点，board_snapshot 查看项目开放话题与未读；不要手改）
-- 派单会话完成并回传后，用 reply(close=true) 关闭；用户会话由用户自己关闭。
-- 用户在旧话题里提出与之无关的新事时，建议用户在项目主页新建话题；不要擅自转到别的话题回复。
+- 派单会话完成回传后默认自动关闭（仅需保持开放时传 reply(close=false)）；同一事项多轮协作复用原 threadId（已关闭的派单会话会自动重开）；用户会话由用户自己关闭。
+- 用户在旧会话里提出与之无关的新事时，建议用户在项目主页新建会话；不要擅自转到别的会话回复。
 ```
 
 ## 6. 信息架构契约

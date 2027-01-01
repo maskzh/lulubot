@@ -7,8 +7,8 @@ import (
 	"github.com/maskzh/lulubot/server/internal/protocol"
 )
 
-// TestDispatchReplyCloseDefaultsToOpen 回归：reply 的 close 缺省为 false，项目派单会话只有显式 close=true 才关闭。
-func TestDispatchReplyCloseDefaultsToOpen(t *testing.T) {
+// TestDispatchReplyCloseTriStateRegression 回归：reply 的 close 三态语义，派单会话默认回传即关，close=false 保持开放，close=true 显式关闭。
+func TestDispatchReplyCloseTriStateRegression(t *testing.T) {
 	replyProjectDispatch := func(t *testing.T, closeArg map[string]any) (string, bool) {
 		t.Helper()
 		setup := adrSetupProjectDispatch(t)
@@ -28,13 +28,13 @@ func TestDispatchReplyCloseDefaultsToOpen(t *testing.T) {
 		return *r.Text, loadThread(t, setup.h, setup.dispatchThreadID).IsOpen()
 	}
 
-	t.Run("未传 close 默认保持开放且无忽略提示", func(t *testing.T) {
+	t.Run("未传 close 默认自动关闭", func(t *testing.T) {
 		text, open := replyProjectDispatch(t, nil)
-		if strings.Contains(text, "已忽略 close") || strings.Contains(text, "已关闭本会话") {
-			t.Fatalf("未传 close 不应出现关闭或忽略提示: %q", text)
+		if strings.Contains(text, "已忽略 close") || !strings.Contains(text, "已关闭本会话") {
+			t.Fatalf("未传 close 应自动关闭并提示: %q", text)
 		}
-		if !open {
-			t.Fatalf("未传 close 项目派单会话应保持开放")
+		if open {
+			t.Fatalf("未传 close 项目派单会话应已关闭")
 		}
 	})
 

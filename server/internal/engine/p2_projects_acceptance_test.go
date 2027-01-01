@@ -219,7 +219,7 @@ func TestP2ProjectArchiveStopsOnlyProjectThreads(t *testing.T) {
 	}
 	for _, want := range []string{
 		"board_post 的 note 只记协作要点，长期结论写进项目记忆（namespace=\"project\"），事项进度一律从会话派生；冷启动注入 <board_snapshot> 态势快照、后续增量走 <board> 事件流，board_snapshot 可查看项目开放会话与未读；不要手改",
-		"派单会话完成并回传后，用 reply(close=true) 关闭；用户会话由用户自己关闭。",
+		"派单会话完成回传后默认自动关闭（仅需保持开放时传 reply(close=false)）；同一事项多轮协作复用原 threadId（已关闭的派单会话会自动重开）；用户会话由用户自己关闭。",
 		"建议用户在项目主页新建会话；不要擅自转到别的会话回复。",
 	} {
 		if !strings.Contains(string(instr), want) {
