@@ -43,8 +43,22 @@ class ChatSplitWindowController: NSSplitViewController {
     let context: ChatWindowContext
     /// 进入窗口时是否已请求刷新 Bot 状态（每个窗口只刷新一次）
     private var didRefreshBotStates = false
-    /// 是否已把侧栏初始宽度调整为默认值
+    /// 是否已把侧栏初始宽度调整为记录值 / 默认值
     private var didSetInitialSidebarWidth = false
+    /// 侧栏宽度持久化键（三种分栏窗口共用，重装 / 重启后保持用户拖拽的宽度）
+    private static let sidebarWidthDefaultsKey = "LuluBotSidebarWidth"
+
+    /// 恢复侧栏宽度：无记录用默认宽度，有记录夹在可拖拽范围内
+    static func restoredSidebarWidth(defaults: UserDefaults = .standard) -> CGFloat {
+        let saved = defaults.double(forKey: sidebarWidthDefaultsKey)
+        guard saved > 0 else { return WindowLayout.sidebarWidth }
+        return min(max(saved, WindowLayout.sidebarMinWidth), WindowLayout.sidebarMaxWidth)
+    }
+
+    /// 记录用户拖拽后的侧栏宽度
+    static func saveSidebarWidth(_ width: CGFloat, defaults: UserDefaults = .standard) {
+        defaults.set(Double(width), forKey: sidebarWidthDefaultsKey)
+    }
 
     init(state: AppState, context: ChatWindowContext) {
         self.state = state
@@ -71,11 +85,19 @@ class ChatSplitWindowController: NSSplitViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        // 首次布局把两栏窗口侧栏设为默认宽度，之后允许用户在最小 / 最大宽度间拖拽
-        if !didSetInitialSidebarWidth, splitView.subviews.count >= 2, splitView.bounds.width > WindowLayout.sidebarWidth {
+        // 首次布局把两栏窗口侧栏设为记录宽度（无记录用默认宽度），之后允许用户在最小 / 最大宽度间拖拽
+        let width = Self.restoredSidebarWidth()
+        if !didSetInitialSidebarWidth, splitView.subviews.count >= 2, splitView.bounds.width > width {
             didSetInitialSidebarWidth = true
-            splitView.setPosition(WindowLayout.sidebarWidth, ofDividerAt: 0)
+            splitView.setPosition(width, ofDividerAt: 0)
         }
+    }
+
+    override func splitViewDidResizeSubviews(_ notification: Notification) {
+        super.splitViewDidResizeSubviews(notification)
+        // 初始宽度设定之后的变化才记录，避免把首帧过渡宽度写回
+        guard didSetInitialSidebarWidth, let sidebar = splitView.subviews.first else { return }
+        Self.saveSidebarWidth(sidebar.frame.width)
     }
 
     /// 添加不透明侧栏分栏项（避免系统对 `.sidebar` 强制套用浮动毛玻璃透底）

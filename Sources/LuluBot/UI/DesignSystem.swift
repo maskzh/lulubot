@@ -30,7 +30,7 @@ enum WindowLayout {
     /// 对话阅读区与输入框统一的最大宽度
     static let maxContentWidth: CGFloat = 720
     /// 左侧原生两栏侧栏默认宽度
-    static let sidebarWidth: CGFloat = 260
+    static let sidebarWidth: CGFloat = 280
     /// 左侧侧栏可拖拽最小宽度
     static let sidebarMinWidth: CGFloat = 220
     /// 左侧侧栏可拖拽最大宽度

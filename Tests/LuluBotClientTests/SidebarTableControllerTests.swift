@@ -614,6 +614,18 @@ struct SidebarTableControllerTests {
         #expect(inset.maxY == 80 - halfLine)
     }
 
+    @Test("侧栏宽度持久化：无记录用默认宽度，有记录按记录恢复并夹在可拖拽范围内")
+    func sidebarWidthRestoresFromDefaults() throws {
+        let defaults = try #require(UserDefaults(suiteName: "sidebar-width-\(UUID().uuidString)"))
+        #expect(ChatSplitWindowController.restoredSidebarWidth(defaults: defaults) == WindowLayout.sidebarWidth)
+        ChatSplitWindowController.saveSidebarWidth(300, defaults: defaults)
+        #expect(ChatSplitWindowController.restoredSidebarWidth(defaults: defaults) == 300)
+        ChatSplitWindowController.saveSidebarWidth(999, defaults: defaults)
+        #expect(ChatSplitWindowController.restoredSidebarWidth(defaults: defaults) == WindowLayout.sidebarMaxWidth)
+        ChatSplitWindowController.saveSidebarWidth(10, defaults: defaults)
+        #expect(ChatSplitWindowController.restoredSidebarWidth(defaults: defaults) == WindowLayout.sidebarMinWidth)
+    }
+
     @Test("首行为项目父行时列表顶部扣除组间留白，与对话列表顶部同高")
     func firstProjectRowGroupSpacingCollapsesIntoTopInset() {
         let home = ProjectHomeRef(serverId: "local", projectId: "prj-1")

@@ -94,8 +94,8 @@
 | 令牌 | 浅色 | 深色 | 用途 |
 |---|---|---|---|
 | `DS.Surface.pageBackground` | `#FFFFFF` | 系统 `windowBackground` / `systemBackground` | 全局页面底 |
-| `DS.Surface.sidebarBackground` | `#F2F2F7`（= iOS `systemGroupedBackground`） | `0.145 / 0.145 / 0.153`（Mac 深色分层：侧栏深灰、主区更暗，不跟 iOS 纯黑） | 纯色侧栏 |
-| `DS.Surface.sidebarSegmentTrackFill` | `#E8E8EB` | `0.196 / 0.196 / 0.204` | 侧栏三段切换器外轨 |
+| `DS.Surface.sidebarBackground` | `#F4F3F1`（暖白） | `0.145 / 0.145 / 0.153`（Mac 深色分层：侧栏深灰、主区更暗，不跟 iOS 纯黑） | 纯色侧栏 |
+| `DS.Surface.sidebarSegmentTrackFill` | `#E9E8E5`（暖灰，比侧栏深一档） | `0.196 / 0.196 / 0.204` | 侧栏三段切换器外轨 |
 | `DS.Surface.sidebarSegmentFill` | 白 | `0.294 / 0.294 / 0.306` | 切换器选中胶囊 |
 | `DS.Surface.groupedCardBackground` | 白 | `#1C1C1E` | 对齐 iOS `.insetGrouped` 卡片 |
 | `DS.Surface.artifactCoverFill` | systemGray6 | `#1C1C1E` | 制品封面占位 |
