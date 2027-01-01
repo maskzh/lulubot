@@ -132,18 +132,15 @@ public struct ProjectListRow: View {
 
     let data: ProjectListItemData
     let metrics: Metrics
-    /// 负责人角标描边色（与所在行底色一致）
-    let rimColor: Color
 
-    public init(data: ProjectListItemData, metrics: Metrics, rimColor: Color) {
+    public init(data: ProjectListItemData, metrics: Metrics) {
         self.data = data
         self.metrics = metrics
-        self.rimColor = rimColor
     }
 
     public var body: some View {
         HStack(alignment: .center, spacing: DS.Spacing.lg) {
-            ProjectIconTile(overview: data.overview, size: metrics.iconSize, rimColor: rimColor)
+            ProjectIconTile(overview: data.overview, size: metrics.iconSize)
                 .frame(width: metrics.iconColumnWidth)
             VStack(alignment: .leading, spacing: metrics.lineSpacing) {
                 HStack(alignment: .center, spacing: metrics.itemSpacing) {
@@ -190,8 +187,6 @@ public struct ProjectTreeHeaderLabel: View {
     let avatarColumnWidth: CGFloat
     /// 头像列与项目名间距（等于会话行头像与标题间距）
     let avatarSpacing: CGFloat
-    /// 项目图标角标描边色（与所在行底色一致）
-    let rimColor: Color
     /// 第二行元信息末尾的服务器名（多服务器且未筛选时传入）
     let serverName: String?
 
@@ -201,7 +196,6 @@ public struct ProjectTreeHeaderLabel: View {
         avatarSize: CGFloat,
         avatarColumnWidth: CGFloat,
         avatarSpacing: CGFloat,
-        rimColor: Color,
         serverName: String?
     ) {
         self.data = data
@@ -209,7 +203,6 @@ public struct ProjectTreeHeaderLabel: View {
         self.avatarSize = avatarSize
         self.avatarColumnWidth = avatarColumnWidth
         self.avatarSpacing = avatarSpacing
-        self.rimColor = rimColor
         self.serverName = serverName
     }
 
@@ -220,7 +213,7 @@ public struct ProjectTreeHeaderLabel: View {
 
     public var body: some View {
         HStack(spacing: avatarSpacing) {
-            ProjectIconTile(overview: data.overview, size: avatarSize, rimColor: rimColor)
+            ProjectIconTile(overview: data.overview, size: avatarSize)
                 .frame(width: avatarColumnWidth)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 titleRow

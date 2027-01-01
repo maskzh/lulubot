@@ -13,7 +13,6 @@ extension ProjectTreeHeaderLabel {
             avatarSize: DS.Avatar.md,
             avatarColumnWidth: SidebarMetrics.projectTreeAvatarSize,
             avatarSpacing: DS.Spacing.md,
-            rimColor: DS.Surface.sidebarBackground,
             serverName: nil
         )
     }

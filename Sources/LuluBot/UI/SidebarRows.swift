@@ -142,7 +142,7 @@ struct SidebarProjectRow: View, Equatable {
     }
 
     private var rowContent: some View {
-        ProjectListRow(data: data, metrics: .sidebar, rimColor: DS.Surface.sidebarBackground)
+        ProjectListRow(data: data, metrics: .sidebar)
             .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
             .padding(.vertical, SidebarMetrics.rowVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)

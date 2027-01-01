@@ -191,7 +191,7 @@
 | `ServerIconTile(icon:isSelected:)` | 服务器图标格子：选中 = `accent` + `selectionTintFill`，不加描边；未选中为中性 |
 | `UnreadCountBadge(count:)` | 未读数角标，上限 99+；当前激活的 Tab / 分段 / 展开的项目不显示 |
 | `ShortcutKeycap(text:)` | 快捷键键帽：`.secondary` 字 + `infoBadgeFill` + `subtleBorder` |
-| `BotAvatar` / `BotAvatarStack` / `GroupAvatar` | 头像与叠放头像；传状态即带徽标（真镂空），`emojiScale` 按尺寸自动取值，禁止手调 |
+| `BotAvatar` / `BotAvatarStack` / `GroupAvatar` | 头像与叠放头像；传状态即带徽标（真镂空；`ProjectIconTile` 负责人角标同样真镂空，调用方不传底色），`emojiScale` 按尺寸自动取值，禁止手调 |
 | `CopyIconButton` | 拷贝图标按钮，文案「拷贝 / 已拷贝」，拷贝后同色打勾 |
 | `.textDetailPopover(...)` | 「查看原文 / 全文」的唯一入口：Mac 显示居中 Sheet，iOS 显示可拖动 sheet |
 | `ToastCapsule` | 轻提示胶囊，从顶栏下方居中滑入 |

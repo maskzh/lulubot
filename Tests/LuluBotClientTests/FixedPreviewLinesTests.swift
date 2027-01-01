@@ -110,8 +110,7 @@ struct FixedPreviewLinesTests {
             let overview = ProjectOverview(project: project, leadName: nil, memberCount: 1, isBusy: false, unreadCount: 0, headline: headline)
             return ProjectListRow(
                 data: ProjectListItemData(project: project, overview: overview, latestActivity: nil),
-                metrics: .list,
-                rimColor: DS.Surface.pageBackground
+                metrics: .list
             )
         }
         let emptyHeight = Self.measureHeight(row(nil))

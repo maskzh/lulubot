@@ -7,19 +7,16 @@ public struct ProjectIconTile: View {
     let name: String
     let lead: Bot?
     let size: CGFloat
-    /// 角标描边色（与所在行底色一致，让角标与方块之间留出缝隙）
-    let rimColor: Color
 
-    public init(name: String, lead: Bot?, size: CGFloat, rimColor: Color) {
+    public init(name: String, lead: Bot?, size: CGFloat) {
         self.name = name
         self.lead = lead
         self.size = size
-        self.rimColor = rimColor
     }
 
     /// 按项目汇总直接构造：名称取项目名，角标取负责人（缺失时回退成员首位）
-    public init(overview: ProjectOverview, size: CGFloat, rimColor: Color) {
-        self.init(name: overview.project.name, lead: overview.leadBot, size: size, rimColor: rimColor)
+    public init(overview: ProjectOverview, size: CGFloat) {
+        self.init(name: overview.project.name, lead: overview.leadBot, size: size)
     }
 
     public var body: some View {
@@ -31,14 +28,31 @@ public struct ProjectIconTile: View {
                     .foregroundStyle(.primary)
             }
             .frame(width: size, height: size)
+            .mask {
+                // 角标外圈从方块上真镂空，缝隙透出所在行的任意底色（含选中 / 悬停 / 按压态）
+                ZStack {
+                    Rectangle()
+                    if lead != nil {
+                        Color.clear.overlay(alignment: .bottomTrailing) {
+                            Circle()
+                                .frame(width: badgeSize + DS.Avatar.stackedRimWidth * 2, height: badgeSize + DS.Avatar.stackedRimWidth * 2)
+                                .offset(x: badgeOverhang, y: badgeOverhang)
+                                .blendMode(.destinationOut)
+                        }
+                    }
+                }
+                .compositingGroup()
+            }
             .overlay(alignment: .bottomTrailing) {
                 if let lead {
-                    BotAvatar(bot: lead, size: size * ProjectIconGeometry.badgeRatio)
+                    BotAvatar(bot: lead, size: badgeSize)
                         .padding(DS.Avatar.stackedRimWidth)
-                        .background(rimColor, in: Circle())
-                        .offset(x: size * ProjectIconGeometry.badgeOverhangRatio, y: size * ProjectIconGeometry.badgeOverhangRatio)
+                        .offset(x: badgeOverhang, y: badgeOverhang)
                 }
             }
             .accessibilityHidden(true)
     }
+
+    private var badgeSize: CGFloat { size * ProjectIconGeometry.badgeRatio }
+    private var badgeOverhang: CGFloat { size * ProjectIconGeometry.badgeOverhangRatio }
 }

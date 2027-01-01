@@ -47,7 +47,6 @@ struct ProjectTreeParentRow: View {
                 avatarSize: DS.Avatar.lg,
                 avatarColumnWidth: DS.Avatar.xl,
                 avatarSpacing: DS.Spacing.lg,
-                rimColor: DS.Surface.groupedCardBackground,
                 serverName: serverName
             )
             .frame(maxWidth: .infinity, alignment: .leading)

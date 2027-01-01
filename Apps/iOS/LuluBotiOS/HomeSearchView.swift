@@ -116,7 +116,7 @@ struct HomeSearchView: View {
         Button {
             onOpenProject(item.connection, item.project.id)
         } label: {
-            ProjectListRow(data: item.listItem, metrics: .list, rimColor: DS.Surface.pageBackground)
+            ProjectListRow(data: item.listItem, metrics: .list)
         }
         .buttonStyle(.plain)
         .tint(.primary)
