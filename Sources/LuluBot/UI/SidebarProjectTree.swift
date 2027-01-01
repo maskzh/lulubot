@@ -12,8 +12,7 @@ extension ProjectTreeHeaderLabel {
             isExpanded: isExpanded,
             avatarSize: DS.Avatar.md,
             avatarColumnWidth: SidebarMetrics.projectTreeAvatarSize,
-            avatarSpacing: DS.Spacing.md,
-            serverName: nil
+            avatarSpacing: DS.Spacing.md
         )
     }
 }

@@ -6,12 +6,10 @@ import SwiftUI
 /// 制品卡片（Mac 与 iOS 共用）：正方形圆角封面 + 标题（最多 2 行）+ 时间副标题
 public struct ArtifactCard: View {
     public let entry: ArtifactEntry<ConversationModels>
-    public let showsServerName: Bool
     public let showsBotName: Bool
 
-    public init(entry: ArtifactEntry<ConversationModels>, showsServerName: Bool, showsBotName: Bool) {
+    public init(entry: ArtifactEntry<ConversationModels>, showsBotName: Bool) {
         self.entry = entry
-        self.showsServerName = showsServerName
         self.showsBotName = showsBotName
     }
 
@@ -47,7 +45,6 @@ public struct ArtifactCard: View {
         let parts: [String] = [
             ArtifactTimeFormat.shortStamp(meta.updatedAt),
             showsBotName ? meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
-            showsServerName ? entry.serverName : nil,
         ].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.joined(separator: " · ")
     }
@@ -540,18 +537,17 @@ public extension View {
     }
 }
 
-/// 全局搜索结果中的制品行（Mac 侧栏与 iOS 搜索 Tab 共用）：类型图标 + 标题 + 类型 / Bot / 服务器摘要
+/// 全局搜索结果中的制品行（Mac 侧栏与 iOS 搜索 Tab 共用）：类型图标 + 标题 + 类型 / Bot 摘要
 public struct ArtifactSearchRow: View {
     public let kind: String
     public let title: String
     public let subtitle: String
 
-    public init(entry: ArtifactEntry<ConversationModels>, showsServerName: Bool) {
+    public init(entry: ArtifactEntry<ConversationModels>) {
         let presentation = ArtifactPresentation(kind: entry.meta.kind)
         let parts: [String] = [
             presentation.kindLabel,
             entry.meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines),
-            showsServerName ? entry.serverName : nil,
         ].compactMap { $0 }.filter { !$0.isEmpty }
         self.init(
             kind: entry.meta.kind,

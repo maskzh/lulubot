@@ -245,13 +245,12 @@ struct BotListView: View {
     private var projectList: some View {
         let activeProjects = filteredProjectItems()
         let archivedProjects = filteredArchivedItems()
-        let showsServerName = isMultiServer && activeServerFilterId == nil
         return ScrollViewReader { proxy in
             List {
                 Group {
                     ForEach(activeProjects, id: \.id) { item in
                         Section {
-                            projectRows(item, showsServerName: showsServerName)
+                            projectRows(item)
                         }
                     }
                     if !archivedProjects.isEmpty {
@@ -261,7 +260,7 @@ struct BotListView: View {
                             }
                             if projectTree.showsArchived {
                                 ForEach(archivedProjects, id: \.id) { item in
-                                    projectRows(item, showsServerName: showsServerName)
+                                    projectRows(item)
                                 }
                             }
                         }
@@ -293,7 +292,7 @@ struct BotListView: View {
 
     /// 单个项目的行：项目行（图标、名称与元信息、+、折叠箭头，点按折叠，长按项目菜单），展开时其后平铺会话子行
     @ViewBuilder
-    private func projectRows(_ item: ServerProjectItem<ConversationModels>, showsServerName: Bool) -> some View {
+    private func projectRows(_ item: ServerProjectItem<ConversationModels>) -> some View {
         let connection = item.connection
         let session = connection.session
         let projectId = item.project.id
@@ -302,7 +301,6 @@ struct BotListView: View {
         let rows = isExpanded ? session.mirror.projectWindowRows(projectId: projectId) : []
         ProjectTreeParentRow(
             data: item.listItem,
-            serverName: showsServerName ? state.serverTitle(for: item.connection.id) : nil,
             isExpanded: isExpanded,
             members: session.mirror.members(of: projectId),
             remoteFiles: session.remoteFiles,

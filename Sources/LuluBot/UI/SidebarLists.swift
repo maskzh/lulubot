@@ -205,10 +205,7 @@ struct SidebarSearchArtifactCell: View {
                     entry.connection.session.toast = message
                 }
             } label: {
-                ArtifactSearchRow(
-                    entry: entry,
-                    showsServerName: state.isMultiServer && state.activeServerFilterId == nil
-                )
+                ArtifactSearchRow(entry: entry)
                 .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
                 .padding(.vertical, SidebarMetrics.rowVerticalPadding)
             }

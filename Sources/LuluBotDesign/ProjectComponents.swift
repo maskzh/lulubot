@@ -186,23 +186,19 @@ public struct ProjectTreeHeaderLabel: View {
     let avatarColumnWidth: CGFloat
     /// 头像列与项目名间距（等于会话行头像与标题间距）
     let avatarSpacing: CGFloat
-    /// 第二行元信息末尾的服务器名（多服务器且未筛选时传入）
-    let serverName: String?
 
     public init(
         data: ProjectListItemData,
         isExpanded: Bool,
         avatarSize: CGFloat,
         avatarColumnWidth: CGFloat,
-        avatarSpacing: CGFloat,
-        serverName: String?
+        avatarSpacing: CGFloat
     ) {
         self.data = data
         self.isExpanded = isExpanded
         self.avatarSize = avatarSize
         self.avatarColumnWidth = avatarColumnWidth
         self.avatarSpacing = avatarSpacing
-        self.serverName = serverName
     }
 
     /// 项目行未读数字：展开时未读已在会话行上展示，项目行不再重复显示
@@ -220,7 +216,7 @@ public struct ProjectTreeHeaderLabel: View {
                 .frame(width: avatarColumnWidth)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 titleRow
-                Text(data.treeSubtitle(serverName: serverName))
+                Text(data.treeSubtitle())
                     .font(DS.Typography.listMeta)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

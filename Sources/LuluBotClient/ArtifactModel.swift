@@ -46,20 +46,17 @@ public enum ArtifactKindFilter: String, CaseIterable, Identifiable, Sendable {
 public struct ArtifactEntry<Models: ServerConversationModels>: Identifiable {
     public let id: String
     public let serverId: String
-    public let serverName: String
     public let connection: ServerConnection<Models>
     public let meta: ArtifactMeta
 
     public init(
         id: String,
         serverId: String,
-        serverName: String,
         connection: ServerConnection<Models>,
         meta: ArtifactMeta
     ) {
         self.id = id
         self.serverId = serverId
-        self.serverName = serverName
         self.connection = connection
         self.meta = meta
     }
@@ -154,9 +151,6 @@ public final class ArtifactModel<Models: ServerConversationModels> {
     /// 当前全部服务器连接
     public var connections: [ServerConnection<Models>] { pool.connections }
 
-    /// 是否展示服务器名（多服务器且未按单服筛选时展示）
-    public var showsServerName: Bool { connections.count >= 2 && selectedServerId == nil }
-
     /// 是否展示 Bot 名（汇总时展示）
     public var showsBotName: Bool { true }
 
@@ -174,12 +168,10 @@ public final class ArtifactModel<Models: ServerConversationModels> {
     public var allEntries: [ArtifactEntry<Models>] {
         let rawEntries = connections.flatMap { connection in
             if let selectedServerId, connection.id != selectedServerId { return [ArtifactEntry<Models>]() }
-            let serverName = connection.displayName
             return connection.session.mirror.artifacts.map { meta in
                 ArtifactEntry(
                     id: "\(connection.id)::\(meta.id)",
                     serverId: connection.id,
-                    serverName: serverName,
                     connection: connection,
                     meta: meta
                 )
@@ -214,7 +206,6 @@ public final class ArtifactModel<Models: ServerConversationModels> {
                 || entry.meta.id.lowercased().contains(query)
                 || (entry.meta.description?.lowercased().contains(query) ?? false)
                 || (entry.meta.botName?.lowercased().contains(query) ?? false)
-                || (connections.count >= 2 && entry.serverName.lowercased().contains(query))
         }
     }
 

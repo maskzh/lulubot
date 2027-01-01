@@ -22,12 +22,10 @@ final class ProjectTreeState {
     }
 }
 
-/// 项目行（分组卡片首行）：项目图标 + 项目名 / 元信息（会话数 · 工作中 · 服务器），
+/// 项目行（分组卡片首行）：项目图标 + 项目名 / 元信息（会话数 · 工作中），
 /// 活跃项目行尾系统纯图标「+」新建会话，最右折叠箭头；点按整行（「+」以外）折叠 / 展开
 struct ProjectTreeParentRow: View {
     let data: ProjectListItemData
-    /// 多服务器且未按单服筛选时展示的服务器名
-    let serverName: String?
     let isExpanded: Bool
     let members: [ProjectMember]
     let remoteFiles: RemoteFiles?
@@ -46,8 +44,7 @@ struct ProjectTreeParentRow: View {
                 isExpanded: isExpanded,
                 avatarSize: DS.Avatar.lg,
                 avatarColumnWidth: DS.Avatar.xl,
-                avatarSpacing: DS.Spacing.lg,
-                serverName: serverName
+                avatarSpacing: DS.Spacing.lg
             )
             .frame(maxWidth: .infinity, alignment: .leading)
             if data.project.status == .active {

@@ -73,7 +73,6 @@ struct ArtifactsMacView: View {
                 } label: {
                     ArtifactCard(
                         entry: entry,
-                        showsServerName: model.showsServerName,
                         showsBotName: model.showsBotName
                     )
                 }

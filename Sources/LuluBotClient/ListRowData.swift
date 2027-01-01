@@ -67,8 +67,8 @@ public struct ProjectListItemData: Equatable, Sendable {
     public var enabledScheduleCount: Int { overview.enabledScheduleCount }
     public var hasFailedSchedule: Bool { overview.hasFailedSchedule }
 
-    /// 项目树项目行第二行元信息（Mac 侧栏与 iOS 项目 Tab 共用）：会话数 · 工作中数 · 服务器名，无会话时给出占位
-    public func treeSubtitle(serverName: String?) -> String {
+    /// 项目树项目行第二行元信息（Mac 侧栏与 iOS 项目 Tab 共用）：会话数 · 工作中数，无会话时给出占位
+    public func treeSubtitle() -> String {
         var parts: [String] = []
         let count = overview.openThreadCount
         parts.append(count == 0
@@ -77,7 +77,6 @@ public struct ProjectListItemData: Equatable, Sendable {
         if overview.workingThreadCount > 0 {
             parts.append(L("\(overview.workingThreadCount) 个工作中", "\(overview.workingThreadCount) working"))
         }
-        if let serverName, !serverName.isEmpty { parts.append(serverName) }
         return parts.joined(separator: " · ")
     }
 }

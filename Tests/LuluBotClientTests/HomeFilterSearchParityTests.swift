@@ -15,8 +15,8 @@ struct HomeFilterSearchParityTests {
         return try String(contentsOf: root.appendingPathComponent(relativePath), encoding: .utf8)
     }
 
-    @Test("HomeFilterState.focusedConnection 与 ArtifactModel.showsServerName 在多服/单服筛选下行为一致")
-    func filterFocusedConnectionAndArtifactServerName() {
+    @Test("HomeFilterState.focusedConnection 在多服/单服筛选下行为一致")
+    func filterFocusedConnection() {
         let pool = ServerConnectionPool<ConversationModels>(clientKind: .app)
         pool.sync(addresses: ["127.0.0.1:17788", "127.0.0.1:17789"])
         defer { pool.stopAll() }
@@ -26,13 +26,6 @@ struct HomeFilterSearchParityTests {
         let first = pool.connections[0]
         filter.selectedServerId = first.id
         #expect(filter.focusedConnection(in: pool.connections)?.id == first.id)
-
-        let model = ArtifactModel(pool: pool)
-        #expect(model.showsServerName)
-        model.selectedServerId = first.id
-        #expect(!model.showsServerName)
-        model.selectedServerId = nil
-        #expect(model.showsServerName)
 
         // 单服时未筛选也直接聚焦到唯一连接
         pool.sync(addresses: ["127.0.0.1:17788"])
@@ -68,7 +61,6 @@ struct HomeFilterSearchParityTests {
         let botList = try Self.repoFile("Apps/iOS/LuluBotiOS/BotListView.swift")
         #expect(botList.contains("filter.focusedConnection(in: connections)"))
         #expect(botList.contains("ListMoreMenu.serverFilterMenu("))
-        #expect(botList.contains("showsServerName ? state.serverTitle(for: item.connection.id) : nil"))
         #expect(botList.components(separatedBy: "func projectEmptyOverlay()").dropFirst().joined().contains("if activeServerFilterId != nil"))
 
         let searchSource = try Self.repoFile("Apps/iOS/LuluBotiOS/HomeSearchView.swift")

@@ -34,7 +34,6 @@ struct HomeSearchView: View {
     let onOpenArtifact: (ArtifactEntry<ConversationModels>) -> Void
 
     private var connections: [ServerConnection<ConversationModels>] { state.connections }
-    private var activeServerFilterId: String? { filter.activeServerId(in: connections) }
 
     var body: some View {
         let trimmedQuery = search.trimmedQuery
@@ -129,10 +128,7 @@ struct HomeSearchView: View {
         Button {
             onOpenArtifact(entry)
         } label: {
-            ArtifactSearchRow(
-                entry: entry,
-                showsServerName: connections.count >= 2 && activeServerFilterId == nil
-            )
+            ArtifactSearchRow(entry: entry)
         }
         .buttonStyle(.plain)
         .tint(.primary)
