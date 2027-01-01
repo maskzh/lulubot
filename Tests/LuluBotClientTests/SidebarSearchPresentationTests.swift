@@ -2,6 +2,7 @@
 import Foundation
 import Testing
 @testable import LuluBot
+import LuluBotDesign
 
 @Suite("侧栏搜索按需展示状态机")
 struct SidebarSearchPresentationTests {
@@ -88,9 +89,9 @@ struct SidebarSearchPresentationTests {
         let radius = SidebarMetrics.footerButtonSize / 2
         let dotCenter = (SidebarMetrics.footerButtonSize + SidebarMetrics.footerStatusIconSize) / 2
             + SidebarMetrics.footerStatusDotOffset
-            - SidebarMetrics.footerStatusDotSize / 2
+            - ServerConnectionStatus.iconBadgeDotSize / 2
         let offset = dotCenter - radius
-        let farthest = hypot(offset, offset) + SidebarMetrics.footerStatusDotSize / 2
+        let farthest = hypot(offset, offset) + ServerConnectionStatus.iconBadgeDotSize / 2
         #expect(farthest <= radius)
     }
 }

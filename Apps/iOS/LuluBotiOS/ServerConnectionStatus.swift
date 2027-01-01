@@ -11,10 +11,8 @@ enum ServerStatusBarIcon {
     private static let canvasSize: CGFloat = 24
     /// 服务器图标字号
     private static let iconPointSize: CGFloat = 18
-    /// 角标圆点外描边宽度（与背景同色，形成挖空感）
-    private static let dotRingWidth: CGFloat = 1.5
     /// 角标圆点相对画布右下角的偏移（点），留出描边不贴边
-    private static let dotOffset = CGSize(width: -1, height: -1)
+    private static let dotOffset: CGFloat = -1
     /// 渲染倍率：按 3x 生成避免导航栏图标发虚
     private static let renderScale: CGFloat = 3
 
@@ -24,15 +22,7 @@ enum ServerStatusBarIcon {
             .font(.system(size: Self.iconPointSize, weight: .medium))
             .foregroundStyle(Color.primary)
             .frame(width: Self.canvasSize, height: Self.canvasSize)
-            .overlay(alignment: .bottomTrailing) {
-                if status != .connected {
-                    Circle()
-                        .fill(status.badgeColor)
-                        .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
-                        .overlay(Circle().stroke(DS.Surface.pageBackground, lineWidth: Self.dotRingWidth))
-                        .offset(x: Self.dotOffset.width, y: Self.dotOffset.height)
-                }
-            }
+            .serverStatusBadge(status, ringColor: DS.Surface.pageBackground, offset: Self.dotOffset)
             .environment(\.colorScheme, style == .dark ? .dark : .light)
         let renderer = ImageRenderer(content: content)
         renderer.scale = Self.renderScale

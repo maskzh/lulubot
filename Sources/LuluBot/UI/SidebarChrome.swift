@@ -32,8 +32,6 @@ enum SidebarMetrics {
     static let footerButtonSize: CGFloat = 28
     /// 侧栏底部服务器状态图标容器边长（与右侧图标字号相称，并给状态圆点留出热区内余量）
     static let footerStatusIconSize: CGFloat = DS.FontSize.xl
-    /// 侧栏底部服务器状态圆点直径（小于输入态圆点，避免盖住服务器图标）
-    static let footerStatusDotSize: CGFloat = DS.Spacing.sm
     /// 侧栏底部服务器状态圆点相对图标容器右下角的偏移
     static let footerStatusDotOffset: CGFloat = DS.Spacing.xxs
     /// 搜索框高度
@@ -505,16 +503,6 @@ struct SidebarServerStatusIcon: View {
             .font(.callout.weight(.medium))
             .foregroundStyle(.secondary)
             .frame(width: SidebarMetrics.footerStatusIconSize, height: SidebarMetrics.footerStatusIconSize)
-            .overlay(alignment: .bottomTrailing) {
-                if status != .connected {
-                    Circle()
-                        .fill(status.badgeColor)
-                        .frame(width: SidebarMetrics.footerStatusDotSize, height: SidebarMetrics.footerStatusDotSize)
-                        .overlay {
-                            Circle().strokeBorder(DS.Surface.sidebarBackground, lineWidth: DS.Stroke.hairline)
-                        }
-                        .offset(x: SidebarMetrics.footerStatusDotOffset, y: SidebarMetrics.footerStatusDotOffset)
-                }
-            }
+            .serverStatusBadge(status, ringColor: DS.Surface.sidebarBackground, offset: SidebarMetrics.footerStatusDotOffset)
     }
 }

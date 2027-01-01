@@ -143,6 +143,27 @@ public enum ServerConnectionStatus: Equatable, Sendable {
     }
 }
 
+public extension ServerConnectionStatus {
+    /// 服务器图标角标圆点直径（小于输入态圆点，避免盖住服务器图标）
+    static let iconBadgeDotSize: CGFloat = DS.Spacing.sm
+}
+
+public extension View {
+    /// 服务器图标右下角连接状态圆点（Mac 侧栏与 iOS 顶栏共用）：连接正常不显示；
+    /// `ringColor` 取图标所在底色形成挖空感，`offset` 为圆点相对右下角的偏移
+    func serverStatusBadge(_ status: ServerConnectionStatus, ringColor: Color, offset: CGFloat) -> some View {
+        overlay(alignment: .bottomTrailing) {
+            if status != .connected {
+                Circle()
+                    .fill(status.badgeColor)
+                    .frame(width: ServerConnectionStatus.iconBadgeDotSize, height: ServerConnectionStatus.iconBadgeDotSize)
+                    .overlay { Circle().strokeBorder(ringColor, lineWidth: DS.Stroke.hairline) }
+                    .offset(x: offset, y: offset)
+            }
+        }
+    }
+}
+
 /// 连接状态徽标（Mac 与 iOS 服务端列表共用）：已连接绿点、连接中转圈、已断开橙点、已拒绝红点 + 精炼文案
 public struct ServerConnectionStatusBadge: View {
     public let status: ServerConnectionStatus
