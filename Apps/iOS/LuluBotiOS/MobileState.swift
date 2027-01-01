@@ -144,14 +144,6 @@ final class MobileState {
             self.pool.reconnectUnhealthy()
             if self.addresses.isEmpty { Task { await self.tailnet.discover() } }
         }
-        // 网络切换后旧连接大多已失效，立即重连全部连接（在途发送 / 录音的除外），不等心跳超时
-        tailnet.onNetworkChanged = { [weak self] in
-            guard let self else { return }
-            for connection in self.connections where connection.session.remoteRejection == nil
-                && !connection.hasInFlightSend {
-                connection.reconnect()
-            }
-        }
         tailnet.onDiscovered = { [weak self] servers in
             guard let self,
                   self.addresses.isEmpty,

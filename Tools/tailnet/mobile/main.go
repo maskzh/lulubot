@@ -122,7 +122,7 @@ func LuluTailnetResetProxies() {
 	proxies.Reset()
 }
 
-// LuluTailnetNetworkChanged 系统网络路径变化（默认网卡切换或断网恢复）时调用：通知节点重绑网卡，并关掉建在旧网络上的回环转发口
+// LuluTailnetNetworkChanged 启动时与系统网络路径变化（默认网卡切换或断网恢复）时调用：记下默认网卡，节点运行中则让它立即重绑
 //
 //export LuluTailnetNetworkChanged
 func LuluTailnetNetworkChanged(ifName *C.char) {
@@ -132,7 +132,6 @@ func LuluTailnetNetworkChanged(ifName *C.char) {
 	// 节点上线后 Sys 才就绪，启动中读取会与 Start 竞争
 	running := s != nil && status["state"] == "running"
 	mu.Unlock()
-	proxies.Reset()
 	var mon *netmon.Monitor
 	if running {
 		mon, _ = s.Sys().NetMon.GetOK()
