@@ -188,6 +188,11 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         contentInsets(top: SidebarMetrics.listContentTopInset(showsSearch: showsSearch))
     }
 
+    /// 实际生效的顶部内边距：首行为项目父行时扣除其组间留白，列表顶部与对话列表同高
+    static func effectiveTopInset(base: CGFloat, firstRow: SidebarRow?) -> CGFloat {
+        base - (firstRow?.contentTopInset ?? 0)
+    }
+
     /// 按顶部内边距构造滚动区内容内边距
     private static func contentInsets(top: CGFloat) -> NSEdgeInsets {
         NSEdgeInsets(top: top, left: 0, bottom: DS.Spacing.sm, right: 0)
@@ -253,7 +258,7 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = false
         scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = Self.contentInsets(top: topContentInset)
+        scrollView.contentInsets = Self.contentInsets(top: effectiveTopContentInset)
         root.addSubview(scrollView)
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -320,12 +325,22 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
         updateTopContentInset(SidebarMetrics.listContentTopInset(showsSearch: showsSearch))
     }
 
+    /// 当前实际生效的顶部内边距（随首行种类变化）
+    private var effectiveTopContentInset: CGFloat {
+        Self.effectiveTopInset(base: topContentInset, firstRow: rows.first)
+    }
+
     /// 动态更新顶部内容内边距：列表停在顶部附近时紧贴新留白，其余情况保持当前可见文档位移
     func updateTopContentInset(_ newTop: CGFloat) {
-        let previousTop = topContentInset
-        guard abs(previousTop - newTop) > 0.5 else { return }
+        let previousTop = effectiveTopContentInset
         topContentInset = newTop
-        guard isViewLoaded else { return }
+        applyEffectiveTopContentInset(previousTop: previousTop)
+    }
+
+    /// 生效顶部内边距变化时更新滚动区（搜索框显隐、首行种类变化共用）
+    private func applyEffectiveTopContentInset(previousTop: CGFloat) {
+        let newTop = effectiveTopContentInset
+        guard abs(previousTop - newTop) > 0.5, isViewLoaded else { return }
         let clipView = scrollView.contentView
         let newOrigin = Self.clipOriginPreservingTop(
             origin: clipView.bounds.origin,
@@ -465,6 +480,8 @@ final class SidebarTableController: NSViewController, NSTableViewDataSource, NST
 
     /// 应用新行序列：跨模式 / 首帧整表重载，同模式增量更新并按策略播放标准列表动画
     private func apply(rows newRows: [SidebarRow], reload: Bool) {
+        let previousTop = effectiveTopContentInset
+        defer { applyEffectiveTopContentInset(previousTop: previousTop) }
         let wasSnapshotLoaded = hadLoadedProjectWindowSnapshot
         hadLoadedProjectWindowSnapshot = isProjectWindowSnapshotLoaded()
         tableMenu.rows = newRows

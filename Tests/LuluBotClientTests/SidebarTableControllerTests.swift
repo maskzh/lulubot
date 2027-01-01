@@ -614,6 +614,15 @@ struct SidebarTableControllerTests {
         #expect(inset.maxY == 80 - halfLine)
     }
 
+    @Test("首行为项目父行时列表顶部扣除组间留白，与对话列表顶部同高")
+    func firstProjectRowGroupSpacingCollapsesIntoTopInset() {
+        let home = ProjectHomeRef(serverId: "local", projectId: "prj-1")
+        let base = SidebarMetrics.listContentTopInset(showsSearch: false)
+        #expect(SidebarTableController.effectiveTopInset(base: base, firstRow: .project(home)) == base - SidebarMetrics.projectGroupSpacing)
+        #expect(SidebarTableController.effectiveTopInset(base: base, firstRow: .conversation(ConversationRef(serverId: "local", conversationId: "c-1"))) == base)
+        #expect(SidebarTableController.effectiveTopInset(base: base, firstRow: nil) == base)
+    }
+
     @Test("项目树与项目独立窗口左对齐参数契约：无缩进且 28pt 图标与标题同列")
     func projectTreeAlignmentContract() throws {
         #expect(SidebarMetrics.projectTreeDisclosureWidth == DS.FontSize.lg)
@@ -683,7 +692,7 @@ struct SidebarTableControllerTests {
         }
 
         let controller = try Self.codeLines("Sources/LuluBot/UI/SidebarTableController.swift")
-        #expect(controller.contains("scrollView.contentInsets = Self.contentInsets(top: topContentInset)"))
+        #expect(controller.contains("scrollView.contentInsets = Self.contentInsets(top: effectiveTopContentInset)"))
         #expect(controller.contains("scrollView.contentInsets = Self.contentInsets(top: newTop)"))
         #expect(controller.contains("clipView.scroll(to: newOrigin)"))
         #expect(controller.contains("func update(showsSearch: Bool)"))

@@ -5,12 +5,12 @@ import LuluBotDesign
 import SwiftUI
 
 extension ProjectTreeHeaderLabel {
-    /// Mac 侧栏档项目标题（主窗口项目树父行与项目独立窗口头部共用）：图标列与会话行头像同宽，标题与会话标题同列
+    /// Mac 侧栏档项目标题（主窗口项目树父行与项目独立窗口头部共用）：图标列与会话行头像同宽，标题与会话标题同列；图标比会话头像小一档（24 / 28，接近 iOS 28 / 36 的比例）
     static func sidebar(data: ProjectListItemData, isExpanded: Bool) -> ProjectTreeHeaderLabel {
         ProjectTreeHeaderLabel(
             data: data,
             isExpanded: isExpanded,
-            avatarSize: DS.Avatar.sm,
+            avatarSize: DS.Avatar.md,
             avatarColumnWidth: SidebarMetrics.projectTreeAvatarSize,
             avatarSpacing: DS.Spacing.md,
             rimColor: DS.Surface.sidebarBackground,
