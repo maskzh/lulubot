@@ -1027,7 +1027,7 @@ extension ConversationStackContainerController: UINavigationControllerDelegate {
 
 extension ConversationStackContainerController: UITabBarControllerDelegate {
     /// 切换 Tab 后同步当前可见会话与缓存清理
-    func tabBarController(_ tabBarController: UITabBarController, didSelect tab: UITab) {
+    func tabBarController(_ tabBarController: UITabBarController, didSelectTab selectedTab: UITab, previousTab: UITab?) {
         applyTabBadges(chats: chatsUnreadCount, projects: projectsUnreadCount)
         syncVisibleConversation()
         pruneStaleCachedControllers()
