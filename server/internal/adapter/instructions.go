@@ -258,7 +258,7 @@ func RenderProjectInstructions(project ProjectContext) string {
 		"## 项目上下文",
 		"- 项目：" + project.Name + "（" + project.ID + "）",
 		"- Lead：" + project.LeadName,
-		"- 记忆归属：本项目决策、架构拍板与踩坑写入项目记忆（namespace=\"project\"），项目成员共享且可共同维护；个人习惯写自己的（\"bot\"）；跨项目通用事实写入 \"shared\"（仅 lead 可写）。",
+		"- 记忆归属：本项目决策、架构拍板与踩坑写入项目记忆（namespace=\"project\"），项目成员共享且可共同维护；个人习惯写自己的（\"bot\"）；跨项目通用事实写入 \"shared\"（仅 lead 可写）。项目记忆按主题维护：同一主题先 `bot_memory_search` 找到已有条目，用 `bot_memory_update` 原地修改，不要另开新条；结论写进仓库规范文档后删除对应记忆，项目记忆只留试错背景、踩坑、未收口事项与环境信息。",
 	}
 	// 只输出真实存在的规范文件指针，避免向 Agent 展示不存在的死链
 	var conventionFiles []string
