@@ -70,7 +70,9 @@
 | 中 | `DS.Surface.iconHoverFill` | `.fill.tertiary` | 图标按钮悬停（即时出现） |
 | 中 | `DS.Surface.pressedFill` | `.fill.tertiary` | 按下态叠加（侧栏分段控件） |
 | 中 | `DS.Surface.menuHighlightFill` | `.fill.tertiary` | 自绘浮动菜单行高亮（`@` 菜单） |
+| 中 | `DS.Surface.groupHeaderFill` | `.fill.tertiary` | iOS 项目树圆角分组块（与系统 Tab Bar 选中胶囊同档，浅色叠白底约 #EFEFEF；吸顶时先铺页面底再叠本色） |
 | 深 | `DS.Surface.sidebarSelectionFill` | `.fill.secondary` | 侧栏列表选中 |
+| 深 | `DS.Surface.projectTileFill` | `.fill.secondary` | 项目方块图标底（嵌在中档分组块里往深走一档） |
 | 内容块 | `DS.Surface.blockFill` | 浅色黑 3.5% / 深色白 6% | 代码块、Markdown 表头、内容内卡片（A2UI 卡片、IM 配置面板、引导检测区）。这是唯一的固定 RGBA 填充：iOS List 单元格里的系统填充会被抬深，所以这里不用系统样式 |
 | 抬起 | `DS.Surface.fieldFill` | 浅色白 76% / 深色白 5.5% | 卡片内输入框（A2UI 文本框） |
 

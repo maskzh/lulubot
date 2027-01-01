@@ -22,8 +22,8 @@ final class ProjectTreeState {
     }
 }
 
-/// 项目分组头（吸顶）：整条不透明浅灰分组带，左侧项目图标 + 项目名 / 元信息（会话数 · 工作中 · 服务器），
-/// 右侧带圆底的「+」新建会话与折叠指示；点分组头其余区域展开 / 折叠
+/// 项目分组头（吸顶）：左右留边的浅灰圆角分组块，左侧项目图标 + 项目名 / 元信息（会话数 · 工作中 · 服务器），
+/// 右侧系统圆形按钮「+」新建会话与折叠指示；点分组头其余区域展开 / 折叠
 struct ProjectTreeParentRow: View {
     let data: ProjectListItemData
     /// 多服务器且未按单服筛选时展示的服务器名
@@ -34,10 +34,10 @@ struct ProjectTreeParentRow: View {
     let onToggle: () -> Void
     let onNewThread: (Bot) -> Void
 
-    /// 「+」圆形按钮直径（与输入框按钮同档，不压过项目图标）
-    private static let plusButtonSize: CGFloat = DS.Control.composerButtonSize
+    /// 多成员「+」（UIKit 系统 tinted 按钮）直径：与单成员 SwiftUI `.bordered` `.small` 圆形按钮的系统尺寸一致
+    private static let plusButtonSize: CGFloat = DS.Control.smallIconButtonSize
     /// 「+」图标尺寸
-    private static let plusIconSize: CGFloat = DS.FontSize.lg
+    private static let plusIconSize: CGFloat = DS.FontSize.base
     /// 折叠指示宽度
     private static let chevronWidth: CGFloat = DS.Spacing.xxl
 
@@ -50,7 +50,7 @@ struct ProjectTreeParentRow: View {
                     avatarSize: DS.Avatar.lg,
                     avatarColumnWidth: DS.Avatar.xl,
                     avatarSpacing: DS.Spacing.lg,
-                    rimColor: DS.Surface.groupHeaderFill,
+                    rimStyles: [AnyShapeStyle(DS.Surface.pageBackground), DS.Surface.groupHeaderFill],
                     subtitle: data.treeSubtitle(serverName: serverName)
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -72,40 +72,41 @@ struct ProjectTreeParentRow: View {
             .accessibilityLabel(isExpanded ? L("折叠", "Collapse") : L("展开", "Expand"))
         }
         .padding(BotListRowMetrics.projectGroupHeaderPadding)
-        .frame(maxWidth: .infinity)
-        .background(DS.Surface.groupHeaderFill)
+        .background(
+            DS.Surface.groupHeaderFill,
+            in: RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+        )
+        .padding(BotListRowMetrics.projectGroupHeaderMargin)
+        // 吸顶时圆角外侧用页面底色遮住下方滚动内容
+        .background(DS.Surface.pageBackground)
         .textCase(nil)
         // 分区头默认次要色：显式恢复主前景，项目名为一级标题
         .foregroundStyle(.primary)
     }
 
-    /// 「+」：抬起的圆形按钮（高频操作），单成员直接开草稿，多成员点开原生成员菜单
+    /// 「+」：系统圆形按钮（高频操作），单成员直接开草稿，多成员点开原生成员菜单
     @ViewBuilder
     private var newThreadButton: some View {
-        ZStack {
-            Circle().fill(DS.Surface.sidebarSegmentFill)
-            if let bot = ProjectNewThreadMenu.directBot(for: members) {
-                Button { onNewThread(bot) } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: Self.plusIconSize, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: Self.plusButtonSize, height: Self.plusButtonSize)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-            } else {
-                NativeMenuButton(
-                    icon: .systemImage("plus"),
-                    iconSize: Self.plusIconSize,
-                    hitSize: Self.plusButtonSize,
-                    accessibilityLabel: L("新建会话", "New Session"),
-                    menu: { ProjectNewThreadMenu.model(members: members, remoteFiles: remoteFiles) { bot in onNewThread(bot) } }
-                )
+        if let bot = ProjectNewThreadMenu.directBot(for: members) {
+            Button { onNewThread(bot) } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: Self.plusIconSize, weight: .semibold))
             }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .controlSize(.small)
+            .tint(.primary)
+            .accessibilityLabel(L("新建会话", "New Session"))
+        } else {
+            NativeMenuButton(
+                icon: .systemImage("plus"),
+                iconSize: Self.plusIconSize,
+                hitSize: Self.plusButtonSize,
+                accessibilityLabel: L("新建会话", "New Session"),
+                isBordered: true,
+                menu: { ProjectNewThreadMenu.model(members: members, remoteFiles: remoteFiles) { bot in onNewThread(bot) } }
+            )
         }
-        .frame(width: Self.plusButtonSize, height: Self.plusButtonSize)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(L("新建会话", "New Session"))
     }
 }
 
@@ -128,6 +129,7 @@ struct ProjectTreeArchivedHeader: View {
             }
             .foregroundStyle(.secondary)
             .padding(BotListRowMetrics.projectGroupHeaderPadding)
+            .padding(BotListRowMetrics.projectGroupHeaderMargin)
             .frame(maxWidth: .infinity)
             .background(DS.Surface.pageBackground)
             .contentShape(Rectangle())
@@ -214,12 +216,19 @@ struct ProjectTreeEmptyRow: View {
 }
 
 extension BotListRowMetrics {
-    /// 项目分组头内边距：左对齐列表正文边缘，右侧收窄让折叠指示贴近右缘
+    /// 项目分组块外边距：左右离屏幕边缘留白，上下与会话行轻微拉开
+    static let projectGroupHeaderMargin = EdgeInsets(
+        top: DS.Spacing.xs,
+        leading: DS.Spacing.md,
+        bottom: DS.Spacing.xs,
+        trailing: DS.Spacing.md
+    )
+    /// 项目分组块内边距：外边距 + 左内边距恰好等于列表正文边缘，项目图标列与会话头像列对齐
     static let projectGroupHeaderPadding = EdgeInsets(
         top: DS.Spacing.md,
-        leading: rowHorizontalInset,
+        leading: rowHorizontalInset - DS.Spacing.md,
         bottom: DS.Spacing.md,
-        trailing: DS.Spacing.lg
+        trailing: DS.Spacing.sm
     )
     /// 项目会话子行内边距（沿用原项目主页会话行的舒展节奏）
     static let projectThreadRowInsets = EdgeInsets(

@@ -402,8 +402,11 @@ public enum DS {
             light: sidebarBackgroundLight,
             dark: sidebarBackgroundDark
         )
-        /// 列表分组头（iOS 项目树吸顶项目头）不透明底色：与侧栏同一档浅灰，吸顶时遮住下方滚动内容，靠灰阶区分分组
-        public static let groupHeaderFill: Color = sidebarBackground
+        /// 列表分组块底色（iOS 项目树项目头）：中档 `.fill.tertiary`，与系统 Tab Bar 选中胶囊同一灰阶（浅色叠白底约 #EFEFEF）；
+        /// 吸顶时需先铺页面底色再叠本色，保证不透出下方滚动内容
+        public static let groupHeaderFill = AnyShapeStyle(.fill.tertiary)
+        /// 项目方块图标底色：深档 `.fill.secondary`，嵌在中档分组块里时按嵌套规则往深走一档
+        public static let projectTileFill = AnyShapeStyle(.fill.secondary)
         /// 侧栏列表选中态底色（系统中性灰，明暗自适应，不叠品牌暖色）
         public static let sidebarSelectionFill = AnyShapeStyle(.fill.secondary)
         /// 侧栏顶部三段切换器外轨底色（不透明中性灰，浮动于滚动列表之上不透底）
