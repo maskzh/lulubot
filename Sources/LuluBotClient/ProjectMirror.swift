@@ -79,12 +79,11 @@ public enum ProjectHomeRowStatus: Int, Comparable, Equatable, Sendable {
     case waitingConfirmation = 0
     case working = 1
     case idle = 2
-    case closed = 3
 
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
-/// 项目主页话题行模型（开放话题行与已关闭话题行共用）
+/// 项目会话行模型（开放会话与本地草稿）
 public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
     public let thread: BotThread
     /// 负责成员
@@ -92,14 +91,13 @@ public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
     /// 派单发起方（为空表示用户话题，或发起方即负责成员）
     public let dispatcher: Bot?
     public let statusLevel: ProjectHomeRowStatus
-    /// 实时状态文案：等你确认（阻塞消息 / 卡片标题，回退「等你确认」） / 工作中（会话实时动态） / 空闲 / 已完成
+    /// 实时状态文案：等你确认（阻塞消息 / 卡片标题，回退「等你确认」） / 工作中（会话实时动态） / 空闲
     public let statusText: String
     /// 第二行前缀：仅跨 Bot 派单时显示「派单方 → 成员」，普通会话与草稿为空
     public let prefixText: String?
     /// 最新消息摘要（单行折叠）
     public let summary: String
     public let unreadCount: Int
-    public let isClosed: Bool
     public let lastActiveAt: Date
     public var id: String { thread.id }
 
@@ -112,7 +110,6 @@ public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
         prefixText: String?,
         summary: String,
         unreadCount: Int,
-        isClosed: Bool,
         lastActiveAt: Date
     ) {
         self.thread = thread
@@ -123,13 +120,12 @@ public struct ProjectHomeRow: Identifiable, Equatable, Sendable {
         self.prefixText = prefixText
         self.summary = summary
         self.unreadCount = unreadCount
-        self.isClosed = isClosed
         self.lastActiveAt = lastActiveAt
     }
 
-    /// 第二行正文：等你确认 / 工作中 / 已关闭显示实时状态，空闲显示最新消息摘要（无消息回退话题标题）
+    /// 第二行正文：等你确认 / 工作中显示实时状态，空闲显示最新消息摘要（无消息回退话题标题）
     public var detailText: String {
-        if isClosed || statusLevel == .waitingConfirmation || statusLevel == .working {
+        if statusLevel == .waitingConfirmation || statusLevel == .working {
             return statusText
         }
         return summary.isEmpty ? thread.title : summary
@@ -227,7 +223,7 @@ extension EngineMirror {
     public func projectHomeRows(projectId: String) -> [ProjectHomeRow] {
         let rows = projectThreads(projectId: projectId)
             .filter { !tasks(for: $0.id).isEmpty || promotingThreadIds.contains($0.id) }
-            .map { makeProjectHomeRow(thread: $0, isClosed: false) }
+            .map(makeProjectHomeRow)
         return rows.sorted { lhs, rhs in
             if lhs.statusLevel != rhs.statusLevel { return lhs.statusLevel < rhs.statusLevel }
             if lhs.lastActiveAt != rhs.lastActiveAt { return lhs.lastActiveAt > rhs.lastActiveAt }
@@ -253,30 +249,14 @@ extension EngineMirror {
                     prefixText: nil,
                     summary: L("尚未发送", "Not sent yet"),
                     unreadCount: 0,
-                    isClosed: false,
                     lastActiveAt: thread.lastActiveAt
                 )
             }
         return drafts + projectHomeRows(projectId: projectId)
     }
 
-    /// 项目主页「已完成」分组行（按服务端分页顺序展示）
-    public func closedProjectRows(projectId: String) -> [ProjectHomeRow] {
-        (closedThreadsByProject[projectId] ?? []).map { makeProjectHomeRow(thread: $0, isClosed: true) }
-    }
-
-    /// 已关闭话题下一页游标（nil 表示没有更多）
-    public func closedNextCursor(projectId: String) -> String? {
-        closedNextCursorByProject[projectId]
-    }
-
-    /// 项目是否已拉取过已关闭话题首页
-    public func hasLoadedClosedThreads(projectId: String) -> Bool {
-        loadedClosedProjects.contains(projectId)
-    }
-
     /// 构造单条项目主页话题行
-    private func makeProjectHomeRow(thread: BotThread, isClosed: Bool) -> ProjectHomeRow {
+    private func makeProjectHomeRow(thread: BotThread) -> ProjectHomeRow {
         let bot = bots.first { $0.id == thread.botId }
         let dispatcherId = thread.dispatchedByBotId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let dispatcher: Bot? = if !dispatcherId.isEmpty, dispatcherId != thread.botId {
@@ -288,20 +268,6 @@ extension EngineMirror {
         // 仅跨 Bot 派单保留发起方前缀，普通会话 / 自己派单 / 定时任务不显示前缀
         let prefix: String? = dispatcher.map { "\($0.name) → \(ownerName)" }
         let summary = Self.singleLine(ConversationPreview.text(for: tasks(for: thread.id), fallback: ""))
-        if isClosed {
-            return ProjectHomeRow(
-                thread: thread,
-                bot: bot,
-                dispatcher: dispatcher,
-                statusLevel: .closed,
-                statusText: L("已完成", "Completed"),
-                prefixText: prefix,
-                summary: summary,
-                unreadCount: 0,
-                isClosed: true,
-                lastActiveAt: thread.lastActiveAt
-            )
-        }
         let status = status(of: thread, bot: bot)
         let waitingSurfaces = pendingBlockingSurfaces(forThread: thread.id)
         let level: ProjectHomeRowStatus
@@ -343,7 +309,6 @@ extension EngineMirror {
             prefixText: prefix,
             summary: summary,
             unreadCount: unreadCount(for: thread.id),
-            isClosed: false,
             lastActiveAt: thread.lastActiveAt
         )
     }

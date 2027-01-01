@@ -98,7 +98,7 @@ struct CrossPlatformUIGuardsTests {
     @Test("iOS 项目树会话行滑动重命名与完成复核统一会话守卫")
     func projectHomeSwipeActionsMatchContextMenuGuards() throws {
         let source = try Self.repoFile("Apps/iOS/LuluBotiOS/ProjectTreeList.swift")
-        #expect(source.contains("isProjectActive && !row.thread.isDefault && !row.thread.isDraft && !row.isClosed"))
+        #expect(source.contains("isProjectActive && !row.thread.isDefault && !row.thread.isDraft"))
         #expect(source.contains("isProjectActive && session.mirror.canRenameThread(row.thread)"))
     }
 

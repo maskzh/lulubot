@@ -54,10 +54,10 @@ struct ConversationModelsCleanupTests {
         #expect(models.hasModel(for: openThread.id))
         #expect(models.hasModel(for: draft.id))
 
-        // 关闭后的会话仍留在已关闭分页缓存，但不应保留对话模型
+        // 关闭后的会话仍留在已关闭缓存，但不应保留对话模型
         var closedThread = openThread
         closedThread.status = .closed
-        mirror.applyClosedThreads(projectId: project.id, threads: [closedThread], nextCursor: nil, append: false)
+        mirror.applyClosedThreads(projectId: project.id, threads: [closedThread])
         let closeEvent = EngineEvent.threads(ThreadDelta(upserted: [], removedIds: [openThread.id]))
         mirror.apply(closeEvent)
         models.apply(closeEvent)

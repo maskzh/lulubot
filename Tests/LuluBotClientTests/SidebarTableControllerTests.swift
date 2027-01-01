@@ -499,7 +499,6 @@ struct SidebarTableControllerTests {
                 prefixText: prefixText,
                 summary: summary,
                 unreadCount: unreadCount,
-                isClosed: false,
                 lastActiveAt: Date(timeIntervalSince1970: 1_800_000_000)
             )
         }
@@ -855,17 +854,16 @@ struct SidebarTableControllerTests {
         #expect(!mirror.canRenameThread(closedThread))
         #expect(!mirror.canRenameThread(draftThread))
 
-        func makeRow(_ thread: BotThread, isClosed: Bool = false) -> ProjectHomeRow {
+        func makeRow(_ thread: BotThread) -> ProjectHomeRow {
             ProjectHomeRow(
                 thread: thread,
                 bot: nil,
                 dispatcher: nil,
-                statusLevel: isClosed ? .closed : .idle,
+                statusLevel: .idle,
                 statusText: "",
                 prefixText: nil,
                 summary: "",
                 unreadCount: 0,
-                isClosed: isClosed,
                 lastActiveAt: Date()
             )
         }
@@ -874,7 +872,6 @@ struct SidebarTableControllerTests {
         #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(activeProjectThread), isProjectActive: false))
         #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(mainThread), isProjectActive: true))
         #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(draftThread), isProjectActive: true))
-        #expect(!ProjectWindowThreadRow.supportsQuickComplete(row: makeRow(closedThread, isClosed: true), isProjectActive: true))
 
         // ⌥⌘D 与菜单共用的完成资格：活跃项目、非主会话、非草稿且开放状态
         let state = AppState()

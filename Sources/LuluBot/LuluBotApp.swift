@@ -905,10 +905,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     }
                     if let projectId = deepLink.projectId,
                        let projectRef = resolveDeepLinkProject(id: projectId, serverId: deepLink.serverId) {
-                        // 开放会话未命中时先向服务端拉取一次已关闭会话，仍未命中再回退到项目主页（与 iOS 一致）
+                        // 开放会话未命中时先向服务端拉取一次已关闭会话，仍未命中再回退到项目（与 iOS 一致）
                         if let connection = appState.pool.connection(for: projectRef.serverId), connection.isConnected {
                             Task { @MainActor [weak self] in
-                                await connection.session.loadClosedThreads(projectId: projectId, reset: true)
+                                await connection.session.loadClosedThreads(projectId: projectId)
                                 guard let self else { return }
                                 if let ref = self.resolveDeepLinkConversation(id: conversationId, serverId: projectRef.serverId) {
                                     self.openConversationTarget(ref)

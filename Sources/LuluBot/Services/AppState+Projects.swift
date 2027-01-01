@@ -82,11 +82,6 @@ extension AppState {
         panelFocusRevision += 1
     }
 
-    /// 点击已归档项目：进入该项目只读会话（无开放会话时显示只读空态）
-    func openArchivedProject(_ item: ServerProjectItem<ConversationModels>) {
-        openProjectInMain(ProjectHomeRef(serverId: item.connection.id, projectId: item.project.id))
-    }
-
     /// 为项目开启懒创建草稿会话并在主窗口选中其聊天页（发出首条消息才真正创建会话）
     func startProjectDraft(projectId: String, botId: String? = nil, on connection: MacConnection? = nil) {
         let context = mainNavigation.activeProjectHome

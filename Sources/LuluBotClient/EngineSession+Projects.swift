@@ -116,22 +116,14 @@ extension EngineSession {
         return nil
     }
 
-    /// 拉取已关闭话题首页（reset 为真）或下一页（reset 为假，沿用镜像中的游标）
-    public func loadClosedThreads(projectId: String, reset: Bool, limit: Int? = nil) async {
+    /// 拉取已关闭话题首页写入镜像（深链指向已关闭会话时按需调用）
+    public func loadClosedThreads(projectId: String) async {
         guard !loadingClosedThreads.contains(projectId) else { return }
         loadingClosedThreads.insert(projectId)
         defer { loadingClosedThreads.remove(projectId) }
-        let cursor = reset ? nil : mirror.closedNextCursor(projectId: projectId)
         do {
-            if case .closedThreads(let threads, let nextCursor) = try await request(
-                .listClosedThreads(projectId: projectId, cursor: cursor, limit: limit)
-            ) {
-                mirror.applyClosedThreads(
-                    projectId: projectId,
-                    threads: threads,
-                    nextCursor: nextCursor,
-                    append: !reset
-                )
+            if case .closedThreads(let threads, _) = try await request(.listClosedThreads(projectId: projectId)) {
+                mirror.applyClosedThreads(projectId: projectId, threads: threads)
             }
         } catch {
             toast = L("加载已关闭会话失败：\(error.localizedDescription)", "Failed to load closed sessions: \(error.localizedDescription)")

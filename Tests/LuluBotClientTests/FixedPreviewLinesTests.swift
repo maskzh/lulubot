@@ -68,7 +68,7 @@ struct FixedPreviewLinesTests {
         let dispatch = ProjectHomeRow(
             thread: thread, bot: bot, dispatcher: nil, statusLevel: .working,
             statusText: "正在编码…", prefixText: "Claude → Lumi", summary: "",
-            unreadCount: 0, isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1)
+            unreadCount: 0, lastActiveAt: Date(timeIntervalSince1970: 1)
         )
         #expect(dispatch.displayPrefix == "Claude → Lumi")
         #expect(dispatch.displayText == "Claude → Lumi\(L("：", ": "))正在编码…")
@@ -76,7 +76,7 @@ struct FixedPreviewLinesTests {
         let ordinary = ProjectHomeRow(
             thread: thread, bot: bot, dispatcher: nil, statusLevel: .working,
             statusText: "思考中", prefixText: nil, summary: "",
-            unreadCount: 0, isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1)
+            unreadCount: 0, lastActiveAt: Date(timeIntervalSince1970: 1)
         )
         #expect(ordinary.displayPrefix == "Lumi")
         #expect(ordinary.displayText == "Lumi\(L("：", ": "))思考中")
@@ -84,7 +84,7 @@ struct FixedPreviewLinesTests {
         let idle = ProjectHomeRow(
             thread: thread, bot: bot, dispatcher: nil, statusLevel: .idle,
             statusText: "空闲", prefixText: nil, summary: "最新回复",
-            unreadCount: 0, isClosed: false, lastActiveAt: Date(timeIntervalSince1970: 1)
+            unreadCount: 0, lastActiveAt: Date(timeIntervalSince1970: 1)
         )
         #expect(idle.displayText == "Lumi\(L("：", ": "))最新回复")
     }

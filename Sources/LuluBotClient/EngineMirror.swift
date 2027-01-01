@@ -35,10 +35,8 @@ public final class EngineMirror {
     public private(set) var threadsByBot: [String: [BotThread]] = [:]
     /// 项目列表（快照与在线事件统一整表替换）
     public private(set) var projects: [Project] = []
-    /// 各项目按需分页加载的已关闭话题（projectId → 已加载列表）
+    /// 各项目按需拉取的已关闭话题首页（projectId → 列表；深链打开已关闭会话时使用）
     public private(set) var closedThreadsByProject: [String: [BotThread]] = [:]
-    /// 各项目已关闭话题的下一页游标（nil 表示没有更多）
-    public private(set) var closedNextCursorByProject: [String: String] = [:]
     /// 已至少完成过一次已关闭话题首页拉取的项目
     public private(set) var loadedClosedProjects: Set<String> = []
     /// 懒创建草稿话题（本地合成 ID → 合成话题，未发出首条消息前不会出现在开放话题列表）
@@ -182,7 +180,6 @@ public final class EngineMirror {
             let open = next.filter(\.isOpen)
             if !closedThreadsByProject.isEmpty {
                 closedThreadsByProject = [:]
-                closedNextCursorByProject = [:]
                 loadedClosedProjects = []
             }
             guard threads != open else { return false }
@@ -878,21 +875,9 @@ extension EngineMirror {
         promotingThreadIds.remove(id)
     }
 
-    /// 写入一页已关闭话题（append 为真时按游标续接并去重）
-    public func applyClosedThreads(projectId: String, threads: [BotThread], nextCursor: String?, append: Bool) {
-        if append {
-            var merged = closedThreadsByProject[projectId] ?? []
-            let existing = Set(merged.map(\.id))
-            merged.append(contentsOf: threads.filter { !existing.contains($0.id) })
-            closedThreadsByProject[projectId] = merged
-        } else {
-            closedThreadsByProject[projectId] = threads
-        }
-        if let nextCursor, !nextCursor.isEmpty {
-            closedNextCursorByProject[projectId] = nextCursor
-        } else {
-            closedNextCursorByProject.removeValue(forKey: projectId)
-        }
+    /// 写入已关闭话题首页（整体替换）
+    public func applyClosedThreads(projectId: String, threads: [BotThread]) {
+        closedThreadsByProject[projectId] = threads
         loadedClosedProjects.insert(projectId)
     }
 

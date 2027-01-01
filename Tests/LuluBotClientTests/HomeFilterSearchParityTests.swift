@@ -217,7 +217,7 @@ struct HomeFilterSearchParityTests {
         let macRex = try Self.repoFile("Sources/LuluBot/Services/AppState+Rex.swift")
         #expect(macRex.contains("request(.openInRex(bot, threadId: threadId, subagentName: subagentName))"))
         let macApp = try Self.repoFile("Sources/LuluBot/LuluBotApp.swift")
-        #expect(macApp.contains("loadClosedThreads(projectId: projectId, reset: true)"))
+        #expect(macApp.contains("loadClosedThreads(projectId: projectId)"))
         let iosTranscript = try Self.repoFile("Apps/iOS/LuluBotiOS/ChatTranscriptCollectionController.swift")
         #expect(iosTranscript.contains("pendingExpandAnchor"))
         #expect(iosTranscript.contains("TranscriptTimestamp.contextMenuTitle"))

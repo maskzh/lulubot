@@ -220,7 +220,6 @@ enum SidebarRowHeights {
             prefixText: "Lumi",
             summary: "这是一段用于测高的双行中文会话摘要内容，确保未读角标与双行预览不会超出固定行高",
             unreadCount: 99,
-            isClosed: false,
             lastActiveAt: Date(timeIntervalSince1970: 1_800_000_000)
         )
     }

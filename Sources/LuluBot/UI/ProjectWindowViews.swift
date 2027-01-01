@@ -239,7 +239,7 @@ struct ProjectWindowThreadRow: View, Equatable {
 
     /// 指定会话行是否支持快速完成（纯逻辑，供视图与单测共用）
     nonisolated static func supportsQuickComplete(row: ProjectHomeRow, isProjectActive: Bool) -> Bool {
-        isProjectActive && !row.thread.isDefault && !row.thread.isDraft && !row.isClosed
+        isProjectActive && !row.thread.isDefault && !row.thread.isDraft
     }
 
     private var shape: RoundedRectangle {

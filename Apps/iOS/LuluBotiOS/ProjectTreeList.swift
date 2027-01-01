@@ -126,7 +126,7 @@ struct ProjectTreeThreadRow: View {
     let onRename: (BotThread) -> Void
 
     private var canComplete: Bool {
-        isProjectActive && !row.thread.isDefault && !row.thread.isDraft && !row.isClosed
+        isProjectActive && !row.thread.isDefault && !row.thread.isDraft
     }
 
     private var canRename: Bool {

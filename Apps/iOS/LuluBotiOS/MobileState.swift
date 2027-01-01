@@ -462,7 +462,7 @@ final class MobileState {
         applyPendingDeepLink()
     }
 
-    /// 尝试消费暂存的深链目标：优先匹配开放/已缓存会话，找不到时按项目拉取一次已关闭会话，仍无则回退项目主页
+    /// 尝试消费暂存的深链目标：优先匹配开放/已缓存会话，找不到时按项目拉取一次已关闭会话，仍无则回退到项目
     func applyPendingDeepLink() {
         guard let target = pendingDeepLink else { return }
         let loaded = connections.filter { $0.session.mirror.hasLoadedSnapshot }
@@ -482,7 +482,7 @@ final class MobileState {
         guard let projectId = target.projectId,
               let matched = loaded.first(where: { $0.session.mirror.project(id: projectId) != nil }) else { return }
         if target.conversationId != nil {
-            // 拉取已关闭会话进行中：等待完成，避免期间其他事件提前回退到项目主页
+            // 拉取已关闭会话进行中：等待完成，避免期间其他事件提前回退到项目
             if pendingDeepLinkClosedLookupInFlight { return }
             if !pendingDeepLinkClosedLookupAttempted {
                 guard matched.isConnectionReady else { return }
@@ -491,7 +491,7 @@ final class MobileState {
                 let lookupTarget = target
                 Task { [weak self, weak matched] in
                     if let matched {
-                        await matched.session.loadClosedThreads(projectId: projectId, reset: true)
+                        await matched.session.loadClosedThreads(projectId: projectId)
                     }
                     guard let self, self.pendingDeepLink == lookupTarget else { return }
                     self.pendingDeepLinkClosedLookupInFlight = false
