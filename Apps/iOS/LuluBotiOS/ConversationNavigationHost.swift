@@ -191,7 +191,8 @@ final class ConversationStackContainerController: UIViewController {
         homeTabs.tabs = tabEntries.map(\.tab)
         // 固定为底部 Tab Bar 模式，避免 iPad 上自动切换成侧栏
         homeTabs.mode = .tabBar
-        homeTabs.tabBarMinimizeBehavior = .never
+        // 向下滚动时收起 Tab Bar，向上滚动或回到顶部时展开
+        homeTabs.tabBarMinimizeBehavior = .onScrollDown
         // 激活态不用品牌色，用主文字色（浅色黑 / 深色白）区分
         homeTabs.tabBar.tintColor = .label
         homeTabs.delegate = self
