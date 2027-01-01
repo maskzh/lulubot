@@ -380,7 +380,7 @@ struct MacSidebarPane: View {
     }
 }
 
-/// 侧栏顶部：红绿灯同行右侧的搜索、上下文「+」新建与「更多」（项目/制品排序与筛选）按钮 + 三段入口切换器
+/// 侧栏顶部：红绿灯同行右侧为独立「+」新建与「搜索 + 更多」按钮组（同 iOS 顶栏：按钮组共享同一玻璃胶囊），下方三段入口切换器
 private struct SidebarHeader: View {
     @Bindable var state: AppState
     let newMenuAnchor: NativeMenuAnchorBox
@@ -411,18 +411,22 @@ private struct SidebarHeader: View {
 
     var body: some View {
         VStack(spacing: DS.Spacing.md) {
-            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧放搜索、上下文新建与更多按钮（更多固定在最右）
+            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧为独立「+」与「搜索 + 更多」按钮组（对话页无「更多」，组内只有搜索）
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 GlassEffectContainer(spacing: DS.Spacing.sm) {
                     HStack(spacing: DS.Spacing.sm) {
-                        searchButton
                         if section != .artifacts {
                             createButton
+                                .glassEffect(.regular.interactive(), in: .circle)
                         }
-                        if section == .projects || section == .artifacts {
-                            moreButton
+                        HStack(spacing: 0) {
+                            searchButton
+                            if section == .projects || section == .artifacts {
+                                moreButton
+                            }
                         }
+                        .glassEffect(.regular.interactive(), in: .capsule)
                     }
                 }
             }
@@ -433,7 +437,7 @@ private struct SidebarHeader: View {
         .padding(.horizontal, SidebarMetrics.horizontalPadding)
     }
 
-    /// 「更多」按钮（项目与制品入口显示，收口排序与筛选；存在激活筛选时品牌色高亮）
+    /// 「更多」按钮（按钮组内，项目与制品入口显示，收口排序与筛选；存在激活筛选时品牌色高亮）
     private var moreButton: some View {
         Button(action: onMoreAction) {
             Image(systemName: ListMoreMenu.symbolName)
@@ -443,13 +447,12 @@ private struct SidebarHeader: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
         .nativeMenuAnchor(moreMenuAnchor)
         .accessibilityLabel(ListMoreMenu.buttonTitle)
         .help(ListMoreMenu.buttonTitle)
     }
 
-    /// 搜索按钮：与新建按钮同尺寸同样式，展开态图标用品牌色
+    /// 搜索按钮（按钮组内，玻璃底由组提供）：与新建按钮同尺寸，展开态图标用品牌色
     private var searchButton: some View {
         Button(action: onToggleSearch) {
             Image(systemName: "magnifyingglass")
@@ -459,12 +462,11 @@ private struct SidebarHeader: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(L("搜索", "Search"))
         .help(L("搜索 (⌘F)", "Search (⌘F)"))
     }
 
-    /// 上下文新建按钮（制品入口隐藏）
+    /// 上下文新建按钮（制品入口隐藏；圆形玻璃底在调用处挂载）
     private var createButton: some View {
         Button(action: onNewAction) {
             Image(systemName: "plus")
@@ -474,7 +476,6 @@ private struct SidebarHeader: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
         .nativeMenuAnchor(newMenuAnchor)
         .accessibilityLabel(createLabel)
         .help(createHelp)

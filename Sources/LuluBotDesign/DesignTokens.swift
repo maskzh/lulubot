@@ -383,8 +383,8 @@ public enum DS {
     public enum Surface {
         /// 全局页面底色的浅色值：纯白 sRGB #FFFFFF，与 emoji 头像 8% 黑灰底搭配最和谐
         private static let pageBackgroundLight = InlineTokenRGBA(1, 1, 1, 1)
-        /// 纯色侧栏底色的浅色值：暖白 #F4F3F1（亮度与系统分组灰相近，去掉冷蓝调，与品牌焦糖色更协调）
-        private static let sidebarBackgroundLight = InlineTokenRGBA(244.0 / 255.0, 243.0 / 255.0, 241.0 / 255.0, 1)
+        /// 纯色侧栏底色的浅色值：暖白 #F8F7F5（比主区 #FFFFFF 低一档即可区分，去掉冷蓝调，与品牌焦糖色更协调）
+        private static let sidebarBackgroundLight = InlineTokenRGBA(248.0 / 255.0, 247.0 / 255.0, 245.0 / 255.0, 1)
         /// 纯色侧栏底色的深色值：不透明深灰，与主区自然分层
         private static let sidebarBackgroundDark = InlineTokenRGBA(0.145, 0.145, 0.153, 1)
         /// 全局页面底色：浅色为 sRGB #FFFFFF，深色自动回退原生系统背景（iOS systemBackground / macOS windowBackgroundColor）
@@ -406,7 +406,7 @@ public enum DS {
         public static let sidebarSelectionFill = AnyShapeStyle(.fill.secondary)
         /// 侧栏顶部三段切换器外轨底色（不透明暖灰，与暖白侧栏同色调，浮动于滚动列表之上不透底）
         public static let sidebarSegmentTrackFill: Color = dynamicColor(
-            light: InlineTokenRGBA(233.0 / 255.0, 232.0 / 255.0, 229.0 / 255.0, 1),
+            light: InlineTokenRGBA(237.0 / 255.0, 236.0 / 255.0, 233.0 / 255.0, 1),
             dark: InlineTokenRGBA(0.196, 0.196, 0.204, 1)
         )
         /// 侧栏顶部三段切换器选中胶囊底色（浅色抬起纯白、深色抬起不透明中性灰，对齐系统原生分段控件）
