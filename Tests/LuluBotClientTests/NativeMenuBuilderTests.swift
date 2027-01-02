@@ -117,19 +117,20 @@ struct NativeMenuBuilderTests {
         ProjectLeadPopUpMenu.populate(
             button,
             candidates: [lulu, custom],
-            selectedLeadId: custom.id,
+            leadChoice: .existing(custom.id),
             remoteFiles: files
         )
 
-        #expect(button.numberOfItems == 2)
-        #expect((button.selectedItem?.representedObject as? String) == custom.id)
+        // 两个候选 + 分隔线 + 「新建负责人」
+        #expect(button.numberOfItems == 4)
+        #expect((button.selectedItem?.representedObject as? ProjectLeadChoice) == .existing(custom.id))
         #expect(loadedPaths == ["/avatars/custom.png"])
 
         let canvas = DS.Avatar.menuSide + DS.Avatar.menuCanvasInset * 2
         for (idx, bot) in [lulu, custom].enumerated() {
             let item = try #require(button.item(at: idx))
             #expect(item.title == bot.name)
-            #expect((item.representedObject as? String) == bot.id)
+            #expect((item.representedObject as? ProjectLeadChoice) == .existing(bot.id))
             let image = try #require(item.image)
             #expect(!image.isTemplate)
             #expect(image.size == NSSize(width: canvas, height: canvas))
@@ -142,11 +143,17 @@ struct NativeMenuBuilderTests {
         #expect(Self.hasPixel(customImage) { color in
             color.greenComponent > 0.6 && color.redComponent < 0.4 && color.blueComponent < 0.4
         })
+        #expect(button.item(at: 2)?.isSeparatorItem == true)
+        #expect((button.item(at: 3)?.representedObject as? ProjectLeadChoice) == .new)
+
+        // 选中「新建负责人」时下拉框选中最后一项
+        ProjectLeadPopUpMenu.populate(button, candidates: [lulu, custom], leadChoice: .new, remoteFiles: files)
+        #expect((button.selectedItem?.representedObject as? ProjectLeadChoice) == .new)
 
         // 签名必须覆盖外观深浅色与远程文件版本，保证切换主题或异步头像就绪后重建菜单
-        let lightSig = ProjectLeadPopUpMenu.signature(candidates: [lulu, custom], selectedLeadId: custom.id, isDark: false, remoteFilesRevision: 0)
-        let darkSig = ProjectLeadPopUpMenu.signature(candidates: [lulu, custom], selectedLeadId: custom.id, isDark: true, remoteFilesRevision: 0)
-        let revSig = ProjectLeadPopUpMenu.signature(candidates: [lulu, custom], selectedLeadId: custom.id, isDark: false, remoteFilesRevision: 1)
+        let lightSig = ProjectLeadPopUpMenu.signature(candidates: [lulu, custom], leadChoice: .existing(custom.id), isDark: false, remoteFilesRevision: 0)
+        let darkSig = ProjectLeadPopUpMenu.signature(candidates: [lulu, custom], leadChoice: .existing(custom.id), isDark: true, remoteFilesRevision: 0)
+        let revSig = ProjectLeadPopUpMenu.signature(candidates: [lulu, custom], leadChoice: .existing(custom.id), isDark: false, remoteFilesRevision: 1)
         #expect(lightSig != darkSig)
         #expect(lightSig != revSig)
     }
@@ -156,7 +163,7 @@ struct NativeMenuBuilderTests {
         let session = EngineSession(client: EngineClient(endpoint: .unix(path: "/tmp/unused-project-form-test.sock"), kind: .mobile))
         let lulu = Bot(id: "lulu", name: "Lulu", agentId: "codex", workspacePath: "/tmp/lulu", avatar: Bot.luluAvatar)
         session.mirror.apply(.bots([lulu]))
-        let form = ProjectCreateForm(session: session, onSubmit: { _, _, _ in false }, onCancel: {})
+        let form = ProjectCreateForm(session: session, onSubmit: { _, _, _, _ in false }, onCancel: {})
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 380),
             styleMask: [.titled],
@@ -189,7 +196,8 @@ struct NativeMenuBuilderTests {
             #expect(srgb.alphaComponent < 0.5)
         }
         let popup = try #require(popups.first)
-        #expect(popup.numberOfItems == 1)
+        // 候选 Lulu + 分隔线 + 「新建负责人」
+        #expect(popup.numberOfItems == 3)
         let image = try #require(popup.item(at: 0)?.image)
         #expect(!image.isTemplate)
     }

@@ -5,27 +5,41 @@ import SwiftUI
 import AppKit
 #endif
 
-/// 新建项目表单（共享）：名称、目录与负责人选择，候选与默认项取自镜像
+/// 新建项目表单（共享）：名称、目录与负责人选择（已有 Bot 或新建项目角色），候选与默认项取自镜像
 public struct ProjectCreateForm: View {
     let session: EngineSession
-    let onSubmit: (String, String?, String?) async -> Bool
+    /// 提交：名称、目录、已有负责人 id、新建负责人（后两者二选一）
+    let onSubmit: (String, String?, String?, NewProjectLead?) async -> Bool
     let onCancel: () -> Void
     @State private var name = ""
     @State private var dir = ""
-    @State private var selectedLeadId: String?
+    @State private var leadChoice: ProjectLeadChoice?
+    @State private var newLead = NewProjectLeadDraft()
     @State private var isSubmitting = false
 
-    public init(session: EngineSession, onSubmit: @escaping (String, String?, String?) async -> Bool, onCancel: @escaping () -> Void) {
+    public init(
+        session: EngineSession,
+        onSubmit: @escaping (String, String?, String?, NewProjectLead?) async -> Bool,
+        onCancel: @escaping () -> Void
+    ) {
         self.session = session
         self.onSubmit = onSubmit
         self.onCancel = onCancel
-        _selectedLeadId = State(initialValue: session.mirror.defaultProjectLeadId)
+        _leadChoice = State(initialValue: session.mirror.defaultProjectLeadId.map { .existing($0) })
     }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var isLeadReady: Bool {
+        switch leadChoice {
+        case .existing: true
+        case .new: newLead.canSubmit(existingBots: session.mirror.bots)
+        case nil: false
+        }
+    }
+
     private var canSubmit: Bool {
-        !trimmedName.isEmpty && selectedLeadId != nil && !isSubmitting
+        !trimmedName.isEmpty && isLeadReady && !isSubmitting
     }
 
     public var body: some View {
@@ -38,8 +52,13 @@ public struct ProjectCreateForm: View {
         }
         .environment(\.remoteFiles, session.remoteFiles)
         .onChange(of: session.mirror.defaultProjectLeadId, initial: true) { _, defaultId in
-            if selectedLeadId == nil {
-                selectedLeadId = defaultId
+            if leadChoice == nil {
+                leadChoice = defaultId.map { .existing($0) }
+            }
+        }
+        .onChange(of: leadChoice) { _, choice in
+            if choice == .new, newLead.base == nil {
+                newLead.base = session.mirror.defaultNewLeadBase
             }
         }
     }
@@ -138,54 +157,86 @@ public struct ProjectCreateForm: View {
     private var leadSection: some View {
         let candidates = session.mirror.projectLeadCandidates
         Section {
-            if candidates.isEmpty {
-                Text(L("没有可用的 Bot 作为负责人", "No bots available as Lead"))
-                    .foregroundStyle(.secondary)
-            } else {
-                #if os(iOS)
-                NavigationLink {
-                    ProjectLeadPicker(selectedLeadId: $selectedLeadId, candidates: candidates)
-                } label: {
-                    HStack(spacing: DS.Spacing.sm) {
-                        Text(L("负责人", "Lead"))
-                        Spacer(minLength: DS.Spacing.sm)
-                        if let selected = candidates.first(where: { $0.id == selectedLeadId }) {
-                            BotAvatar(bot: selected, size: DS.Avatar.sm)
-                            Text(selected.name)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+            #if os(iOS)
+            NavigationLink {
+                ProjectLeadPicker(leadChoice: $leadChoice, candidates: candidates)
+            } label: {
+                HStack(spacing: DS.Spacing.sm) {
+                    Text(L("负责人", "Lead"))
+                    Spacer(minLength: DS.Spacing.sm)
+                    if case .existing(let id) = leadChoice, let selected = candidates.first(where: { $0.id == id }) {
+                        BotAvatar(bot: selected, size: DS.Avatar.sm)
+                        Text(selected.name)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if leadChoice == .new {
+                        Text(ProjectLeadText.newLead)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                #else
-                LabeledContent(L("负责人", "Lead")) {
-                    ProjectLeadPopUpButton(
-                        candidates: candidates,
-                        selectedLeadId: $selectedLeadId,
-                        remoteFiles: session.remoteFiles
-                    )
-                }
-                #endif
+            }
+            #else
+            LabeledContent(L("负责人", "Lead")) {
+                ProjectLeadPopUpButton(
+                    candidates: candidates,
+                    leadChoice: $leadChoice,
+                    remoteFiles: session.remoteFiles
+                )
+            }
+            #endif
+            if leadChoice == .new {
+                newLeadFields
             }
         }
     }
 
+    /// 选中「新建负责人」后展开：名称与「基于」（已有 Bot 作模板，或指定 Agent 的空白角色）
+    @ViewBuilder
+    private var newLeadFields: some View {
+        TextField(L("名称", "Name"), text: $newLead.name, prompt: promptText(L("负责人名称", "Lead name")))
+            .onSubmit { submit() }
+        Picker(L("基于", "Based on"), selection: $newLead.base) {
+            ForEach(session.mirror.newLeadTemplates) { bot in
+                Text(bot.name).tag(NewProjectLeadDraft.Base?.some(.template(botId: bot.id)))
+            }
+            ForEach(session.mirror.creatableAgents) { agent in
+                Text(L("空白 · \(agent.name)", "Blank · \(agent.name)"))
+                    .tag(NewProjectLeadDraft.Base?.some(.blank(agentId: agent.id)))
+            }
+        }
+        if newLead.isDuplicate(in: session.mirror.bots) {
+            Text(L("已存在同名 Bot", "A bot with this name already exists"))
+                .font(.footnote)
+                .foregroundStyle(DS.StatusColor.error)
+        }
+    }
+
     private func submit() {
-        guard canSubmit, let leadId = selectedLeadId else { return }
+        guard canSubmit else { return }
         isSubmitting = true
         let projectName = trimmedName, projectDir = dir.trimmingCharacters(in: .whitespacesAndNewlines)
+        let leadId: String?, lead: NewProjectLead?
+        switch leadChoice {
+        case .existing(let id): (leadId, lead) = (id, nil)
+        default: (leadId, lead) = (nil, newLead.request)
+        }
         Task { @MainActor in
-            _ = await onSubmit(projectName, projectDir.isEmpty ? nil : projectDir, leadId)
+            _ = await onSubmit(projectName, projectDir.isEmpty ? nil : projectDir, leadId, lead)
             isSubmitting = false
         }
     }
+}
+
+/// 负责人选择器里「新建负责人」项的文案（Mac 下拉与 iOS 列表共用；菜单项按规范不加省略号）
+private enum ProjectLeadText {
+    static var newLead: String { L("新建负责人", "New Lead") }
 }
 
 #if canImport(AppKit)
 /// macOS 负责人下拉选择器：原生 `NSPopUpButton` 复用 `MenuIcon.botAvatar` 展示当前与候选 Bot 头像
 private struct ProjectLeadPopUpButton: View {
     let candidates: [Bot]
-    @Binding var selectedLeadId: String?
+    @Binding var leadChoice: ProjectLeadChoice?
     let remoteFiles: RemoteFiles
     @Environment(\.colorScheme) private var colorScheme
 
@@ -194,7 +245,7 @@ private struct ProjectLeadPopUpButton: View {
         let revision = remoteFiles.revision
         ProjectLeadPopUpRepresentable(
             candidates: candidates,
-            selectedLeadId: $selectedLeadId,
+            leadChoice: $leadChoice,
             remoteFiles: remoteFiles,
             colorScheme: colorScheme,
             remoteFilesRevision: revision
@@ -209,31 +260,39 @@ public enum ProjectLeadPopUpMenu {
     /// 按候选列表生成下拉签名（候选资料、选中项、明暗外观与远程文件版本任一变化即重建）
     public static func signature(
         candidates: [Bot],
-        selectedLeadId: String?,
+        leadChoice: ProjectLeadChoice?,
         isDark: Bool,
         remoteFilesRevision: Int
     ) -> String {
         let items = candidates.map { "\($0.id)=\($0.name)#\($0.avatar ?? "")" }.joined(separator: "|")
-        return "\(items)#\(selectedLeadId ?? "")#\(isDark ? "d" : "l")#\(remoteFilesRevision)"
+        return "\(items)#\(String(describing: leadChoice))#\(isDark ? "d" : "l")#\(remoteFilesRevision)"
     }
 
-    /// 填充原生 `NSPopUpButton` 的菜单项（含 Bot 原色头像与 macOS 27 图片可见性标记）并同步选中项
+    /// 填充原生 `NSPopUpButton` 的菜单项（含 Bot 原色头像与 macOS 27 图片可见性标记），末尾分隔线后接「新建负责人」，并同步选中项
     public static func populate(
         _ button: NSPopUpButton,
         candidates: [Bot],
-        selectedLeadId: String?,
+        leadChoice: ProjectLeadChoice?,
         remoteFiles: RemoteFiles?
     ) {
         button.removeAllItems()
         for bot in candidates {
             let item = NSMenuItem(title: bot.name, action: nil, keyEquivalent: "")
-            item.representedObject = bot.id
+            item.representedObject = ProjectLeadChoice.existing(bot.id)
             item.image = MenuIcon.botAvatar(bot, isLead: false).nsImage(remoteFiles: remoteFiles)
             item.alwaysShowImage()
             button.menu?.addItem(item)
         }
-        if let selectedLeadId,
-           let index = button.itemArray.firstIndex(where: { ($0.representedObject as? String) == selectedLeadId }) {
+        if !candidates.isEmpty {
+            button.menu?.addItem(.separator())
+        }
+        let newItem = NSMenuItem(title: ProjectLeadText.newLead, action: nil, keyEquivalent: "")
+        newItem.representedObject = ProjectLeadChoice.new
+        newItem.image = NSImage(systemSymbolName: "person.badge.plus", accessibilityDescription: nil)
+        newItem.alwaysShowImage()
+        button.menu?.addItem(newItem)
+        if let leadChoice,
+           let index = button.itemArray.firstIndex(where: { ($0.representedObject as? ProjectLeadChoice) == leadChoice }) {
             button.selectItem(at: index)
         } else if !candidates.isEmpty {
             button.selectItem(at: 0)
@@ -243,19 +302,19 @@ public enum ProjectLeadPopUpMenu {
 
 private struct ProjectLeadPopUpRepresentable: NSViewRepresentable {
     let candidates: [Bot]
-    @Binding var selectedLeadId: String?
+    @Binding var leadChoice: ProjectLeadChoice?
     let remoteFiles: RemoteFiles
     let colorScheme: ColorScheme
     let remoteFilesRevision: Int
 
     @MainActor
     final class Coordinator: NSObject {
-        var onSelect: (String) -> Void = { _ in }
+        var onSelect: (ProjectLeadChoice) -> Void = { _ in }
         var signature = ""
 
         @objc func picked(_ sender: NSPopUpButton) {
-            guard let id = sender.selectedItem?.representedObject as? String else { return }
-            onSelect(id)
+            guard let choice = sender.selectedItem?.representedObject as? ProjectLeadChoice else { return }
+            onSelect(choice)
         }
     }
 
@@ -275,12 +334,12 @@ private struct ProjectLeadPopUpRepresentable: NSViewRepresentable {
 
     func updateNSView(_ button: NSPopUpButton, context: Context) {
         let coordinator = context.coordinator
-        coordinator.onSelect = { id in
-            selectedLeadId = id
+        coordinator.onSelect = { choice in
+            leadChoice = choice
         }
         let signature = ProjectLeadPopUpMenu.signature(
             candidates: candidates,
-            selectedLeadId: selectedLeadId,
+            leadChoice: leadChoice,
             isDark: colorScheme == .dark,
             remoteFilesRevision: remoteFilesRevision
         )
@@ -289,7 +348,7 @@ private struct ProjectLeadPopUpRepresentable: NSViewRepresentable {
         ProjectLeadPopUpMenu.populate(
             button,
             candidates: candidates,
-            selectedLeadId: selectedLeadId,
+            leadChoice: leadChoice,
             remoteFiles: remoteFiles
         )
     }
@@ -297,39 +356,55 @@ private struct ProjectLeadPopUpRepresentable: NSViewRepresentable {
 #endif
 
 #if os(iOS)
-/// iOS Lead 选择页：标准分组列表，行带头像与当前选中勾选
+/// iOS Lead 选择页：标准分组列表，行带头像与当前选中勾选，末尾单独一组「新建负责人」
 private struct ProjectLeadPicker: View {
-    @Binding var selectedLeadId: String?
+    @Binding var leadChoice: ProjectLeadChoice?
     let candidates: [Bot]
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
-            ForEach(candidates) { bot in
-                Button {
-                    selectedLeadId = bot.id
-                    dismiss()
-                } label: {
-                    HStack(spacing: DS.Spacing.sm) {
+            Section {
+                ForEach(candidates) { bot in
+                    row(choice: .existing(bot.id)) {
                         BotAvatar(bot: bot, size: DS.Avatar.sm)
                         Text(bot.name)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
-                        Spacer(minLength: DS.Spacing.sm)
-                        if bot.id == selectedLeadId {
-                            Image(systemName: "checkmark")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(BrandTheme.accent)
-                        }
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+            }
+            Section {
+                row(choice: .new) {
+                    Image(systemName: "person.badge.plus")
+                        .frame(width: DS.Avatar.sm)
+                    Text(ProjectLeadText.newLead)
+                        .foregroundStyle(.primary)
+                }
             }
         }
         .listStyle(.insetGrouped)
         .navigationTitle(L("负责人", "Lead"))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row<Label: View>(choice: ProjectLeadChoice, @ViewBuilder label: () -> Label) -> some View {
+        Button {
+            leadChoice = choice
+            dismiss()
+        } label: {
+            HStack(spacing: DS.Spacing.sm) {
+                label()
+                Spacer(minLength: DS.Spacing.sm)
+                if choice == leadChoice {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(BrandTheme.accent)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 #endif

@@ -6,7 +6,7 @@ import SwiftUI
 /// iOS 新建项目 sheet（取消 / 创建按钮由共享表单提供）
 struct ProjectCreateSheet: View {
     let session: EngineSession
-    let onSubmit: (String, String?, String?) async -> Bool
+    let onSubmit: (String, String?, String?, NewProjectLead?) async -> Bool
     let onCancel: () -> Void
 
     var body: some View {

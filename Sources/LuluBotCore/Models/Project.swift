@@ -82,6 +82,19 @@ public struct Project: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// 新建项目时同步新建的项目负责人（项目角色）：`agentId` 与 `templateBotId` 至少其一，显式 `agentId` 优先
+public struct NewProjectLead: Codable, Equatable, Sendable {
+    public let name: String
+    public let agentId: String?
+    public let templateBotId: String?
+
+    public init(name: String, agentId: String? = nil, templateBotId: String? = nil) {
+        self.name = name
+        self.agentId = agentId
+        self.templateBotId = templateBotId
+    }
+}
+
 /// 项目管理 RPC 统一应答（对应服务端 `ProjectResult` JSON 结构）
 public struct ProjectResult: Codable, Equatable, Sendable {
     public let project: Project

@@ -5,9 +5,14 @@ import LuluBotKit
 /// 项目操作入口（Mac 与 iOS 共用）：项目 CRUD、成员邀请 / 移除、项目主页懒创建话题、已关闭分页与重开、两段式归档
 extension EngineSession {
     /// 新建项目，成功时返回项目，失败时提示
-    public func createProject(name: String, dir: String? = nil, leadBotId: String? = nil) async -> Project? {
+    public func createProject(
+        name: String,
+        dir: String? = nil,
+        leadBotId: String? = nil,
+        newLead: NewProjectLead? = nil
+    ) async -> Project? {
         await requestProject(
-            .createProject(name: name, dir: dir, leadBotId: leadBotId),
+            .createProject(name: name, dir: dir, leadBotId: leadBotId, newLead: newLead),
             failurePrefix: L("创建项目失败", "Failed to create project")
         )?.project
     }

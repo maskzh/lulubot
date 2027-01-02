@@ -117,6 +117,28 @@ struct ProjectClientTests {
         #expect(result.archived == false)
     }
 
+    @Test("createProject 携带 newLead 时嵌套编码 name / agentId / templateBotId，往返解码一致")
+    func encodesCreateProjectNewLead() throws {
+        let cases: [(NewProjectLead, [String: String])] = [
+            (NewProjectLead(name: "负责人", agentId: "codex"), ["name": "负责人", "agentId": "codex"]),
+            (NewProjectLead(name: "负责人", templateBotId: "bot-1"), ["name": "负责人", "templateBotId": "bot-1"])
+        ]
+        for (newLead, expected) in cases {
+            let data = try EngineProtocol.encode(EngineRequest.createProject(name: "新项目", newLead: newLead))
+            let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let params = try #require(object["params"] as? [String: Any])
+            #expect(params["leadBotId"] == nil)
+            #expect(params["newLead"] as? [String: String] == expected)
+            guard case .createProject(let name, _, let leadBotId, let decoded) = try EngineProtocol.decode(EngineRequest.self, from: data) else {
+                Issue.record("解码方法不符")
+                continue
+            }
+            #expect(name == "新项目")
+            #expect(leadBotId == nil)
+            #expect(decoded == newLead)
+        }
+    }
+
     @Test("项目 RPC 请求与应答、projects 事件与快照字段编解码字节级对齐")
     func encodesProjectRequestsEventsAndSnapshot() throws {
         let cases: [(EngineRequest, String, [String: AnyHashable])] = [

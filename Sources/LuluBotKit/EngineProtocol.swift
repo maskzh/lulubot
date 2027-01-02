@@ -129,8 +129,8 @@ public enum EngineRequest: Sendable {
     /// 按 (updatedAt desc, id asc) 分页列出项目已关闭话题，应答 `.closedThreads`
     case listClosedThreads(projectId: String, cursor: String? = nil, limit: Int? = nil)
 
-    /// 新建项目，应答 `.project`
-    case createProject(name: String, dir: String? = nil, leadBotId: String? = nil)
+    /// 新建项目，应答 `.project`；`newLead` 同步新建项目负责人，与 `leadBotId` 互斥
+    case createProject(name: String, dir: String? = nil, leadBotId: String? = nil, newLead: NewProjectLead? = nil)
     /// 更新项目元数据，应答 `.project`
     case updateProject(projectId: String, name: String? = nil, dir: String? = nil, leadBotId: String? = nil)
     /// 邀请长期角色加入项目，应答 `.project`

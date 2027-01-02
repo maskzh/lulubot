@@ -133,6 +133,7 @@ extension EngineRequest: Codable {
         case projectId
         case dir
         case leadBotId
+        case newLead
         case confirm
         case pinned
         case at
@@ -313,11 +314,12 @@ extension EngineRequest: Codable {
             try p.encode(projectId, forKey: .projectId)
             try p.encodeIfPresent(cursor, forKey: .cursor)
             try p.encodeIfPresent(limit, forKey: .limit)
-        case .createProject(let name, let dir, let leadBotId):
+        case .createProject(let name, let dir, let leadBotId, let newLead):
             var p = try begin(.createProject)
             try p.encode(name, forKey: .name)
             try p.encodeIfPresent(dir, forKey: .dir)
             try p.encodeIfPresent(leadBotId, forKey: .leadBotId)
+            try p.encodeIfPresent(newLead, forKey: .newLead)
         case .updateProject(let projectId, let name, let dir, let leadBotId):
             var p = try begin(.updateProject)
             try p.encode(projectId, forKey: .projectId)
@@ -575,7 +577,8 @@ extension EngineRequest: Codable {
             return .createProject(
                 name: try p.decode(String.self, forKey: .name),
                 dir: try p.decodeIfPresent(String.self, forKey: .dir),
-                leadBotId: try p.decodeIfPresent(String.self, forKey: .leadBotId)
+                leadBotId: try p.decodeIfPresent(String.self, forKey: .leadBotId),
+                newLead: try p.decodeIfPresent(NewProjectLead.self, forKey: .newLead)
             )
         case .updateProject:
             return .updateProject(

@@ -212,6 +212,7 @@
 
 - [项目会话目录 ADR](docs/adr-project-session-dir.md) 规定新项目必有目录。Mac 和 iOS 表单可留空，服务端统一清洗项目名并在 `~/Documents/LuluBot/` 下创建默认目录。目录可改、不可清空。历史无目录项目保持兼容，新会话按 hosted 启动。
 - 新建项目会话时固定 `TargetDir = Project.Dir`，显式传入不一致的目标目录会报错。派单进项目用目标项目当前目录，非项目派单沿用发起会话目录。修改目录只影响新会话，已有会话不迁移。项目默认目录不提示并发冲突，按仓库的 worktree 规范协作。
+- 新建项目的负责人二选一：已有长期 Bot（`leadBotId`），或表单里的「新建负责人」（`createProject.newLead`，共享 `ProjectCreateForm` 与 `NewProjectLeadDraft`）：基于已有 Bot 模板或指定 Agent 的空白角色，由服务端在同一事务里建项目角色 Bot、项目与默认会话，工作区随后准备，失败则整项目补偿删除。MCP `project_create` 不提供此能力。
 - 项目目录由用户或仓库维护，Lulu Bot 不往里面写文件。Claude Code 在该目录 direct 启动，自行读取仓库约定，通过 `--append-system-prompt-file`、`--mcp-config` 和 `--settings` 加载托管配置。Codex、Pi、agy 在托管目录 hosted 启动，通过 `target` 软链访问项目。项目上下文只引用实际存在的 `AGENTS.md` 和 `CONTEXT.md`。
 - 每次启动在托管运行目录合成 `AGENTS.md`，包含 Bot 角色与运行约定、自动生成的项目上下文、项目自定义指令全文。运行协议优先，代码规范归项目目录，协作规则归 `~/.lulubot/projects/<id>/instructions.md`，两者优先于 Bot 个人习惯。仅当用户明确定规矩时，由项目 Lead 或全局 Lead 用 `project_update(instructions)` 整份替换，空串删除。观察与总结写项目记忆。更新不强制重启运行中的会话。
 - 项目托管目录存放看板、共享产物、子代理数据和自定义指令，不再有 `docs/`（历史空目录已一次性手工清理，不保留启动迁移代码）。

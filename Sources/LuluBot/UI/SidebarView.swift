@@ -143,9 +143,9 @@ struct MacSidebarPane: View {
                 }
                 ProjectCreateForm(
                     session: connection.session,
-                    onSubmit: { name, dir, leadId in
+                    onSubmit: { name, dir, leadId, newLead in
                         guard let project = await connection.session.createProject(
-                            name: name, dir: dir, leadBotId: leadId
+                            name: name, dir: dir, leadBotId: leadId, newLead: newLead
                         ) else { return false }
                         newProjectConnection = nil
                         state.openProjectInMain(ProjectHomeRef(serverId: connection.id, projectId: project.id))
