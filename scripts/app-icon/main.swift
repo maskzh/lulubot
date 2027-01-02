@@ -1,4 +1,4 @@
-// 绘制鹿鹿应用图标（1024×1024）：白底上的焦糖像素鹿鹿与奶白斑点，图形定义与 App 共用 FawnFacePainter。
+// 绘制鹿鹿应用图标（1024×1024）：白底上的焦糖像素鹿鹿与浅焦糖斑点，图形定义与 App 共用 FawnFacePainter。
 // 默认按 macOS 图标网格（圆角方形 + 阴影）；带 --ios 时铺满整张画布、不留透明边与阴影（圆角由系统裁切，透明处会被填成黑色）。
 // 带 --layer 时只画斑点与鹿鹿、底透明，作前景层：macOS .icon 的白底由 icon.json 填充，暗色模式下由系统垫上与 Apple 自家图标一致的黑底。
 // 由 scripts/make-app-icon.sh 与 Sources/LuluBot/UI/FawnFacePainter.swift 一起编译运行
@@ -18,6 +18,8 @@ let bodyRadius: CGFloat = isIOS ? 0 : 185
 let cell: CGFloat = isIOS ? 24 : 20
 /// 斑点像素边长（半格）
 let spotPixel = cell / 2
+/// 斑点颜色：奶白与毛色各半的浅焦糖，白底和暗色黑底上都看得清（纯奶白在白底上太淡）
+let spotColor = CGColor(srgbRed: 0.835, green: 0.655, blue: 0.47, alpha: 1)
 /// 斑点形状：去角的竖椭圆，两种尺寸（4×4、4×5 个斑点像素）
 let spotShapes = [[".XX.", "XXXX", "XXXX", ".XX."], [".XX.", "XXXX", "XXXX", "XXXX", ".XX."]]
 /// 斑点位置：左上角相对鹿鹿网格原点的斑点像素坐标 + 是否大号。
@@ -57,7 +59,7 @@ let origin = CGPoint(
     y: (body.midY - CGFloat(FawnFacePainter.rows) * cell / 2).rounded()
 )
 ctx.setShouldAntialias(false)
-ctx.setFillColor(FawnFacePainter.cream)
+ctx.setFillColor(spotColor)
 for spot in spots {
     for (dy, line) in spotShapes[spot.large ? 1 : 0].enumerated() {
         for (dx, ch) in line.enumerated() where ch == "X" {

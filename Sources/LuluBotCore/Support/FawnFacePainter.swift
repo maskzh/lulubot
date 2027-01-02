@@ -9,7 +9,7 @@ public enum FawnFacePainter {
 
     /// 毛色：与 BrandTheme.accent 同源的焦糖色
     public static let fur = CGColor(srgbRed: 0.69, green: 0.42, blue: 0.19, alpha: 1)
-    /// 耳内、颈前与斑点的奶白色
+    /// 耳内、颈前的奶白色
     public static let cream = CGColor(srgbRed: 0.98, green: 0.89, blue: 0.75, alpha: 1)
     /// 眼睛与鼻头
     public static let ink = CGColor(srgbRed: 0.24, green: 0.09, blue: 0.05, alpha: 1)
