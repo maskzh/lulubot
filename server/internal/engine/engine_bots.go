@@ -174,9 +174,6 @@ func (e *Engine) resolveBotSpecLocked(req botRequest) (botCreateSpec, error) {
 // newBotRecord 解析模板默认值、校验 Agent 并生成 Bot 记录与自定义角色设定，不落盘。
 func (e *Engine) newBotRecord(spec botCreateSpec) (protocol.Bot, *string, error) {
 	name := strings.TrimSpace(spec.Name)
-	if name == "" {
-		return protocol.Bot{}, nil, fmt.Errorf("名字不能为空")
-	}
 	agentID := strings.TrimSpace(spec.AgentID)
 	summary := spec.Summary
 	instructions := spec.Instructions
