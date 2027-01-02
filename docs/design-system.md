@@ -170,6 +170,10 @@
 | 布局 | `DS.Layout` | 卡片宽 260–460、图片最大 360×260（iOS 宽 276）、Sheet 宽高比例与上下限 |
 | 动效 | `DS.Motion` | `quick 0.18`、`standard 0.22`、`popover` / `morph` 弹簧、`hover 0.12`、`jumpFlash 0.9s`；都要经过 `DS.Motion.resolve(_:reduceMotion:)` |
 
+- **列表标题字重按列表语义取，不按行数取**：
+  - 对话列表（每个 Bot 一行，数量少）与制品列表：标题固定用 `listTitle`（semibold），未读只靠角标，对齐「信息」「备忘录」；
+  - 项目会话列表（项目下会话多、像收件箱）：标题用 `listItemTitle`（regular），有未读时升为 `listItemTitleUnread`（semibold）并配角标，用字重表示已读还是未读（同 Gmail / Outlook），同时与项目名拉开层级；
+  - 单行条目（设置项、菜单）用 regular；新增列表先归入上面其中一类，不要自创第三种规则。
 - 不在档位上的值就近取档（3→2、5→4）；组件里的具名常量（如 `A2UIMetrics`）取值也要来自 DS。只有组件私有的几何比例、阈值与动画时长（如徽标镂空比例、渐隐曲线、进度动画时长）可以写成带中文注释的具名常量；落在档位上的尺寸一律引用 DS。
 - 菜单栏位图（`LuluBotMenuBarKit`）按像素网格绘制模板图标，几何与黑白模板色保留在渲染器内；品牌色仍引用 `BrandPalette`。
 - **同心圆角**（HIG）：嵌套形状的内圆角 = 外圆角 − 内边距，例如浮动菜单行 `DS.Popover.rowCornerRadius = cornerRadius − containerPadding`、输入胶囊 18 = 发送按钮半径 13 + 边距 5、`@` 菜单空态内边距 = `containerPadding + rowHorizontalPadding`。
