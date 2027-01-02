@@ -345,7 +345,7 @@ private struct PermissionRowLabel: View {
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(title)
                 Text(subtitle)
-                    .font(.subheadline)
+                    .font(DS.Typography.listMeta)
                     .foregroundStyle(.secondary)
             }
         }
@@ -447,7 +447,7 @@ private struct ExternalAgentsForm: View {
         Form {
             Section {
                 Text(L("Agent 配置作用于本机服务端。", "Agent settings apply to the local server."))
-                    .font(.subheadline)
+                    .font(DS.Typography.listMeta)
                     .foregroundStyle(.secondary)
             }
             ForEach(visibleAgents) { agent in
@@ -527,7 +527,7 @@ private struct ExternalAgentSection: View {
                 Spacer()
                 let isInstalled = state.isAgentInstalled(agent)
                 Text(version ?? (isInstalled ? L("已安装", "Installed") : L("未找到 \(agent.executableName)", "\(agent.executableName) not found")))
-                    .font(.subheadline)
+                    .font(DS.Typography.listMeta)
                     .foregroundStyle(isInstalled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(DS.StatusColor.warning))
             }
         } footer: {

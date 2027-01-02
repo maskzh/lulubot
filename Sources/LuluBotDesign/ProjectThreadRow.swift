@@ -43,14 +43,14 @@ public struct ProjectThreadRow: View, Equatable {
                         .layoutPriority(1)
                     Spacer(minLength: metrics.itemSpacing)
                     Text(ChatTimeFormat.listStamp(row.lastActiveAt))
-                        .font(.subheadline)
+                        .font(DS.Typography.listMeta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
                 }
                 HStack(alignment: .center, spacing: metrics.itemSpacing) {
                     row.detailLine
-                        .fixedPreviewLines(1, font: .subheadline)
+                        .fixedPreviewLines(1, font: DS.Typography.listMeta)
                     if row.unreadCount > 0 {
                         UnreadCountBadge(count: row.unreadCount)
                     }

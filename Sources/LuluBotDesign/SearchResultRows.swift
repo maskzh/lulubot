@@ -32,7 +32,7 @@ public struct MessageSearchHitRow: View {
                 }
                 Spacer(minLength: DS.Spacing.xs)
                 Text(ChatTimeFormat.listStamp(hit.createdAt))
-                    .font(.caption)
+                    .font(DS.Typography.compactMeta)
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
@@ -41,7 +41,7 @@ public struct MessageSearchHitRow: View {
                 query: query,
                 baseFont: .subheadline
             ))
-            .font(.subheadline)
+            .font(DS.Typography.listMeta)
             .foregroundStyle(.primary)
             .lineLimit(3)
             .multilineTextAlignment(.leading)
@@ -75,12 +75,12 @@ public struct SearchResultGroupHeader: View {
                 EmptyView()
             }
             Text(group.name)
-                .font(.subheadline.weight(.semibold))
+                .font(DS.Typography.compactTitle)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             Spacer(minLength: DS.Spacing.xs)
             Text(L("匹配 \(group.totalHits) 条", "\(group.totalHits) matches"))
-                .font(.caption)
+                .font(DS.Typography.compactMeta)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }

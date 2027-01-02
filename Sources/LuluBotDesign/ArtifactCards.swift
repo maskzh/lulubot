@@ -34,12 +34,12 @@ public struct ArtifactCard: View {
                         .hairlineBorder(cornerRadius: DS.Radius.xl)
                     VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                         Text(displayTitle)
-                            .font(.subheadline.weight(.semibold))
+                            .font(DS.Typography.compactTitle)
                             .foregroundStyle(.primary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
-                        subtitleText(.caption)
+                        subtitleText(DS.Typography.compactMeta)
                     }
                 }
             }
@@ -58,12 +58,12 @@ public struct ArtifactCard: View {
                 // 标题行右上角放时间，同对话列表
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
                     Text(displayTitle)
-                        .font(.headline)
+                        .font(DS.Typography.listTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     Text(timeText)
-                        .font(.subheadline)
+                        .font(DS.Typography.listMeta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .fixedSize()
@@ -685,11 +685,11 @@ public struct ArtifactSearchRow: View {
                 .background(DS.Surface.infoBadgeFill, in: RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous))
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(title)
-                    .font(.headline)
+                    .font(DS.Typography.listTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.subheadline)
+                    .font(DS.Typography.listMeta)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }

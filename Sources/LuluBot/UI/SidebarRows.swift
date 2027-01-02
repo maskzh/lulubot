@@ -53,7 +53,7 @@ struct SidebarConversationRow: View, Equatable {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     HStack(alignment: .center, spacing: DS.Spacing.xs) {
                         Text(data.bot.name)
-                            .font(.headline)
+                            .font(DS.Typography.listTitle)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .layoutPriority(1)
@@ -80,7 +80,7 @@ struct SidebarConversationRow: View, Equatable {
                             }
                             if let date = data.lastActivity {
                                 Text(ChatTimeFormat.listStamp(date))
-                                    .font(.subheadline)
+                                    .font(DS.Typography.listMeta)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
@@ -91,7 +91,7 @@ struct SidebarConversationRow: View, Equatable {
                 HStack(alignment: .center, spacing: DS.Spacing.xs) {
                     Text(data.subtitle)
                         .foregroundStyle(.secondary)
-                        .fixedPreviewLines(SidebarMetrics.previewLineLimit, font: .subheadline)
+                        .fixedPreviewLines(SidebarMetrics.previewLineLimit, font: DS.Typography.listMeta)
                     if data.unreadCount > 0 {
                         UnreadCountBadge(count: data.unreadCount)
                     }
@@ -176,7 +176,7 @@ struct SidebarFilterRow: View {
                 Spacer(minLength: DS.Spacing.xs)
                 if let count {
                     Text("\(count)")
-                        .font(.subheadline.monospacedDigit())
+                        .font(DS.Typography.listMeta.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             }
@@ -204,10 +204,10 @@ struct SidebarEmptyHint: View {
                 .font(.title3)
                 .foregroundStyle(.tertiary)
             Text(title)
-                .font(.headline)
+                .font(DS.Typography.listTitle)
                 .foregroundStyle(.secondary)
             Text(message)
-                .font(.subheadline)
+                .font(DS.Typography.listMeta)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
         }

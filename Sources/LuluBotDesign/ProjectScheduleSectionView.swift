@@ -165,7 +165,7 @@ public struct ProjectScheduleSectionView: View {
                         .lineLimit(1)
                 }
                 Text(schedule.statusSubtitle)
-                    .font(.caption)
+                    .font(DS.Typography.compactMeta)
                     .foregroundStyle(schedule.isFailed ? AnyShapeStyle(DS.StatusColor.error) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
             }

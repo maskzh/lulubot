@@ -251,7 +251,7 @@ struct SidebarProjectThreadCell: View {
 struct SidebarProjectEmptyRow: View {
     var body: some View {
         Text(L("暂无会话", "No Sessions"))
-            .font(.subheadline)
+            .font(DS.Typography.listMeta)
             .foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, SidebarMetrics.rowHorizontalPadding)

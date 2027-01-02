@@ -126,17 +126,17 @@ public struct ProjectListRow: View {
                 .frame(width: metrics.iconColumnWidth)
             VStack(alignment: .leading, spacing: metrics.lineSpacing) {
                 HStack(alignment: .center, spacing: metrics.itemSpacing) {
-                    Text(data.project.name).font(.headline).foregroundStyle(.primary).lineLimit(1).layoutPriority(1)
+                    Text(data.project.name).font(DS.Typography.listTitle).foregroundStyle(.primary).lineLimit(1).layoutPriority(1)
                     if data.hasWaitingConfirmation { ProjectWaitingDot() }
                     Spacer(minLength: metrics.itemSpacing)
                     if let date = data.latestActivity {
-                        Text(ChatTimeFormat.listStamp(date)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                        Text(ChatTimeFormat.listStamp(date)).font(DS.Typography.listMeta).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                     }
                 }
                 HStack(alignment: .center, spacing: metrics.itemSpacing) {
                     Text(data.cleanSubtitle)
                         .foregroundStyle(.secondary)
-                        .fixedPreviewLines(metrics.previewLineLimit, font: .subheadline)
+                        .fixedPreviewLines(metrics.previewLineLimit, font: DS.Typography.listMeta)
                 }
             }
         }

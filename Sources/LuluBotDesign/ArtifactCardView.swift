@@ -74,12 +74,12 @@ private struct ArtifactLinkCard: View {
 
                 VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                     Text(item.title)
-                        .font(.subheadline.weight(.semibold))
+                        .font(DS.Typography.compactTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Text(subtitle)
-                        .font(.caption)
+                        .font(DS.Typography.compactMeta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)

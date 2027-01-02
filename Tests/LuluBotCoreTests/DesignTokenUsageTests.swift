@@ -99,6 +99,19 @@ struct DesignTokenUsageTests {
     /// 禁止出现的系统强调色写法
     private static let forbiddenAccentColorToken = "Color.accentColor"
 
+    /// 列表 / 卡片文字层级已收口到 DS.Typography 的文件
+    private static let typographyTokenFiles = [
+        "Apps/iOS/LuluBotiOS/BotListView.swift",
+        "Sources/LuluBot/UI/SidebarRows.swift",
+        "Sources/LuluBotDesign/ProjectComponents.swift",
+        "Sources/LuluBotDesign/ProjectThreadRow.swift",
+        "Sources/LuluBotDesign/ArtifactCards.swift",
+        "Sources/LuluBotDesign/ArtifactCardView.swift",
+        "Sources/LuluBotDesign/SearchResultRows.swift"
+    ]
+    /// 上述文件里禁止手写的 headline / subheadline 文字字体
+    private static let handWrittenListFontPattern = #"\.font\(\.(headline|subheadline)\b|font:\s*\.(headline|subheadline)\b"#
+
     /// 枚举指定目录下所有 Swift 源码文件（返回相对路径与 URL）
     private static func swiftFiles(in directories: [String]) -> [(relativePath: String, url: URL)] {
         var result: [(String, URL)] = []
@@ -273,6 +286,22 @@ struct DesignTokenUsageTests {
     /// 枚举菜单检查目录下的全部 Swift 源码
     private static func menuScanFiles() -> [(relativePath: String, url: URL)] {
         swiftFiles(in: Self.menuScanDirectories)
+    }
+
+    @Test("列表与卡片文字层级统一走 DS.Typography，不手写 headline / subheadline")
+    func listTypographyUsesTokens() throws {
+        var offenders: [String] = []
+        for relative in Self.typographyTokenFiles {
+            let url = Self.repoRoot.appendingPathComponent(relative)
+            let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
+                let code = Self.stripLineComment(line)
+                if code.range(of: Self.handWrittenListFontPattern, options: .regularExpression) != nil {
+                    offenders.append("\(relative):\(index + 1)")
+                }
+            }
+        }
+        #expect(offenders.isEmpty, "请改用 DS.Typography 令牌：\(offenders)")
     }
 
     @Test("项目图标角标镂空缝隙令牌集中定义在 DesignTokens")

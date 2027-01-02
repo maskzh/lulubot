@@ -253,7 +253,7 @@ struct ConversationDetailView: View {
             text: inspectingSchedule?.statusDetail ?? ""
         ) {
             Label(L("定时任务详情", "Schedule Details"), systemImage: "clock")
-                .font(.headline)
+                .font(DS.Typography.listTitle)
         }
     }
 

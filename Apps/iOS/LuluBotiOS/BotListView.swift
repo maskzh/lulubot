@@ -654,7 +654,7 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
                 HStack(alignment: .center, spacing: BotListRowMetrics.trailingMetaSpacing) {
                     HStack(alignment: .center, spacing: BotListRowMetrics.titleAccessorySpacing) {
                         Text(title)
-                            .font(.headline)
+                            .font(DS.Typography.listTitle)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .layoutPriority(1)
@@ -671,7 +671,7 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
                             }
                             if let date {
                                 Text(ChatTimeFormat.listStamp(date))
-                                    .font(.subheadline)
+                                    .font(DS.Typography.listMeta)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
@@ -685,14 +685,14 @@ private struct ConversationRow<Avatar: View, TitleAccessory: View>: View {
                             Text(subtitle).lineLimit(1)
                             Text(secondarySubtitle).lineLimit(1)
                         }
-                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                        .font(DS.Typography.listMeta).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         Text(subtitle)
                             .foregroundStyle(.secondary)
                             .fixedPreviewLines(
                                 BotListRowMetrics.previewLineLimit,
-                                font: .subheadline,
+                                font: DS.Typography.listMeta,
                                 lineSpacing: BotListRowMetrics.subtitleLineSpacing
                             )
                     }

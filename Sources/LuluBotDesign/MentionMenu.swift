@@ -212,7 +212,7 @@ private struct MentionMenuRow: View, Equatable {
                     .foregroundStyle(isDisabled ? .secondary : .primary)
                     .lineLimit(1)
                 Text(isDisabled ? (item.disabledReason ?? item.subtitle) : item.subtitle)
-                    .font(.subheadline)
+                    .font(DS.Typography.listMeta)
                     .foregroundStyle(isDisabled ? .tertiary : .secondary)
                     .lineLimit(1)
             }
