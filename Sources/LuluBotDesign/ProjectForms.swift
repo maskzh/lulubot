@@ -192,7 +192,7 @@ public struct ProjectCreateForm: View {
         }
     }
 
-    /// 选中「新建负责人」后展开：名称与「基于」（空白角色在前作为默认项，已有 Bot 作模板在后）
+    /// 选中「新建负责人」后展开：名称与「基于」（从零创建在前作为默认项，已有 Bot 作模板在后）
     @ViewBuilder
     private var newLeadFields: some View {
         LabeledContent {
@@ -204,9 +204,9 @@ public struct ProjectCreateForm: View {
             Text(L("名称", "Name"))
         }
         Picker(L("基于", "Based on"), selection: $newLead.base) {
-            Section {
+            Section(L("从零创建", "Start from Scratch")) {
                 ForEach(session.mirror.creatableAgents) { agent in
-                    Text(L("空白 · \(agent.name)", "Blank · \(agent.name)"))
+                    Text(agent.name)
                         .tag(NewProjectLeadDraft.Base?.some(.blank(agentId: agent.id)))
                 }
             }
