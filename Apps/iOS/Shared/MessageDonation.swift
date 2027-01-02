@@ -55,4 +55,16 @@ enum MessageDonation {
             }
         }
     }
+
+    /// 一次性清空本 App 登记给系统的全部互动（用于清除旧版未记入 `UserDefaults` 的项目/子会话残留推荐）
+    static func forgetAll(completion: @escaping @Sendable (Bool) -> Void) {
+        INInteraction.deleteAll { error in
+            if let error {
+                print("[MessageDonation] deleteAll failed: \(error.localizedDescription)")
+                completion(false)
+                return
+            }
+            completion(true)
+        }
+    }
 }

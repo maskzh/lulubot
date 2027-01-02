@@ -636,12 +636,22 @@ final class MobileState {
                 continue
             }
             let mirror = connection.session.mirror
-            guard let target = Self.shareTarget(
+            let target: ChatTarget
+            switch Self.shareTarget(
                 preferredId: item.conversationId,
                 mirror: mirror,
                 serverId: connection.id,
                 isFallbackConnection: connection.id == eligible.first?.id
-            ) else {
+            ) {
+            case .target(let resolved):
+                target = resolved
+            case .unavailablePreferred:
+                connection.session.toast = L(
+                    "该推荐会话已失效，请点 \(L10n.appName) 图标重新分享",
+                    "This suggested chat is no longer available. Share to \(L10n.appName) directly."
+                )
+                continue
+            case .noAvailableTarget:
                 unresolved.append(item)
                 continue
             }
@@ -691,13 +701,13 @@ final class MobileState {
         return .ready(fallback)
     }
 
-    /// 分享内容的目标会话：按共享解析策略依次匹配分享面板点选会话、最近打开的可写会话（含活跃项目会话与子会话）、首个长期 Bot
+    /// 分享内容的目标会话：按共享解析策略解析显式顶部推荐或普通分享入口的目标会话
     private static func shareTarget(
         preferredId: String?,
         mirror: EngineMirror,
         serverId: String,
         isFallbackConnection: Bool
-    ) -> ChatTarget? {
+    ) -> ShareTargetResolution {
         var lastOpenedId: String?
         if let ref = SharedStore.lastConversationRef {
             if ref.serverId.isEmpty {

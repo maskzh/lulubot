@@ -2,7 +2,7 @@ import Testing
 import LuluBotClient
 import LuluBotCore
 
-@Suite("分享内容落到最近打开的会话")
+@Suite("分享内容目标会话解析")
 struct ShareTargetResolverTests {
     @MainActor
     private func makeMirror(
@@ -17,81 +17,87 @@ struct ShareTargetResolverTests {
         return mirror
     }
 
-    @Test("优先落到分享面板点选的会话，其次最近打开的会话")
+    private func resolvedId(_ result: ShareTargetResolution) -> String? {
+        guard case .target(let target) = result else { return nil }
+        return target.id
+    }
+
+    @Test("仅全局长期 Bot 的默认主会话允许参与系统分享推荐")
+    func suggestionEligibility() {
+        let lulu = Bot(id: "bot-lulu", name: "Lulu", agentId: "codex", workspacePath: "")
+        let roleBot = Bot(id: "bot-role", name: "项目角色", agentId: "codex", workspacePath: "", projectId: "prj-1")
+
+        #expect(ShareTargetResolver.isShareSuggestionEligible(ChatTarget(bot: lulu, thread: BotThread(id: lulu.id, botId: lulu.id, title: "Lulu", kind: .default))))
+        #expect(!ShareTargetResolver.isShareSuggestionEligible(ChatTarget(bot: lulu, thread: BotThread(id: "t-sub", botId: lulu.id, title: "子会话", kind: .user))))
+        #expect(!ShareTargetResolver.isShareSuggestionEligible(ChatTarget(bot: lulu, thread: BotThread(id: "t-prj", botId: lulu.id, projectId: "prj-1", title: "项目会话", kind: .user))))
+        #expect(!ShareTargetResolver.isShareSuggestionEligible(ChatTarget(bot: lulu, thread: BotThread(id: "t-sched", botId: lulu.id, title: "定时", kind: .schedule))))
+        #expect(!ShareTargetResolver.isShareSuggestionEligible(ChatTarget(bot: roleBot, thread: BotThread(id: roleBot.id, botId: roleBot.id, title: "角色", kind: .default))))
+    }
+
+    @Test("优先落到顶部点选的长期 Bot 主会话，其次最近打开的会话")
     @MainActor
     func prefersPreferredThenLastOpened() {
         let b1 = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "")
         let b2 = Bot(id: "b2", name: "B2", agentId: "codex", workspacePath: "")
-        let t1 = BotThread(id: "b1", botId: "b1", title: "B1", kind: .default)
-        let t2 = BotThread(id: "b2", botId: "b2", title: "B2", kind: .default)
-        let mirror = makeMirror(bots: [b1, b2], threads: [t1, t2])
+        let mirror = makeMirror(
+            bots: [b1, b2],
+            threads: [
+                BotThread(id: "b1", botId: "b1", title: "B1", kind: .default),
+                BotThread(id: "b2", botId: "b2", title: "B2", kind: .default)
+            ]
+        )
 
-        #expect(ShareTargetResolver.resolve(preferredId: "b2", lastOpenedId: "b1", in: mirror)?.id == "b2")
-        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: "b2", in: mirror)?.id == "b2")
+        #expect(resolvedId(ShareTargetResolver.resolve(preferredId: "b2", lastOpenedId: "b1", in: mirror)) == "b2")
+        #expect(resolvedId(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: "b2", in: mirror)) == "b2")
     }
 
-    @Test("最近会话不存在或为空时落到首个长期 Bot 主会话，无会话返回 nil")
+    @Test("普通分享在最近会话为活跃项目会话或单聊子会话时落回原会话；失效或为空时回退长期 Bot")
     @MainActor
-    func fallsBackToFirstBotOrNilWhenEmpty() {
-        let b1 = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "")
-        let b2 = Bot(id: "b2", name: "B2", agentId: "codex", workspacePath: "")
-        let t1 = BotThread(id: "b1", botId: "b1", title: "B1", kind: .default)
-        let t2 = BotThread(id: "b2", botId: "b2", title: "B2", kind: .default)
-        let mirror = makeMirror(bots: [b1, b2], threads: [t1, t2])
-
-        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: "gone", in: mirror)?.id == "b1")
-        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: nil, in: mirror)?.id == "b1")
-        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: "b1", in: EngineMirror()) == nil)
-    }
-
-    @Test("最近打开为活跃项目会话时应落回该项目会话")
-    @MainActor
-    func resolvesActiveProjectThreadAsLastOpened() {
+    func ordinaryShareRoutingAndFallback() {
         let lulu = Bot(id: "bot-lulu", name: "Lulu", agentId: "codex", workspacePath: "")
-        let project = Project(id: "prj-1", name: "测试项目", leadBotId: lulu.id, status: .active)
-        let mainThread = BotThread(id: lulu.id, botId: lulu.id, title: "Lulu", kind: .default)
-        let projectThread = BotThread(id: "thread-prj", botId: lulu.id, projectId: project.id, title: "项目会话A", kind: .user)
-        let mirror = makeMirror(bots: [lulu], threads: [mainThread, projectThread], projects: [project])
-
-        let resolved = ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: projectThread.id, in: mirror)
-        #expect(resolved?.id == projectThread.id)
-    }
-
-    @Test("最近打开为单聊非主会话时应落回该子会话")
-    @MainActor
-    func resolvesSubThreadAsLastOpened() {
-        let lulu = Bot(id: "bot-lulu", name: "Lulu", agentId: "codex", workspacePath: "")
+        let activeProject = Project(id: "prj-act", name: "活跃项目", leadBotId: lulu.id, status: .active)
+        let archivedProject = Project(id: "prj-arch", name: "归档项目", leadBotId: lulu.id, status: .archived)
         let mainThread = BotThread(id: lulu.id, botId: lulu.id, title: "Lulu", kind: .default)
         let subThread = BotThread(id: "thread-sub", botId: lulu.id, title: "子会话", kind: .user)
-        let mirror = makeMirror(bots: [lulu], threads: [mainThread, subThread])
-
-        let resolved = ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: subThread.id, in: mirror)
-        #expect(resolved?.id == subThread.id)
-    }
-
-    @Test("已关闭或已归档项目会话不可作为分享目标，应安全回退到长期 Bot 主会话")
-    @MainActor
-    func skipsClosedAndArchivedProjectThreads() {
-        let lulu = Bot(id: "bot-lulu", name: "Lulu", agentId: "codex", workspacePath: "")
-        let archivedProject = Project(id: "prj-arch", name: "旧项目", leadBotId: lulu.id, status: .archived)
-        let activeProject = Project(id: "prj-act", name: "新项目", leadBotId: lulu.id, status: .active)
-        let mainThread = BotThread(id: lulu.id, botId: lulu.id, title: "Lulu", kind: .default)
-        let archivedThread = BotThread(id: "thread-arch", botId: lulu.id, projectId: archivedProject.id, title: "归档会话", kind: .user)
-        let closedThread = BotThread(id: "thread-closed", botId: lulu.id, projectId: activeProject.id, title: "已完成会话", kind: .user, status: .closed)
+        let activePrjThread = BotThread(id: "thread-act", botId: lulu.id, projectId: activeProject.id, title: "项目会话", kind: .user)
+        let archivedPrjThread = BotThread(id: "thread-arch", botId: lulu.id, projectId: archivedProject.id, title: "归档会话", kind: .user)
+        let closedPrjThread = BotThread(id: "thread-closed", botId: lulu.id, projectId: activeProject.id, title: "已关闭会话", kind: .user, status: .closed)
         let mirror = makeMirror(
             bots: [lulu],
-            threads: [mainThread, archivedThread],
-            projects: [archivedProject, activeProject]
+            threads: [mainThread, subThread, activePrjThread, archivedPrjThread],
+            projects: [activeProject, archivedProject]
         )
-        mirror.recordClosedThread(closedThread, projectId: activeProject.id)
+        mirror.applyClosedThreads(projectId: activeProject.id, threads: [closedPrjThread])
 
-        #expect(ShareTargetResolver.resolve(preferredId: archivedThread.id, lastOpenedId: nil, in: mirror)?.id == mainThread.id)
-        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: archivedThread.id, in: mirror)?.id == mainThread.id)
-        #expect(ShareTargetResolver.resolve(preferredId: closedThread.id, lastOpenedId: nil, in: mirror)?.id == mainThread.id)
-        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: closedThread.id, in: mirror)?.id == mainThread.id)
+        #expect(resolvedId(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: activePrjThread.id, in: mirror)) == activePrjThread.id)
+        #expect(resolvedId(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: subThread.id, in: mirror)) == subThread.id)
+        #expect(resolvedId(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: archivedPrjThread.id, in: mirror)) == mainThread.id)
+        #expect(resolvedId(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: closedPrjThread.id, in: mirror)) == mainThread.id)
+        #expect(resolvedId(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: "gone", in: mirror)) == mainThread.id)
+        #expect(resolvedId(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: nil, in: mirror)) == mainThread.id)
+        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: "b1", in: EngineMirror()) == .noAvailableTarget)
     }
 
-    @Test("无长期 Bot 时回退到首个可运行项目会话")
+    @Test("顶部 Bot 建议指向不存在、项目或子会话 ID 时直接返回 unavailablePreferred，绝不静默串线到项目会话")
+    @MainActor
+    func invalidPreferredNeverFallsThroughToLastOpened() {
+        let lulu = Bot(id: "bot-lulu", name: "Lulu", agentId: "codex", workspacePath: "")
+        let activeProject = Project(id: "prj-act", name: "活跃项目", leadBotId: lulu.id, status: .active)
+        let mainThread = BotThread(id: lulu.id, botId: lulu.id, title: "Lulu", kind: .default)
+        let subThread = BotThread(id: "thread-sub", botId: lulu.id, title: "子会话", kind: .user)
+        let projectThread = BotThread(id: "thread-act", botId: lulu.id, projectId: activeProject.id, title: "项目会话", kind: .user)
+        let mirror = makeMirror(
+            bots: [lulu],
+            threads: [mainThread, subThread, projectThread],
+            projects: [activeProject]
+        )
+
+        #expect(ShareTargetResolver.resolve(preferredId: "thread-stale-missing", lastOpenedId: projectThread.id, in: mirror) == .unavailablePreferred)
+        #expect(ShareTargetResolver.resolve(preferredId: projectThread.id, lastOpenedId: mainThread.id, in: mirror) == .unavailablePreferred)
+        #expect(ShareTargetResolver.resolve(preferredId: subThread.id, lastOpenedId: mainThread.id, in: mirror) == .unavailablePreferred)
+    }
+
+    @Test("无长期 Bot 时普通分享回退到首个可运行项目会话")
     @MainActor
     func fallsBackToRunnableProjectThreadWhenNoLongTermBots() {
         let roleBot = Bot(id: "bot-role", name: "项目角色", agentId: "codex", workspacePath: "", projectId: "prj-1")
@@ -99,56 +105,7 @@ struct ShareTargetResolverTests {
         let projectThread = BotThread(id: "thread-prj", botId: roleBot.id, projectId: project.id, title: "项目会话", kind: .user)
         let mirror = makeMirror(bots: [roleBot], threads: [projectThread], projects: [project])
 
-        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: nil, in: mirror)?.id == projectThread.id)
-    }
-}
-
-@Suite("分享推荐捐献范围与过期键回收")
-struct ShareDonationPolicyTests {
-    @Test("仅全局长期 Bot 的默认主会话允许捐献")
-    func eligibilityFiltersToLongTermDefaultSessions() {
-        let lulu = Bot(id: "bot-lulu", name: "Lulu", agentId: "codex", workspacePath: "")
-        let roleBot = Bot(id: "bot-role", name: "项目角色", agentId: "codex", workspacePath: "", projectId: "prj-1")
-
-        let main = ChatTarget(bot: lulu, thread: BotThread(id: lulu.id, botId: lulu.id, title: "Lulu", kind: .default))
-        let sub = ChatTarget(bot: lulu, thread: BotThread(id: "t-sub", botId: lulu.id, title: "子会话", kind: .user))
-        let project = ChatTarget(bot: lulu, thread: BotThread(id: "t-prj", botId: lulu.id, projectId: "prj-1", title: "项目会话", kind: .user))
-        let schedule = ChatTarget(bot: lulu, thread: BotThread(id: "t-sched", botId: lulu.id, title: "定时", kind: .schedule))
-        let roleDefault = ChatTarget(bot: roleBot, thread: BotThread(id: roleBot.id, botId: roleBot.id, title: "角色", kind: .default))
-
-        #expect(ShareDonationPolicy.isEligible(main))
-        #expect(!ShareDonationPolicy.isEligible(sub))
-        #expect(!ShareDonationPolicy.isEligible(project))
-        #expect(!ShareDonationPolicy.isEligible(schedule))
-        #expect(!ShareDonationPolicy.isEligible(roleDefault))
-    }
-
-    @Test("回收已加载和已移除服务器的脏捐献键，保留未加载活跃服务器的记录")
-    func reconcilesLeakedAndRemovedKeysWhilePreservingUnloadedServers() {
-        let result = ShareDonationPolicy.reconcile(
-            existingShortcutKeys: ["srv-a|bot-1", "srv-a|bot-deleted", "srv-b|bot-b1"],
-            donatedMessages: [
-                "srv-a|bot-1": "task-1",
-                "srv-a|thread-proj": "task-2",
-                "srv-a|thread-sub": "task-3",
-                "srv-b|bot-b1": "task-4",
-                "srv-removed|bot-old": "task-5"
-            ],
-            validKeys: ["srv-a|bot-1", "srv-b|bot-b1"],
-            activeServerIds: ["srv-a", "srv-b"],
-            loadedServerIds: ["srv-a"]
-        )
-
-        #expect(result.forgetKeys == [
-            "srv-a|bot-deleted",
-            "srv-a|thread-proj",
-            "srv-a|thread-sub",
-            "srv-removed|bot-old"
-        ])
-        #expect(result.prunedDonated == [
-            "srv-a|bot-1": "task-1",
-            "srv-b|bot-b1": "task-4"
-        ])
+        #expect(resolvedId(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: nil, in: mirror)) == projectThread.id)
     }
 }
 
