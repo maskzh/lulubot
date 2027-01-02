@@ -246,9 +246,11 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
     private func detachedSnapshotPreview(for anchor: UIView, in host: UIView, cornerRadius: CGFloat?) -> UITargetedPreview? {
         let container = host.superview ?? host
         let anchorRect = anchor.convert(anchor.bounds, to: container)
+        // 圆角为 0 表示元素是通栏行（如制品列表行）：预览与元素严格重合，不外扩，否则上下会露出页面底色条
         let snapshotRect = NativeContextMenuPreviewGeometry.snapshotRect(
             anchorRect: anchorRect,
-            containerBounds: container.bounds
+            containerBounds: container.bounds,
+            padding: cornerRadius == 0 ? 0 : NativeContextMenuPreviewGeometry.detachedPreviewPadding
         )
         guard !snapshotRect.isEmpty else { return nil }
 
