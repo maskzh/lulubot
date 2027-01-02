@@ -71,7 +71,7 @@
 ### 4.5 删除 `docs/`
 
 - 删除 `ProjectDocsDirName`、`ProjectDocsDir`、`ProjectContext.DocsDir` 和渲染里的回退分支；`EnsureProjectDirs` 不再创建 `docs/`。
-- 启动时对已有的 `projects/<id>/docs/`，**仅当目录为空**时删除；不为空就保留并记一条日志，不动数据。
+- 已有的 `projects/<id>/docs/` 不写启动迁移代码：本机历史空目录一次性手工清理；其他安装留下的空目录无害，不处理（2027-01-02 修订）。
 
 ## 5. 验收标准
 

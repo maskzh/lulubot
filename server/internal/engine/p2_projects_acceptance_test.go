@@ -1173,23 +1173,10 @@ func TestProjectLegacyStateOnStartup(t *testing.T) {
 	h, stop := startHarnessOnRoot(t, root, newMockHerdrRunner(), true, 0)
 	c := h.dialUnix(protocol.ClientKindTool)
 	lead := c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot
-	makeDocs := func(name string) string {
-		p := createProjectRPC(t, c, name, nil, lead.ID)
-		path := filepath.Join(h.store.ProjectDir(p.ID), "docs")
-		if _, err := os.Lstat(path); !os.IsNotExist(err) {
-			t.Errorf("新项目创建了 docs: %v", err)
-		}
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return path
+	p := createProjectRPC(t, c, "历史项目", nil, lead.ID)
+	if _, err := os.Lstat(filepath.Join(h.store.ProjectDir(p.ID), "docs")); !os.IsNotExist(err) {
+		t.Errorf("新项目创建了 docs: %v", err)
 	}
-	empty, keep := makeDocs("空目录"), makeDocs("已有文件")
-	file := filepath.Join(keep, "keep.md")
-	if err := os.WriteFile(file, []byte("保留"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	p := findProjectByName(t, h, "已有文件")
 	legacy := createProjectThread(t, c, lead.ID, "历史会话", &p.ID, nil)
 	legacy.TargetDir, legacy.LaunchMode = nil, protocol.ThreadLaunchModeHosted
 	if err := h.store.UpsertThread(legacy); err != nil {
@@ -1199,11 +1186,5 @@ func TestProjectLegacyStateOnStartup(t *testing.T) {
 	restarted, _ := startHarnessOnRoot(t, root, newMockHerdrRunner(), true, 0)
 	if th := loadThread(t, restarted, legacy.ID); th.TargetDir != nil || th.LaunchMode != protocol.ThreadLaunchModeHosted {
 		t.Errorf("历史会话不应迁移: %+v", th)
-	}
-	if _, err := os.Stat(empty); !os.IsNotExist(err) {
-		t.Errorf("未清理空 docs: %v", err)
-	}
-	if data, err := os.ReadFile(file); err != nil || string(data) != "保留" {
-		t.Fatalf("历史文件丢失: %v", err)
 	}
 }

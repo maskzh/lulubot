@@ -220,22 +220,6 @@ func (e *Engine) projectContextForThread(thread protocol.Thread, bot protocol.Bo
 	return &ctx, []string{bot.MemoryNamespace, project.MemoryNamespace()}
 }
 
-func (e *Engine) cleanupLegacyProjectDocs() {
-	for _, project := range e.projects {
-		dir := e.store.ProjectDir(project.ID)
-		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-			continue
-		}
-		path := filepath.Join(dir, "docs")
-		if info, err := os.Lstat(path); err == nil && info.IsDir() {
-			// 仅尝试删除空目录，非空时由文件系统拒绝。
-			if err := os.Remove(path); err != nil {
-				log.Printf("[project] 保留历史目录 %s：%v", path, err)
-			}
-		}
-	}
-}
-
 func defaultProjectDir(name string) (string, error) {
 	var last rune
 	cleaned := strings.Map(func(r rune) rune {
