@@ -691,17 +691,13 @@ final class MobileState {
         return .ready(fallback)
     }
 
-    /// 分享内容的目标会话：优先分享面板里点选的会话，其次最近打开的会话，最后第一个 Bot
+    /// 分享内容的目标会话：按共享解析策略依次匹配分享面板点选会话、最近打开的可写会话（含活跃项目会话与子会话）、首个长期 Bot
     private static func shareTarget(
         preferredId: String?,
         mirror: EngineMirror,
         serverId: String,
         isFallbackConnection: Bool
     ) -> ChatTarget? {
-        if let preferredId, let target = mirror.target(for: preferredId) { return target }
-        let candidates = mirror.railIds.compactMap(mirror.target(for:)).map {
-            ShareTargetCandidate(id: $0.id)
-        }
         var lastOpenedId: String?
         if let ref = SharedStore.lastConversationRef {
             if ref.serverId.isEmpty {
@@ -710,10 +706,7 @@ final class MobileState {
                 lastOpenedId = ref.conversationId
             }
         }
-        guard let id = ShareTargetResolver.resolve(lastOpenedId: lastOpenedId, candidates: candidates) else {
-            return nil
-        }
-        return mirror.target(for: id)
+        return ShareTargetResolver.resolve(preferredId: preferredId, lastOpenedId: lastOpenedId, in: mirror)
     }
 
     /// 把分享交接项组装成草稿附件：链接直接用网址，其余落盘到临时目录

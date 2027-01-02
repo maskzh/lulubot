@@ -27,6 +27,9 @@ enum ShareQueue {
                 break
             }
         }
+        guard !lines.isEmpty || !attachments.isEmpty else {
+            return ShareQueueError.unsupportedContent
+        }
         let target = targetConversation(in: context)
         let pending = PendingShare(
             id: UUID().uuidString,
@@ -82,12 +85,15 @@ enum ShareQueue {
 /// 分享入队失败的原因（由分享入口展示一句话说明）
 enum ShareQueueError: LocalizedError {
     case attachmentTooLarge(name: String)
+    case unsupportedContent
     case storageFailed
 
     var errorDescription: String? {
         switch self {
         case .attachmentTooLarge(let name):
             return L("「\(name)」体积过大，请直接在 \(L10n.appName) 内添加发送", "\"\(name)\" is too large to share here. Attach it directly in \(L10n.appName).")
+        case .unsupportedContent:
+            return L("暂不支持分享此内容，请直接在 \(L10n.appName) 内发送", "This content cannot be shared here. Send it directly in \(L10n.appName).")
         case .storageFailed:
             return L("无法暂存分享内容，请直接在 \(L10n.appName) 内发送", "Could not queue shared content. Send it directly in \(L10n.appName).")
         }

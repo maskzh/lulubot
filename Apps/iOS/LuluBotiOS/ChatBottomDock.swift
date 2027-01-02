@@ -248,7 +248,7 @@ private struct ChatComposerContainer: View {
                         isTranscribing: session.transcribingConversationIds.contains(target.id),
                         onVoiceHold: { [session, serverId, voice, target] event in
                             voice.handle(event, session: session, conversationId: target.id) {
-                                ConversationShortcuts.donate(target, mirror: session.mirror, serverId: serverId)
+                                ConversationShortcuts.donate(target, serverId: serverId, remoteFiles: session.remoteFiles)
                                 await session.submitDraft(to: target)
                             }
                         }
@@ -417,11 +417,11 @@ private struct ChatComposerActionButton: View {
                 isSending: isSending,
                 sendNowHint: sendNowHint,
                 onSubmit: {
-                    ConversationShortcuts.donate(target, mirror: mirror, serverId: serverId)
+                    ConversationShortcuts.donate(target, serverId: serverId, remoteFiles: session.remoteFiles)
                     Task { await session.submitDraft(to: target) }
                 },
                 onSubmitNow: {
-                    ConversationShortcuts.donate(target, mirror: mirror, serverId: serverId)
+                    ConversationShortcuts.donate(target, serverId: serverId, remoteFiles: session.remoteFiles)
                     Task { await session.submitDraft(to: target, sendNow: true) }
                 }
             ) {
