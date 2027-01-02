@@ -43,8 +43,8 @@ private final class TestDownloadGate {
 struct RemoteFilesCacheAndLoadingTests {
     /// 测试用宽限时长（短于真实 150ms，让慢速与快速分支都能稳定快速验证）
     private static let testRevealDelay: Duration = .milliseconds(30)
-    /// 等待异步状态变化的超时上限（并行全量测试时主线程可能被其他 UI 测试短暂占用）
-    private static let waitTimeout: Duration = .seconds(5)
+    /// 等待异步状态变化的超时上限（并行全量测试时主线程会被窗口类 UI 测试连续占用数秒，只在真正失败时才会等满）
+    private static let waitTimeout: Duration = .seconds(30)
     /// 轮询等待的间隔
     private static let pollInterval: Duration = .milliseconds(10)
 

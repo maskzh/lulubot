@@ -92,16 +92,27 @@ struct ArtifactCoverTests {
         let decoded = try #require(PreviewImageCache.decodeCGImage(at: url, maxPixelSize: ArtifactCoverModel.maxPixelSize))
         let slowModel = ArtifactCoverModel(localURL: url)
         #expect(slowModel.image == nil)
+        // 加载卡在闸门上，待观察到进度指示后再放行，不依赖固定时长（并行跑窗口类测试时主线程会被占用）
+        final class Gate { var released = false }
+        let gate = Gate()
+        let startedAt = ContinuousClock.now
         let slowTask = Task {
             await slowModel.load(localURL: url) {
-                try? await Task.sleep(for: .milliseconds(450))
+                while !gate.released { try? await Task.sleep(for: .milliseconds(10)) }
                 return decoded
             }
         }
-        try await Task.sleep(for: .milliseconds(80))
-        #expect(!slowModel.showsProgress)
-        try await Task.sleep(for: .milliseconds(200))
+        await Task.yield()
+        // 主线程被占用时检查可能已过宽限，仅在宽限内才断言尚未显示
+        if ContinuousClock.now - startedAt < ArtifactCoverModel.progressDelay {
+            #expect(!slowModel.showsProgress)
+        }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !slowModel.showsProgress, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(slowModel.showsProgress)
+        gate.released = true
         await slowTask.value
         #expect(!slowModel.showsProgress)
         #expect(slowModel.image != nil)

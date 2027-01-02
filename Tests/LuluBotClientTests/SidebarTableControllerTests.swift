@@ -933,6 +933,8 @@ struct SidebarTableControllerTests {
     @Test("项目树默认展开：有会话的项目展开、没会话的项目折叠，手动切换后以用户为准")
     func projectExpansionDefaultsByHavingSessions() {
         let state = AppState()
+        // 仅内存保存展开状态，避免手动切换写进测试进程的 UserDefaults 污染下一次运行的默认值
+        state.projectTreeExpansion = ProjectTreeExpansion()
         let session = state.localConnection.session
         session.mirror.apply(.bots([Bot(id: "bot-a", name: "Bot A", agentId: "codex", workspacePath: "/tmp/a")]))
         session.mirror.apply(.projects([

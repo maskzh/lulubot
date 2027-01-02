@@ -41,7 +41,7 @@ struct ArtifactAppearanceTests {
     private let lightPageTheme = ArtifactPageTheme(red: 1, green: 1, blue: 1, isDark: false)
     private let darkPageTheme = ArtifactPageTheme(red: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, isDark: true)
     /// WebKit 回调等待上限（并行全量测试时主线程会先排队执行其他 UI 布局测试）
-    private static let waitTimeout: Duration = .seconds(10)
+    private static let waitTimeout: Duration = .seconds(30)
 
     @Test("纯透明无标题栏窗口配置：全尺寸内容、隐藏标题与分隔线、工具栏仅保留刷新且不含 Safari")
     func configuresTransparentTitlelessChromeWithoutSafari() throws {

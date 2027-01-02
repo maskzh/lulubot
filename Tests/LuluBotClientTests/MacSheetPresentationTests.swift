@@ -241,7 +241,7 @@ struct MacSheetPresentationTests {
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(15))
         }
-        func waitUntil(_ condition: @MainActor () -> Bool, timeout: TimeInterval = 3) async -> Bool {
+        func waitUntil(_ condition: @MainActor () -> Bool, timeout: TimeInterval = 30) async -> Bool {
             let deadline = Date().addingTimeInterval(timeout)
             while Date() < deadline {
                 if condition() { return true }

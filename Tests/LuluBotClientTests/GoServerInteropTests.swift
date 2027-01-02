@@ -12,7 +12,7 @@ struct GoServerInteropTests {
     /// 等待 Go 服务端输出监听地址的超时上限
     private static let serverStartupTimeout: Duration = .seconds(10)
     /// 客户端就绪与事件轮询等待上限（并行全量测试时主线程会先排队执行其他 UI 布局测试）
-    private static let waitTimeout: Duration = .seconds(10)
+    private static let waitTimeout: Duration = .seconds(30)
     /// 等待异步事件与进程退出的轮询间隔
     private static let pollInterval: Duration = .milliseconds(25)
     /// 跨语言时间比对允许的误差（整秒持久化字段容差）

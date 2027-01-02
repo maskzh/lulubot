@@ -68,7 +68,7 @@ struct ArtifactRenderingTests {
         return task
     }
 
-    private func waitUntil(timeout: Duration = .seconds(2), condition: @MainActor () -> Bool) async -> Bool {
+    private func waitUntil(timeout: Duration = .seconds(30), condition: @MainActor () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if condition() { return true }

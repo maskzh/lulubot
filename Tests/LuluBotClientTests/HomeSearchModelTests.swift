@@ -95,8 +95,8 @@ struct HomeSearchModelTests {
 
         model.query = "alpha"
         #expect(model.matchedProjects.map(\.project.id).sorted() == ["p-a", "p-r"])
-        // 多服汇总时服务器名同样参与制品匹配
-        #expect(model.matchedArtifacts.map(\.meta.id) == ["art-1"])
+        // 服务器名不参与制品匹配
+        #expect(model.matchedArtifacts.isEmpty)
 
         model.query = "可爱"
         #expect(model.matchedArtifacts.map(\.meta.id) == ["art-1"])
@@ -104,16 +104,13 @@ struct HomeSearchModelTests {
         model.query = "betabot"
         #expect(model.matchedArtifacts.map(\.meta.id) == ["art-2"])
 
-        model.query = "alpha-host"
-        #expect(model.matchedArtifacts.map(\.meta.id) == ["art-1"])
-
         filter.selectedServerId = second.id
         #expect(model.activeServerId == second.id)
         model.query = "alpha"
         #expect(model.matchedProjects.map(\.project.id) == ["p-r"])
         model.query = "可爱"
         #expect(model.matchedArtifacts.isEmpty)
-        model.query = "beta-host"
+        model.query = "betabot"
         #expect(model.matchedArtifacts.map(\.meta.id) == ["art-2"])
     }
 

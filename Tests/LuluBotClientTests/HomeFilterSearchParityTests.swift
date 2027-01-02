@@ -60,7 +60,7 @@ struct HomeFilterSearchParityTests {
     func sharedWiringAcrossMacAndIOS() throws {
         let botList = try Self.repoFile("Apps/iOS/LuluBotiOS/BotListView.swift")
         #expect(botList.contains("filter.focusedConnection(in: connections)"))
-        #expect(botList.contains("ListMoreMenu.serverFilterMenu("))
+        #expect(botList.contains("ListMoreMenu.model("))
         #expect(botList.components(separatedBy: "func projectEmptyOverlay()").dropFirst().joined().contains("if activeServerFilterId != nil"))
 
         let searchSource = try Self.repoFile("Apps/iOS/LuluBotiOS/HomeSearchView.swift")
@@ -70,7 +70,7 @@ struct HomeFilterSearchParityTests {
 
         let macSidebarChrome = try Self.repoFile("Sources/LuluBot/UI/SidebarChrome.swift")
         #expect(macSidebarChrome.contains("state.homeFilter.focusedConnection(in: connections)"))
-        #expect(macSidebarChrome.contains("ListMoreMenu.serverFilterMenu("))
+        #expect(try Self.repoFile("Sources/LuluBot/UI/SidebarView.swift").contains("ListMoreMenu.model("))
 
         let macSidebarLists = try Self.repoFile("Sources/LuluBot/UI/SidebarLists.swift")
         #expect(macSidebarLists.contains("hasLoadedSnapshot"))
