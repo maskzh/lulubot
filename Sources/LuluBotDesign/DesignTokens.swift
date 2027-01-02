@@ -927,6 +927,16 @@ public extension DS.Surface {
             return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
         }
     }
+
+    /// 长按菜单预览垫底色：浅色同页面底色；深色用抬升底色 secondarySystemBackground，避免纯黑底与系统压暗背景融成一片看不出高亮块
+    static var menuPreviewBackgroundUIColor: UIColor {
+        UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor.secondarySystemBackground.resolvedColor(with: traits)
+            }
+            return pageBackgroundUIColor.resolvedColor(with: traits)
+        }
+    }
 }
 
 public extension DS.Stroke {

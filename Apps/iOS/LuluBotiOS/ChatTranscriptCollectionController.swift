@@ -819,7 +819,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         ))
     }
 
-    /// 长按预览：亮暗都沿用系统 cell 预览并垫实系统底色（与页面底色一致，内容正常抬起且不透字）
+    /// 长按预览：亮暗都沿用系统 cell 预览并垫实底色（深色用抬升底色，才能与系统压暗背景区分出高亮块）
     private func targetedPreview(for configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
         guard let replyId = configuration.identifier as? String else { return nil }
         let fallback = collectionView.indexPathsForVisibleItems
@@ -829,7 +829,7 @@ final class ChatTranscriptCollectionController: UIViewController {
         guard let indexPath = activeMenuIndexPath ?? fallback,
               let cell = collectionView.cellForItem(at: indexPath) else { return nil }
         let parameters = UIPreviewParameters()
-        parameters.backgroundColor = DS.Surface.pageBackgroundUIColor
+        parameters.backgroundColor = DS.Surface.menuPreviewBackgroundUIColor
         // 正文行抬起正文块容器（含行上下外补），不把列表首尾留白带进预览卡片
         if let blockView = Self.markdownBlockView(in: cell) {
             return UITargetedPreview(view: blockView, parameters: parameters)
