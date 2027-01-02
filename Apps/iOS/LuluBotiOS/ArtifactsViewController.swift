@@ -97,7 +97,7 @@ final class ArtifactsViewController: UIHostingController<AnyView> {
         navigationItem.setRightBarButtonItemsIfChanged(moreItem.map { [$0] } ?? [])
     }
 
-    /// 制品页「更多」菜单（排序、类型与多服筛选统一收口，与 Mac 共用 ArtifactMoreMenu）
+    /// 制品页「更多」菜单（排序与筛选（类型 + 服务器）统一收口，与 Mac 共用 ArtifactMoreMenu）
     private func toolbarMoreMenu() -> MenuModel {
         let connections = state.connections
         let servers = connections.map { connection in
@@ -108,6 +108,8 @@ final class ArtifactsViewController: UIHostingController<AnyView> {
             )
         }
         return ArtifactMoreMenu.model(
+            selectedLayout: state.clientPreferences.artifactLayout,
+            onSelectLayout: { [weak self] in self?.state.setClientPreference(\.artifactLayout, $0) },
             selectedSort: state.clientPreferences.artifactSortOrder,
             onSelectSort: { [weak self] order in
                 self?.state.setArtifactSortOrder(order)

@@ -3,57 +3,131 @@ import LuluBotCore
 import Observation
 import SwiftUI
 
-/// 制品卡片（Mac 与 iOS 共用）：正方形圆角封面 + 标题（最多 2 行）+ 时间副标题
+/// 制品卡片（Mac 与 iOS 共用）：网格为正方形圆角封面 + 标题（最多 2 行）+ 时间副标题；
+/// 列表为通栏行（对标系统「文件」App）：左缩略图 + 单行标题与副标题，行间发丝分隔线
 public struct ArtifactCard: View {
     public let entry: ArtifactEntry<ConversationModels>
     public let showsBotName: Bool
+    public let layout: ArtifactLayout
+    /// 列表行底部是否画分隔线（最后一行不画）
+    public let showsSeparator: Bool
 
-    public init(entry: ArtifactEntry<ConversationModels>, showsBotName: Bool) {
+    public init(
+        entry: ArtifactEntry<ConversationModels>,
+        showsBotName: Bool,
+        layout: ArtifactLayout = .grid,
+        showsSeparator: Bool = true
+    ) {
         self.entry = entry
         self.showsBotName = showsBotName
+        self.layout = layout
+        self.showsSeparator = showsSeparator
     }
+
+    private var isList: Bool { layout == .list }
 
     private var meta: ArtifactMeta { entry.meta }
     private var presentation: ArtifactPresentation { ArtifactPresentation(kind: meta.kind) }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            cover
-                .frame(maxWidth: .infinity)
-                .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous))
-                .hairlineBorder(cornerRadius: DS.Radius.xl)
-
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(meta.title.isEmpty ? meta.id : meta.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        Group {
+            if isList {
+                listRow
+            } else {
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                    cover
+                        .frame(maxWidth: .infinity)
+                        .aspectRatio(1, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous))
+                        .hairlineBorder(cornerRadius: DS.Radius.xl)
+                    VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                        Text(displayTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        subtitleText(.caption)
+                    }
+                }
             }
         }
         .contentShape(Rectangle())
     }
 
+    /// 列表通栏行：缩略图 + 单行标题与副标题；分隔线从文字起点画到右缘，悬停整行铺浅灰底
+    private var listRow: some View {
+        HStack(spacing: DS.Spacing.xl) {
+            cover
+                .frame(width: DS.Layout.artifactListThumbSize, height: DS.Layout.artifactListThumbSize)
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous))
+                .hairlineBorder(cornerRadius: DS.Radius.xs)
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                Text(displayTitle)
+                    .font(.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                subtitleText(.footnote)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, DS.Spacing.md)
+        .padding(.horizontal, DS.Spacing.xxl)
+        .hoverRow(in: Rectangle())
+        .overlay(alignment: .bottom) {
+            if showsSeparator {
+                ArtifactListSeparator()
+            }
+        }
+    }
+
+    private var displayTitle: String {
+        meta.title.isEmpty ? meta.id : meta.title
+    }
+
+    private func subtitleText(_ font: Font) -> some View {
+        Text(subtitle)
+            .font(font)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+
+    /// 副标题：网格为「时间 · Bot」；列表为「类型[ · v版本] · 时长或大小 · 时间 · Bot」，窄屏截断时先丢 Bot 名
     private var subtitle: String {
         let parts: [String] = [
+            isList ? kindWithVersion : nil,
+            isList ? detailText : nil,
             ArtifactTimeFormat.shortStamp(meta.updatedAt),
             showsBotName ? meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
         ].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.joined(separator: " · ")
     }
 
+    /// 类型文案；存在多个版本时紧跟当前版本号
+    private var kindWithVersion: String {
+        meta.versions.count > 1 ? "\(presentation.kindLabel) · v\(meta.currentVersion)" : presentation.kindLabel
+    }
+
+    /// 列表副标题里的时长（视频）或文件大小（未知类型）；网页与图片没有这一项
+    private var detailText: String? {
+        guard let info = meta.currentVersionInfo else { return nil }
+        switch presentation {
+        case .video:
+            return info.durationMs.flatMap { $0 > 0 ? ArtifactTimeFormat.durationText($0) : nil }
+        case .file:
+            return info.totalBytes > 0
+                ? ByteCountFormatter.string(fromByteCount: Int64(info.totalBytes), countStyle: .file)
+                : nil
+        case .web, .image:
+            return nil
+        }
+    }
+
     @ViewBuilder
     private var cover: some View {
         switch presentation {
         case .web:
-            ArtifactWebCover(entry: entry)
+            ArtifactWebCover(entry: entry, showsBadge: !isList)
         case .image:
             imageCover
         case .video:
@@ -80,11 +154,11 @@ public struct ArtifactCard: View {
         ZStack {
             DS.Surface.artifactCoverFill
             Image(systemName: "play.fill")
-                .font(.largeTitle)
+                .font(isList ? .body : .largeTitle)
                 .foregroundStyle(.secondary)
         }
         .overlay(alignment: .bottomTrailing) {
-            if let durationMs = meta.currentVersionInfo?.durationMs, durationMs > 0 {
+            if !isList, let durationMs = meta.currentVersionInfo?.durationMs, durationMs > 0 {
                 Text(ArtifactTimeFormat.durationText(durationMs))
                     .font(.caption2.monospacedDigit().weight(.medium))
                     .foregroundStyle(.white)
@@ -100,7 +174,7 @@ public struct ArtifactCard: View {
     private var fileCover: some View {
         placeholderCover(symbol: presentation.symbolName, label: presentation.kindLabel)
             .overlay(alignment: .bottomTrailing) {
-                if let bytes = meta.currentVersionInfo?.totalBytes, bytes > 0 {
+                if !isList, let bytes = meta.currentVersionInfo?.totalBytes, bytes > 0 {
                     badge(
                         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file),
                         background: DS.Surface.mediaScrim,
@@ -114,11 +188,13 @@ public struct ArtifactCard: View {
         ZStack {
             DS.Surface.artifactCoverFill
             Image(systemName: symbol)
-                .font(.largeTitle)
+                .font(isList ? .body : .largeTitle)
                 .foregroundStyle(.tertiary)
         }
         .overlay(alignment: .topLeading) {
-            badge(label, background: DS.Surface.artifactBadgeFill, foreground: .secondary)
+            if !isList {
+                badge(label, background: DS.Surface.artifactBadgeFill, foreground: .secondary)
+            }
         }
     }
 
@@ -137,6 +213,27 @@ public struct ArtifactCard: View {
         return entry.connection.session.resolveArtifactHTTPURL(for: ref)
     }
 
+}
+
+/// 制品列表外层排布（Mac 与 iOS 共用，条目与骨架共用）：网格按传入列定义排布，列表为行间无间距的单列竖排
+public struct ArtifactLayoutContainer<Content: View>: View {
+    public let layout: ArtifactLayout
+    public let columns: [GridItem]
+    public let content: Content
+
+    public init(layout: ArtifactLayout, columns: [GridItem], @ViewBuilder content: () -> Content) {
+        self.layout = layout
+        self.columns = columns
+        self.content = content()
+    }
+
+    public var body: some View {
+        if layout == .list {
+            LazyVStack(alignment: .leading, spacing: 0) { content }
+        } else {
+            LazyVGrid(columns: columns, spacing: DS.Spacing.lg) { content }
+        }
+    }
 }
 
 /// 制品封面加载模型（图片与网页封面共用）：
@@ -253,9 +350,12 @@ private struct ArtifactCoverContent<Badge: View>: View {
 /// 网页制品真实封面：本地磁盘缓存 → 服务端共享封面 → 离屏快照三级路径
 public struct ArtifactWebCover: View {
     public let entry: ArtifactEntry<ConversationModels>
+    /// 是否在封面左下角叠加「类型 · 版本」角标（列表缩略图里不放）
+    public let showsBadge: Bool
 
-    public init(entry: ArtifactEntry<ConversationModels>) {
+    public init(entry: ArtifactEntry<ConversationModels>, showsBadge: Bool = true) {
         self.entry = entry
+        self.showsBadge = showsBadge
     }
 
     private var meta: ArtifactMeta { entry.meta }
@@ -280,7 +380,7 @@ public struct ArtifactWebCover: View {
             taskID: "\(entry.serverId)|\(meta.id)|\(version)|\(hasCover)",
             localURL: localURL,
             failureSymbol: "safari",
-            badge: { coverBadge },
+            badge: { if showsBadge { coverBadge } },
             loader: { await load(coverURL: coverURL, localURL: localURL) }
         )
     }
@@ -356,19 +456,93 @@ public struct ArtifactWebCover: View {
     }
 }
 
-/// 加载中的骨架卡片
+/// 列表行分隔线：从文字起点画到行右缘（缩略图下方不画），同系统列表分隔线
+private struct ArtifactListSeparator: View {
+    var body: some View {
+        DS.Stroke.listSeparator
+            .frame(height: DS.Stroke.thin)
+            .padding(.leading, DS.Spacing.xxl + DS.Layout.artifactListThumbSize + DS.Spacing.xl)
+    }
+}
+
+/// 制品条目按钮样式：网格无反馈（同 plain）；列表按下时整行通栏铺中性灰底（不带圆角）
+public struct ArtifactEntryButtonStyle: ButtonStyle {
+    public let layout: ArtifactLayout
+
+    public init(layout: ArtifactLayout) {
+        self.layout = layout
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label.background {
+            if layout == .list, configuration.isPressed {
+                Rectangle().fill(DS.Surface.pressedFill)
+            }
+        }
+    }
+}
+
+/// 制品内容区内边距：网格左右留边；列表行自带左右内边距并通栏，只留底部
+public struct ArtifactContentInsets: ViewModifier {
+    public let layout: ArtifactLayout
+
+    public init(layout: ArtifactLayout) {
+        self.layout = layout
+    }
+
+    public func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, layout == .list ? 0 : DS.Spacing.xxl)
+            .padding(.bottom, DS.Spacing.xxxl)
+    }
+}
+
+/// 加载中的骨架卡片：网格为封面加两根条，列表为与正式行同排布的缩略图块加两根条和分隔线
 public struct ArtifactSkeletonCard: View {
-    public init() {}
+    /// 网格骨架数量
+    private static let gridCount = 6
+    /// 列表骨架数量（一屏约能放这么多行）
+    private static let listCount = 10
+
+    public let layout: ArtifactLayout
+
+    public init(layout: ArtifactLayout = .grid) {
+        self.layout = layout
+    }
+
+    /// 指定布局下骨架卡片的数量
+    public static func count(for layout: ArtifactLayout) -> Int {
+        layout == .list ? listCount : gridCount
+    }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-                .fill(DS.Surface.placeholderFill)
-                .aspectRatio(1, contentMode: .fit)
+        if layout == .list {
+            HStack(spacing: DS.Spacing.xl) {
+                RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
+                    .fill(DS.Surface.placeholderFill)
+                    .frame(width: DS.Layout.artifactListThumbSize, height: DS.Layout.artifactListThumbSize)
+                textBars
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, DS.Spacing.md)
+            .padding(.horizontal, DS.Spacing.xxl)
+            .overlay(alignment: .bottom) { ArtifactListSeparator() }
+        } else {
+            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
+                    .fill(DS.Surface.placeholderFill)
+                    .aspectRatio(1, contentMode: .fit)
+                textBars
+            }
+        }
+    }
+
+    private var textBars: some View {
+        VStack(alignment: .leading, spacing: layout == .list ? DS.Spacing.xxs : DS.Spacing.md) {
             RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
                 .fill(DS.Surface.placeholderFill)
                 .frame(height: DS.FontSize.lg)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: layout == .list ? DS.Layout.tableCellMinWidth : .infinity, alignment: .leading)
             RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
                 .fill(DS.Surface.subtleFill)
                 .frame(width: DS.Layout.tableCellMinWidth / 2, height: DS.FontSize.xs)

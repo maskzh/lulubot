@@ -318,11 +318,11 @@ struct SidebarListEmptyOverlay: View {
         switch mode {
         case .conversations:
             guard state.filteredConversationItems.isEmpty else { return nil }
-            if state.activeServerFilterId != nil { return .filteredChats }
+            if state.activeServerFilterId != nil || state.clientPreferences.conversationFilter != .all { return .filteredChats }
             return allSnapshotsLoaded ? .emptyChats : nil
         case .projects:
             guard state.filteredActiveProjectItems.isEmpty && state.filteredArchivedProjectItems.isEmpty else { return nil }
-            if state.activeServerFilterId != nil { return .filteredProjects }
+            if state.activeServerFilterId != nil || state.clientPreferences.projectFilter != .all { return .filteredProjects }
             return allSnapshotsLoaded ? .emptyProjects : nil
         case .projectWindow, .search:
             return nil

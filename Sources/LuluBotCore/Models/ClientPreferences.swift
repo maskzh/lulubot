@@ -106,8 +106,8 @@ public enum NotificationOpenTarget: String, Codable, CaseIterable, Identifiable,
     }
 }
 
-/// 项目列表排序方式（Mac 与 iOS 共用）
-public enum ProjectSortOrder: String, Codable, CaseIterable, Identifiable, Sendable {
+/// 对话与项目列表共用的排序方式（Mac 与 iOS 共用）
+public enum ListSortOrder: String, Codable, CaseIterable, Identifiable, Sendable {
     /// 最近活跃（按开放会话最新活跃时间倒序，无活跃时间按创建时间倒序）
     case recentActivity
     /// 创建时间（最新创建在前）
@@ -132,6 +132,75 @@ public enum ProjectSortOrder: String, Codable, CaseIterable, Identifiable, Senda
         case .recentActivity: return "clock"
         case .createdAt: return "calendar"
         case .name: return "textformat.abc"
+        }
+    }
+}
+
+/// 对话与项目列表共用的状态筛选（Mac 与 iOS 共用）
+public enum ListStatusFilter: String, Codable, CaseIterable, Identifiable, Sendable {
+    case all
+    /// 有未读消息
+    case unread
+    /// 有工作中的会话
+    case working
+    /// 有等你处理 / 确认的会话
+    case waiting
+
+    public var id: String { rawValue }
+
+    /// 筛选选项菜单展示文案
+    public var title: String {
+        switch self {
+        case .all: return L("全部", "All")
+        case .unread: return L("未读", "Unread")
+        case .working: return L("工作中", "Working")
+        case .waiting: return L("等你处理", "Needs You")
+        }
+    }
+
+    /// 筛选选项菜单图标
+    public var symbolName: String {
+        switch self {
+        case .all: return "square.grid.2x2"
+        case .unread: return "envelope.badge"
+        case .working: return "bolt"
+        case .waiting: return "hand.raised"
+        }
+    }
+
+    /// 某一行的未读、工作中、等你处理状态是否满足当前筛选
+    public func matches(unreadCount: Int, isWorking: Bool, isWaiting: Bool) -> Bool {
+        switch self {
+        case .all: return true
+        case .unread: return unreadCount > 0
+        case .working: return isWorking
+        case .waiting: return isWaiting
+        }
+    }
+}
+
+/// 制品列表展示方式（Mac 与 iOS 共用）
+public enum ArtifactLayout: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// 网格：封面卡片
+    case grid
+    /// 列表：缩略图 + 标题 + 副标题的单列行
+    case list
+
+    public var id: String { rawValue }
+
+    /// 展示方式菜单文案
+    public var title: String {
+        switch self {
+        case .grid: return L("网格", "Grid")
+        case .list: return L("列表", "List")
+        }
+    }
+
+    /// 展示方式菜单图标
+    public var symbolName: String {
+        switch self {
+        case .grid: return "square.grid.2x2"
+        case .list: return "list.bullet"
         }
     }
 }
@@ -210,9 +279,17 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
     /// 点开应用通知时打开的窗口
     public var notificationOpensIn: NotificationOpenTarget
     /// 项目列表排序方式（默认按最近活跃）
-    public var projectSortOrder: ProjectSortOrder
+    public var projectSortOrder: ListSortOrder
     /// 制品列表排序方式（默认按最近更新）
     public var artifactSortOrder: ArtifactSortOrder
+    /// 制品列表展示方式（默认网格）
+    public var artifactLayout: ArtifactLayout
+    /// 对话列表排序方式（默认按最近活跃，置顶始终在前）
+    public var conversationSortOrder: ListSortOrder
+    /// 对话列表状态筛选（默认全部）
+    public var conversationFilter: ListStatusFilter
+    /// 项目列表状态筛选（默认全部）
+    public var projectFilter: ListStatusFilter
 
     public init(
         enableSelectionCapture: Bool = true,
@@ -231,8 +308,12 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
         language: AppLanguage = .system,
         chatFontSize: ChatFontSize = .medium,
         notificationOpensIn: NotificationOpenTarget = .mainWindow,
-        projectSortOrder: ProjectSortOrder = .recentActivity,
-        artifactSortOrder: ArtifactSortOrder = .recentUpdated
+        projectSortOrder: ListSortOrder = .recentActivity,
+        artifactSortOrder: ArtifactSortOrder = .recentUpdated,
+        artifactLayout: ArtifactLayout = .grid,
+        conversationSortOrder: ListSortOrder = .recentActivity,
+        conversationFilter: ListStatusFilter = .all,
+        projectFilter: ListStatusFilter = .all
     ) {
         self.enableSelectionCapture = enableSelectionCapture
         self.enableSelectionPopup = enableSelectionPopup
@@ -252,6 +333,10 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
         self.notificationOpensIn = notificationOpensIn
         self.projectSortOrder = projectSortOrder
         self.artifactSortOrder = artifactSortOrder
+        self.artifactLayout = artifactLayout
+        self.conversationSortOrder = conversationSortOrder
+        self.conversationFilter = conversationFilter
+        self.projectFilter = projectFilter
     }
 
     public init(from decoder: Decoder) throws {
@@ -272,8 +357,12 @@ public struct ClientPreferences: Codable, Equatable, Sendable {
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
         chatFontSize = try c.decodeIfPresent(ChatFontSize.self, forKey: .chatFontSize) ?? .medium
         notificationOpensIn = try c.decodeIfPresent(NotificationOpenTarget.self, forKey: .notificationOpensIn) ?? .mainWindow
-        projectSortOrder = try c.decodeIfPresent(ProjectSortOrder.self, forKey: .projectSortOrder) ?? .recentActivity
+        projectSortOrder = try c.decodeIfPresent(ListSortOrder.self, forKey: .projectSortOrder) ?? .recentActivity
         artifactSortOrder = try c.decodeIfPresent(ArtifactSortOrder.self, forKey: .artifactSortOrder) ?? .recentUpdated
+        artifactLayout = try c.decodeIfPresent(ArtifactLayout.self, forKey: .artifactLayout) ?? .grid
+        conversationSortOrder = try c.decodeIfPresent(ListSortOrder.self, forKey: .conversationSortOrder) ?? .recentActivity
+        conversationFilter = try c.decodeIfPresent(ListStatusFilter.self, forKey: .conversationFilter) ?? .all
+        projectFilter = try c.decodeIfPresent(ListStatusFilter.self, forKey: .projectFilter) ?? .all
     }
 }
 

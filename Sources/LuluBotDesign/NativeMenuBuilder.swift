@@ -45,9 +45,10 @@ public enum NativeMenuBuilder {
                 }
             case .action(let action):
                 current.append(uiAction(action, remoteFiles: remoteFiles))
-            case .submenu(let title, let icon, let children):
+            case .submenu(let title, let icon, let children, let subtitle):
                 current.append(UIMenu(
                     title: title,
+                    subtitle: subtitle,
                     image: icon?.uiImage(remoteFiles: remoteFiles),
                     children: uiElements(children, remoteFiles: remoteFiles)
                 ))
@@ -111,8 +112,9 @@ public enum NativeMenuBuilder {
                     menu.addItem(.sectionHeader(title: title))
                 }
                 append(children, to: menu, remoteFiles: remoteFiles)
-            case .submenu(let title, let icon, let children):
+            case .submenu(let title, let icon, let children, let subtitle):
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.subtitle = subtitle
                 setImage(icon, on: item, remoteFiles: remoteFiles)
                 let submenu = NSMenu(title: title)
                 submenu.autoenablesItems = false

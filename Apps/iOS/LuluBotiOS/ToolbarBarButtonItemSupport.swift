@@ -1,7 +1,7 @@
 import LuluBotDesign
 import UIKit
 
-/// 顶栏筛选按钮共享外观常量（对话 / 项目列表与制品页共用，保持图标与激活着色一致）
+/// 顶栏按钮共享外观常量（「更多」与搜索页筛选按钮共用，保持图标与激活着色一致）
 @MainActor
 enum ToolbarFilterButtonStyle {
     /// 顶栏筛选按钮图标

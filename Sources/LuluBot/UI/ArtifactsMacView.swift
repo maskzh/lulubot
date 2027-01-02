@@ -9,8 +9,6 @@ import SwiftUI
 struct ArtifactsMacView: View {
     /// 卡片最小宽度（窗口宽度变化时自动决定列数）
     private static let cardMinWidth: CGFloat = 190
-    /// 加载中骨架卡片数量
-    private static let skeletonCount = 6
     /// 滚动区顶部留白：让出标题栏原生拖动区域，同时保持第一行卡片不贴顶（与聊天页顶部渐隐区同高）
     private static let scrollTopInset: CGFloat = WindowLayout.topFadeHeight
 
@@ -66,34 +64,36 @@ struct ArtifactsMacView: View {
     // MARK: - 网格与骨架
 
     private func contentGrid(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
-        LazyVGrid(columns: columns, spacing: DS.Spacing.lg) {
+        let layout = state.clientPreferences.artifactLayout
+        return ArtifactLayoutContainer(layout: layout, columns: columns) {
             ForEach(entries) { entry in
                 Button {
                     open(entry)
                 } label: {
                     ArtifactCard(
                         entry: entry,
-                        showsBotName: model.showsBotName
+                        showsBotName: model.showsBotName,
+                        layout: layout,
+                        showsSeparator: entry.id != entries.last?.id
                     )
                 }
-                .buttonStyle(.plain)
-                .nativeContextActions(cornerRadius: DS.Radius.xl) {
+                .buttonStyle(ArtifactEntryButtonStyle(layout: layout))
+                .nativeContextActions(cornerRadius: layout == .list ? 0 : DS.Radius.xl) {
                     contextMenu(for: entry)
                 }
             }
         }
-        .padding(.horizontal, DS.Spacing.xxl)
-        .padding(.bottom, DS.Spacing.xxxl)
+        .modifier(ArtifactContentInsets(layout: layout))
     }
 
     private var skeletonGrid: some View {
-        LazyVGrid(columns: columns, spacing: DS.Spacing.lg) {
-            ForEach(0..<Self.skeletonCount, id: \.self) { _ in
-                ArtifactSkeletonCard()
+        let layout = state.clientPreferences.artifactLayout
+        return ArtifactLayoutContainer(layout: layout, columns: columns) {
+            ForEach(0..<ArtifactSkeletonCard.count(for: layout), id: \.self) { _ in
+                ArtifactSkeletonCard(layout: layout)
             }
         }
-        .padding(.horizontal, DS.Spacing.xxl)
-        .padding(.bottom, DS.Spacing.xxxl)
+        .modifier(ArtifactContentInsets(layout: layout))
         .redacted(reason: .placeholder)
         .allowsHitTesting(false)
     }

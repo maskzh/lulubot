@@ -12,7 +12,7 @@ extension AppState {
     }
 
     /// 切换项目列表排序方式并持久化到本地偏好
-    func setProjectSortOrder(_ order: ProjectSortOrder) {
+    func setProjectSortOrder(_ order: ListSortOrder) {
         guard clientPreferences.projectSortOrder != order else { return }
         var updated = clientPreferences
         updated.projectSortOrder = order

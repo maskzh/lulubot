@@ -33,10 +33,21 @@ public final class HomeFilterState {
     /// 按当前服务器筛选与指定排序方式返回跨服活跃项目列表（Mac 与 iOS 共用）
     public func activeProjectItems<Models: ServerConversationModels>(
         in pool: ServerConnectionPool<Models>,
-        order: ProjectSortOrder
+        order: ListSortOrder,
+        filter: ListStatusFilter = .all
     ) -> [ServerProjectItem<Models>] {
         let visibleIds = Set(filteredConnections(from: pool.connections).map(\.id))
-        return pool.sortedActiveProjectItems(order: order).filter { visibleIds.contains($0.connection.id) }
+        return pool.sortedActiveProjectItems(order: order, filter: filter).filter { visibleIds.contains($0.connection.id) }
+    }
+
+    /// 按当前服务器筛选、排序方式与状态筛选返回跨服对话列表（Mac 与 iOS 共用）
+    public func activeConversationItems<Models: ServerConversationModels>(
+        in pool: ServerConnectionPool<Models>,
+        order: ListSortOrder,
+        filter: ListStatusFilter = .all
+    ) -> [ServerConversationItem<Models>] {
+        let visibleIds = Set(filteredConnections(from: pool.connections).map(\.id))
+        return pool.sortedConversations(order: order, filter: filter).filter { visibleIds.contains($0.connection.id) }
     }
 
     /// 按当前服务器筛选统计私聊对话未读总数

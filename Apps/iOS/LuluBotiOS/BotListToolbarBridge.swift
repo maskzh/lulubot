@@ -10,19 +10,15 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
     let status: ServerConnectionStatus
     let showsCreate: Bool
     let canCreate: Bool
-    let showsFilter: Bool
-    /// 是否已按具体服务器筛选（非「全部」），用于筛选按钮激活色
-    let isFilterActive: Bool
     let onOpenSettings: () -> Void
     /// 「+」直接执行的动作（项目页单选服务器时为新建项目）；nil 表示展开菜单
     let createAction: (@MainActor () -> Void)?
     /// 「+」按钮的无障碍标签（对话页「新建 Bot」/ 项目页「新建项目」）
     let createAccessibilityLabel: String
     let createMenu: @MainActor () -> MenuModel
-    let filterMenu: @MainActor () -> MenuModel
     /// 是否显示顶栏服务器连接状态按钮（项目分区隐藏）
     let showsServerStatus: Bool
-    /// 是否显示「更多」按钮（项目分区把排序与多服筛选统一收口进更多菜单）
+    /// 是否显示「更多」按钮（对话与项目分区把排序与筛选统一收口进更多菜单）
     let showsMore: Bool
     /// 「更多」菜单中是否有激活筛选（激活时呈品牌色）
     let isMoreActive: Bool
@@ -39,13 +35,10 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             status: status,
             showsCreate: showsCreate,
             canCreate: canCreate,
-            showsFilter: showsFilter,
-            isFilterActive: isFilterActive,
             onOpenSettings: onOpenSettings,
             createAction: createAction,
             createAccessibilityLabel: createAccessibilityLabel,
             createMenu: createMenu,
-            filterMenu: filterMenu,
             showsServerStatus: showsServerStatus,
             showsMore: showsMore,
             isMoreActive: isMoreActive,
@@ -66,13 +59,10 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private var status: ServerConnectionStatus = .connecting
         private var showsCreate = true
         private var canCreate = false
-        private var showsFilter = false
-        private var isFilterActive = false
         private var onOpenSettings: () -> Void = {}
         private var createAction: (@MainActor () -> Void)?
         private var createAccessibilityLabel = L("新建", "New")
         private var createMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
-        private var filterMenu: @MainActor () -> MenuModel = { MenuModel(elements: []) }
         private var showsServerStatus = true
         private var showsMore = false
         private var isMoreActive = false
@@ -83,7 +73,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         /// 「+」按钮当前形态：true 为直接动作，false 为菜单，nil 为尚未创建
         private var lastCreateIsAction: Bool?
         private var moreItem: UIBarButtonItem?
-        private var filterItem: UIBarButtonItem?
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
@@ -126,13 +115,10 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             status: ServerConnectionStatus,
             showsCreate: Bool,
             canCreate: Bool,
-            showsFilter: Bool,
-            isFilterActive: Bool,
             onOpenSettings: @escaping () -> Void,
             createAction: (@MainActor () -> Void)?,
             createAccessibilityLabel: String,
             createMenu: @escaping @MainActor () -> MenuModel,
-            filterMenu: @escaping @MainActor () -> MenuModel,
             showsServerStatus: Bool,
             showsMore: Bool,
             isMoreActive: Bool,
@@ -142,13 +128,10 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             self.status = status
             self.showsCreate = showsCreate
             self.canCreate = canCreate
-            self.showsFilter = showsFilter
-            self.isFilterActive = isFilterActive
             self.onOpenSettings = onOpenSettings
             self.createAction = createAction
             self.createAccessibilityLabel = createAccessibilityLabel
             self.createMenu = createMenu
-            self.filterMenu = filterMenu
             self.showsServerStatus = showsServerStatus
             self.showsMore = showsMore
             self.isMoreActive = isMoreActive
@@ -160,10 +143,9 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
         private func applyToolbarIfAttached() {
             guard let parent else { return }
             let navItem = parent.navigationItem
-            // rightBarButtonItems 第一个最靠右：对话页视觉为「+」、服务器、筛选；项目页视觉为「+」、更多
+            // rightBarButtonItems 第一个最靠右：对话页视觉为「+」、服务器、更多；项目页视觉为「+」、更多
             let rightItems = [
                 makeMoreItem(),
-                makeFilterItem(),
                 showsServerStatus ? makeStatusItem() : nil,
                 makeCreateItem(),
             ].compactMap { $0 }
@@ -221,7 +203,7 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
             return createItem
         }
 
-        /// 「更多」按钮（项目分区收口排序与多服筛选；存在激活筛选时品牌色高亮）
+        /// 「更多」按钮（收口排序与筛选；存在激活筛选时品牌色高亮）
         private func makeMoreItem() -> UIBarButtonItem? {
             guard showsMore else {
                 moreItem = nil
@@ -240,27 +222,6 @@ struct BotListToolbarBridge: UIViewControllerRepresentable {
                 tint: isMoreActive ? ToolbarFilterButtonStyle.activeTintColor : nil
             )
             return moreItem
-        }
-
-        /// 服务器筛选按钮（顶栏右侧「服务器 + 筛选」按钮组的右位，仅多服显示；菜单延迟构建；选中具体服务器时系统激活态 + 品牌色）
-        private func makeFilterItem() -> UIBarButtonItem? {
-            guard showsFilter else {
-                filterItem = nil
-                return nil
-            }
-            if filterItem == nil {
-                let item = UIBarButtonItem(
-                    image: UIImage(systemName: ToolbarFilterButtonStyle.symbolName),
-                    menu: makeDeferredToolbarMenu { [weak self] in self?.filterMenu() ?? MenuModel(elements: []) }
-                )
-                item.setAccessibilityLabelIfChanged(L("筛选", "Filter"))
-                filterItem = item
-            }
-            filterItem?.setSelectedIfChanged(
-                isFilterActive,
-                tint: isFilterActive ? ToolbarFilterButtonStyle.activeTintColor : nil
-            )
-            return filterItem
         }
     }
 }

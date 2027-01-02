@@ -20,10 +20,14 @@ public struct ServerFilterMenuItem: Equatable, Sendable {
 public enum ListMoreMenu {
     /// 「更多」按钮统一 SF Symbol
     public static let symbolName = "ellipsis"
+    /// 「排序方式」子菜单统一 SF Symbol
+    static let sortSymbolName = "arrow.up.arrow.down"
+    /// 「筛选」子菜单统一 SF Symbol
+    static let filterSymbolName = "line.3.horizontal.decrease"
     /// 「更多」按钮统一文案（无障碍标签与提示共用）
     public static var buttonTitle: String { L("更多", "More") }
 
-    /// 构造「全部 + 各服务器」筛选菜单项列表（多服筛选按钮、搜索顶栏与更多菜单共用）
+    /// 构造「全部 + 各服务器」筛选菜单项列表（搜索顶栏与更多菜单的筛选共用）
     public static func serverFilterElements(
         servers: [ServerFilterMenuItem],
         selectedServerId: String?,
@@ -50,7 +54,7 @@ public enum ListMoreMenu {
         return items
     }
 
-    /// 构造独立的服务器筛选菜单（对话顶栏、搜索顶栏与 Mac 侧栏底栏共用）
+    /// 构造独立的服务器筛选菜单（iOS 搜索顶栏用）
     public static func serverFilterMenu(
         servers: [ServerFilterMenuItem],
         selectedServerId: String?,
@@ -63,17 +67,111 @@ public enum ListMoreMenu {
         ))
     }
 
-    /// 多服务器时构造「服务器」筛选分组；单服返回 nil
-    static func serverFilterGroup(
+    /// 构造「标题 + 当前选中值副标题」的单选子菜单（排序、类型与服务器筛选共用）
+    static func selectionSubmenu(
+        title: String,
+        symbolName: String,
+        selectedTitle: String,
+        _ items: [MenuElement]
+    ) -> MenuElement {
+        .submenu(title: title, subtitle: selectedTitle, icon: .systemImage(symbolName), elements: items)
+    }
+
+    /// 对话与项目列表「更多」菜单（Mac 与 iOS 共用：筛选（状态 + 多服时的服务器）+ 排序方式）
+    public static func model(
+        selectedSort: ListSortOrder,
+        onSelectSort: @escaping @MainActor (ListSortOrder) -> Void,
+        selectedFilter: ListStatusFilter,
+        onSelectFilter: @escaping @MainActor (ListStatusFilter) -> Void,
+        servers: [ServerFilterMenuItem] = [],
+        selectedServerId: String? = nil,
+        onSelectServer: @escaping @MainActor (String?) -> Void = { _ in }
+    ) -> MenuModel {
+        MenuModel(elements: [
+            filterSubmenu(
+                primaryTitle: L("状态", "Status"),
+                primaryItems: statusFilterItems(selected: selectedFilter, onSelect: onSelectFilter),
+                primarySummary: selectedFilter == .all ? nil : selectedFilter.title,
+                servers: servers,
+                selectedServerId: selectedServerId,
+                onSelectServer: onSelectServer
+            ),
+            sortSubmenu(selected: selectedSort, onSelect: onSelectSort),
+        ])
+    }
+
+    /// 对话与项目列表共用的「排序方式」子菜单
+    static func sortSubmenu(
+        selected: ListSortOrder,
+        onSelect: @escaping @MainActor (ListSortOrder) -> Void
+    ) -> MenuElement {
+        let items = ListSortOrder.allCases.map { order in
+            MenuElement.action(
+                title: order.title,
+                icon: .systemImage(order.symbolName),
+                isChecked: order == selected
+            ) {
+                onSelect(order)
+            }
+        }
+        return selectionSubmenu(
+            title: L("排序方式", "Sort By"),
+            symbolName: sortSymbolName,
+            selectedTitle: selected.title,
+            items
+        )
+    }
+
+    /// 「筛选」子菜单（三个列表共用）：主筛选分组（状态或类型）+ 多服时的「服务器」分组；
+    /// 副标题汇总已激活的条件，没有激活条件时显示「全部」
+    static func filterSubmenu(
+        primaryTitle: String,
+        primaryItems: [MenuElement],
+        primarySummary: String?,
         servers: [ServerFilterMenuItem],
         selectedServerId: String?,
         onSelectServer: @escaping @MainActor (String?) -> Void
-    ) -> MenuElement? {
-        guard servers.count >= 2 else { return nil }
-        return .group(
-            title: L("服务器", "Server"),
-            serverFilterElements(servers: servers, selectedServerId: selectedServerId, onSelectServer: onSelectServer)
+    ) -> MenuElement {
+        var summaries = primarySummary.map { [$0] } ?? []
+        guard servers.count >= 2 else {
+            return selectionSubmenu(
+                title: L("筛选", "Filter"),
+                symbolName: filterSymbolName,
+                selectedTitle: summaries.first ?? L("全部", "All"),
+                primaryItems
+            )
+        }
+        if let selected = servers.first(where: { $0.id == selectedServerId }) {
+            summaries.append(selected.title)
+        }
+        return selectionSubmenu(
+            title: L("筛选", "Filter"),
+            symbolName: filterSymbolName,
+            selectedTitle: summaries.isEmpty ? L("全部", "All") : summaries.joined(separator: " · "),
+            [
+                .group(title: primaryTitle, primaryItems),
+                .group(
+                    title: L("服务器", "Server"),
+                    serverFilterElements(servers: servers, selectedServerId: selectedServerId, onSelectServer: onSelectServer)
+                ),
+            ]
         )
+    }
+
+    /// 对话与项目列表共用的状态筛选选项
+    static func statusFilterItems(
+        selected: ListStatusFilter,
+        onSelect: @escaping @MainActor (ListStatusFilter) -> Void
+    ) -> [MenuElement] {
+        ListStatusFilter.allCases.map { option in
+            MenuElement.action(
+                title: option.title,
+                icon: .systemImage(option.symbolName),
+                isChecked: option == selected
+            ) {
+                onSelect(option)
+            }
+        }
     }
 }
 
@@ -183,7 +281,7 @@ public enum HomeListEmptyState: Equatable, Sendable {
     public var description: String {
         switch self {
         case .filteredChats, .filteredProjects:
-            L("切换筛选查看其他服务端", "Switch filter to view other servers")
+            L("调整筛选条件查看其他内容", "Adjust the filters to see more")
         case .emptyChats:
             #if os(iOS)
             L("点右上角 + 新建一个 Bot", "Tap + at the top to create a Bot")

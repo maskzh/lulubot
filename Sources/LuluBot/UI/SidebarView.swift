@@ -252,11 +252,11 @@ struct MacSidebarPane: View {
     private var isMoreFilterActive: Bool {
         switch state.mainNavigation.section {
         case .projects:
-            return state.activeServerFilterId != nil
+            return state.activeServerFilterId != nil || state.clientPreferences.projectFilter != .all
         case .artifacts:
             return state.activeServerFilterId != nil || state.artifactModel.selectedKind != .all
         case .chats:
-            return false
+            return state.activeServerFilterId != nil || state.clientPreferences.conversationFilter != .all
         }
     }
 
@@ -271,14 +271,16 @@ struct MacSidebarPane: View {
         }
     }
 
-    /// 项目 / 制品「更多」菜单（排序与筛选统一收口，与 iOS 共用 ProjectMoreMenu / ArtifactMoreMenu）
+    /// 对话 / 项目 / 制品「更多」菜单（排序与筛选统一收口，与 iOS 共用 ListMoreMenu.model / ArtifactMoreMenu）
     private func presentMoreMenu() {
         let model: MenuModel
         switch state.mainNavigation.section {
         case .projects:
-            model = ProjectMoreMenu.model(
+            model = ListMoreMenu.model(
                 selectedSort: state.clientPreferences.projectSortOrder,
                 onSelectSort: { state.setProjectSortOrder($0) },
+                selectedFilter: state.clientPreferences.projectFilter,
+                onSelectFilter: { state.setClientPreference(\.projectFilter, $0) },
                 servers: serverFilterItems,
                 selectedServerId: state.activeServerFilterId,
                 onSelectServer: { state.setServerFilter($0) }
@@ -286,6 +288,8 @@ struct MacSidebarPane: View {
         case .artifacts:
             let artifactModel = state.artifactModel
             model = ArtifactMoreMenu.model(
+                selectedLayout: state.clientPreferences.artifactLayout,
+                onSelectLayout: { state.setClientPreference(\.artifactLayout, $0) },
                 selectedSort: state.clientPreferences.artifactSortOrder,
                 onSelectSort: { state.setArtifactSortOrder($0) },
                 selectedKind: artifactModel.selectedKind,
@@ -296,7 +300,15 @@ struct MacSidebarPane: View {
                 onSelectServer: { state.setServerFilter($0) }
             )
         case .chats:
-            return
+            model = ListMoreMenu.model(
+                selectedSort: state.clientPreferences.conversationSortOrder,
+                onSelectSort: { state.setClientPreference(\.conversationSortOrder, $0) },
+                selectedFilter: state.clientPreferences.conversationFilter,
+                onSelectFilter: { state.setClientPreference(\.conversationFilter, $0) },
+                servers: serverFilterItems,
+                selectedServerId: state.activeServerFilterId,
+                onSelectServer: { state.setServerFilter($0) }
+            )
         }
         NativeMenuPresenter.present(model, from: moreMenuAnchor, placement: .belowTrailing)
     }
@@ -411,7 +423,7 @@ private struct SidebarHeader: View {
 
     var body: some View {
         VStack(spacing: DS.Spacing.md) {
-            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧为独立「+」与「搜索 + 更多」按钮组（对话页无「更多」，组内只有搜索）
+            // 顶部与红绿灯同行：左侧留出红绿灯安全区，右侧为独立「+」与「搜索 + 更多」按钮组（三个入口都有「更多」）
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 GlassEffectContainer(spacing: DS.Spacing.sm) {
@@ -422,9 +434,7 @@ private struct SidebarHeader: View {
                         }
                         HStack(spacing: 0) {
                             searchButton
-                            if section == .projects || section == .artifacts {
-                                moreButton
-                            }
+                            moreButton
                         }
                         .glassEffect(.regular.interactive(), in: .capsule)
                     }
@@ -437,7 +447,7 @@ private struct SidebarHeader: View {
         .padding(.horizontal, SidebarMetrics.horizontalPadding)
     }
 
-    /// 「更多」按钮（按钮组内，项目与制品入口显示，收口排序与筛选；存在激活筛选时品牌色高亮）
+    /// 「更多」按钮（按钮组内，收口排序与筛选；存在激活筛选时品牌色高亮）
     private var moreButton: some View {
         Button(action: onMoreAction) {
             Image(systemName: ListMoreMenu.symbolName)

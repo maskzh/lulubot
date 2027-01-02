@@ -26,15 +26,22 @@ extension AppState {
         homeFilter.activeServerId(in: sortedConnections)
     }
 
-    /// 受服务器筛选约束的跨服对话列表（置顶优先 + 最近活跃倒序）
+    /// 受服务器筛选、状态筛选与排序偏好约束的跨服对话列表（置顶优先）
     var filteredConversationItems: [ServerConversationItem<ConversationModels>] {
-        let visibleIds = Set(filteredConnections.map(\.id))
-        return sortedConversationItems.filter { visibleIds.contains($0.connection.id) }
+        homeFilter.activeConversationItems(
+            in: pool,
+            order: clientPreferences.conversationSortOrder,
+            filter: clientPreferences.conversationFilter
+        )
     }
 
     /// 受服务器筛选约束的活跃项目列表（与 iOS 共用 HomeFilterState + 统一排序）
     var filteredActiveProjectItems: [ServerProjectItem<ConversationModels>] {
-        homeFilter.activeProjectItems(in: pool, order: clientPreferences.projectSortOrder)
+        homeFilter.activeProjectItems(
+            in: pool,
+            order: clientPreferences.projectSortOrder,
+            filter: clientPreferences.projectFilter
+        )
     }
 
     /// 受服务器筛选约束的已归档项目列表

@@ -1233,7 +1233,7 @@ struct SidebarTableControllerTests {
             model.elements.map { element in
                 switch element.content {
                 case .action(let action): return action.title
-                case .submenu(let title, _, _): return title
+                case .submenu(let title, _, _, _): return title
                 case .separator: return "|"
                 case .group(let title, _): return title ?? ""
                 }
@@ -1548,7 +1548,7 @@ struct SidebarTableControllerTests {
         #expect(projectRowMenuSource.contains("MenuModel.sectioned([createSection, infoSection"))
 
         let macSidebarSource = try Self.codeLines("Sources/LuluBot/UI/SidebarView.swift")
-        #expect(macSidebarSource.contains("ProjectMoreMenu.model"))
+        #expect(macSidebarSource.contains("ListMoreMenu.model"))
         #expect(macSidebarSource.contains("ArtifactMoreMenu.model"))
         let iosToolbarSource = try Self.codeLines("Apps/iOS/LuluBotiOS/BotListToolbarBridge.swift")
         #expect(iosToolbarSource.contains("ListMoreMenu.symbolName"))

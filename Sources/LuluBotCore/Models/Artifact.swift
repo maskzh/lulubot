@@ -186,21 +186,29 @@ public struct ArtifactMeta: Codable, Equatable, Hashable, Sendable, Identifiable
     }
 }
 
-/// 制品卡片的时间与时长格式（今天 HH:mm / 昨天 HH:mm / 同年 MM-dd HH:mm / 跨年 yyyy-MM-dd）
+/// 制品卡片的时间与时长格式（今天 HH:mm / 昨天 / 7 天内星期几 / 同年 M/d / 跨年 yyyy/M/d）
 public enum ArtifactTimeFormat {
-    /// 今天与昨天的时间格式
+    /// 今天的时间格式
     private static let clockFormat = "HH:mm"
-    /// 同年非今昨的时间格式
-    private static let monthDayFormat = "MM-dd HH:mm"
-    /// 跨年的时间格式
-    private static let yearFormat = "yyyy-MM-dd"
+    /// 7 天内的星期格式
+    private static let weekdayFormat = "EEE"
+    /// 同年非近 7 天的日期格式
+    private static let monthDayFormat = "M/d"
+    /// 跨年的日期格式
+    private static let yearFormat = "yyyy/M/d"
+    /// 显示星期的天数窗口（含昨天之前、不含 7 天前）
+    private static let weekdayWindowDays = 7
 
     public static func shortStamp(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) {
-            return L("今天 ", "Today ") + format(date, pattern: clockFormat)
+            return format(date, pattern: clockFormat)
         }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
-            return L("昨天 ", "Yesterday ") + format(date, pattern: clockFormat)
+            return L("昨天", "Yesterday")
+        }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        if days > 0, days < weekdayWindowDays {
+            return format(date, pattern: weekdayFormat)
         }
         if calendar.component(.year, from: date) == calendar.component(.year, from: now) {
             return format(date, pattern: monthDayFormat)

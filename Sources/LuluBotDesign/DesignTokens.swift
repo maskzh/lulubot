@@ -255,6 +255,8 @@ public enum DS {
         #else
         public static let artifactCardMaxWidth: CGFloat = pt(300)
         #endif
+        /// 制品列表布局的缩略图边长（iOS 折算为 44pt，对标系统「文件」App）
+        public static let artifactListThumbSize: CGFloat = pt(36)
         /// 交互卡片里图表的绘图区高度
         public static let chartHeight: CGFloat = pt(180)
         /// 表单左侧固定标签列宽（IM 配置「状态」等短标签）
@@ -363,6 +365,12 @@ public enum DS {
         public static let sidebarSeparator: Color = divider
         /// 极淡分割线（卡片 Header 与正文之间、侧栏分割）：灰阶描边最浅一档
         public static let divider: Color = .primary.opacity(0.06)
+        /// 列表行分隔线：同系统列表分隔线（浅 / 深色自适应），比 `divider` 清晰，用于白底通栏列表行
+        #if canImport(UIKit)
+        public static let listSeparator = Color(uiColor: .separator)
+        #else
+        public static let listSeparator = Color(nsColor: .separatorColor)
+        #endif
         public static let controlBorder: Color = .primary.opacity(0.12)
         public static let hoverBorder: Color = .primary.opacity(0.22)
     }

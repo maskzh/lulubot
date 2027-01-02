@@ -77,7 +77,8 @@ public struct MenuAction {
 public struct MenuElement {
     public enum Content {
         case action(MenuAction)
-        case submenu(title: String, icon: MenuIcon?, elements: [MenuElement])
+        /// 子菜单；subtitle 在标题下方展示当前选中值（iOS 与 Mac 都用系统 subtitle 样式）
+        case submenu(title: String, icon: MenuIcon?, elements: [MenuElement], subtitle: String? = nil)
         case separator
         /// 分组：渲染器在组与组之间画分隔；标题只在支持分组标题的端显示
         case group(title: String?, elements: [MenuElement])
@@ -115,8 +116,13 @@ public struct MenuElement {
     }
 
     /// 子菜单
-    public static func submenu(title: String, icon: MenuIcon? = nil, elements: [MenuElement]) -> MenuElement {
-        MenuElement(.submenu(title: title, icon: icon, elements: elements))
+    public static func submenu(
+        title: String,
+        subtitle: String? = nil,
+        icon: MenuIcon? = nil,
+        elements: [MenuElement]
+    ) -> MenuElement {
+        MenuElement(.submenu(title: title, icon: icon, elements: elements, subtitle: subtitle))
     }
 
     /// 分隔线

@@ -312,6 +312,27 @@ struct ServerConnectionPoolTests {
         ])
     }
 
+    @Test("对话列表支持按名称、创建时间排序（置顶仍在前）与未读筛选")
+    func poolSortedConversationsByOrderAndFilter() throws {
+        let pool = makePool()
+        defer { pool.stopAll() }
+        pool.sync(addresses: [ServerIdentifier.local])
+        let local = try #require(pool.connection(for: ServerIdentifier.local))
+        let mirror = local.session.mirror
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let bots = [
+            Bot(id: "b1", name: "Charlie", agentId: "codex", workspacePath: "/tmp/1", createdAt: base.addingTimeInterval(10)),
+            Bot(id: "b2", name: "Alpha", agentId: "codex", workspacePath: "/tmp/2", createdAt: base.addingTimeInterval(30)),
+            Bot(id: "b3", name: "Bravo", agentId: "codex", workspacePath: "/tmp/3", createdAt: base.addingTimeInterval(20), isPinned: true),
+        ]
+        mirror.apply(.bots(bots))
+
+        #expect(pool.sortedConversations(order: .name).map(\.target.id) == ["b3", "b2", "b1"])
+        #expect(pool.sortedConversations(order: .createdAt).map(\.target.id) == ["b3", "b2", "b1"])
+        #expect(pool.sortedConversations(filter: .unread).isEmpty)
+        #expect(pool.sortedConversations(filter: .all).count == 3)
+    }
+
     @Test("服务器配置持久化在 LuluBotServerProfiles 并可往返读取")
     func serverProfileStoreRoundTrip() throws {
         let suite = "lulubot-profile-store-\(UUID().uuidString)"

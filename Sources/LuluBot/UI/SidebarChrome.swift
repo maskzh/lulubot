@@ -374,14 +374,12 @@ final class SidebarSearchNSSearchField: NSSearchField {
     }
 }
 
-/// 侧栏底部工具栏：左侧服务器状态 + 多服筛选，右侧快捷键与设置
+/// 侧栏底部工具栏：左侧服务器状态，右侧快捷键与设置
 struct SidebarFooter: View {
     @Bindable var state: AppState
     let onShowShortcuts: () -> Void
     let onOpenSettings: () -> Void
     let onOpenServerSettings: () -> Void
-
-    @State private var filterMenuAnchor = NativeMenuAnchorBox()
 
     var body: some View {
         let _ = state.clientPreferences.language
@@ -391,9 +389,6 @@ struct SidebarFooter: View {
                 .frame(height: DS.Stroke.thin)
             HStack(spacing: DS.Spacing.xs) {
                 serverStatusButton
-                if state.isMultiServer {
-                    filterButton
-                }
                 Spacer(minLength: DS.Spacing.xs)
                 footerIconButton(
                     symbol: "keyboard",
@@ -437,40 +432,6 @@ struct SidebarFooter: View {
             )
         }
         return (.cloud, ServerConnectionStatus(connections: connections), L("服务器", "Servers"))
-    }
-
-    /// 多服筛选按钮：弹出服务器筛选菜单联动共享 homeFilter，激活态品牌色
-    private var filterButton: some View {
-        let isActive = state.activeServerFilterId != nil
-        return Button {
-            NativeMenuPresenter.present(filterMenu(), from: filterMenuAnchor, placement: .aboveLeading)
-        } label: {
-            Image(systemName: "line.3.horizontal.decrease")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(isActive ? AnyShapeStyle(BrandTheme.accent) : AnyShapeStyle(.secondary))
-                .frame(width: SidebarMetrics.footerButtonSize, height: SidebarMetrics.footerButtonSize)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .hoverIconButton()
-        .nativeMenuAnchor(filterMenuAnchor)
-        .accessibilityLabel(L("筛选服务器", "Filter Servers"))
-        .help(L("筛选服务器", "Filter Servers"))
-    }
-
-    private func filterMenu() -> MenuModel {
-        let servers = state.sortedConnections.map { connection in
-            ServerFilterMenuItem(
-                id: connection.id,
-                title: state.serverTitle(for: connection.id),
-                symbolName: state.serverIcon(for: connection.id).symbolName
-            )
-        }
-        return ListMoreMenu.serverFilterMenu(
-            servers: servers,
-            selectedServerId: state.activeServerFilterId,
-            onSelectServer: { state.setServerFilter($0) }
-        )
     }
 
     private func footerIconButton(

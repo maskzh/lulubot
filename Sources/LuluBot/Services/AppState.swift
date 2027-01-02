@@ -611,6 +611,13 @@ final class AppState {
         applyRenderSettings(next)
     }
 
+    /// 按字段路径更新单个本地偏好（列表排序与筛选共用）
+    func setClientPreference<Value>(_ keyPath: WritableKeyPath<ClientPreferences, Value>, _ value: Value) {
+        var updated = clientPreferences
+        updated[keyPath: keyPath] = value
+        updateClientPreferences(updated)
+    }
+
     /// 更新服务端设置：先改对应连接的本地镜像，设置界面立即生效
     func updateServerSettings(_ settings: ServerSettings, on connection: MacConnection? = nil) {
         let target = connection ?? localConnection

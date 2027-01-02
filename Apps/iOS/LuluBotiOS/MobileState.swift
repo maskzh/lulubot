@@ -293,10 +293,18 @@ final class MobileState {
     }
 
     /// 切换项目列表排序方式并持久化到本地偏好
-    func setProjectSortOrder(_ order: ProjectSortOrder) {
+    func setProjectSortOrder(_ order: ListSortOrder) {
         guard clientPreferences.projectSortOrder != order else { return }
         var updated = clientPreferences
         updated.projectSortOrder = order
+        clientPreferences = updated
+        preferencesStore.save(updated)
+    }
+
+    /// 按字段路径更新单个本地偏好（列表排序与筛选共用）
+    func setClientPreference<Value>(_ keyPath: WritableKeyPath<ClientPreferences, Value>, _ value: Value) {
+        var updated = clientPreferences
+        updated[keyPath: keyPath] = value
         clientPreferences = updated
         preferencesStore.save(updated)
     }

@@ -177,7 +177,7 @@ public final class ArtifactModel<Models: ServerConversationModels> {
                 )
             }
         }
-        let mappedOrder: ProjectSortOrder = switch sortOrder {
+        let mappedOrder: ListSortOrder = switch sortOrder {
         case .recentUpdated: .recentActivity
         case .createdAt: .createdAt
         case .name: .name

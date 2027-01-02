@@ -2,45 +2,13 @@ import LuluBotClient
 import LuluBotCore
 import SwiftUI
 
-/// 项目列表「更多」菜单（Mac 与 iOS 共用：排序方式 + 多服服务器筛选）
-@MainActor
-public enum ProjectMoreMenu {
-    /// 构建项目页「更多」菜单
-    public static func model(
-        selectedSort: ProjectSortOrder,
-        onSelectSort: @escaping @MainActor (ProjectSortOrder) -> Void,
-        servers: [ServerFilterMenuItem] = [],
-        selectedServerId: String? = nil,
-        onSelectServer: @escaping @MainActor (String?) -> Void = { _ in }
-    ) -> MenuModel {
-        let sortItems = ProjectSortOrder.allCases.map { order in
-            MenuElement.action(
-                title: order.title,
-                icon: .systemImage(order.symbolName),
-                isChecked: order == selectedSort
-            ) {
-                onSelectSort(order)
-            }
-        }
-        var elements: [MenuElement] = [
-            .group(title: L("排序方式", "Sort By"), sortItems)
-        ]
-        if let serverGroup = ListMoreMenu.serverFilterGroup(
-            servers: servers,
-            selectedServerId: selectedServerId,
-            onSelectServer: onSelectServer
-        ) {
-            elements.append(serverGroup)
-        }
-        return MenuModel(elements: elements)
-    }
-}
-
-/// 制品列表「更多」菜单（Mac 与 iOS 共用：类型筛选 + 排序方式 + 多服服务器筛选）
+/// 制品列表「更多」菜单（Mac 与 iOS 共用：网格 / 列表 + 筛选（类型 + 多服时的服务器）+ 排序方式）
 @MainActor
 public enum ArtifactMoreMenu {
     /// 构建制品页「更多」菜单
     public static func model(
+        selectedLayout: ArtifactLayout,
+        onSelectLayout: @escaping @MainActor (ArtifactLayout) -> Void,
         selectedSort: ArtifactSortOrder,
         onSelectSort: @escaping @MainActor (ArtifactSortOrder) -> Void,
         selectedKind: ArtifactKindFilter,
@@ -68,18 +36,32 @@ public enum ArtifactMoreMenu {
                 onSelectKind(option)
             }
         }
-        var elements: [MenuElement] = [
-            .group(title: L("类型", "Type"), kindItems),
-            .group(title: L("排序方式", "Sort By"), sortItems),
-        ]
-        if let serverGroup = ListMoreMenu.serverFilterGroup(
-            servers: servers,
-            selectedServerId: selectedServerId,
-            onSelectServer: onSelectServer
-        ) {
-            elements.append(serverGroup)
+        let layoutItems = ArtifactLayout.allCases.map { layout in
+            MenuElement.action(
+                title: layout.title,
+                icon: .systemImage(layout.symbolName),
+                isChecked: layout == selectedLayout
+            ) {
+                onSelectLayout(layout)
+            }
         }
-        return MenuModel(elements: elements)
+        let elements: [MenuElement] = [
+            ListMoreMenu.filterSubmenu(
+                primaryTitle: L("类型", "Type"),
+                primaryItems: kindItems,
+                primarySummary: selectedKind == .all ? nil : selectedKind.title,
+                servers: servers,
+                selectedServerId: selectedServerId,
+                onSelectServer: onSelectServer
+            ),
+            ListMoreMenu.selectionSubmenu(
+                title: L("排序方式", "Sort By"),
+                symbolName: ListMoreMenu.sortSymbolName,
+                selectedTitle: selectedSort.title,
+                sortItems
+            ),
+        ]
+        return MenuModel.sectioned([layoutItems, elements])
     }
 }
 

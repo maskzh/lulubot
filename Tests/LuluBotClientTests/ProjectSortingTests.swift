@@ -23,7 +23,7 @@ struct ProjectSortingTests {
         )
     }
 
-    private func sort(_ items: [Item], order: ProjectSortOrder) -> [String] {
+    private func sort(_ items: [Item], order: ListSortOrder) -> [String] {
         ProjectSorting.sort(items, order: order) { item in
             ProjectSorting.SortKey(
                 id: item.id,
@@ -161,44 +161,88 @@ struct ProjectSortingTests {
     }
 
     @MainActor
-    @Test("ProjectMoreMenu 与 ArtifactMoreMenu 单服不展示服务器分组、多服附带服务器分组")
-    func sharedMoreMenusStructure() {
+    @Test("更多菜单的服务器收进筛选子菜单：单服无服务器分组，多服附带分组，副标题汇总激活条件")
+    func serversLiveInsideFilterSubmenu() {
         let singleServer = [ServerFilterMenuItem(id: "local", title: "本机", symbolName: "laptopcomputer")]
         let multiServers = [
             ServerFilterMenuItem(id: "local", title: "本机", symbolName: "laptopcomputer"),
             ServerFilterMenuItem(id: "remote", title: "云端", symbolName: "server.rack"),
         ]
 
-        let projectSingle = ProjectMoreMenu.model(selectedSort: .recentActivity, onSelectSort: { _ in }, servers: singleServer)
-        #expect(projectSingle.elements.count == 1)
-        let projectMulti = ProjectMoreMenu.model(selectedSort: .name, onSelectSort: { _ in }, servers: multiServers, selectedServerId: "remote")
-        #expect(projectMulti.elements.count == 2)
+        // 取筛选子菜单的副标题与子元素个数
+        func filterInfo(_ model: MenuModel) -> (subtitle: String?, childCount: Int)? {
+            for element in model.elements {
+                if case .submenu(let title, _, let children, let subtitle) = element.content, title == L("筛选", "Filter") {
+                    return (subtitle, children.count)
+                }
+            }
+            return nil
+        }
 
-        let artifactSingle = ArtifactMoreMenu.model(
-            selectedSort: .recentUpdated, onSelectSort: { _ in },
-            selectedKind: .all, countForKind: { _ in 0 }, onSelectKind: { _ in },
-            servers: singleServer
-        )
-        #expect(artifactSingle.elements.count == 2)
+        let single = ListMoreMenu.model(selectedSort: .recentActivity, onSelectSort: { _ in }, selectedFilter: .all, onSelectFilter: { _ in }, servers: singleServer)
+        #expect(single.elements.count == 2)
+        #expect(filterInfo(single)?.subtitle == L("全部", "All"))
+        #expect(filterInfo(single)?.childCount == ListStatusFilter.allCases.count)
+
+        let multi = ListMoreMenu.model(selectedSort: .name, onSelectSort: { _ in }, selectedFilter: .unread, onSelectFilter: { _ in }, servers: multiServers, selectedServerId: "remote")
+        #expect(multi.elements.count == 2)
+        #expect(filterInfo(multi)?.subtitle == "\(ListStatusFilter.unread.title) · 云端")
+        #expect(filterInfo(multi)?.childCount == 2)
+
+        // 制品：展示方式两项 + 分隔线 + 筛选与排序两个子菜单，服务器不再单独成项
         let artifactMulti = ArtifactMoreMenu.model(
+            selectedLayout: .grid, onSelectLayout: { _ in },
             selectedSort: .createdAt, onSelectSort: { _ in },
-            selectedKind: .web, countForKind: { _ in 1 }, onSelectKind: { _ in },
+            selectedKind: .all, countForKind: { _ in 1 }, onSelectKind: { _ in },
             servers: multiServers, selectedServerId: "local"
         )
-        #expect(artifactMulti.elements.count == 3)
+        #expect(artifactMulti.elements.count == 5)
+        #expect(filterInfo(artifactMulti)?.subtitle == "本机")
+    }
+
+    @Test("ListStatusFilter 按未读、工作中、等你处理判定，全部恒为真")
+    func statusFilterMatches() {
+        #expect(ListStatusFilter.all.matches(unreadCount: 0, isWorking: false, isWaiting: false))
+        #expect(ListStatusFilter.unread.matches(unreadCount: 2, isWorking: false, isWaiting: false))
+        #expect(!ListStatusFilter.unread.matches(unreadCount: 0, isWorking: true, isWaiting: true))
+        #expect(ListStatusFilter.working.matches(unreadCount: 0, isWorking: true, isWaiting: false))
+        #expect(!ListStatusFilter.working.matches(unreadCount: 3, isWorking: false, isWaiting: true))
+        #expect(ListStatusFilter.waiting.matches(unreadCount: 0, isWorking: false, isWaiting: true))
+    }
+
+    @Test("ClientPreferences 缺失对话排序与筛选字段时取默认值，写入后完整往返")
+    func conversationPreferencesRoundTrip() throws {
+        let legacy = try JSONDecoder().decode(ClientPreferences.self, from: Data(#"{"language":"en"}"#.utf8))
+        #expect(legacy.conversationSortOrder == .recentActivity)
+        #expect(legacy.conversationFilter == .all)
+        #expect(legacy.projectFilter == .all)
+        #expect(legacy.artifactLayout == .grid)
+
+        var prefs = ClientPreferences()
+        prefs.conversationSortOrder = .name
+        prefs.conversationFilter = .waiting
+        prefs.projectFilter = .unread
+        prefs.artifactLayout = .list
+        let decoded = try JSONDecoder().decode(ClientPreferences.self, from: JSONEncoder().encode(prefs))
+        #expect(decoded.conversationSortOrder == .name)
+        #expect(decoded.conversationFilter == .waiting)
+        #expect(decoded.projectFilter == .unread)
+        #expect(decoded.artifactLayout == .list)
     }
 
     @MainActor
-    @Test("ArtifactMoreMenu 类型筛选分组排在排序方式之前")
+    @Test("ArtifactMoreMenu 筛选子菜单排在排序方式之前，副标题展示当前选中值")
     func artifactMoreMenuPutsTypeFirst() {
         let menu = ArtifactMoreMenu.model(
+            selectedLayout: .grid, onSelectLayout: { _ in },
             selectedSort: .recentUpdated, onSelectSort: { _ in },
             selectedKind: .all, countForKind: { _ in 0 }, onSelectKind: { _ in }
         )
-        let titles = menu.elements.compactMap { element -> String? in
-            if case .group(let title, _) = element.content { return title }
+        let submenus = menu.elements.compactMap { element -> (String, String?)? in
+            if case .submenu(let title, _, _, let subtitle) = element.content { return (title, subtitle) }
             return nil
         }
-        #expect(titles == [L("类型", "Type"), L("排序方式", "Sort By")])
+        #expect(submenus.map(\.0) == [L("筛选", "Filter"), L("排序方式", "Sort By")])
+        #expect(submenus.map(\.1) == [ArtifactKindFilter.all.title, ArtifactSortOrder.recentUpdated.title])
     }
 }

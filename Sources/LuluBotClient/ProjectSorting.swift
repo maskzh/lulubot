@@ -21,7 +21,7 @@ public enum ProjectSorting {
     /// 按指定排序方式对项目列表排序
     public static func sort<T>(
         _ items: [T],
-        order: ProjectSortOrder,
+        order: ListSortOrder,
         key: (T) -> SortKey
     ) -> [T] {
         let entries = items.map { (item: $0, key: key($0)) }

@@ -188,11 +188,16 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
     }
 
     /// 跨服活跃项目（Mac 与 iOS 共用排序：最近活跃 / 创建时间 / 名称）
-    public func sortedActiveProjectItems(order: ProjectSortOrder) -> [ServerProjectItem<Models>] {
+    public func sortedActiveProjectItems(order: ListSortOrder, filter: ListStatusFilter = .all) -> [ServerProjectItem<Models>] {
         let entries = connections.flatMap { connection -> [(item: ServerProjectItem<Models>, latest: Date?)] in
             let mirror = connection.session.mirror
             return mirror.activeProjects.compactMap { project in
-                guard let overview = mirror.projectOverview(projectId: project.id) else { return nil }
+                guard let overview = mirror.projectOverview(projectId: project.id),
+                      filter.matches(
+                          unreadCount: overview.unreadCount,
+                          isWorking: overview.isBusy,
+                          isWaiting: overview.hasWaitingConfirmation
+                      ) else { return nil }
                 let latest = mirror.projectThreads(projectId: project.id).map(\.lastActiveAt).max()
                 return (ServerProjectItem(connection: connection, project: project, overview: overview), latest)
             }
@@ -224,8 +229,11 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
         }
     }
 
-    /// 跨服会话列表（Mac 与 iOS 共用）：置顶优先，组内按最近更新时间倒序，无消息或同时间保持原顺序
-    public func sortedConversations() -> [ServerConversationItem<Models>] {
+    /// 跨服会话列表（Mac 与 iOS 共用）：置顶优先，组内按所选排序；默认按最近更新时间倒序，无消息或同时间保持原顺序
+    public func sortedConversations(
+        order: ListSortOrder = .recentActivity,
+        filter: ListStatusFilter = .all
+    ) -> [ServerConversationItem<Models>] {
         let items = connections.flatMap { connection -> [ServerConversationItem<Models>] in
             let mirror = connection.session.mirror
             return mirror.railIds.compactMap(mirror.target(for:)).map { target in
@@ -235,12 +243,32 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
                     target: target
                 )
             }
+        }.filter { item in
+            let mirror = item.connection.session.mirror
+            let state = mirror.status(of: item.target.bot).state
+            return filter.matches(
+                unreadCount: mirror.unreadCount(forBot: item.target.bot),
+                isWorking: state == .working || state == .running,
+                isWaiting: state == .blocked
+            )
         }
-        return EngineMirror.sortConversations(
-            items,
-            isPinned: { $0.connection.session.mirror.isPinned($0.target.id) },
-            lastActivity: { $0.connection.session.mirror.lastActivity(forBot: $0.target.bot) }
-        )
+        let isPinned: (ServerConversationItem<Models>) -> Bool = { $0.connection.session.mirror.isPinned($0.target.id) }
+        let lastActivity: (ServerConversationItem<Models>) -> Date? = {
+            $0.connection.session.mirror.lastActivity(forBot: $0.target.bot)
+        }
+        if order == .recentActivity {
+            return EngineMirror.sortConversations(items, isPinned: isPinned, lastActivity: lastActivity)
+        }
+        // 非最近活跃排序：置顶仍在前，两组内各自按所选排序
+        let sorted = ProjectSorting.sort(items, order: order) { item in
+            ProjectSorting.SortKey(
+                id: item.ref.compositeKey,
+                name: item.target.name,
+                createdAt: item.target.bot.createdAt,
+                lastActiveAt: lastActivity(item)
+            )
+        }
+        return sorted.filter(isPinned) + sorted.filter { !isPinned($0) }
     }
 
     /// 停掉并清空全部连接

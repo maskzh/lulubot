@@ -5,15 +5,13 @@ import SwiftUI
 import UIKit
 
 /// 制品页内容：双列卡片网格展示网页 / 图片 / 视频及扩展类型，支持预览、长按菜单与删除；
-/// 根页位于首页「制品」Tab，类型筛选与服务器筛选合并进右上角「服务器 + 筛选」原生菜单，底部不挂工具栏
+/// 根页位于首页「制品」Tab，类型筛选与服务器筛选合并进右上角「更多」原生菜单的「筛选」子菜单，底部不挂工具栏
 struct ArtifactsView: View {
     /// 双列卡片网格列定义
     private static let columns = [
         GridItem(.flexible(), spacing: DS.Spacing.lg, alignment: .top),
         GridItem(.flexible(), spacing: DS.Spacing.lg, alignment: .top),
     ]
-    /// 加载中骨架卡片数量
-    private static let skeletonCount = 6
 
     @Bindable var state: MobileState
     @Bindable var filter: HomeFilterState
@@ -103,36 +101,38 @@ struct ArtifactsView: View {
     // MARK: - 网格与骨架
 
     private func contentGrid(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
-        LazyVGrid(columns: Self.columns, spacing: DS.Spacing.lg) {
+        let layout = state.clientPreferences.artifactLayout
+        return ArtifactLayoutContainer(layout: layout, columns: Self.columns) {
             ForEach(entries) { entry in
                 Button {
                     open(entry)
                 } label: {
                     ArtifactCard(
                         entry: entry,
-                        showsBotName: model.showsBotName
+                        showsBotName: model.showsBotName,
+                        layout: layout,
+                        showsSeparator: entry.id != entries.last?.id
                     )
                 }
-                .buttonStyle(.plain)
-                .nativeContextActions(cornerRadius: DS.Radius.xl) {
+                .buttonStyle(ArtifactEntryButtonStyle(layout: layout))
+                .nativeContextActions(cornerRadius: layout == .list ? 0 : DS.Radius.xl) {
                     contextMenu(for: entry)
                 }
             }
         }
-        .padding(.horizontal, DS.Spacing.xxl)
+        .modifier(ArtifactContentInsets(layout: layout))
         .padding(.top, DS.Spacing.xl)
-        .padding(.bottom, DS.Spacing.xxxl)
     }
 
     private var skeletonGrid: some View {
-        LazyVGrid(columns: Self.columns, spacing: DS.Spacing.lg) {
-            ForEach(0..<Self.skeletonCount, id: \.self) { _ in
-                ArtifactSkeletonCard()
+        let layout = state.clientPreferences.artifactLayout
+        return ArtifactLayoutContainer(layout: layout, columns: Self.columns) {
+            ForEach(0..<ArtifactSkeletonCard.count(for: layout), id: \.self) { _ in
+                ArtifactSkeletonCard(layout: layout)
             }
         }
-        .padding(.horizontal, DS.Spacing.xxl)
+        .modifier(ArtifactContentInsets(layout: layout))
         .padding(.top, DS.Spacing.xl)
-        .padding(.bottom, DS.Spacing.xxxl)
         .redacted(reason: .placeholder)
         .allowsHitTesting(false)
     }

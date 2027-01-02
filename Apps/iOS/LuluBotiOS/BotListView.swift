@@ -79,9 +79,13 @@ struct BotListView: View {
     }
 
     private var entries: [ListEntry] {
-        // 置顶优先 + 按最近更新时间倒序跨服混排（与 Mac 共用连接池内的统一排序实现），再按服务器筛选；只含长期 Bot
-        let visibleIds = Set(filteredConnections.map(\.id))
-        return state.pool.sortedConversations().filter { visibleIds.contains($0.connection.id) }.map { item in
+        // 置顶优先 + 按所选排序与状态筛选跨服混排（与 Mac 共用连接池内的统一实现），再按服务器筛选；只含长期 Bot
+        let items = filter.activeConversationItems(
+            in: state.pool,
+            order: state.clientPreferences.conversationSortOrder,
+            filter: state.clientPreferences.conversationFilter
+        )
+        return items.map { item in
             ListEntry(id: item.ref.compositeKey, ref: item.ref, connection: item.connection, target: item.target)
         }
     }
@@ -115,19 +119,18 @@ struct BotListView: View {
                 status: toolbarStatus,
                 showsCreate: true,
                 canCreate: canCreate,
-                showsFilter: section == .chats && isMultiServer,
-                isFilterActive: activeServerFilterId != nil,
                 onOpenSettings: onOpenSettings,
                 createAction: projectCreateAction,
                 createAccessibilityLabel: section == .projects
                     ? L("新建项目", "New Project")
                     : L("新建 Bot", "New Bot"),
                 createMenu: toolbarCreateMenu,
-                filterMenu: toolbarFilterMenu,
                 showsServerStatus: section == .chats,
-                showsMore: section == .projects,
-                isMoreActive: activeServerFilterId != nil,
-                moreMenu: section == .projects ? toolbarProjectMoreMenu : nil
+                showsMore: true,
+                isMoreActive: section == .projects
+                    ? activeServerFilterId != nil || state.clientPreferences.projectFilter != .all
+                    : activeServerFilterId != nil || state.clientPreferences.conversationFilter != .all,
+                moreMenu: toolbarMoreMenu
             )
             .allowsHitTesting(false)
         )
@@ -338,11 +341,15 @@ struct BotListView: View {
     }
 
     private func filteredProjectItems() -> [ServerProjectItem<ConversationModels>] {
-        filter.activeProjectItems(in: state.pool, order: state.clientPreferences.projectSortOrder)
+        filter.activeProjectItems(
+            in: state.pool,
+            order: state.clientPreferences.projectSortOrder,
+            filter: state.clientPreferences.projectFilter
+        )
     }
 
-    /// 项目分区顶栏「更多」菜单（排序与多服筛选统一收口，与 Mac 侧栏共用 ProjectMoreMenu）
-    private func toolbarProjectMoreMenu() -> MenuModel {
+    /// 对话 / 项目分区顶栏「更多」菜单（筛选含状态与服务器，另有排序方式，与 Mac 侧栏共用 ListMoreMenu.model）
+    private func toolbarMoreMenu() -> MenuModel {
         let servers = connections.map { connection in
             ServerFilterMenuItem(
                 id: connection.id,
@@ -350,9 +357,12 @@ struct BotListView: View {
                 symbolName: state.icon(for: connection.address).symbolName
             )
         }
-        return ProjectMoreMenu.model(
-            selectedSort: state.clientPreferences.projectSortOrder,
-            onSelectSort: { state.setProjectSortOrder($0) },
+        let isProjects = section == .projects
+        return ListMoreMenu.model(
+            selectedSort: isProjects ? state.clientPreferences.projectSortOrder : state.clientPreferences.conversationSortOrder,
+            onSelectSort: { isProjects ? state.setProjectSortOrder($0) : state.setClientPreference(\.conversationSortOrder, $0) },
+            selectedFilter: isProjects ? state.clientPreferences.projectFilter : state.clientPreferences.conversationFilter,
+            onSelectFilter: { isProjects ? state.setClientPreference(\.projectFilter, $0) : state.setClientPreference(\.conversationFilter, $0) },
             servers: servers,
             selectedServerId: activeServerFilterId,
             onSelectServer: { filter.selectedServerId = $0 }
@@ -391,7 +401,7 @@ struct BotListView: View {
 
     @ViewBuilder
     private func projectEmptyOverlay() -> some View {
-        if activeServerFilterId != nil {
+        if activeServerFilterId != nil || state.clientPreferences.projectFilter != .all {
             emptyStateView(.filteredProjects)
         } else if !connections.isEmpty && connections.allSatisfy({ $0.session.mirror.hasLoadedSnapshot }) {
             emptyStateView(.emptyProjects)
@@ -451,7 +461,7 @@ struct BotListView: View {
     @ViewBuilder
     private func listOverlay(isEmpty: Bool) -> some View {
         if isEmpty {
-            if activeServerFilterId != nil {
+            if activeServerFilterId != nil || state.clientPreferences.conversationFilter != .all {
                 emptyStateView(.filteredChats)
             } else if !connections.isEmpty && connections.allSatisfy({ $0.session.mirror.hasLoadedSnapshot }) {
                 emptyStateView(.emptyChats)
@@ -459,22 +469,6 @@ struct BotListView: View {
                 connectionPlaceholder(for: connection)
             }
         }
-    }
-
-    /// 顶栏筛选菜单：「全部」加每台服务器（与搜索 Tab、Mac 侧栏共用 `ListMoreMenu.serverFilterMenu`）
-    private func toolbarFilterMenu() -> MenuModel {
-        let servers = connections.map { connection in
-            ServerFilterMenuItem(
-                id: connection.id,
-                title: state.serverTitle(for: connection.id),
-                symbolName: state.icon(for: connection.address).symbolName
-            )
-        }
-        return ListMoreMenu.serverFilterMenu(
-            servers: servers,
-            selectedServerId: activeServerFilterId,
-            onSelectServer: { filter.selectedServerId = $0 }
-        )
     }
 
     /// 顶栏「+」菜单：遵循当前服务器筛选，对话分区列新建 Bot，项目分区列「新建项目」

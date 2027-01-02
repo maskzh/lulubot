@@ -198,7 +198,7 @@
 | `NoticeBanner` | 卡片内的提示条 |
 | `BlockedPromptCard` / `BlockedPromptDock` | 等待处理浮层：选项行用 `subtleFill` |
 | `InlineA2UISurfaceCard` | A2UI 交互卡片：`blockFill` 底 + `subtleBorder` + `divider` 分割；状态角标无描边（「已提交」`accent` + `subtleTintFill`，其余 `.secondary` + `infoBadgeFill`）；校验错误用 `StatusColor.error` |
-| `MediaCards` / `ArtifactCards` | 媒体 / 文件 / 制品卡片：默认 `subtleBorder`，悬停 `hoverBorder`，占位 `placeholderFill`，压图文字用 `mediaScrim` |
+| `MediaCards` / `ArtifactCards` | 媒体 / 文件 / 制品卡片：默认 `subtleBorder`，悬停 `hoverBorder`，占位 `placeholderFill`，压图文字用 `mediaScrim`；制品有网格与列表两种布局（`ArtifactCard(layout:)`，列表为通栏行：`DS.Layout.artifactListThumbSize` 缩略图（iOS 44pt，`Radius.xs` + 发丝边框，图上不放任何角标）+ 单行 `.body` 标题 + `.footnote` 副标题「类型[ · v版本] · 时长或大小 · 时间 · Bot」，行间 `DS.Stroke.listSeparator` 发丝分隔线（从文字起点到右缘，末行不画），按下整行 `pressedFill`，右侧不放元素） |
 | `MentionMenuView` | `@` 菜单，唯一保留的自绘浮层（同心圆角 + `menuHighlightFill`） |
 | `BotSessionHeader` / `GroupSessionHeader` | 顶部 Liquid Glass 胶囊会话标题 |
 | `ReplyActionBar` | 回复操作栏：Mac 悬停时出现；iOS 改为长按菜单 |
