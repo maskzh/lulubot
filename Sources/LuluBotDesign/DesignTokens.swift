@@ -533,8 +533,8 @@ public enum DS {
         public static let listMeta: Font = .subheadline
         /// 紧凑档标题（网格卡片、对话内卡片、搜索分组头）：比 listTitle 小一档，列宽窄或嵌在面板里时使用
         public static let compactTitle: Font = .subheadline.weight(.semibold)
-        /// 紧凑档元信息（卡片副标题、搜索时间、面板行状态）：比 listMeta 小一档，配 `.secondary`
-        public static let compactMeta: Font = .caption
+        /// 紧凑档元信息（卡片副标题、搜索时间、面板行状态）：比 listMeta 小一档（footnote），配 `.secondary`
+        public static let compactMeta: Font = .footnote
         /// 正文行距（Markdown、卡片正文、纯文本回复）
         public static let lineSpacing: CGFloat = pt(3)
         /// 代码块行距
