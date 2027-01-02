@@ -94,11 +94,10 @@ public struct ArtifactCard: View {
         ArtifactTimeFormat.shortStamp(meta.updatedAt)
     }
 
-    /// 副标题：网格为「时间 · Bot」；列表为「类型[ · v版本] · 时长或大小 · Bot」（时间在标题行右上角），窄屏截断时先丢 Bot 名
+    /// 副标题：网格为「时间 · Bot」；列表为「类型[ · v版本] · Bot」（时间在标题行右上角），窄屏截断时先丢 Bot 名
     private var subtitle: String {
         let parts: [String] = [
             isList ? kindWithVersion : nil,
-            isList ? detailText : nil,
             isList ? nil : timeText,
             showsBotName ? meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
         ].compactMap { $0 }.filter { !$0.isEmpty }
@@ -108,21 +107,6 @@ public struct ArtifactCard: View {
     /// 类型文案；存在多个版本时紧跟当前版本号
     private var kindWithVersion: String {
         meta.versions.count > 1 ? "\(presentation.kindLabel) · v\(meta.currentVersion)" : presentation.kindLabel
-    }
-
-    /// 列表副标题里的时长（视频）或文件大小（未知类型）；网页与图片没有这一项
-    private var detailText: String? {
-        guard let info = meta.currentVersionInfo else { return nil }
-        switch presentation {
-        case .video:
-            return info.durationMs.flatMap { $0 > 0 ? ArtifactTimeFormat.durationText($0) : nil }
-        case .file:
-            return info.totalBytes > 0
-                ? ByteCountFormatter.string(fromByteCount: Int64(info.totalBytes), countStyle: .file)
-                : nil
-        case .web, .image:
-            return nil
-        }
     }
 
     @ViewBuilder
@@ -474,7 +458,9 @@ public struct ArtifactEntryList: View {
                 }
             }
         }
-        .artifactListChrome()
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(DS.Surface.pageBackground)
     }
 
     private func separatorEdges(for entry: ArtifactEntry<ConversationModels>) -> VerticalEdge.Set {
@@ -483,79 +469,19 @@ public struct ArtifactEntryList: View {
     }
 }
 
-/// 列表形态的加载骨架（Mac 与 iOS 共用）：与正式行同排布的占位行，同样走原生 `List`
-public struct ArtifactSkeletonList: View {
+/// 加载中的骨架卡片
+public struct ArtifactSkeletonCard: View {
     public init() {}
 
     public var body: some View {
-        List {
-            ForEach(0..<ArtifactSkeletonCard.count(for: .list), id: \.self) { _ in
-                ArtifactSkeletonCard(layout: .list)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(DS.Surface.pageBackground)
-            }
-        }
-        .artifactListChrome()
-        .redacted(reason: .placeholder)
-        .allowsHitTesting(false)
-    }
-}
-
-private extension View {
-    /// 制品列表统一外观：`.plain` 通栏、隐藏系统滚动底、页面底色
-    func artifactListChrome() -> some View {
-        listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .background(DS.Surface.pageBackground)
-    }
-}
-
-/// 加载中的骨架卡片：网格为封面加两根条，列表为与正式行同排布的缩略图块加两根条
-public struct ArtifactSkeletonCard: View {
-    /// 网格骨架数量
-    private static let gridCount = 6
-    /// 列表骨架数量（一屏约能放这么多行）
-    private static let listCount = 10
-
-    public let layout: ArtifactLayout
-
-    public init(layout: ArtifactLayout = .grid) {
-        self.layout = layout
-    }
-
-    /// 指定布局下骨架卡片的数量
-    public static func count(for layout: ArtifactLayout) -> Int {
-        layout == .list ? listCount : gridCount
-    }
-
-    public var body: some View {
-        if layout == .list {
-            HStack(spacing: DS.Spacing.xl) {
-                RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
-                    .fill(DS.Surface.placeholderFill)
-                    .frame(width: DS.Layout.artifactListThumbSize, height: DS.Layout.artifactListThumbSize)
-                textBars
-                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, DS.Spacing.md)
-            .padding(.horizontal, DS.Spacing.xxl)
-        } else {
-            VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
-                    .fill(DS.Surface.placeholderFill)
-                    .aspectRatio(1, contentMode: .fit)
-                textBars
-            }
-        }
-    }
-
-    private var textBars: some View {
-        VStack(alignment: .leading, spacing: layout == .list ? DS.Spacing.xxs : DS.Spacing.md) {
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
+            RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
+                .fill(DS.Surface.placeholderFill)
+                .aspectRatio(1, contentMode: .fit)
             RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
                 .fill(DS.Surface.placeholderFill)
                 .frame(height: DS.FontSize.lg)
-                .frame(maxWidth: layout == .list ? DS.Layout.tableCellMinWidth : .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous)
                 .fill(DS.Surface.subtleFill)
                 .frame(width: DS.Layout.tableCellMinWidth / 2, height: DS.FontSize.xs)

@@ -12,6 +12,8 @@ struct ArtifactsView: View {
         GridItem(.flexible(), spacing: DS.Spacing.lg, alignment: .top),
         GridItem(.flexible(), spacing: DS.Spacing.lg, alignment: .top),
     ]
+    /// 加载中骨架卡片数量
+    private static let skeletonCount = 6
 
     @Bindable var state: MobileState
     @Bindable var filter: HomeFilterState
@@ -49,21 +51,26 @@ struct ArtifactsView: View {
     var body: some View {
         let entries = model.visibleEntries
         ZStack {
-            if state.clientPreferences.artifactLayout == .list {
-                listContent(entries)
-                    .scrollDismissesKeyboard(.immediately)
-                    .scrollEdgeEffectStyle(.soft, for: .top)
-            } else {
-                ScrollView {
-                    if model.isWaitingForSnapshot && model.allEntries.isEmpty {
-                        skeletonGrid
-                    } else if !entries.isEmpty {
-                        contentGrid(entries)
+            Group {
+                if state.clientPreferences.artifactLayout == .list {
+                    ArtifactEntryList(
+                        entries: entries,
+                        showsBotName: model.showsBotName,
+                        open: { open($0) },
+                        menu: { contextMenu(for: $0) }
+                    )
+                } else {
+                    ScrollView {
+                        if model.isWaitingForSnapshot && model.allEntries.isEmpty {
+                            skeletonGrid
+                        } else if !entries.isEmpty {
+                            contentGrid(entries)
+                        }
                     }
                 }
-                .scrollDismissesKeyboard(.immediately)
-                .scrollEdgeEffectStyle(.soft, for: .top)
             }
+            .scrollDismissesKeyboard(.immediately)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             if !model.isWaitingForSnapshot && entries.isEmpty {
                 emptyOverlay
             }
@@ -104,21 +111,7 @@ struct ArtifactsView: View {
         .artifactDeleteAlert(pendingDelete: $pendingDelete)
     }
 
-    // MARK: - 列表、网格与骨架
-
-    @ViewBuilder
-    private func listContent(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
-        if model.isWaitingForSnapshot && model.allEntries.isEmpty {
-            ArtifactSkeletonList()
-        } else {
-            ArtifactEntryList(
-                entries: entries,
-                showsBotName: model.showsBotName,
-                open: { open($0) },
-                menu: { contextMenu(for: $0) }
-            )
-        }
-    }
+    // MARK: - 网格与骨架
 
     private func contentGrid(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
         LazyVGrid(columns: Self.columns, spacing: DS.Spacing.lg) {
@@ -126,7 +119,10 @@ struct ArtifactsView: View {
                 Button {
                     open(entry)
                 } label: {
-                    ArtifactCard(entry: entry, showsBotName: model.showsBotName)
+                    ArtifactCard(
+                        entry: entry,
+                        showsBotName: model.showsBotName
+                    )
                 }
                 .buttonStyle(.plain)
                 .nativeContextActions(cornerRadius: DS.Radius.xl) {
@@ -141,7 +137,7 @@ struct ArtifactsView: View {
 
     private var skeletonGrid: some View {
         LazyVGrid(columns: Self.columns, spacing: DS.Spacing.lg) {
-            ForEach(0..<ArtifactSkeletonCard.count(for: .grid), id: \.self) { _ in
+            ForEach(0..<Self.skeletonCount, id: \.self) { _ in
                 ArtifactSkeletonCard()
             }
         }

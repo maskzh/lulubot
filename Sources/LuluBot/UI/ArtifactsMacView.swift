@@ -9,6 +9,8 @@ import SwiftUI
 struct ArtifactsMacView: View {
     /// 卡片最小宽度（窗口宽度变化时自动决定列数）
     private static let cardMinWidth: CGFloat = 190
+    /// 加载中骨架卡片数量
+    private static let skeletonCount = 6
     /// 滚动区顶部留白：让出标题栏原生拖动区域，同时保持第一行卡片不贴顶（与聊天页顶部渐隐区同高）
     private static let scrollTopInset: CGFloat = WindowLayout.topFadeHeight
 
@@ -28,7 +30,12 @@ struct ArtifactsMacView: View {
         ZStack {
             Group {
                 if state.clientPreferences.artifactLayout == .list {
-                    listContent(entries)
+                    ArtifactEntryList(
+                        entries: entries,
+                        showsBotName: model.showsBotName,
+                        open: { open($0) },
+                        menu: { contextMenu(for: $0) }
+                    )
                 } else {
                     ScrollView {
                         if model.isWaitingForSnapshot && model.allEntries.isEmpty {
@@ -67,21 +74,7 @@ struct ArtifactsMacView: View {
         }
     }
 
-    // MARK: - 列表、网格与骨架
-
-    @ViewBuilder
-    private func listContent(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
-        if model.isWaitingForSnapshot && model.allEntries.isEmpty {
-            ArtifactSkeletonList()
-        } else {
-            ArtifactEntryList(
-                entries: entries,
-                showsBotName: model.showsBotName,
-                open: { open($0) },
-                menu: { contextMenu(for: $0) }
-            )
-        }
-    }
+    // MARK: - 网格与骨架
 
     private func contentGrid(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
         LazyVGrid(columns: columns, spacing: DS.Spacing.lg) {
@@ -89,7 +82,10 @@ struct ArtifactsMacView: View {
                 Button {
                     open(entry)
                 } label: {
-                    ArtifactCard(entry: entry, showsBotName: model.showsBotName)
+                    ArtifactCard(
+                        entry: entry,
+                        showsBotName: model.showsBotName
+                    )
                 }
                 .buttonStyle(.plain)
                 .nativeContextActions(cornerRadius: DS.Radius.xl) {
@@ -103,7 +99,7 @@ struct ArtifactsMacView: View {
 
     private var skeletonGrid: some View {
         LazyVGrid(columns: columns, spacing: DS.Spacing.lg) {
-            ForEach(0..<ArtifactSkeletonCard.count(for: .grid), id: \.self) { _ in
+            ForEach(0..<Self.skeletonCount, id: \.self) { _ in
                 ArtifactSkeletonCard()
             }
         }
