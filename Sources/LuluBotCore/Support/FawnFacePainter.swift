@@ -15,24 +15,18 @@ public enum FawnFacePainter {
     public static let ink = CGColor(srgbRed: 0.24, green: 0.09, blue: 0.05, alpha: 1)
     /// 腮红
     public static let blush = CGColor(srgbRed: 0.93, green: 0.49, blue: 0.39, alpha: 1)
-    /// 眼睛高光、应用图标上的白鹿
+    /// 眼睛高光、应用图标底色
     public static let white = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
 
-    /// 配色方案：焦糖鹿（App 内头像）/ 白鹿（焦糖底的应用图标）
-    public enum Palette {
-        case caramel, white
-
-        /// 网格字符对应的颜色，空格返回 nil
-        public func color(_ ch: Character) -> CGColor? {
-            switch ch {
-            case "F": self == .caramel ? FawnFacePainter.fur : FawnFacePainter.white
-            case "C": FawnFacePainter.cream
-            case "c": self == .caramel ? FawnFacePainter.cream : FawnFacePainter.white
-            case "K", "N": FawnFacePainter.ink
-            case "W": FawnFacePainter.white
-            case "P": FawnFacePainter.blush
-            default: nil
-            }
+    /// 网格字符对应的颜色，空格返回 nil
+    static func color(_ ch: Character) -> CGColor? {
+        switch ch {
+        case "F": fur
+        case "C", "c": cream
+        case "K", "N": ink
+        case "W": white
+        case "P": blush
+        default: nil
         }
     }
 
@@ -113,8 +107,8 @@ public enum FawnFacePainter {
     }
 
     /// 画完整鹿鹿：rect 为主网格外框（宽高比 columns:rows）
-    public static func drawCharacter(in ctx: CGContext, rect: CGRect, palette: Palette = .caramel) {
-        draw(grid, in: ctx, rect: rect) { palette.color($0) }
+    public static func drawCharacter(in ctx: CGContext, rect: CGRect) {
+        draw(grid, in: ctx, rect: rect, color: color)
     }
 }
 #endif

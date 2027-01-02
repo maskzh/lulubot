@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 绘制 AppBundle/AppIcon.png（1024×1024 macOS 图标网格，图形定义见 FawnFacePainter.swift），再生成 AppBundle/AppIcon.icns；
+# 绘制 AppBundle/AppIcon.png（1024×1024 macOS 图标网格，白底焦糖鹿，图形定义见 FawnFacePainter.swift），再生成 AppBundle/AppIcon.icns；
 # 同时生成铺满画布的 iOS 图标（Apps/iOS/.../AppIcon.appiconset/AppIcon.png），
-# 以及暗色图标用的透明底前景层：macOS 的 AppBundle/AppIcon.icon 与 iOS 的 AppIcon-Dark.png（暗色底由系统垫上）
+# 以及透明底前景层：macOS 的 AppBundle/AppIcon.icon（亮色白底见 icon.json）与 iOS 的 AppIcon-Dark.png（暗色底由系统垫上）
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
