@@ -82,6 +82,8 @@ public final class EngineClient {
     private let logger = Logger(subsystem: "com.maskzh.LuluBot", category: "client")
     /// 进后台时主动断开了（不对外报断开，回前台 reconnect 后按宽限期处理）
     private var isPaused = false
+    /// 正在拨号（建连与升级尚未出结果）的代次，宽限期届满时据此判断是否仍在连接中
+    private var dialingGeneration: Int?
     /// 主动重连的宽限期截止时间：之前连不上不报断开（网络、tailnet 刚恢复），过了仍连不上才报
     private var quietReconnectDeadline: ContinuousClock.Instant?
     /// 主动重连后不报断开的宽限期（覆盖后台唤醒与网络刚恢复时的前几次重连）
@@ -139,23 +141,20 @@ public final class EngineClient {
     /// 宽限期内不报断开，宽限期届满仍连不上 server 则明确上报断开（避免卡在连接中或陈旧的已连接态）
     public func reconnect() {
         guard !isStopped else { return }
-        let wasConnectedOrPaused = isReady || isPaused || quietReconnectDeadline != nil
-        let grace: Duration = wasConnectedOrPaused ? reconnectGrace : .zero
+        let grace = reconnectGrace
         quietReconnectDeadline = .now + grace
         isPaused = false
         dropConnectionQuietly()
         retryDelay = Self.initialRetryDelay
         connect()
         let expectedDeadline = quietReconnectDeadline
-        if grace > .zero {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: grace)
-                guard let self, !self.isStopped, !self.isReady, self.quietReconnectDeadline == expectedDeadline else { return }
-                // 连接已建立、握手或补发还在进行（tailnet 上较慢）：仍是连接中，不报断开；之后真断了由 connectionLost 按已过期的截止时间上报
-                guard self.connection == nil else { return }
-                self.quietReconnectDeadline = nil
-                self.onConnectionChange?(false)
-            }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, !self.isStopped, !self.isReady, self.quietReconnectDeadline == expectedDeadline else { return }
+            // 正在拨号，或连接已建立、握手与补发还在进行（tailnet 上较慢）：仍是连接中，不报断开；之后失败由 connectionLost 按已过期的截止时间上报
+            guard self.connection == nil, self.dialingGeneration == nil else { return }
+            self.quietReconnectDeadline = nil
+            self.onConnectionChange?(false)
         }
     }
 
@@ -295,9 +294,11 @@ public final class EngineClient {
         let current = generation
         if connectStartedAt == nil { connectStartedAt = .now }
         let endpoint = endpoint
+        dialingGeneration = current
         Task { @MainActor [weak self] in
             let result: Result<FrameConnection, Error>
             do { result = .success(try await FrameConnection.connect(to: endpoint)) } catch { result = .failure(error) }
+            if self?.dialingGeneration == current { self?.dialingGeneration = nil }
             guard let self, current == self.generation, !self.isStopped else {
                 if case .success(let connection) = result { connection.close() }
                 return

@@ -297,6 +297,47 @@ struct FrameBridgeTests {
         #expect(client.connection == nil)
     }
 
+    @Test("从没连上过的连接主动重连：宽限期内拨号失败不报断开")
+    func neverConnectedReconnectFailureStaysQuietInGrace() async {
+        let client = EngineClient(
+            endpoint: .unix(path: "/tmp/lulubot-quiet-\(UUID().uuidString).sock"),
+            serverURL: nil,
+            kind: .mobile
+        )
+        defer { client.stop() }
+        var changes: [Bool] = []
+        client.onConnectionChange = { changes.append($0) }
+        client.reconnectGrace = .seconds(30)
+
+        client.reconnect()
+        try? await Task.sleep(for: .milliseconds(300))
+
+        #expect(changes.isEmpty)
+    }
+
+    @Test("宽限期届满时拨号仍在进行：不报断开，等这次拨号结果")
+    func graceExpiryWhileDialingDoesNotReportDisconnected() async throws {
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        // 只接受连接、不应答 WebSocket 升级，拨号会一直挂到超时
+        let listener = try await ServerBootstrap(group: group).bind(host: "127.0.0.1", port: 0).get()
+        let port = try #require(listener.localAddress?.port)
+        let client = EngineClient(endpoint: .webSocket(host: "127.0.0.1", port: port), serverURL: nil, kind: .mobile)
+        defer { client.stop() }
+        var changes: [Bool] = []
+        client.onConnectionChange = { changes.append($0) }
+        client.reconnectGrace = .milliseconds(100)
+
+        // 先暂停（模拟退后台），回前台重连才有宽限期
+        client.pause()
+        client.reconnect()
+        try? await Task.sleep(for: .milliseconds(500))
+
+        #expect(changes.isEmpty)
+        client.stop()
+        try? await listener.close().get()
+        try? await group.shutdownGracefully()
+    }
+
     @Test("RFC3339 日期编解码与 decodeServerFrame 可并发在后台线程调用")
     func concurrentDateCodecAndDecode() async {
         let frameData = Data(#"{"event":"futureTelemetry","seq":5,"data":{}}"#.utf8)
