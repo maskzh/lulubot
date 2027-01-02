@@ -58,7 +58,7 @@ public struct ArtifactCard: View {
                 // 标题行右上角放时间，同对话列表
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
                     Text(displayTitle)
-                        .font(.body)
+                        .font(.headline)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
