@@ -461,9 +461,6 @@ public struct InlineA2UISurfaceCard: View {
                 }
                 .fixedSize()
                 .foregroundStyle(badge.color)
-                .padding(.horizontal, DS.Spacing.md)
-                .padding(.vertical, DS.Spacing.xxs)
-                .background(badge.background, in: Capsule())
             } else if showsDismissButton, let onDismiss {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
@@ -480,16 +477,15 @@ public struct InlineA2UISurfaceCard: View {
     }
 
     /// 「已提交」角标：动作名是给 Bot 看的标识，不展示给用户
-    private var submittedBadge: (label: String, symbol: String?, color: Color, background: AnyShapeStyle) {
+    private var submittedBadge: (label: String, symbol: String?, color: Color) {
         (
             L("已提交", "Submitted"),
             "checkmark.circle.fill",
-            BrandTheme.accent,
-            BrandTheme.subtleTintFill
+            BrandTheme.accent
         )
     }
 
-    private var statusBadge: (label: String, symbol: String?, color: Color, background: AnyShapeStyle)? {
+    private var statusBadge: (label: String, symbol: String?, color: Color)? {
         // 折叠卡片直接列出提交内容，不再挂「已提交」角标
         if isCollapsed, surface.status != .dismissed { return nil }
         switch surface.status {
@@ -501,8 +497,7 @@ public struct InlineA2UISurfaceCard: View {
                 return (
                     L("已更新", "Updated"),
                     nil,
-                    .secondary,
-                    DS.Surface.infoBadgeFill
+                    .secondary
                 )
             }
             return nil
@@ -512,8 +507,7 @@ public struct InlineA2UISurfaceCard: View {
             return (
                 L("已取消", "Dismissed"),
                 "xmark.circle.fill",
-                .secondary,
-                DS.Surface.infoBadgeFill
+                .secondary
             )
         }
     }

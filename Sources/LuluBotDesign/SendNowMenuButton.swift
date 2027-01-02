@@ -52,8 +52,6 @@ public struct SendNowPressOverlay: View {
 /// 但提供脱离层级的空预览，避免系统把整块玻璃胶囊当成抬起源隐藏（输入框会跟着消失）
 private final class SendNowMenuButton: UIButton {
     var menuProvider: @MainActor () -> MenuModel = { MenuModel(elements: []) }
-    /// 系统上下文菜单在预览与菜单之间自带的间隙（实测约 4pt），锚点上移时扣除，使可见间距等于统一的菜单间距
-    private static let systemMenuGap: CGFloat = DS.Spacing.xs
 
     override func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction,
@@ -73,13 +71,13 @@ private final class SendNowMenuButton: UIButton {
     ) -> UITargetedPreview? {
         // 预览用脱离层级空容器：不隐藏按钮所在的玻璃胶囊；
         // 系统把菜单放在预览锚点上方并受自身右边距限制，把锚点设到输入胶囊右上角上方，
-        // 让菜单悬在输入框正上方并尽量右对齐；系统在锚点与菜单之间还会自带一段间隙，需扣除
+        // 让菜单悬在输入框正上方并尽量右对齐；间距只用系统在锚点与菜单之间自带的间隙（约 4pt），不再额外叠加
         guard let view = interaction.view else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
         let capsuleRight = view.frame.maxX + DS.Control.composerButtonInset
         let capsuleTop = view.center.y - DS.Control.capsuleHeight / 2
-        let anchor = CGPoint(x: capsuleRight, y: capsuleTop - (DS.Popover.anchorSpacing - Self.systemMenuGap))
+        let anchor = CGPoint(x: capsuleRight, y: capsuleTop)
         return UITargetedPreview(
             view: UIView(),
             parameters: parameters,
