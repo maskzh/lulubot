@@ -601,23 +601,13 @@ func (b *engineMCPBackend) CreateBot(_ context.Context, caller mcp.Caller, param
 	if err := b.validateCaller(caller); err != nil {
 		return "", err
 	}
-	name := strings.TrimSpace(params.Name)
-	if name == "" {
-		return "", mcp.ToolError{Message: "名字不能为空"}
-	}
 	var (
-		projectID  *string
-		template   *protocol.Bot
+		spec       botCreateSpec
 		actionErr  error
 		projectRef string
 	)
 	if !b.eng.doSync(func() {
-		for _, existing := range b.eng.bots {
-			if existing.Name == name {
-				actionErr = mcp.ToolError{Message: "已存在同名 Bot"}
-				return
-			}
-		}
+		var projectID *string
 		if params.ProjectID != nil && strings.TrimSpace(*params.ProjectID) != "" {
 			key := strings.TrimSpace(*params.ProjectID)
 			var project protocol.Project
@@ -648,21 +638,20 @@ func (b *engineMCPBackend) CreateBot(_ context.Context, caller mcp.Caller, param
 			actionErr = mcp.ToolError{Message: "只有 lead Bot 可以管理其他 Bot"}
 			return
 		}
-		if params.TemplateBot != nil && strings.TrimSpace(*params.TemplateBot) != "" {
-			key := strings.TrimSpace(*params.TemplateBot)
-			matched := false
-			for _, cand := range b.eng.bots {
-				if cand.ID == key || cand.Name == key || strings.EqualFold(cand.Name, key) {
-					cp := cand
-					template = &cp
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				actionErr = mcp.ToolError{Message: fmt.Sprintf("模板 Bot 不存在：%s", key)}
-				return
-			}
+		instructions := params.Instructions
+		if params.Persona != nil {
+			instructions = params.Persona
+		}
+		var err error
+		if spec, err = b.eng.resolveBotSpecLocked(botRequest{
+			Name:         params.Name,
+			AgentID:      params.AgentID,
+			TemplateKey:  ptrValue(params.TemplateBot),
+			Summary:      params.Summary,
+			Instructions: instructions,
+			ProjectID:    projectID,
+		}); err != nil {
+			actionErr = mcp.ToolError{Message: err.Error()}
 		}
 	}) {
 		return "", mcp.ToolError{Message: "引擎正在停止"}
@@ -670,25 +659,7 @@ func (b *engineMCPBackend) CreateBot(_ context.Context, caller mcp.Caller, param
 	if actionErr != nil {
 		return "", actionErr
 	}
-	agentID := strings.TrimSpace(params.AgentID)
-	if agentID == "" && template != nil {
-		agentID = template.AgentID
-	}
-	if agentID == "" {
-		return "", mcp.ToolError{Message: "缺少参数 agent"}
-	}
-	instructions := params.Instructions
-	if params.Persona != nil {
-		instructions = params.Persona
-	}
-	bot, err := b.eng.createBotRecordSpec(botCreateSpec{
-		Name:         name,
-		Summary:      params.Summary,
-		AgentID:      agentID,
-		Instructions: instructions,
-		ProjectID:    projectID,
-		Template:     template,
-	})
+	bot, err := b.eng.createBotRecordSpec(spec)
 	if err != nil {
 		return "", err
 	}
@@ -699,8 +670,8 @@ func (b *engineMCPBackend) CreateBot(_ context.Context, caller mcp.Caller, param
 	if projectRef != "" {
 		return fmt.Sprintf("已在项目「%s」中创建角色「%s」，工作目录 %s", projectRef, bot.Name, bot.WorkspacePath), nil
 	}
-	if template != nil {
-		return fmt.Sprintf("已按模板「%s」创建「%s」，工作目录 %s", template.Name, bot.Name, bot.WorkspacePath), nil
+	if spec.Template != nil {
+		return fmt.Sprintf("已按模板「%s」创建「%s」，工作目录 %s", spec.Template.Name, bot.Name, bot.WorkspacePath), nil
 	}
 	return fmt.Sprintf("已创建「%s」，工作目录 %s", bot.Name, bot.WorkspacePath), nil
 }

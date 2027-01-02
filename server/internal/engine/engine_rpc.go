@@ -670,6 +670,9 @@ func (e *Engine) HandleRequest(conn *transport.Conn, frame protocol.ClientFrame)
 		if err := frame.DecodeParams(&params); err != nil || strings.TrimSpace(params.Name) == "" {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "createProject 缺少有效 name")), transport.StopReasonNone
 		}
+		if params.NewLead != nil && strings.TrimSpace(ptrValue(params.LeadBotID)) != "" {
+			return replyPtr(protocol.ErrorReply(protocol.ErrCodeInvalidParams, "createProject 的 newLead 与 leadBotId 不能同时传")), transport.StopReasonNone
+		}
 		result, err := e.createProject(params)
 		if err != nil {
 			return replyPtr(protocol.ErrorReply(protocol.ErrCodeFailed, err.Error())), transport.StopReasonNone

@@ -48,7 +48,15 @@ type createProjectParams struct {
 	Name      string          `json:"name"`
 	Dir       *string         `json:"dir,omitempty"`
 	LeadBotID *string         `json:"leadBotId,omitempty"`
+	NewLead   *newLeadParams  `json:"newLead,omitempty"`
 	Auth      projectAuthFunc `json:"-"`
+}
+
+// newLeadParams 新建项目时同步新建的项目负责人（项目角色），与 leadBotId 互斥。
+type newLeadParams struct {
+	Name          string `json:"name"`
+	AgentID       string `json:"agentId,omitempty"`
+	TemplateBotID string `json:"templateBotId,omitempty"`
 }
 
 type updateProjectParams struct {
@@ -375,52 +383,107 @@ func (e *Engine) createProject(params createProjectParams) (result protocol.Proj
 			return result, err
 		}
 	}
+	// 新建负责人时的 Bot 记录与角色设定；Bot、项目、默认会话在同一事务内落盘，工作区提交后再准备
+	var newLead *protocol.Bot
+	var leadInstructions *string
 	err = e.projectSync(func() error {
 		if err := params.Auth.check(protocol.Project{}, false); err != nil {
-			return err
-		}
-		leadID := strings.TrimSpace(ptrValue(params.LeadBotID))
-		if leadID == "" {
-			for _, b := range e.bots {
-				if b.IsLead {
-					leadID = b.ID
-					break
-				}
-			}
-		}
-		lead, ok := e.findBotLocked(leadID)
-		if leadID == "" || !ok {
-			return fmt.Errorf("Lead Bot 不存在或未指定：%s", leadID)
-		}
-		if svcErr := e.botStoppedErrLocked(lead); svcErr != nil {
-			return fmt.Errorf("Lead Bot「%s」已停服：%s", lead.Name, svcErr)
-		}
-		dir, err := e.validateProjectDir(rawDir, true)
-		if err != nil {
 			return err
 		}
 		id := newProjectID()
 		for slices.ContainsFunc(e.projects, func(p protocol.Project) bool { return p.ID == id }) {
 			id = newProjectID()
 		}
-		project := protocol.Project{ID: id, Name: name, Dir: dir, LeadBotID: leadID, Status: protocol.ProjectStatusActive, CreatedAt: protocol.NowTimestamp()}
+		var lead protocol.Bot
+		if params.NewLead != nil {
+			spec, err := e.resolveBotSpecLocked(botRequest{
+				Name:        params.NewLead.Name,
+				AgentID:     params.NewLead.AgentID,
+				TemplateKey: params.NewLead.TemplateBotID,
+				ProjectID:   &id,
+			})
+			if err != nil {
+				return err
+			}
+			if lead, leadInstructions, err = e.newBotRecord(spec); err != nil {
+				return err
+			}
+			newLead = &lead
+		} else {
+			leadID := strings.TrimSpace(ptrValue(params.LeadBotID))
+			if leadID == "" {
+				for _, b := range e.bots {
+					if b.IsLead {
+						leadID = b.ID
+						break
+					}
+				}
+			}
+			var ok bool
+			lead, ok = e.findBotLocked(leadID)
+			if leadID == "" || !ok {
+				return fmt.Errorf("Lead Bot 不存在或未指定：%s", leadID)
+			}
+			if svcErr := e.botStoppedErrLocked(lead); svcErr != nil {
+				return fmt.Errorf("Lead Bot「%s」已停服：%s", lead.Name, svcErr)
+			}
+		}
+		dir, err := e.validateProjectDir(rawDir, true)
+		if err != nil {
+			return err
+		}
+		project := protocol.Project{ID: id, Name: name, Dir: dir, LeadBotID: lead.ID, Status: protocol.ProjectStatusActive, CreatedAt: protocol.NowTimestamp()}
 		if err := e.store.EnsureProjectDirs(project); err != nil {
 			return err
 		}
-		_, _, _ = e.store.UpsertBoardState(project.ID, func(st *store.BoardState) bool {
-			if st.CoordinatorBotID == "" {
-				st.CoordinatorBotID = leadID
-				return true
+		err = e.commitLocked(func(s *txSession) error {
+			if newLead != nil {
+				if err := s.UpsertBot(lead); err != nil {
+					return err
+				}
 			}
-			return false
+			_, _, _ = s.UpdateBoardState(project.ID, func(st *store.BoardState) bool {
+				if st.CoordinatorBotID == "" {
+					st.CoordinatorBotID = lead.ID
+					return true
+				}
+				return false
+			})
+			if err := s.UpsertProject(project); err != nil {
+				return err
+			}
+			// 先广播 Bot 再广播项目，新 Bot 带 projectId 不进全局列表，随后项目到达时负责人已存在
+			s.Broadcast(func() {
+				if newLead != nil {
+					e.reloadStateLocked(true, false)
+					e.initializeReadCursorLocked(lead.ID, e.clock().UTC())
+				}
+				e.reloadProjectsLocked(true)
+			})
+			if newLead != nil {
+				_, err := e.createThreadRecordLocked(lead, lead.Name, protocol.ThreadKindDefault, dir, nil, nil, nil)
+				return err
+			}
+			return nil
 		})
-		if err := e.saveProjectLocked(project); err != nil {
+		if err != nil {
+			removeManagedDir(e.store.ProjectsDir(), e.store.ProjectDir(project.ID))
 			return err
 		}
 		result = emptyProjectResult(project)
 		return nil
 	})
-	return result, err
+	if err != nil || newLead == nil {
+		return result, err
+	}
+	if err = e.finishBotWorkspace(*newLead, leadInstructions); err != nil {
+		// 工作区准备失败：整项目补偿删除（Bot、默认会话、工作目录一并清理）
+		if delErr := e.deleteProject(deleteProjectParams{ProjectID: result.Project.ID}); delErr != nil {
+			log.Printf("[project] 新建负责人失败后清理项目 %s 出错：%v", result.Project.ID, delErr)
+		}
+		return protocol.ProjectResult{}, err
+	}
+	return result, nil
 }
 
 func (e *Engine) updateProject(params updateProjectParams) (result protocol.ProjectResult, err error) {

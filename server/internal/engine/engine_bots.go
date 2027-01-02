@@ -127,10 +127,55 @@ func (e *Engine) createBotRecord(name string, summary *string, agentID string, i
 	})
 }
 
-func (e *Engine) createBotRecordSpec(spec botCreateSpec) (protocol.Bot, error) {
+// botRequest 新建 Bot 的原始入参（MCP bot_create 与新建项目负责人共用）。
+type botRequest struct {
+	Name         string
+	AgentID      string
+	TemplateKey  string
+	Summary      *string
+	Instructions *string
+	ProjectID    *string
+}
+
+// resolveBotSpecLocked 校验名字唯一、解析模板并组装 botCreateSpec；须在主循环内调用。
+func (e *Engine) resolveBotSpecLocked(req botRequest) (botCreateSpec, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return botCreateSpec{}, fmt.Errorf("名字不能为空")
+	}
+	if slices.ContainsFunc(e.bots, func(b protocol.Bot) bool { return b.Name == name }) {
+		return botCreateSpec{}, fmt.Errorf("已存在同名 Bot")
+	}
+	var template *protocol.Bot
+	if key := strings.TrimSpace(req.TemplateKey); key != "" {
+		idx := slices.IndexFunc(e.bots, func(b protocol.Bot) bool {
+			return b.ID == key || strings.EqualFold(b.Name, key)
+		})
+		if idx < 0 {
+			return botCreateSpec{}, fmt.Errorf("模板 Bot 不存在：%s", key)
+		}
+		cp := e.bots[idx]
+		template = &cp
+	}
+	agentID := strings.TrimSpace(req.AgentID)
+	if agentID == "" && template == nil {
+		return botCreateSpec{}, fmt.Errorf("缺少参数 agent")
+	}
+	return botCreateSpec{
+		Name:         name,
+		Summary:      req.Summary,
+		AgentID:      agentID,
+		Instructions: req.Instructions,
+		ProjectID:    req.ProjectID,
+		Template:     template,
+	}, nil
+}
+
+// newBotRecord 解析模板默认值、校验 Agent 并生成 Bot 记录与自定义角色设定，不落盘。
+func (e *Engine) newBotRecord(spec botCreateSpec) (protocol.Bot, *string, error) {
 	name := strings.TrimSpace(spec.Name)
 	if name == "" {
-		return protocol.Bot{}, fmt.Errorf("名字不能为空")
+		return protocol.Bot{}, nil, fmt.Errorf("名字不能为空")
 	}
 	agentID := strings.TrimSpace(spec.AgentID)
 	summary := spec.Summary
@@ -162,7 +207,7 @@ func (e *Engine) createBotRecordSpec(spec botCreateSpec) (protocol.Bot, error) {
 		}
 	}
 	if _, ok := e.findAgent(agentID); !ok {
-		return protocol.Bot{}, fmt.Errorf("未找到外部 Agent「%s」", agentID)
+		return protocol.Bot{}, nil, fmt.Errorf("未找到外部 Agent「%s」", agentID)
 	}
 	existing := e.store.LoadBots()
 	botsDir := filepath.Join(e.store.RootDir(), "bots")
@@ -216,6 +261,28 @@ func (e *Engine) createBotRecordSpec(spec botCreateSpec) (protocol.Bot, error) {
 		Effort:             effort,
 		ProjectID:          spec.ProjectID,
 	}
+	return bot, instructions, nil
+}
+
+// finishBotWorkspace 准备 Bot 工作区并写入自定义角色设定。
+func (e *Engine) finishBotWorkspace(bot protocol.Bot, instructions *string) error {
+	if err := e.prepareWorkspace(bot); err != nil {
+		return err
+	}
+	if instructions != nil && strings.TrimSpace(*instructions) != "" {
+		if err := adapter.WriteCustomInstructions(*instructions, bot); err != nil {
+			return err
+		}
+		_ = e.prepareWorkspace(bot)
+	}
+	return nil
+}
+
+func (e *Engine) createBotRecordSpec(spec botCreateSpec) (protocol.Bot, error) {
+	bot, instructions, err := e.newBotRecord(spec)
+	if err != nil {
+		return protocol.Bot{}, err
+	}
 	if err := e.store.UpsertBot(bot); err != nil {
 		return protocol.Bot{}, err
 	}
@@ -228,14 +295,8 @@ func (e *Engine) createBotRecordSpec(spec botCreateSpec) (protocol.Bot, error) {
 	if threadErr != nil {
 		return protocol.Bot{}, threadErr
 	}
-	if err := e.prepareWorkspace(bot); err != nil {
+	if err := e.finishBotWorkspace(bot, instructions); err != nil {
 		return protocol.Bot{}, err
-	}
-	if instructions != nil && strings.TrimSpace(*instructions) != "" {
-		if err := adapter.WriteCustomInstructions(*instructions, bot); err != nil {
-			return protocol.Bot{}, err
-		}
-		_ = e.prepareWorkspace(bot)
 	}
 	return bot, nil
 }
