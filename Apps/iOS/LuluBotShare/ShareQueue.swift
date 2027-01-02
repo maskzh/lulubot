@@ -27,7 +27,8 @@ enum ShareQueue {
                 break
             }
         }
-        guard !lines.isEmpty || !attachments.isEmpty else {
+        let text = lines.joined(separator: "\n")
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else {
             return ShareQueueError.unsupportedContent
         }
         let target = targetConversation(in: context)
@@ -35,7 +36,7 @@ enum ShareQueue {
             id: UUID().uuidString,
             conversationId: target?.conversationId,
             serverId: target?.serverId,
-            text: lines.joined(separator: "\n"),
+            text: text,
             attachments: attachments
         )
         guard SharedStore.enqueuePendingShare(pending) else {

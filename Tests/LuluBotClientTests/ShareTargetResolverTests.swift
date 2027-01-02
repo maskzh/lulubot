@@ -4,33 +4,6 @@ import LuluBotCore
 
 @Suite("分享内容落到最近打开的会话")
 struct ShareTargetResolverTests {
-    private func candidate(_ id: String) -> ShareTargetCandidate {
-        ShareTargetCandidate(id: id)
-    }
-
-    @Test("优先落到最近打开的会话")
-    func prefersLastOpened() {
-        let rail = [candidate("b1"), candidate("t1"), candidate("b2")]
-        #expect(ShareTargetResolver.resolve(lastOpenedId: "t1", candidates: rail) == "t1")
-    }
-
-    @Test("最近会话已不存在时落到第一个会话")
-    func fallsBackToFirst() {
-        let rail = [candidate("t1"), candidate("b1"), candidate("b2")]
-        #expect(ShareTargetResolver.resolve(lastOpenedId: "gone", candidates: rail) == "t1")
-    }
-
-    @Test("没有最近打开记录时落到第一个会话")
-    func fallsBackToFirstConversation() {
-        let rail = [candidate("t1"), candidate("t2")]
-        #expect(ShareTargetResolver.resolve(lastOpenedId: nil, candidates: rail) == "t1")
-    }
-
-    @Test("没有会话时返回 nil")
-    func emptyRail() {
-        #expect(ShareTargetResolver.resolve(lastOpenedId: "b1", candidates: []) == nil)
-    }
-
     @MainActor
     private func makeMirror(
         bots: [Bot],
@@ -42,6 +15,33 @@ struct ShareTargetResolverTests {
         mirror.apply(.projects(projects))
         mirror.apply(.threadsSnapshot(threads))
         return mirror
+    }
+
+    @Test("优先落到分享面板点选的会话，其次最近打开的会话")
+    @MainActor
+    func prefersPreferredThenLastOpened() {
+        let b1 = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "")
+        let b2 = Bot(id: "b2", name: "B2", agentId: "codex", workspacePath: "")
+        let t1 = BotThread(id: "b1", botId: "b1", title: "B1", kind: .default)
+        let t2 = BotThread(id: "b2", botId: "b2", title: "B2", kind: .default)
+        let mirror = makeMirror(bots: [b1, b2], threads: [t1, t2])
+
+        #expect(ShareTargetResolver.resolve(preferredId: "b2", lastOpenedId: "b1", in: mirror)?.id == "b2")
+        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: "b2", in: mirror)?.id == "b2")
+    }
+
+    @Test("最近会话不存在或为空时落到首个长期 Bot 主会话，无会话返回 nil")
+    @MainActor
+    func fallsBackToFirstBotOrNilWhenEmpty() {
+        let b1 = Bot(id: "b1", name: "B1", agentId: "codex", workspacePath: "")
+        let b2 = Bot(id: "b2", name: "B2", agentId: "codex", workspacePath: "")
+        let t1 = BotThread(id: "b1", botId: "b1", title: "B1", kind: .default)
+        let t2 = BotThread(id: "b2", botId: "b2", title: "B2", kind: .default)
+        let mirror = makeMirror(bots: [b1, b2], threads: [t1, t2])
+
+        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: "gone", in: mirror)?.id == "b1")
+        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: nil, in: mirror)?.id == "b1")
+        #expect(ShareTargetResolver.resolve(preferredId: nil, lastOpenedId: "b1", in: EngineMirror()) == nil)
     }
 
     @Test("最近打开为活跃项目会话时应落回该项目会话")

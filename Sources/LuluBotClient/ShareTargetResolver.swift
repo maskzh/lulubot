@@ -1,25 +1,8 @@
 import Foundation
 import LuluBotCore
 
-/// 分享内容落到草稿的目标话题候选（按侧栏顺序）
-public struct ShareTargetCandidate: Equatable, Sendable {
-    public let id: String
-
-    public init(id: String) {
-        self.id = id
-    }
-}
-
-/// 分享没有指定会话时，解析内容该落到哪个会话：优先最近打开的会话，其次首个话题，最后退回第一个会话
+/// 解析分享内容应落到哪个会话：优先分享面板点选会话，其次最近打开的可写会话，最后回退到首个长期 Bot 或首个可运行项目会话
 public enum ShareTargetResolver {
-    public static func resolve(lastOpenedId: String?, candidates: [ShareTargetCandidate]) -> String? {
-        guard !candidates.isEmpty else { return nil }
-        if let lastOpenedId, candidates.contains(where: { $0.id == lastOpenedId }) {
-            return lastOpenedId
-        }
-        return candidates[0].id
-    }
-
     /// 结合引擎镜像解析分享目标会话：仅允许可写且非系统后台的用户会话（涵盖单聊主会话、非主会话、活跃项目会话与可写草稿）；
     /// 优先级：分享面板点选会话 → 最近打开会话 → 首个长期 Bot 主会话 → 首个可运行项目会话
     @MainActor

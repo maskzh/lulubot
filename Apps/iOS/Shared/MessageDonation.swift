@@ -45,9 +45,14 @@ enum MessageDonation {
         }
     }
 
-    /// 已删除的会话不再出现在分享推荐里
-    static func forget(_ conversationIds: [String]) {
-        guard !conversationIds.isEmpty else { return }
-        INInteraction.delete(with: conversationIds) { _ in }
+    /// 已删除或不再参与推荐的会话从系统分享推荐里移除（登记时写入的是 `groupIdentifier`，必须逐个调按组删除的重载）
+    static func forget(_ groupIdentifiers: [String]) {
+        for groupIdentifier in groupIdentifiers {
+            INInteraction.delete(with: groupIdentifier) { error in
+                if let error {
+                    print("[MessageDonation] forget failed for \(groupIdentifier): \(error.localizedDescription)")
+                }
+            }
+        }
     }
 }
