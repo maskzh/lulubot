@@ -170,6 +170,9 @@ public struct ProjectCreateForm: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     } else if leadChoice == .new {
+                        Image(systemName: ProjectLeadText.newLeadSymbol)
+                            .frame(width: DS.Avatar.sm)
+                            .foregroundStyle(.secondary)
                         Text(ProjectLeadText.newLead)
                             .foregroundStyle(.secondary)
                     }
@@ -243,9 +246,11 @@ public struct ProjectCreateForm: View {
     }
 }
 
-/// 负责人选择器里「新建负责人」项的文案（Mac 下拉与 iOS 列表共用；菜单项按规范不加省略号）
+/// 负责人选择器里「新建负责人」项的文案与图标（Mac 下拉与 iOS 列表共用；菜单项按规范不加省略号）
 private enum ProjectLeadText {
     static var newLead: String { L("新建负责人", "New Lead") }
+    /// 「新建负责人」项的 SF Symbol，占 Bot 头像位
+    static let newLeadSymbol = "person.badge.plus"
 }
 
 #if canImport(AppKit)
@@ -304,7 +309,7 @@ public enum ProjectLeadPopUpMenu {
         }
         let newItem = NSMenuItem(title: ProjectLeadText.newLead, action: nil, keyEquivalent: "")
         newItem.representedObject = ProjectLeadChoice.new
-        newItem.image = NSImage(systemSymbolName: "person.badge.plus", accessibilityDescription: nil)
+        newItem.image = NSImage(systemSymbolName: ProjectLeadText.newLeadSymbol, accessibilityDescription: nil)
         newItem.alwaysShowImage()
         button.menu?.addItem(newItem)
         if let leadChoice,
@@ -392,7 +397,7 @@ private struct ProjectLeadPicker: View {
             }
             Section {
                 row(choice: .new) {
-                    Image(systemName: "person.badge.plus")
+                    Image(systemName: ProjectLeadText.newLeadSymbol)
                         .frame(width: DS.Avatar.sm)
                     Text(ProjectLeadText.newLead)
                         .foregroundStyle(.primary)
