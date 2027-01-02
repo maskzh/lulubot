@@ -170,7 +170,7 @@ struct SidebarFilterRow: View {
                     .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .frame(width: DS.Avatar.sm, height: DS.Avatar.sm)
                 Text(title)
-                    .font(.body.weight(isSelected ? .semibold : .regular))
+                    .font(DS.Typography.listItemTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: DS.Spacing.xs)

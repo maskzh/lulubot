@@ -227,13 +227,13 @@ private struct SubagentActivityRow<Actions: View>: View {
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(subagent.name)
-                    .font(.callout.weight(.medium))
+                    .font(DS.Typography.compactTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .help(subagent.cwd)
                 HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
                     Text(statusText)
-                        .font(.subheadline)
+                        .font(DS.Typography.compactMeta)
                         .foregroundStyle(subagent.status.state == .blocked || subagent.status.errorMessage != nil ? AnyShapeStyle(DS.StatusColor.blocked) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                     if let cmd = subagent.status.foregroundCommand, subagent.status.message != nil {

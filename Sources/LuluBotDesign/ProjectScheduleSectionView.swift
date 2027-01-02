@@ -160,7 +160,7 @@ public struct ProjectScheduleSectionView: View {
                         .fill(schedule.statusColor)
                         .frame(width: DS.Bubble.typingDotSize, height: DS.Bubble.typingDotSize)
                     Text(schedule.name)
-                        .font(.subheadline.weight(.medium))
+                        .font(DS.Typography.compactTitle)
                         .foregroundStyle(schedule.enabled ? .primary : .secondary)
                         .lineLimit(1)
                 }

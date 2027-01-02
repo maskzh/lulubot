@@ -161,7 +161,7 @@
 | 圆角 | `DS.Radius` | `xs 6 / sm 8 / md 10 / lg 12 / xl 14 / xxl 16 / panel 20 / bubble 18（胶囊高 36 的一半）`；浮动菜单外框另见 `DS.Popover.cornerRadius` |
 | 字号 | `DS.FontSize` | `xs 11 / md 12.5 / base 13 / lg 14 / xl 16`（iOS 换算为 14 / 15 / 16 / 17 / 20，原 11.5 档已并入 xs）；正文、标题、列表等一律用系统语义字号（支持动态字体），只有卡片、角标、键帽等需要精确对齐的紧凑元素才用 `DS.FontSize` |
 | 行距 | `DS.Typography` | `lineSpacing 3`、`codeLineSpacing 2`；`shortcut` 为等宽数字的键帽字体 |
-| 文字层级 | `DS.Typography` | `listTitle`（headline / semibold：Bot 名、项目名、顶层条目）→ `listItemTitle`（body / regular：嵌套在项目下的会话）→ `listMeta`（subheadline + `.secondary`：时间、摘要）；嵌套条目有未读时用 `listItemTitleUnread`（body / semibold），用字重而不是颜色提示；分组小标题 `sectionHeader`（subheadline / semibold）；紧凑档（网格卡片、对话内卡片、搜索分组头）用 `compactTitle`（subheadline / semibold）与 `compactMeta`（caption + `.secondary`），比列表档小一档；列表 / 卡片文字一律走这些令牌，不手写 headline / subheadline |
+| 文字层级 | `DS.Typography` | `listTitle`（headline / semibold：Bot 名、项目名、顶层条目）→ `listItemTitle`（body / regular：嵌套在项目下的会话）→ `listMeta`（subheadline + `.secondary`：时间、摘要）；嵌套条目有未读时用 `listItemTitleUnread`（body / semibold），用字重而不是颜色提示；分组小标题 `sectionHeader`（subheadline / semibold，Mac 侧栏分组同用）；选中只铺底色、不改字重；文字只用 regular / semibold 两档，medium 只留给图标与胶囊；紧凑档（网格卡片、对话内卡片、搜索分组头）用 `compactTitle`（subheadline / semibold）与 `compactMeta`（caption + `.secondary`），比列表档小一档；列表 / 卡片文字一律走这些令牌，不手写 headline / subheadline |
 | 头像 | `DS.Avatar` | `xs 16 / sm 20 / md 24 / lg 28 / xl 36 / chatList 39 / sheet 48 / empty 56 / detail 88` |
 | 控件 | `DS.Control` | 名字旁 Agent 标识图标 11.5（顶栏、侧栏、iOS 列表统一）、胶囊高 36、发送按钮 26、行内图标按钮 22、回复操作 20、页签 40×28、未读角标高 16、状态圆点 7、设置图标容器 24、设置 Agent 图标 20、节点图标 32、状态小胶囊高 26 |
 | 描边线宽 | `DS.Stroke` | `thin 0.5 / hairline 0.75 / dividerWidth 1 / focus 1.5 / selectionRing 2 / dropRing 3` |
@@ -198,7 +198,7 @@
 | `NoticeBanner` | 卡片内的提示条 |
 | `BlockedPromptCard` / `BlockedPromptDock` | 等待处理浮层：选项行用 `subtleFill` |
 | `InlineA2UISurfaceCard` | A2UI 交互卡片：`blockFill` 底 + `subtleBorder` + `divider` 分割；状态角标无描边（「已提交」`accent` + `subtleTintFill`，其余 `.secondary` + `infoBadgeFill`）；校验错误用 `StatusColor.error` |
-| `MediaCards` / `ArtifactCards` | 媒体 / 文件 / 制品卡片：默认 `subtleBorder`，悬停 `hoverBorder`，占位 `placeholderFill`，压图文字用 `mediaScrim`；制品有网格与列表两种布局（`ArtifactCard(layout:)`，列表为通栏行：`DS.Layout.artifactListThumbSize` 缩略图（iOS 44pt，`Radius.xs` + 发丝边框，图上不放任何角标）+ 单行 `.headline` 标题（同对话 / 项目列表）（右上角 `.subheadline` 次要色时间，同对话列表）+ `.footnote` 副标题「类型[ · v版本] · Bot」，行间为系统 `List` 分隔线（从文字起点起，首行上方与末行下方不画），点按 / 悬停反馈走系统与 `hoverRow`，右侧不放元素；两端共用 `ArtifactEntryList`，Mac 与 iOS 都是原生 `.plain` 列表） |
+| `MediaCards` / `ArtifactCards` | 媒体 / 文件 / 制品卡片：默认 `subtleBorder`，悬停 `hoverBorder`，占位 `placeholderFill`，压图文字用 `mediaScrim`；制品有网格与列表两种布局（`ArtifactCard(layout:)`，列表为通栏行：`DS.Layout.artifactListThumbSize` 缩略图（iOS 44pt，`Radius.xs` + 发丝边框，图上不放任何角标）+ 单行 `.headline` 标题（同对话 / 项目列表）（右上角 `listMeta` 时间，同对话列表）+ `listMeta` 副标题「类型[ · v版本] · Bot」，行间为系统 `List` 分隔线（从文字起点起，首行上方与末行下方不画），点按 / 悬停反馈走系统与 `hoverRow`，右侧不放元素；两端共用 `ArtifactEntryList`，Mac 与 iOS 都是原生 `.plain` 列表） |
 | `MentionMenuView` | `@` 菜单，唯一保留的自绘浮层（同心圆角 + `menuHighlightFill`） |
 | `BotSessionHeader` / `GroupSessionHeader` | 顶部 Liquid Glass 胶囊会话标题 |
 | `ReplyActionBar` | 回复操作栏：Mac 悬停时出现；iOS 改为长按菜单 |

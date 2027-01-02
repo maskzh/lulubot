@@ -109,7 +109,7 @@ struct SidebarArtifactFilterList: View {
     private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: SidebarMetrics.rowSpacing) {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(DS.Typography.sectionHeader)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
                 .padding(.bottom, DS.Spacing.xxs)
@@ -143,7 +143,7 @@ struct SidebarSearchSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.caption.weight(.semibold))
+            .font(DS.Typography.sectionHeader)
             .foregroundStyle(.secondary)
             .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
             .padding(.top, SidebarMetrics.searchGroupGap)

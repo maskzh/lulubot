@@ -77,12 +77,12 @@ struct BotScheduleSectionView: View {
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(schedule.name)
-                    .font(.subheadline.weight(.medium))
+                    .font(DS.Typography.compactTitle)
                     .foregroundStyle(schedule.enabled ? .primary : .secondary)
                     .lineLimit(1)
 
                 Text(schedule.statusSubtitle)
-                    .font(.caption2)
+                    .font(DS.Typography.compactMeta)
                     .foregroundStyle(failed ? AnyShapeStyle(DS.StatusColor.error) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
             }

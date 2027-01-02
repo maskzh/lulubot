@@ -45,7 +45,7 @@ public struct BotToolGroupsDisclosureView: View {
                         VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                             Text(group.title)
                             Text(group.summary)
-                                .font(.caption)
+                                .font(DS.Typography.listMeta)
                                 .foregroundStyle(.secondary)
                         }
                     } icon: {
@@ -71,7 +71,7 @@ public struct BotToolGroupsDisclosureView: View {
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     Text("\(enabledCount)/\(availableGroups.count)")
-                        .font(.caption)
+                        .font(DS.Typography.listMeta)
                         .foregroundStyle(.tertiary)
                         .monospacedDigit()
                     Image(systemName: "chevron.right")
@@ -95,7 +95,7 @@ public struct BotToolGroupsDisclosureView: View {
                                 .foregroundStyle(.secondary)
                                 .frame(width: DS.Avatar.xs)
                             Text(group.title)
-                                .font(.subheadline)
+                                .font(DS.Typography.listItemTitle)
                                 .lineLimit(1)
                             Spacer(minLength: DS.Spacing.sm)
                             Toggle("", isOn: binding(for: group))

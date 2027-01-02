@@ -136,7 +136,7 @@ public struct ThreadSwitcherList: View {
                 Section {
                     if group.items.isEmpty, let emptyText = group.emptyText {
                         Text(emptyText)
-                            .font(.caption)
+                            .font(DS.Typography.listMeta)
                             .foregroundStyle(.tertiary)
                     }
                     ForEach(group.items) { item in
@@ -211,20 +211,18 @@ public struct ThreadSwitcherList: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(item.thread.title)
-                    .font(.body)
+                    .font(item.unreadCount > 0 ? DS.Typography.listItemTitleUnread : DS.Typography.listItemTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if item.thread.isDefault {
                     Text(L("主会话", "Main Session"))
-                        .font(.caption)
+                        .font(DS.Typography.listMeta)
                         .foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: DS.Spacing.md)
             if item.unreadCount > 0 {
-                Text("\(item.unreadCount)")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.primary)
+                UnreadCountBadge(count: item.unreadCount)
             }
             if item.thread.id == currentThreadId {
                 Image(systemName: "checkmark")

@@ -208,7 +208,7 @@ private struct MentionMenuRow: View, Equatable {
 
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 Text(item.title)
-                    .font(.body.weight(.medium))
+                    .font(DS.Typography.listItemTitle)
                     .foregroundStyle(isDisabled ? .secondary : .primary)
                     .lineLimit(1)
                 Text(isDisabled ? (item.disabledReason ?? item.subtitle) : item.subtitle)

@@ -272,7 +272,7 @@ struct SidebarArchivedHeaderRow: View {
                     .font(.caption2.weight(.semibold))
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 Text(L("已归档 (\(count))", "Archived (\(count))"))
-                    .font(.caption.weight(.semibold))
+                    .font(DS.Typography.sectionHeader)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(.secondary)

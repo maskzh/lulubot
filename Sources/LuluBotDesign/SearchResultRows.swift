@@ -21,12 +21,12 @@ public struct MessageSearchHitRow: View {
         VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
             HStack(spacing: DS.Spacing.sm) {
                 Text(senderLabel)
-                    .font(.footnote.weight(.medium))
+                    .font(DS.Typography.compactMeta)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 if isClosed {
                     Text(L("会话已关闭", "Session Closed"))
-                        .font(.caption2)
+                        .font(DS.Typography.compactMeta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }

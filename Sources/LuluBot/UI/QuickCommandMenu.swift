@@ -34,7 +34,7 @@ struct ShortcutsReferenceSheet: View {
                                 ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
                                     HStack(spacing: DS.Spacing.xl) {
                                         Text(item.title)
-                                            .font(.callout)
+                                            .font(DS.Typography.listItemTitle)
                                             .foregroundStyle(.primary)
                                         Spacer(minLength: DS.Spacing.xl)
                                         HStack(spacing: DS.Spacing.xs) {

@@ -107,7 +107,9 @@ struct DesignTokenUsageTests {
         "Sources/LuluBotDesign/ProjectThreadRow.swift",
         "Sources/LuluBotDesign/ArtifactCards.swift",
         "Sources/LuluBotDesign/ArtifactCardView.swift",
-        "Sources/LuluBotDesign/SearchResultRows.swift"
+        "Sources/LuluBotDesign/SearchResultRows.swift",
+        "Sources/LuluBotDesign/ThreadSwitcher.swift",
+        "Sources/LuluBotDesign/SubagentActivity.swift"
     ]
     /// 上述文件里禁止手写的 headline / subheadline 文字字体
     private static let handWrittenListFontPattern = #"\.font\(\.(headline|subheadline)\b|font:\s*\.(headline|subheadline)\b"#

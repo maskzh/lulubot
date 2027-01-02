@@ -33,7 +33,7 @@ struct ServerManagementSection: View {
             addServerRow
             if let errorMessage {
                 Text(errorMessage)
-                    .font(.caption)
+                    .font(DS.Typography.listMeta)
                     .foregroundStyle(DS.StatusColor.warning)
             }
         } header: {
@@ -87,7 +87,7 @@ struct ServerManagementSection: View {
                 Text(state.serverTitle(for: ServerIdentifier.local))
                     .lineLimit(1)
                 Text(ServerIdentifier.local)
-                    .font(.caption)
+                    .font(DS.Typography.listMeta)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -138,7 +138,7 @@ struct ServerManagementSection: View {
                 // 自定义名称时原地址单独成行，避免被 peer.detail 覆盖后无法辨识设备
                 if hasCustomName {
                     Text(profile.address)
-                        .font(.caption)
+                        .font(DS.Typography.listMeta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(Self.detailMinimumScale)
@@ -146,14 +146,14 @@ struct ServerManagementSection: View {
                 }
                 if let rejection = status?.rejectionDetail {
                     Text(rejection)
-                        .font(.caption)
+                        .font(DS.Typography.listMeta)
                         .foregroundStyle(DS.StatusColor.error)
                         .lineLimit(1)
                         .minimumScaleFactor(Self.detailMinimumScale)
                         .help(rejection)
                 } else if let detail = hasCustomName ? peer?.detail : (peer?.detail ?? profile.address) {
                     Text(detail)
-                        .font(.caption)
+                        .font(DS.Typography.listMeta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(Self.detailMinimumScale)
@@ -213,7 +213,7 @@ struct ServerManagementSection: View {
                     .truncationMode(.middle)
                 if let detail = peer.detail {
                     Text(detail)
-                        .font(.caption)
+                        .font(DS.Typography.listMeta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(Self.detailMinimumScale)
