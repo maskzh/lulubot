@@ -187,26 +187,42 @@ public struct ProjectCreateForm: View {
             if leadChoice == .new {
                 newLeadFields
             }
+        } footer: {
+            leadFooter
         }
     }
 
-    /// 选中「新建负责人」后展开：名称与「基于」（已有 Bot 作模板，或指定 Agent 的空白角色）
+    /// 选中「新建负责人」后展开：名称与「基于」（空白角色在前作为默认项，已有 Bot 作模板在后）
     @ViewBuilder
     private var newLeadFields: some View {
-        TextField(L("名称", "Name"), text: $newLead.name, prompt: promptText(L("负责人名称", "Lead name")))
-            .onSubmit { submit() }
+        LabeledContent {
+            TextField(L("名称", "Name"), text: $newLead.name, prompt: promptText(L("必填", "Required")))
+                .multilineTextAlignment(.trailing)
+                .labelsHidden()
+                .onSubmit { submit() }
+        } label: {
+            Text(L("名称", "Name"))
+        }
         Picker(L("基于", "Based on"), selection: $newLead.base) {
-            ForEach(session.mirror.newLeadTemplates) { bot in
-                Text(bot.name).tag(NewProjectLeadDraft.Base?.some(.template(botId: bot.id)))
+            Section {
+                ForEach(session.mirror.creatableAgents) { agent in
+                    Text(L("空白 · \(agent.name)", "Blank · \(agent.name)"))
+                        .tag(NewProjectLeadDraft.Base?.some(.blank(agentId: agent.id)))
+                }
             }
-            ForEach(session.mirror.creatableAgents) { agent in
-                Text(L("空白 · \(agent.name)", "Blank · \(agent.name)"))
-                    .tag(NewProjectLeadDraft.Base?.some(.blank(agentId: agent.id)))
+            Section(L("以现有 Bot 为模板", "Copy from Bot")) {
+                ForEach(session.mirror.newLeadTemplates) { bot in
+                    Text(bot.name).tag(NewProjectLeadDraft.Base?.some(.template(botId: bot.id)))
+                }
             }
         }
-        if newLead.isDuplicate(in: session.mirror.bots) {
+    }
+
+    /// 负责人分组脚注：仅选中「新建负责人」且名称与已有 Bot 重名时给出校验提示
+    @ViewBuilder
+    private var leadFooter: some View {
+        if leadChoice == .new, newLead.isDuplicate(in: session.mirror.bots) {
             Text(L("已存在同名 Bot", "A bot with this name already exists"))
-                .font(.footnote)
                 .foregroundStyle(DS.StatusColor.error)
         }
     }
