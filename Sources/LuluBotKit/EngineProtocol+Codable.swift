@@ -132,7 +132,6 @@ extension EngineRequest: Codable {
         case targetDir
         case projectId
         case dir
-        case clearDir
         case leadBotId
         case confirm
         case pinned
@@ -319,12 +318,11 @@ extension EngineRequest: Codable {
             try p.encode(name, forKey: .name)
             try p.encodeIfPresent(dir, forKey: .dir)
             try p.encodeIfPresent(leadBotId, forKey: .leadBotId)
-        case .updateProject(let projectId, let name, let dir, let clearDir, let leadBotId):
+        case .updateProject(let projectId, let name, let dir, let leadBotId):
             var p = try begin(.updateProject)
             try p.encode(projectId, forKey: .projectId)
             try p.encodeIfPresent(name, forKey: .name)
             try p.encodeIfPresent(dir, forKey: .dir)
-            try p.encodeIfPresent(clearDir, forKey: .clearDir)
             try p.encodeIfPresent(leadBotId, forKey: .leadBotId)
         case .inviteProjectMember(let projectId, let botId):
             var p = try begin(.inviteProjectMember)
@@ -584,7 +582,6 @@ extension EngineRequest: Codable {
                 projectId: try p.decode(String.self, forKey: .projectId),
                 name: try p.decodeIfPresent(String.self, forKey: .name),
                 dir: try p.decodeIfPresent(String.self, forKey: .dir),
-                clearDir: try p.decodeIfPresent(Bool.self, forKey: .clearDir),
                 leadBotId: try p.decodeIfPresent(String.self, forKey: .leadBotId)
             )
         case .inviteProjectMember:

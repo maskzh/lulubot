@@ -12,8 +12,6 @@ public struct ProjectCreateForm: View {
     let onCancel: () -> Void
     @State private var name = ""
     @State private var dir = ""
-    /// 最近一次按名称自动填充的目录，用于区分用户手动修改
-    @State private var lastAutoDir = ""
     @State private var selectedLeadId: String?
     @State private var isSubmitting = false
 
@@ -26,10 +24,8 @@ public struct ProjectCreateForm: View {
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var trimmedDir: String { dir.trimmingCharacters(in: .whitespacesAndNewlines) }
-
     private var canSubmit: Bool {
-        !trimmedName.isEmpty && !trimmedDir.isEmpty && selectedLeadId != nil && !isSubmitting
+        !trimmedName.isEmpty && selectedLeadId != nil && !isSubmitting
     }
 
     public var body: some View {
@@ -45,12 +41,6 @@ public struct ProjectCreateForm: View {
             if selectedLeadId == nil {
                 selectedLeadId = defaultId
             }
-        }
-        .onChange(of: name) { _, newName in
-            guard dir.isEmpty || dir == lastAutoDir else { return }
-            let autoDir = Project.defaultDirectory(forName: newName)
-            dir = autoDir
-            lastAutoDir = autoDir
         }
     }
 
@@ -120,7 +110,7 @@ public struct ProjectCreateForm: View {
             TextField(
                 L("目录", "Directory"),
                 text: $dir,
-                prompt: promptText(L("如 ~/Documents/LuluBot/my-project", "e.g. ~/Documents/LuluBot/my-project"))
+                prompt: promptText(L("留空则使用 ~/Documents/LuluBot/<项目名>", "Leave blank to use ~/Documents/LuluBot/<project name>"))
             )
             .labelsHidden()
             #if os(iOS)
@@ -181,11 +171,11 @@ public struct ProjectCreateForm: View {
     }
 
     private func submit() {
-        guard !trimmedName.isEmpty, !trimmedDir.isEmpty, let leadId = selectedLeadId, !isSubmitting else { return }
+        guard canSubmit, let leadId = selectedLeadId else { return }
         isSubmitting = true
-        let projectName = trimmedName, projectDir = trimmedDir
+        let projectName = trimmedName, projectDir = dir.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { @MainActor in
-            _ = await onSubmit(projectName, projectDir, leadId)
+            _ = await onSubmit(projectName, projectDir.isEmpty ? nil : projectDir, leadId)
             isSubmitting = false
         }
     }

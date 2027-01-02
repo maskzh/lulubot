@@ -7,7 +7,7 @@ extension EngineSession {
     /// 新建项目，成功时返回项目，失败时提示
     public func createProject(name: String, dir: String? = nil, leadBotId: String? = nil) async -> Project? {
         await requestProject(
-            .createProject(name: name, dir: normalizedDir(dir), leadBotId: leadBotId),
+            .createProject(name: name, dir: dir, leadBotId: leadBotId),
             failurePrefix: L("创建项目失败", "Failed to create project")
         )?.project
     }
@@ -17,11 +17,10 @@ extension EngineSession {
         projectId: String,
         name: String? = nil,
         dir: String? = nil,
-        clearDir: Bool? = nil,
         leadBotId: String? = nil
     ) async -> Project? {
         await requestProject(
-            .updateProject(projectId: projectId, name: name, dir: dir, clearDir: clearDir, leadBotId: leadBotId),
+            .updateProject(projectId: projectId, name: name, dir: dir, leadBotId: leadBotId),
             failurePrefix: L("更新项目失败", "Failed to update project")
         )?.project
     }
@@ -149,11 +148,5 @@ extension EngineSession {
             toast = "\(failurePrefix)：\(error.localizedDescription)"
         }
         return nil
-    }
-
-    /// 去掉目录首尾空白，空串视为不绑定目录
-    private func normalizedDir(_ dir: String?) -> String? {
-        let trimmed = dir?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? nil : trimmed
     }
 }

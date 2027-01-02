@@ -178,6 +178,10 @@ struct NativeMenuBuilderTests {
         collect(host.view)
 
         #expect(fields.count == 2)
+        #expect(fields.contains { field in
+            let prompt = field.placeholderAttributedString?.string
+            return prompt == "留空则使用 ~/Documents/LuluBot/<项目名>" || prompt == "Leave blank to use ~/Documents/LuluBot/<project name>"
+        })
         for field in fields {
             let attr = try #require(field.placeholderAttributedString)
             let color = try #require(attr.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)

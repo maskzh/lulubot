@@ -132,7 +132,7 @@ public enum EngineRequest: Sendable {
     /// 新建项目，应答 `.project`
     case createProject(name: String, dir: String? = nil, leadBotId: String? = nil)
     /// 更新项目元数据，应答 `.project`
-    case updateProject(projectId: String, name: String? = nil, dir: String? = nil, clearDir: Bool? = nil, leadBotId: String? = nil)
+    case updateProject(projectId: String, name: String? = nil, dir: String? = nil, leadBotId: String? = nil)
     /// 邀请长期角色加入项目，应答 `.project`
     case inviteProjectMember(projectId: String, botId: String)
     /// 移除项目受邀成员，应答 `.project`

@@ -120,8 +120,9 @@ struct ProjectClientTests {
     @Test("项目 RPC 请求与应答、projects 事件与快照字段编解码字节级对齐")
     func encodesProjectRequestsEventsAndSnapshot() throws {
         let cases: [(EngineRequest, String, [String: AnyHashable])] = [
+            (.createProject(name: "默认目录"), "createProject", ["name": "默认目录"]),
             (.createProject(name: "新项目", dir: "/tmp/p", leadBotId: "bot-1"), "createProject", ["name": "新项目", "dir": "/tmp/p", "leadBotId": "bot-1"]),
-            (.updateProject(projectId: "prj-1", name: "改名", clearDir: true, leadBotId: "bot-2"), "updateProject", ["projectId": "prj-1", "name": "改名", "clearDir": true, "leadBotId": "bot-2"]),
+            (.updateProject(projectId: "prj-1", name: "改名", dir: "/tmp/new", leadBotId: "bot-2"), "updateProject", ["projectId": "prj-1", "name": "改名", "dir": "/tmp/new", "leadBotId": "bot-2"]),
             (.inviteProjectMember(projectId: "prj-1", botId: "bot-2"), "inviteProjectMember", ["projectId": "prj-1", "botId": "bot-2"]),
             (.removeProjectMember(projectId: "prj-1", botId: "bot-2"), "removeProjectMember", ["projectId": "prj-1", "botId": "bot-2"]),
             (.archiveProject(projectId: "prj-1", confirm: true), "archiveProject", ["projectId": "prj-1", "confirm": true]),
@@ -133,6 +134,7 @@ struct ProjectClientTests {
             let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
             #expect(object["method"] as? String == method)
             let params = try #require(object["params"] as? [String: Any])
+            #expect(Set(params.keys) == Set(expected.keys))
             for (key, value) in expected {
                 if let stringValue = value as? String {
                     #expect(params[key] as? String == stringValue)
