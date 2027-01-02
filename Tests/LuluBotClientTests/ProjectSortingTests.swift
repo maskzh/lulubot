@@ -268,7 +268,7 @@ struct ProjectSortingTests {
             if case .submenu(let title, _, _, let subtitle) = element.content { return (title, subtitle) }
             return nil
         }
-        #expect(submenus.map(\.0) == [L("筛选", "Filter"), L("排序方式", "Sort By")])
+        #expect(submenus.map(\.0) == [L("筛选", "Filter"), L("排序", "Sort By")])
         #expect(submenus.map(\.1) == [ArtifactKindFilter.all.title, ArtifactSortOrder.recentUpdated.title])
     }
 }

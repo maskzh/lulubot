@@ -55,7 +55,7 @@ public enum ArtifactMoreMenu {
                 onSelectServer: onSelectServer
             ),
             ListMoreMenu.selectionSubmenu(
-                title: L("排序方式", "Sort By"),
+                title: L("排序", "Sort By"),
                 symbolName: ListMoreMenu.sortSymbolName,
                 selectedTitle: selectedSort.title,
                 sortItems

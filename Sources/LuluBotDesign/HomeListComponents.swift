@@ -115,7 +115,7 @@ public enum ListMoreMenu {
             }
         }
         return selectionSubmenu(
-            title: L("排序方式", "Sort By"),
+            title: L("排序", "Sort By"),
             symbolName: sortSymbolName,
             selectedTitle: selected.title,
             items
