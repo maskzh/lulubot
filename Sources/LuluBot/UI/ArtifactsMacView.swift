@@ -26,11 +26,17 @@ struct ArtifactsMacView: View {
     var body: some View {
         let entries = model.visibleEntries
         ZStack {
-            ScrollView {
-                if model.isWaitingForSnapshot && model.allEntries.isEmpty {
-                    skeletonGrid
-                } else if !entries.isEmpty {
-                    contentGrid(entries)
+            Group {
+                if state.clientPreferences.artifactLayout == .list {
+                    listContent(entries)
+                } else {
+                    ScrollView {
+                        if model.isWaitingForSnapshot && model.allEntries.isEmpty {
+                            skeletonGrid
+                        } else if !entries.isEmpty {
+                            contentGrid(entries)
+                        }
+                    }
                 }
             }
             .padding(.top, Self.scrollTopInset)
@@ -61,39 +67,48 @@ struct ArtifactsMacView: View {
         }
     }
 
-    // MARK: - 网格与骨架
+    // MARK: - 列表、网格与骨架
+
+    @ViewBuilder
+    private func listContent(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
+        if model.isWaitingForSnapshot && model.allEntries.isEmpty {
+            ArtifactSkeletonList()
+        } else {
+            ArtifactEntryList(
+                entries: entries,
+                showsBotName: model.showsBotName,
+                open: { open($0) },
+                menu: { contextMenu(for: $0) }
+            )
+        }
+    }
 
     private func contentGrid(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
-        let layout = state.clientPreferences.artifactLayout
-        return ArtifactLayoutContainer(layout: layout, columns: columns) {
+        LazyVGrid(columns: columns, spacing: DS.Spacing.lg) {
             ForEach(entries) { entry in
                 Button {
                     open(entry)
                 } label: {
-                    ArtifactCard(
-                        entry: entry,
-                        showsBotName: model.showsBotName,
-                        layout: layout,
-                        showsSeparator: entry.id != entries.last?.id
-                    )
+                    ArtifactCard(entry: entry, showsBotName: model.showsBotName)
                 }
-                .buttonStyle(ArtifactEntryButtonStyle(layout: layout))
-                .nativeContextActions(cornerRadius: layout == .list ? 0 : DS.Radius.xl) {
+                .buttonStyle(.plain)
+                .nativeContextActions(cornerRadius: DS.Radius.xl) {
                     contextMenu(for: entry)
                 }
             }
         }
-        .modifier(ArtifactContentInsets(layout: layout))
+        .padding(.horizontal, DS.Spacing.xxl)
+        .padding(.bottom, DS.Spacing.xxxl)
     }
 
     private var skeletonGrid: some View {
-        let layout = state.clientPreferences.artifactLayout
-        return ArtifactLayoutContainer(layout: layout, columns: columns) {
-            ForEach(0..<ArtifactSkeletonCard.count(for: layout), id: \.self) { _ in
-                ArtifactSkeletonCard(layout: layout)
+        LazyVGrid(columns: columns, spacing: DS.Spacing.lg) {
+            ForEach(0..<ArtifactSkeletonCard.count(for: .grid), id: \.self) { _ in
+                ArtifactSkeletonCard()
             }
         }
-        .modifier(ArtifactContentInsets(layout: layout))
+        .padding(.horizontal, DS.Spacing.xxl)
+        .padding(.bottom, DS.Spacing.xxxl)
         .redacted(reason: .placeholder)
         .allowsHitTesting(false)
     }

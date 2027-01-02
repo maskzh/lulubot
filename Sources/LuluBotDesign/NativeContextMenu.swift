@@ -9,25 +9,19 @@ import AppKit
 extension View {
     /// 右键（Mac）/ 长按（iOS）原生菜单：菜单在打开前按当前状态构建，展开期间不会被 SwiftUI 更新刷新
     /// - Parameter cornerRadius: iOS 长按预览按该圆角裁到元素自身范围；传 nil 时不覆盖系统默认高亮（整行由系统处理）
-    /// - Parameter preview: iOS 长按展开后的自定义预览内容（如列表行展开为放大的卡片）；nil 时沿用元素自身快照，Mac 忽略
-    public func nativeContextActions(
-        cornerRadius: CGFloat? = nil,
-        preview: (@MainActor () -> AnyView)? = nil,
-        _ model: @escaping @MainActor () -> MenuModel
-    ) -> some View {
-        modifier(NativeContextMenuModifier(model: model, cornerRadius: cornerRadius, preview: preview))
+    public func nativeContextActions(cornerRadius: CGFloat? = nil, _ model: @escaping @MainActor () -> MenuModel) -> some View {
+        modifier(NativeContextMenuModifier(model: model, cornerRadius: cornerRadius))
     }
 }
 
 private struct NativeContextMenuModifier: ViewModifier {
     let model: @MainActor () -> MenuModel
     let cornerRadius: CGFloat?
-    let preview: (@MainActor () -> AnyView)?
 
     func body(content: Content) -> some View {
         #if canImport(UIKit)
         // iOS 只在元素下方放一个不参与命中测试的锚点，菜单交互挂在元素所在的 cell 上
-        content.background(NativeContextMenuAnchor(provider: model, cornerRadius: cornerRadius, preview: preview))
+        content.background(NativeContextMenuAnchor(provider: model, cornerRadius: cornerRadius))
         #elseif canImport(AppKit)
         // Mac 覆盖层只在右键 / ⌃ 点击时参与命中测试，左键、悬停、滚动照常穿透
         content.overlay(NativeContextMenuOverlay(provider: model))
@@ -63,10 +57,9 @@ public enum NativeContextMenuPreviewGeometry {
 private struct NativeContextMenuAnchor: UIViewRepresentable {
     let provider: @MainActor () -> MenuModel
     let cornerRadius: CGFloat?
-    let preview: (@MainActor () -> AnyView)?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(provider: provider, cornerRadius: cornerRadius, preview: preview)
+        Coordinator(provider: provider, cornerRadius: cornerRadius)
     }
 
     func makeUIView(context: Context) -> ContextMenuAnchorView {
@@ -83,7 +76,6 @@ private struct NativeContextMenuAnchor: UIViewRepresentable {
     func updateUIView(_ view: ContextMenuAnchorView, context: Context) {
         context.coordinator.provider = provider
         context.coordinator.cornerRadius = cornerRadius
-        context.coordinator.preview = preview
         context.coordinator.update(for: view)
     }
 
@@ -96,15 +88,13 @@ private struct NativeContextMenuAnchor: UIViewRepresentable {
     final class Coordinator {
         var provider: @MainActor () -> MenuModel
         var cornerRadius: CGFloat?
-        var preview: (@MainActor () -> AnyView)?
         private weak var registry: NativeContextMenuRegistry?
         private weak var registeredHost: UIView?
         private weak var anchor: UIView?
 
-        init(provider: @escaping @MainActor () -> MenuModel, cornerRadius: CGFloat?, preview: (@MainActor () -> AnyView)?) {
+        init(provider: @escaping @MainActor () -> MenuModel, cornerRadius: CGFloat?) {
             self.provider = provider
             self.cornerRadius = cornerRadius
-            self.preview = preview
         }
 
         /// 锚点换窗口或换 host（cell 复用）时重新注册
@@ -119,8 +109,7 @@ private struct NativeContextMenuAnchor: UIViewRepresentable {
             registry.register(
                 anchor: view,
                 depth: NativeContextMenuRegistry.depth(of: view, in: host),
-                cornerRadius: cornerRadius,
-                preview: { [weak self] in self?.preview?() }
+                cornerRadius: cornerRadius
             ) { [weak self] in
                 self?.provider() ?? MenuModel(elements: [])
             }
@@ -155,7 +144,6 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
         weak var anchor: UIView?
         let depth: Int
         let cornerRadius: CGFloat?
-        let preview: @MainActor () -> AnyView?
         let provider: @MainActor () -> MenuModel
     }
 
@@ -185,15 +173,9 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
         self.interaction = interaction
     }
 
-    func register(
-        anchor: UIView,
-        depth: Int,
-        cornerRadius: CGFloat?,
-        preview: @escaping @MainActor () -> AnyView?,
-        provider: @escaping @MainActor () -> MenuModel
-    ) {
+    func register(anchor: UIView, depth: Int, cornerRadius: CGFloat?, provider: @escaping @MainActor () -> MenuModel) {
         entries.removeAll { $0.anchor == nil || $0.anchor === anchor }
-        entries.append(Entry(anchor: anchor, depth: depth, cornerRadius: cornerRadius, preview: preview, provider: provider))
+        entries.append(Entry(anchor: anchor, depth: depth, cornerRadius: cornerRadius, provider: provider))
     }
 
     func unregister(anchor: UIView?) {
@@ -211,11 +193,7 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
         activeAnchor = entry.anchor
         activeCornerRadius = entry.cornerRadius
         activeSnapshotImage = nil
-        let preview = entry.preview
-        let previewProvider: UIContextMenuContentPreviewProvider? = preview() == nil ? nil : {
-            preview().map(Self.previewController)
-        }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: previewProvider) { _ in
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             NativeMenuBuilder.uiMenu(model)
         }
     }
@@ -303,16 +281,6 @@ final class NativeContextMenuRegistry: NSObject, UIContextMenuInteractionDelegat
         let centerInHost = container.convert(CGPoint(x: snapshotRect.midX, y: snapshotRect.midY), to: host)
         let target = UIPreviewTarget(container: host, center: centerInHost)
         return UITargetedPreview(view: previewView, parameters: parameters, target: target)
-    }
-
-    /// 长按展开的自定义预览：SwiftUI 内容承载在透明宿主里，按内容自适应尺寸
-    private static func previewController(_ content: AnyView) -> UIViewController {
-        let controller = UIHostingController(rootView: content)
-        controller.view.backgroundColor = .clear
-        controller.preferredContentSize = controller.sizeThatFits(
-            in: CGSize(width: DS.Layout.contextPreviewWidth, height: .greatestFiniteMagnitude)
-        )
-        return controller
     }
 
     /// 触点所在的最内层元素（层级最深优先，其次面积更小者）

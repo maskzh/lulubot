@@ -4,24 +4,16 @@ import Observation
 import SwiftUI
 
 /// 制品卡片（Mac 与 iOS 共用）：网格为正方形圆角封面 + 标题（最多 2 行）+ 时间副标题；
-/// 列表为通栏行（对标系统「文件」App）：左缩略图 + 单行标题与副标题，行间发丝分隔线
+/// 列表为通栏行（对标系统「文件」App）：左缩略图 + 单行标题与副标题，行间分隔线由系统 List 绘制
 public struct ArtifactCard: View {
     public let entry: ArtifactEntry<ConversationModels>
     public let showsBotName: Bool
     public let layout: ArtifactLayout
-    /// 列表行底部是否画分隔线（最后一行不画）
-    public let showsSeparator: Bool
 
-    public init(
-        entry: ArtifactEntry<ConversationModels>,
-        showsBotName: Bool,
-        layout: ArtifactLayout = .grid,
-        showsSeparator: Bool = true
-    ) {
+    public init(entry: ArtifactEntry<ConversationModels>, showsBotName: Bool, layout: ArtifactLayout = .grid) {
         self.entry = entry
         self.showsBotName = showsBotName
         self.layout = layout
-        self.showsSeparator = showsSeparator
     }
 
     private var isList: Bool { layout == .list }
@@ -55,7 +47,7 @@ public struct ArtifactCard: View {
         .contentShape(Rectangle())
     }
 
-    /// 列表通栏行：缩略图 + 单行标题与副标题；分隔线从文字起点画到右缘，悬停整行铺浅灰底
+    /// 列表通栏行：缩略图 + 单行标题与副标题；悬停整行铺浅灰底，系统分隔线从文字起点画起
     private var listRow: some View {
         HStack(spacing: DS.Spacing.xl) {
             cover
@@ -63,10 +55,19 @@ public struct ArtifactCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: DS.Radius.xs, style: .continuous))
                 .hairlineBorder(cornerRadius: DS.Radius.xs)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(displayTitle)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+                // 标题行右上角放时间，同对话列表
+                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.md) {
+                    Text(displayTitle)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(timeText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
                 subtitleText(.footnote)
             }
             // 系统列表分隔线从文字起点画起（缩略图下方不画）
@@ -76,11 +77,6 @@ public struct ArtifactCard: View {
         .padding(.vertical, DS.Spacing.md)
         .padding(.horizontal, DS.Spacing.xxl)
         .hoverRow(in: Rectangle())
-        .overlay(alignment: .bottom) {
-            if showsSeparator {
-                ArtifactListSeparator()
-            }
-        }
     }
 
     private var displayTitle: String {
@@ -94,12 +90,16 @@ public struct ArtifactCard: View {
             .lineLimit(1)
     }
 
-    /// 副标题：网格为「时间 · Bot」；列表为「类型[ · v版本] · 时长或大小 · 时间 · Bot」，窄屏截断时先丢 Bot 名
+    private var timeText: String {
+        ArtifactTimeFormat.shortStamp(meta.updatedAt)
+    }
+
+    /// 副标题：网格为「时间 · Bot」；列表为「类型[ · v版本] · 时长或大小 · Bot」（时间在标题行右上角），窄屏截断时先丢 Bot 名
     private var subtitle: String {
         let parts: [String] = [
             isList ? kindWithVersion : nil,
             isList ? detailText : nil,
-            ArtifactTimeFormat.shortStamp(meta.updatedAt),
+            isList ? nil : timeText,
             showsBotName ? meta.botName?.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
         ].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.joined(separator: " · ")
@@ -215,27 +215,6 @@ public struct ArtifactCard: View {
         return entry.connection.session.resolveArtifactHTTPURL(for: ref)
     }
 
-}
-
-/// 制品列表外层排布（Mac 与 iOS 共用，条目与骨架共用）：网格按传入列定义排布，列表为行间无间距的单列竖排
-public struct ArtifactLayoutContainer<Content: View>: View {
-    public let layout: ArtifactLayout
-    public let columns: [GridItem]
-    public let content: Content
-
-    public init(layout: ArtifactLayout, columns: [GridItem], @ViewBuilder content: () -> Content) {
-        self.layout = layout
-        self.columns = columns
-        self.content = content()
-    }
-
-    public var body: some View {
-        if layout == .list {
-            LazyVStack(alignment: .leading, spacing: 0) { content }
-        } else {
-            LazyVGrid(columns: columns, spacing: DS.Spacing.lg) { content }
-        }
-    }
 }
 
 /// 制品封面加载模型（图片与网页封面共用）：
@@ -458,48 +437,80 @@ public struct ArtifactWebCover: View {
     }
 }
 
-/// 列表行分隔线：从文字起点画到行右缘（缩略图下方不画），同系统列表分隔线
-private struct ArtifactListSeparator: View {
-    var body: some View {
-        DS.Stroke.listSeparator
-            .frame(height: DS.Stroke.thin)
-            .padding(.leading, DS.Spacing.xxl + DS.Layout.artifactListThumbSize + DS.Spacing.xl)
+/// 制品列表形态（Mac 与 iOS 共用）：原生 `.plain` 通栏 `List`（系统分隔线、点按 / 悬停反馈、长按菜单宿主），
+/// 首行上方与末行下方不画分隔线
+public struct ArtifactEntryList: View {
+    public let entries: [ArtifactEntry<ConversationModels>]
+    public let showsBotName: Bool
+    public let open: (ArtifactEntry<ConversationModels>) -> Void
+    public let menu: @MainActor (ArtifactEntry<ConversationModels>) -> MenuModel
+
+    public init(
+        entries: [ArtifactEntry<ConversationModels>],
+        showsBotName: Bool,
+        open: @escaping (ArtifactEntry<ConversationModels>) -> Void,
+        menu: @escaping @MainActor (ArtifactEntry<ConversationModels>) -> MenuModel
+    ) {
+        self.entries = entries
+        self.showsBotName = showsBotName
+        self.open = open
+        self.menu = menu
     }
-}
 
-/// 制品条目按钮样式：网格无反馈（同 plain）；列表按下时整行通栏铺中性灰底（不带圆角）
-public struct ArtifactEntryButtonStyle: ButtonStyle {
-    public let layout: ArtifactLayout
-
-    public init(layout: ArtifactLayout) {
-        self.layout = layout
-    }
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label.background {
-            if layout == .list, configuration.isPressed {
-                Rectangle().fill(DS.Surface.pressedFill)
+    public var body: some View {
+        List {
+            ForEach(entries) { entry in
+                Button {
+                    open(entry)
+                } label: {
+                    ArtifactCard(entry: entry, showsBotName: showsBotName, layout: .list)
+                }
+                .tint(.primary)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden, edges: separatorEdges(for: entry))
+                .listRowBackground(DS.Surface.pageBackground)
+                .nativeContextActions {
+                    menu(entry)
+                }
             }
         }
+        .artifactListChrome()
+    }
+
+    private func separatorEdges(for entry: ArtifactEntry<ConversationModels>) -> VerticalEdge.Set {
+        if entry.id == entries.first?.id { return .top }
+        return entry.id == entries.last?.id ? .bottom : []
     }
 }
 
-/// 制品内容区内边距：网格左右留边；列表行自带左右内边距并通栏，只留底部
-public struct ArtifactContentInsets: ViewModifier {
-    public let layout: ArtifactLayout
+/// 列表形态的加载骨架（Mac 与 iOS 共用）：与正式行同排布的占位行，同样走原生 `List`
+public struct ArtifactSkeletonList: View {
+    public init() {}
 
-    public init(layout: ArtifactLayout) {
-        self.layout = layout
-    }
-
-    public func body(content: Content) -> some View {
-        content
-            .padding(.horizontal, layout == .list ? 0 : DS.Spacing.xxl)
-            .padding(.bottom, DS.Spacing.xxxl)
+    public var body: some View {
+        List {
+            ForEach(0..<ArtifactSkeletonCard.count(for: .list), id: \.self) { _ in
+                ArtifactSkeletonCard(layout: .list)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(DS.Surface.pageBackground)
+            }
+        }
+        .artifactListChrome()
+        .redacted(reason: .placeholder)
+        .allowsHitTesting(false)
     }
 }
 
-/// 加载中的骨架卡片：网格为封面加两根条，列表为与正式行同排布的缩略图块加两根条和分隔线
+private extension View {
+    /// 制品列表统一外观：`.plain` 通栏、隐藏系统滚动底、页面底色
+    func artifactListChrome() -> some View {
+        listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(DS.Surface.pageBackground)
+    }
+}
+
+/// 加载中的骨架卡片：网格为封面加两根条，列表为与正式行同排布的缩略图块加两根条
 public struct ArtifactSkeletonCard: View {
     /// 网格骨架数量
     private static let gridCount = 6
@@ -524,11 +535,11 @@ public struct ArtifactSkeletonCard: View {
                     .fill(DS.Surface.placeholderFill)
                     .frame(width: DS.Layout.artifactListThumbSize, height: DS.Layout.artifactListThumbSize)
                 textBars
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 Spacer(minLength: 0)
             }
             .padding(.vertical, DS.Spacing.md)
             .padding(.horizontal, DS.Spacing.xxl)
-            .overlay(alignment: .bottom) { ArtifactListSeparator() }
         } else {
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous)
