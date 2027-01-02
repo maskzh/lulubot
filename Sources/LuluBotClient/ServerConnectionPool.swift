@@ -198,7 +198,7 @@ public final class ServerConnectionPool<Models: ServerConversationModels> {
                           isWorking: overview.isBusy,
                           isWaiting: overview.hasWaitingConfirmation
                       ) else { return nil }
-                let latest = mirror.projectThreads(projectId: project.id).map(\.lastActiveAt).max()
+                let latest = mirror.projectLastThreadActiveAt[project.id]
                 return (ServerProjectItem(connection: connection, project: project, overview: overview), latest)
             }
         }

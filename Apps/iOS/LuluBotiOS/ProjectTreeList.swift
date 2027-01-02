@@ -8,7 +8,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class ProjectTreeState {
-    var expansion = ProjectTreeExpansion()
+    var expansion = ProjectTreeExpansion(persistsLocally: true)
     /// 已归档分区是否展开
     var showsArchived = false
     /// 待滚动定位的项目（搜索命中、深链、新建项目后），列表滚到后清空

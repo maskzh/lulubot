@@ -84,7 +84,7 @@ final class AppState {
     /// 主窗口主区导航状态（当前入口与三入口记忆位点）
     var mainNavigation = MainNavigationState()
     /// 侧栏项目会话树展开状态（与 iOS 项目 Tab 共用同一规则）
-    var projectTreeExpansion = ProjectTreeExpansion()
+    var projectTreeExpansion = ProjectTreeExpansion(persistsLocally: true)
     /// 首页共享服务器筛选状态（对话 / 项目 / 制品 / 搜索共用）
     @ObservationIgnored let homeFilter: HomeFilterState
     /// 全局搜索聚合模型（侧栏搜索框）

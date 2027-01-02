@@ -37,6 +37,8 @@ public final class EngineMirror {
     public private(set) var projects: [Project] = []
     /// 各项目按需拉取的已关闭话题首页（projectId → 列表；深链打开已关闭会话时使用）
     public private(set) var closedThreadsByProject: [String: [BotThread]] = [:]
+    /// 各项目见过的最近话题活跃时间（含已关闭话题、只增不减）：项目最后一个会话完成后仍保持原排序位置
+    public private(set) var projectLastThreadActiveAt: [String: Date] = [:]
     /// 已至少完成过一次已关闭话题首页拉取的项目
     public private(set) var loadedClosedProjects: Set<String> = []
     /// 懒创建草稿话题（本地合成 ID → 合成话题，未发出首条消息前不会出现在开放话题列表）
@@ -167,6 +169,7 @@ public final class EngineMirror {
             guard installedAgentIds != Set(next) else { return false }
             installedAgentIds = Set(next)
         case .threads(let delta):
+            recordProjectThreadActivity(delta.upserted)
             let next = delta.applied(to: threads).filter(\.isOpen)
             removeClosedThreads(ids: Set(delta.upserted.filter(\.isOpen).map(\.id)))
             guard threads != next else { return false }
@@ -177,6 +180,7 @@ public final class EngineMirror {
             updateThreadsByBot(from: next)
             recomputeUnreadCounts()
         case .threadsSnapshot(let next):
+            recordProjectThreadActivity(next)
             let open = next.filter(\.isOpen)
             if !closedThreadsByProject.isEmpty {
                 closedThreadsByProject = [:]
@@ -898,6 +902,15 @@ extension EngineMirror {
         }
         for key in closedThreadsByProject.keys {
             closedThreadsByProject[key]?.removeAll { $0.id == id }
+        }
+    }
+
+    /// 记录项目话题的最近活跃时间（含已关闭话题）
+    private func recordProjectThreadActivity(_ incoming: [BotThread]) {
+        for thread in incoming where !thread.isSystemBackground {
+            guard let projectId = thread.projectId, !projectId.isEmpty else { continue }
+            if let known = projectLastThreadActiveAt[projectId], known >= thread.lastActiveAt { continue }
+            projectLastThreadActiveAt[projectId] = thread.lastActiveAt
         }
     }
 

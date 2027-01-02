@@ -119,6 +119,32 @@ struct ProjectSortingTests {
     }
 
     @MainActor
+    @Test("项目最后一个会话完成后，最近活跃排序位置保持不变")
+    func closingLastThreadKeepsRecentActivityPosition() throws {
+        let pool = ServerConnectionPool<ConversationModels>(clientKind: .app)
+        defer { pool.stopAll() }
+        let conn = try #require(pool.add(address: "127.0.0.1:103"))
+        let mirror = conn.session.mirror
+        let lead = Bot(id: "lead", name: "负责人", agentId: "codex", workspacePath: "/tmp/l", isLead: true)
+        mirror.apply(.agents([ExternalAgent(id: "codex", name: "Codex", command: ["codex"], integration: .codex)]))
+        mirror.apply(.bots([lead]))
+        mirror.apply(.projects([
+            Project(id: "p1", name: "A", leadBotId: lead.id, createdAt: Date(timeIntervalSince1970: 10)),
+            Project(id: "p2", name: "B", leadBotId: lead.id, createdAt: Date(timeIntervalSince1970: 20)),
+        ]))
+        func thread(_ id: String, _ projectId: String, active: TimeInterval, status: ThreadStatus = .open) -> BotThread {
+            var thread = BotThread(id: id, botId: lead.id, projectId: projectId, title: id, kind: .user, lastActiveAt: Date(timeIntervalSince1970: active))
+            thread.status = status
+            return thread
+        }
+        mirror.apply(.threads(ThreadDelta(upserted: [thread("t1", "p1", active: 100), thread("t2", "p2", active: 50)], removedIds: [])))
+        #expect(pool.sortedActiveProjectItems(order: .recentActivity).map(\.project.id) == ["p1", "p2"])
+
+        mirror.apply(.threads(ThreadDelta(upserted: [thread("t1", "p1", active: 100, status: .closed)], removedIds: [])))
+        #expect(pool.sortedActiveProjectItems(order: .recentActivity).map(\.project.id) == ["p1", "p2"])
+    }
+
+    @MainActor
     @Test("ArtifactModel 跨服支持按最近更新、创建时间与名称排序")
     func artifactModelSorting() throws {
         let pool = ServerConnectionPool<ConversationModels>(clientKind: .app)

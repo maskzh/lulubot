@@ -46,4 +46,19 @@ struct ProjectTreeExpansionTests {
         expansion.expand(home("prj-busy"))
         #expect(expansion.isExpanded(home("prj-busy"), in: mirror))
     }
+
+    @Test("手动切换写入本机存储，重新创建后恢复，未切换的项目仍走默认规则")
+    func persistsOverrides() {
+        let suite = "lulubot-tree-\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let mirror = makeMirror()
+        var expansion = ProjectTreeExpansion(suiteName: suite)
+        expansion.toggle(home("prj-busy"), in: mirror)
+        expansion.expand(home("prj-empty"))
+
+        let restored = ProjectTreeExpansion(suiteName: suite)
+        #expect(!restored.isExpanded(home("prj-busy"), in: mirror))
+        #expect(restored.isExpanded(home("prj-empty"), in: mirror))
+        #expect(!restored.isExpanded(home("prj-archived"), in: mirror))
+    }
 }
