@@ -49,15 +49,19 @@ struct ArtifactsView: View {
     var body: some View {
         let entries = model.visibleEntries
         ZStack {
-            ScrollView {
-                if model.isWaitingForSnapshot && model.allEntries.isEmpty {
-                    skeletonGrid
-                } else if !entries.isEmpty {
-                    contentGrid(entries)
+            if state.clientPreferences.artifactLayout == .list, !entries.isEmpty {
+                entryList(entries)
+            } else {
+                ScrollView {
+                    if model.isWaitingForSnapshot && model.allEntries.isEmpty {
+                        skeletonGrid
+                    } else if !entries.isEmpty {
+                        contentGrid(entries)
+                    }
                 }
+                .scrollDismissesKeyboard(.immediately)
+                .scrollEdgeEffectStyle(.soft, for: .top)
             }
-            .scrollDismissesKeyboard(.immediately)
-            .scrollEdgeEffectStyle(.soft, for: .top)
             if !model.isWaitingForSnapshot && entries.isEmpty {
                 emptyOverlay
             }
@@ -98,30 +102,61 @@ struct ArtifactsView: View {
         .artifactDeleteAlert(pendingDelete: $pendingDelete)
     }
 
-    // MARK: - 网格与骨架
+    // MARK: - 列表、网格与骨架
 
-    private func contentGrid(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
-        let layout = state.clientPreferences.artifactLayout
-        return ArtifactLayoutContainer(layout: layout, columns: Self.columns) {
+    /// 列表形态：与对话列表同为原生 `.plain` 通栏列表（系统分隔线、按下高亮、长按菜单宿主），首行上方与末行下方不画分隔线
+    private func entryList(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
+        List {
             ForEach(entries) { entry in
+                let separatorEdges: VerticalEdge.Set = entry.id == entries.first?.id
+                    ? .top : (entry.id == entries.last?.id ? .bottom : [])
                 Button {
                     open(entry)
                 } label: {
-                    ArtifactCard(
-                        entry: entry,
-                        showsBotName: model.showsBotName,
-                        layout: layout,
-                        showsSeparator: entry.id != entries.last?.id
-                    )
+                    ArtifactCard(entry: entry, showsBotName: model.showsBotName, layout: .list, showsSeparator: false)
                 }
-                .buttonStyle(ArtifactEntryButtonStyle(layout: layout))
-                .nativeContextActions(cornerRadius: layout == .list ? 0 : DS.Radius.xl) {
+                .tint(.primary)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden, edges: separatorEdges)
+                .listRowBackground(DS.Surface.pageBackground)
+                .nativeContextActions(cornerRadius: 0, preview: { expandedPreview(for: entry) }) {
                     contextMenu(for: entry)
                 }
             }
         }
-        .modifier(ArtifactContentInsets(layout: layout))
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(DS.Surface.pageBackground)
+        .scrollDismissesKeyboard(.immediately)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+    }
+
+    private func contentGrid(_ entries: [ArtifactEntry<ConversationModels>]) -> some View {
+        LazyVGrid(columns: Self.columns, spacing: DS.Spacing.lg) {
+            ForEach(entries) { entry in
+                Button {
+                    open(entry)
+                } label: {
+                    ArtifactCard(entry: entry, showsBotName: model.showsBotName)
+                }
+                .buttonStyle(.plain)
+                .nativeContextActions(cornerRadius: DS.Radius.xl) {
+                    contextMenu(for: entry)
+                }
+            }
+        }
+        .modifier(ArtifactContentInsets(layout: .grid))
         .padding(.top, DS.Spacing.xl)
+    }
+
+    /// 列表行长按展开的预览：放大的网格卡片（方形封面 + 标题）
+    private func expandedPreview(for entry: ArtifactEntry<ConversationModels>) -> AnyView {
+        AnyView(
+            ArtifactCard(entry: entry, showsBotName: model.showsBotName, layout: .grid)
+                .padding(DS.Spacing.lg)
+                .frame(width: DS.Layout.contextPreviewWidth)
+                .background(DS.Surface.pageBackground)
+        )
     }
 
     private var skeletonGrid: some View {

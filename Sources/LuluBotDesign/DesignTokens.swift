@@ -255,6 +255,8 @@ public enum DS {
         #else
         public static let artifactCardMaxWidth: CGFloat = pt(300)
         #endif
+        /// 长按菜单自定义预览（如制品列表行展开的网格卡片）的内容宽度
+        public static let contextPreviewWidth: CGFloat = pt(200)
         /// 制品列表布局的缩略图边长（iOS 折算为 44pt，对标系统「文件」App）
         public static let artifactListThumbSize: CGFloat = pt(36)
         /// 交互卡片里图表的绘图区高度

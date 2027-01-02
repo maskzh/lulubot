@@ -69,6 +69,8 @@ public struct ArtifactCard: View {
                     .lineLimit(1)
                 subtitleText(.footnote)
             }
+            // 系统列表分隔线从文字起点画起（缩略图下方不画）
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 0)
         }
         .padding(.vertical, DS.Spacing.md)
