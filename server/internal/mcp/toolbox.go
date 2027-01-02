@@ -872,13 +872,13 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 			{
 				Name:        "project_update",
 				Group:       protocol.ToolGroupCore,
-				Description: "修改项目属性（名称、绑定目录、Lead）；全局 Lead 或该项目 Lead 可调用。只传需要修改的字段。",
+				Description: "修改项目属性（名称、绑定目录、Lead、协作指令）；全局 Lead 或该项目 Lead 可调用。只传需要修改的字段。",
 				Properties: map[string]map[string]any{
-					"project":   strProp("项目 ID 或名称"),
-					"name":      strProp("可选，新项目名称"),
-					"dir":       strProp("可选，新绑定目录（真实路径）"),
-					"clear_dir": boolProp("可选，设为 true 清除绑定目录"),
-					"lead":      strProp("可选，新 Lead 的 Bot 名称或 ID（须为项目成员）"),
+					"project":      strProp("项目 ID 或名称"),
+					"name":         strProp("可选，新项目名称"),
+					"dir":          strProp("可选，新绑定目录（真实路径）"),
+					"instructions": strProp("仅在用户明确要求时整份替换项目协作指令，空串删除。代码规范写项目目录，观察与总结写项目记忆。"),
+					"lead":         strProp("可选，新 Lead 的 Bot 名称或 ID（须为项目成员）"),
 				},
 				Required: []string{"project"},
 				Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -889,12 +889,16 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					if err != nil {
 						return "", err
 					}
+					var instructions *string
+					if body, ok := args["instructions"].(string); ok {
+						instructions = &body
+					}
 					return backend.UpdateProject(ctx, scope, ProjectUpdateParams{
-						Project:  project,
-						Name:     optionalTextArg(args, "name"),
-						Dir:      optionalTextArg(args, "dir"),
-						ClearDir: optionalBoolArg(args, "clear_dir"),
-						Lead:     optionalTextArg(args, "lead"),
+						Project:      project,
+						Name:         optionalTextArg(args, "name"),
+						Dir:          optionalRawTextArg(args, "dir"),
+						Instructions: instructions,
+						Lead:         optionalTextArg(args, "lead"),
 					})
 				},
 			},
@@ -940,7 +944,7 @@ func NewToolbox(cfg ToolboxConfig) *Toolbox {
 					Description: "创建一个新项目（仅全局 Lead 可调用）。lead 默认为调用方自己。",
 					Properties: map[string]map[string]any{
 						"name": strProp("项目名称"),
-						"dir":  strProp("可选，项目绑定的真实目录路径"),
+						"dir":  strProp("可选，留空则使用 ~/Documents/LuluBot/<项目名>"),
 						"lead": strProp("可选，项目 Lead 的 Bot 名称或 ID；默认调用方自己"),
 					},
 					Required: []string{"name"},

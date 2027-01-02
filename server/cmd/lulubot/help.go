@@ -119,7 +119,7 @@ const cliSkillManifest = `# lulubot CLI — Agent 使用说明
 
 ### 项目与会话
 - lulubot project create --name <名> [--dir <目录>] [--lead <Bot>]
-- lulubot project update <项目> [--name <名>] [--dir <目录>] [--clear-dir] [--lead <Bot>]
+- lulubot project update <项目> [--name <名>] [--dir <目录>] [--lead <Bot>]
 - lulubot project invite <项目> <Bot> | remove-member <项目> <Bot>
 - lulubot project archive <项目> [--yes]          不带 --yes 只做预检并返回阻塞项
 - lulubot thread create <Bot> [--title <标题>] [--project <项目>] [--target-dir <目录>]

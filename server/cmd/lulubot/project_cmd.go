@@ -11,7 +11,7 @@ import (
 const projectCmdUsage = `用法：
   lulubot project list | show <项目>
   lulubot project create --name <名> [--dir <目录>] [--lead <Bot>]
-  lulubot project update <项目> [--name <名>] [--dir <目录>] [--clear-dir] [--lead <Bot>]
+  lulubot project update <项目> [--name <名>] [--dir <目录>] [--lead <Bot>]
   lulubot project invite <项目> <Bot> | remove-member <项目> <Bot> | archive <项目> [--yes]
 `
 
@@ -219,7 +219,7 @@ func resolveProjectBotArg(snap protocol.EngineSnapshot, raw string, stderr io.Wr
 }
 
 func runProjectCreateOrUpdate(args []string, update bool, stdout, stderr io.Writer) int {
-	pos, f, err := parseProjectArgs(args, "clear-dir")
+	pos, f, err := parseProjectArgs(args)
 	if err != nil || (update && len(pos) != 1) || (!update && len(pos) > 1) {
 		_, _ = io.WriteString(stderr, projectCmdUsage)
 		return exitCodeErr
@@ -242,9 +242,6 @@ func runProjectCreateOrUpdate(args []string, update bool, stdout, stderr io.Writ
 		if v := strings.TrimSpace(f[k]); v != "" {
 			params[k] = v
 		}
-	}
-	if f["clear-dir"] != "" {
-		params["clearDir"] = true
 	}
 	if v := strings.TrimSpace(f["lead"]); v != "" {
 		snap, ok := fetchProjectSnapshot(stderr)

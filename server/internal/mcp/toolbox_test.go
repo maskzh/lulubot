@@ -580,11 +580,11 @@ func TestToolbox_ProjectToolsExposureAndArgs(t *testing.T) {
 	if _, err := leadTB.Call(ctx, "project_update", `{}`); err == nil || !strings.Contains(err.Error(), "缺少参数 project") {
 		t.Fatalf("project_update 缺少 project 应报错：%v", err)
 	}
-	if _, err := leadTB.Call(ctx, "project_update", `{"project":"p-1","name":"新名","dir":"/tmp/b","clear_dir":true,"lead":"Ops"}`); err != nil {
+	if _, err := leadTB.Call(ctx, "project_update", `{"project":"p-1","name":"新名","dir":"/tmp/b","instructions":"新约定","lead":"Ops"}`); err != nil {
 		t.Fatalf("project_update 调用失败：%v", err)
 	}
 	if p := backend.lastProjectUpdate; p.Project != "p-1" || p.Name == nil || *p.Name != "新名" || p.Dir == nil || *p.Dir != "/tmp/b" ||
-		p.ClearDir == nil || !*p.ClearDir || p.Lead == nil || *p.Lead != "Ops" {
+		p.Instructions == nil || *p.Instructions != "新约定" || p.Lead == nil || *p.Lead != "Ops" {
 		t.Fatalf("project_update 参数透传不符：%+v", p)
 	}
 	if _, err := leadTB.Call(ctx, "project_invite_member", `{"project":"p-1"}`); err == nil || !strings.Contains(err.Error(), "缺少参数 bot") {

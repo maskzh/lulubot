@@ -1067,3 +1067,143 @@ func TestP2RootTaskSingleBoardEngine(t *testing.T) {
 		t.Fatalf("projects/<id>/files/ 不应包含任何状态或进度文件: %v", filesEntries)
 	}
 }
+
+func TestProjectThreadLaunch(t *testing.T) {
+	h := newShortTestHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	for _, agent := range protocol.BuiltinAgents() {
+		t.Run(string(agent.Integration), func(t *testing.T) {
+			bot := enableAllToolGroups(c, *c.call(protocol.MethodCreateBot, map[string]any{"agent": agent}).Bot)
+			dir := t.TempDir()
+			for _, file := range []string{"AGENTS.md", "CONTEXT.md"} {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte("外部约定"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := p2SnapshotTree(t, dir)
+			p := createProjectRPC(t, c, "测试项目", &dir, bot.ID)
+			th := createProjectThread(t, c, bot.ID, "测试会话", &p.ID, nil)
+			if th.TargetDir == nil || *th.TargetDir != *p.Dir {
+				t.Fatalf("未绑定项目目录: %+v", th)
+			}
+			startThreadTask(t, h, c, th.ID, "开始")
+			th = loadThread(t, h, th.ID)
+			run := findRunCallForTerminal(h.runner, th.Run.TerminalName)
+			if agent.Integration == protocol.IntegrationClaudeCode {
+				for _, arg := range []string{"--cwd " + *p.Dir + " ", "--append-system-prompt-file", "--mcp-config", "--settings"} {
+					if !strings.Contains(run, arg) {
+						t.Errorf("缺少 %q: %s", arg, run)
+					}
+				}
+				if th.LaunchMode != protocol.ThreadLaunchModeDirect {
+					t.Error("Claude 应直接启动")
+				}
+				config, err := os.ReadFile(filepath.Join(th.RunDir, ".mcp.json"))
+				if err != nil || !strings.Contains(string(config), "\"lulubot\"") {
+					t.Errorf("托管目录缺少 Lulu Bot MCP 配置: %v", err)
+				}
+			} else {
+				target, err := os.Readlink(filepath.Join(th.RunDir, "target"))
+				if err != nil || target != *p.Dir || th.LaunchMode != protocol.ThreadLaunchModeHosted || !strings.Contains(run, "--cwd "+th.RunDir+" ") {
+					t.Fatalf("托管启动不符: %s %v", run, err)
+				}
+			}
+			data, err := os.ReadFile(filepath.Join(th.RunDir, "AGENTS.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{bot.Name, p.ID, filepath.Join(*p.Dir, "AGENTS.md"), filepath.Join(*p.Dir, "CONTEXT.md")} {
+				if !strings.Contains(string(data), want) {
+					t.Errorf("合成指令缺少 %q", want)
+				}
+			}
+			if after := p2SnapshotTree(t, dir); !reflect.DeepEqual(before, after) {
+				t.Fatalf("项目目录被写入: %v", after)
+			}
+		})
+	}
+}
+
+func TestProjectThreadPinnedAndDispatch(t *testing.T) {
+	h := newShortTestHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	member := createNamedBot(t, h, c, lead, "派单成员")
+	first, next := t.TempDir(), t.TempDir()
+	p := createProjectRPC(t, c, "派单项目", &first, lead.ID)
+	inviteProjectRPC(t, c, p.ID, member.ID)
+	if r := c.call(protocol.MethodCreateThread, map[string]any{"botId": lead.ID, "projectId": p.ID, "targetDir": next}); r.Error == nil {
+		t.Error("应拒绝冲突目录")
+	}
+	a := createProjectThread(t, c, lead.ID, "先启动", &p.ID, &first)
+	b := createProjectThread(t, c, member.ID, "后启动", &p.ID, &first)
+	task := startThreadTask(t, h, c, a.ID, "先启动")
+	startThreadTask(t, h, c, b.ID, "后启动")
+	if strings.Contains(threadMessages(h, h.runner, b.ID)[0], "共用同一目标目录") {
+		t.Error("项目默认目录不应提示冲突")
+	}
+	if r := c.call(protocol.MethodUpdateProject, map[string]any{"projectId": p.ID, "dir": " "}); r.Error == nil {
+		t.Error("不应允许清空目录")
+	}
+	r := c.call(protocol.MethodUpdateProject, map[string]any{"projectId": p.ID, "dir": next})
+	if r.Project == nil {
+		t.Fatalf("修改目录失败: %+v", r)
+	}
+	_, id := parseBotSendReply(t, mcpCallInThread(t, h, c, lead.ID, a.ID, "bot_message_send", map[string]any{"bot": member.Name, "task_id": task.ID, "message": "新派单"}))
+	if th := loadThread(t, h, id); th.TargetDir == nil || *th.TargetDir != *r.Project.Project.Dir {
+		t.Errorf("派单未用目标项目当前目录: %+v", th)
+	}
+	waitUntil(t, 2*time.Second, "派单启动", func() bool { return len(threadMessages(h, h.runner, id)) > 0 })
+	dispatched := loadThread(t, h, id)
+	if run := findRunCallForTerminal(h.runner, dispatched.Run.TerminalName); !strings.Contains(run, "--cwd "+*r.Project.Project.Dir+" ") {
+		t.Fatalf("派单启动目录不符: %s", run)
+	}
+	if th := loadThread(t, h, a.ID); th.TargetDir == nil || *th.TargetDir != *p.Dir {
+		t.Error("旧会话目录被改写")
+	}
+	plain := createProjectThread(t, c, lead.ID, "非项目", nil, &first)
+	_, privateID := parseBotSendReply(t, mcpCallInThread(t, h, c, lead.ID, plain.ID, "bot_message_send", map[string]any{"bot": member.Name, "message": "非项目派单"}))
+	if th := loadThread(t, h, privateID); th.TargetDir == nil || *th.TargetDir != *plain.TargetDir {
+		t.Error("非项目派单未继承发起方目录")
+	}
+}
+
+func TestProjectLegacyStateOnStartup(t *testing.T) {
+	root := newShortRoot(t, "lulu-docs-")
+	h, stop := startHarnessOnRoot(t, root, newMockHerdrRunner(), true, 0)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead := c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot
+	makeDocs := func(name string) string {
+		p := createProjectRPC(t, c, name, nil, lead.ID)
+		path := filepath.Join(h.store.ProjectDir(p.ID), "docs")
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("新项目创建了 docs: %v", err)
+		}
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	empty, keep := makeDocs("空目录"), makeDocs("已有文件")
+	file := filepath.Join(keep, "keep.md")
+	if err := os.WriteFile(file, []byte("保留"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := findProjectByName(t, h, "已有文件")
+	legacy := createProjectThread(t, c, lead.ID, "历史会话", &p.ID, nil)
+	legacy.TargetDir, legacy.LaunchMode = nil, protocol.ThreadLaunchModeHosted
+	if err := h.store.UpsertThread(legacy); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	restarted, _ := startHarnessOnRoot(t, root, newMockHerdrRunner(), true, 0)
+	if th := loadThread(t, restarted, legacy.ID); th.TargetDir != nil || th.LaunchMode != protocol.ThreadLaunchModeHosted {
+		t.Errorf("历史会话不应迁移: %+v", th)
+	}
+	if _, err := os.Stat(empty); !os.IsNotExist(err) {
+		t.Errorf("未清理空 docs: %v", err)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "保留" {
+		t.Fatalf("历史文件丢失: %v", err)
+	}
+}

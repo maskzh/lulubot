@@ -232,6 +232,10 @@ func TestProjectSchedulePostFallsBackToOwnThreadAndNoPostNoTask(t *testing.T) {
 		t.Fatalf("项目定时会话应归属项目且不是后台会话: %+v", th)
 	}
 
+	if ptrValue(th.TargetDir) != ptrValue(f.project.Dir) {
+		t.Fatalf("项目定时会话应固定项目目录: %+v", th)
+	}
+
 	// 无 post 的触发轮次不产生 task
 	if err := f.eng.enqueueScheduleDelivery(schedule.DeliveryRequest{
 		Schedule: sched, Bot: f.worker, ThreadID: sched.ThreadID, Message: "<lulubot schedule=\"" + sched.ID + "\">汇总项目进展</lulubot>",

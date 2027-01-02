@@ -782,6 +782,7 @@ func (e *Engine) bootstrapLocked() error {
 	_, _ = e.store.EnsureLead()
 
 	e.reloadLocked(false)
+	e.cleanupLegacyProjectDocs()
 	if err := e.commitBootstrap(func(s *txSession) error {
 		return e.normalizeStaleBlockingSurfacesTx(s)
 	}); err != nil {

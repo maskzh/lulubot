@@ -384,8 +384,8 @@ func (s *SQLStore) projectSubDir(projectID, name string) string {
 	}
 	return ""
 }
-func (s *SQLStore) ProjectDocsDir(projectID string) string {
-	return s.projectSubDir(projectID, ProjectDocsDirName)
+func (s *SQLStore) ProjectInstructionsPath(projectID string) string {
+	return s.projectSubDir(projectID, ProjectInstructionsFileName)
 }
 func (s *SQLStore) ProjectFilesDir(projectID string) string {
 	return s.projectSubDir(projectID, ProjectFilesDirName)
@@ -395,12 +395,7 @@ func (s *SQLStore) EnsureProjectDirs(project protocol.Project) error {
 	if err := ValidateProjectID(project.ID); err != nil {
 		return err
 	}
-	for _, dir := range []string{s.ProjectDir(project.ID), s.ProjectDocsDir(project.ID), s.ProjectFilesDir(project.ID)} {
-		if err := os.MkdirAll(dir, storeDirPerm); err != nil {
-			return err
-		}
-	}
-	return nil
+	return os.MkdirAll(s.ProjectFilesDir(project.ID), storeDirPerm)
 }
 func (s *SQLStore) withConfigLock(fn func() error) error {
 	s.configMu.Lock()

@@ -174,7 +174,7 @@ func (b *engineMCPBackend) UpdateProject(_ context.Context, caller mcp.Caller, p
 	if err != nil {
 		return "", err
 	}
-	req := updateProjectParams{ProjectID: project.ID, Name: params.Name, Dir: params.Dir, ClearDir: params.ClearDir, Auth: b.projectAuth(caller)}
+	req := updateProjectParams{ProjectID: project.ID, Name: params.Name, Dir: params.Dir, Instructions: params.Instructions, Auth: b.projectAuth(caller)}
 	if params.Lead != nil && strings.TrimSpace(*params.Lead) != "" {
 		lead, err := b.findBotByNameOrID(*params.Lead)
 		if err != nil {

@@ -43,7 +43,7 @@ project_create|dir,lead,name|name
 project_invite_member|bot,project|bot,project
 project_list||
 project_remove_member|bot,project|bot,project
-project_update|clear_dir,dir,lead,name,project|project
+project_update|dir,instructions,lead,name,project|project
 reminders_complete|id,title|
 reminders_create|due_date,list,notes,priority,title|title
 reminders_list|include_completed,list,query|

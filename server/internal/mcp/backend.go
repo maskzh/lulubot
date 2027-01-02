@@ -94,11 +94,11 @@ type ProjectCreateParams struct {
 
 // ProjectUpdateParams project_update 工具参数。
 type ProjectUpdateParams struct {
-	Project  string
-	Name     *string
-	Dir      *string
-	ClearDir *bool
-	Lead     *string
+	Project      string
+	Name         *string
+	Dir          *string
+	Instructions *string
+	Lead         *string
 }
 
 // ProjectMemberParams project_invite_member / project_remove_member 工具参数。

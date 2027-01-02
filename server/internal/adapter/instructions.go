@@ -242,8 +242,8 @@ func WriteCustomInstructions(text string, bot protocol.Bot) error {
 }
 
 type ProjectContext struct {
-	ID, Name, LeadName, Dir, DocsDir, BoardPath, FilesDir string
-	Members                                               []string
+	ID, Name, LeadName, Dir, InstructionsPath, BoardPath, FilesDir string
+	Members                                                        []string
 }
 
 func RenderProjectInstructions(project ProjectContext) string {
@@ -251,9 +251,6 @@ func RenderProjectInstructions(project ProjectContext) string {
 		return ""
 	}
 	baseDir := strings.TrimSpace(project.Dir)
-	if baseDir == "" {
-		baseDir = strings.TrimSpace(project.DocsDir)
-	}
 	lines := []string{
 		"## 项目上下文",
 		"- 项目：" + project.Name + "（" + project.ID + "）",
@@ -290,6 +287,11 @@ func RenderProjectInstructions(project ProjectContext) string {
 	}
 	if project.FilesDir != "" {
 		lines = append(lines, "- 共享文件目录："+project.FilesDir+"（只放共享产物与大文件，禁止写入状态或进度文件）")
+	}
+	if project.InstructionsPath != "" {
+		if data, err := os.ReadFile(project.InstructionsPath); err == nil && strings.TrimSpace(string(data)) != "" {
+			lines = append(lines, "", "### 项目自定义指令", string(data))
+		}
 	}
 	return strings.Join(lines, "\n")
 }

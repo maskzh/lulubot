@@ -380,7 +380,7 @@ func TestSearchExcludesSystemBackgroundThreads(t *testing.T) {
 		} {
 			th.Status, th.LaunchMode = protocol.ThreadStatusOpen, protocol.ThreadLaunchModeHosted
 			th.Session = protocol.ThreadSession{State: protocol.ThreadSessionNone}
-			if err := eng.insertThreadLocked(th); err != nil {
+			if err := eng.insertThreadLocked(&th); err != nil {
 				insertErr = err
 			}
 		}

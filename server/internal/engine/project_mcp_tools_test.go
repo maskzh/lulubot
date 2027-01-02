@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -112,11 +113,12 @@ func TestProjectMCPToolsLeadChainAndArchive(t *testing.T) {
 		}
 	}
 
-	// project_update：改名、清目录、设目录
-	mcpCallText(t, c, lead.ID, "project_update", map[string]any{"project": project.ID, "name": "MCP项目改", "clear_dir": true})
+	originalDir := *project.Dir
+	// project_update：改名保留目录、设目录
+	mcpCallText(t, c, lead.ID, "project_update", map[string]any{"project": project.ID, "name": "MCP项目改"})
 	project = findProjectInStore(t, h, project.ID)
-	if project.Name != "MCP项目改" || project.Dir != nil {
-		t.Fatalf("project_update 改名/清目录未生效: %+v", project)
+	if project.Name != "MCP项目改" || project.Dir == nil || *project.Dir != originalDir {
+		t.Fatalf("project_update 改名后目录应保留: %+v", project)
 	}
 	dir2 := t.TempDir()
 	mcpCallText(t, c, lead.ID, "project_update", map[string]any{"project": "MCP项目改", "dir": dir2})
@@ -352,4 +354,55 @@ func TestProjectMCPToolsNameResolutionAndStrictConfirm(t *testing.T) {
 	if msg := mcpCallError(t, c, lead.ID, "project_update", map[string]any{"project": projectB.ID, "name": "归档中不应改"}); !strings.Contains(msg, "正在归档") {
 		t.Fatalf("archiving 项目应拒绝更新: %q", msg)
 	}
+}
+
+func TestProjectMCPInstructions(t *testing.T) {
+	h := newShortTestHarness(t)
+	c := h.dialUnix(protocol.ClientKindTool)
+	lead := enableAllToolGroups(c, *c.call(protocol.MethodCreateLead, map[string]any{"agent": protocol.BuiltinAgents()[0]}).Bot)
+	manager := createNamedBot(t, h, c, lead, "项目负责人")
+	member := createNamedBot(t, h, c, lead, "项目成员")
+	mcpCallText(t, c, lead.ID, "project_create", map[string]any{"name": "A//B", "lead": manager.ID})
+	p := findProjectByName(t, h, "A//B")
+	if p.Dir == nil || filepath.Base(*p.Dir) != "A-B" {
+		t.Errorf("未生成默认目录: %+v", p.Dir)
+	} else if info, err := os.Stat(*p.Dir); err != nil || !info.IsDir() {
+		t.Errorf("默认目录不存在: %v", err)
+	}
+	inviteProjectRPC(t, c, p.ID, member.ID)
+	path := filepath.Join(h.store.ProjectDir(p.ID), "instructions.md")
+	body := "  交付前先评审\n\n- 逐项验收\n"
+	args := map[string]any{"project": p.ID, "instructions": body}
+	mcpCallError(t, c, member.ID, "project_update", args)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("越权写入: %v", err)
+	}
+	check := func(want string) {
+		t.Helper()
+		th := createProjectThread(t, c, member.ID, "验证指令", &p.ID, nil)
+		startThreadTask(t, h, c, th.ID, "读取约定")
+		data, err := os.ReadFile(filepath.Join(th.RunDir, "AGENTS.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		heading := "### 项目自定义指令\n"
+		if want == "" && strings.Contains(string(data), heading) || want != "" && !strings.Contains(string(data), heading+want) {
+			t.Fatalf("合成指令不符，预期 %q，得到 %s", want, data)
+		}
+	}
+	check("")
+	mcpCallText(t, c, manager.ID, "project_update", args)
+	if data, err := os.ReadFile(path); err != nil || string(data) != body {
+		t.Fatalf("指令未完整写入: %q %v", data, err)
+	}
+	check(body)
+	args["instructions"] = "替换后的指令"
+	mcpCallText(t, c, lead.ID, "project_update", args)
+	check("替换后的指令")
+	args["instructions"] = ""
+	mcpCallText(t, c, manager.ID, "project_update", args)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("未删除指令: %v", err)
+	}
+	check("")
 }

@@ -303,13 +303,11 @@ func (b *engineMCPBackend) SendBotMessage(_ context.Context, caller mcp.Caller, 
 			targetThread = reopened
 		}
 		if creatingNewThread {
-			var inheritedTarget *string
-			if td := ptrValue(callerThread.TargetDir); callerThread.ID != "" && td != "" {
-				inheritedTarget = &td
-			}
-			var projectPtr *string
+			var inheritedTarget, projectPtr *string
 			if targetInProject {
 				projectPtr = &targetProject.ID
+			} else {
+				inheritedTarget = callerThread.TargetDir
 			}
 			dispatchedBy := callerBot.ID
 			created, createErr := b.eng.createThreadRecordLocked(target, dispatchThreadTitle(body), protocol.ThreadKindDispatch, inheritedTarget, nil, projectPtr, &dispatchedBy)

@@ -118,12 +118,19 @@ func (e *Engine) broadcastThreadLocked(thread protocol.Thread) {
 	e.broadcastLocked(protocol.EventThreads, protocol.ThreadsEventData{Upserted: []protocol.Thread{}, RemovedIDs: []string{thread.ID}})
 }
 
-// insertThreadLocked 持久化新会话，写入成功后再加入内存并广播。
-func (e *Engine) insertThreadLocked(thread protocol.Thread) error {
-	if s := e.activeTxOnLoop(); s != nil {
-		return s.PutThread(thread)
+// 新建时固化目录和启动模式，后续切换项目目录不影响已有会话的恢复。
+func (e *Engine) insertThreadLocked(thread *protocol.Thread) error {
+	if project, ok := e.projectOfThreadLocked(*thread); ok {
+		if target := ptrValue(thread.TargetDir); target != "" && target != ptrValue(project.Dir) {
+			return fmt.Errorf("目标目录与项目目录不一致")
+		}
+		thread.TargetDir = project.Dir
 	}
-	return e.commitOnLoop(func(s *txSession) error { return s.PutThread(thread) })
+	thread.LaunchMode = adapter.ResolveLaunchMode(protocol.AgentIntegration(thread.Session.Integration), thread.TargetDir)
+	if s := e.activeTxOnLoop(); s != nil {
+		return s.PutThread(*thread)
+	}
+	return e.commitOnLoop(func(s *txSession) error { return s.PutThread(*thread) })
 }
 
 // mutateThreadLocked 统一会话写入口：先构造新值并原子写盘，成功后才替换内存并广播；写盘失败不改内存不广播。
@@ -220,7 +227,6 @@ func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, 
 		Status:            protocol.ThreadStatusOpen,
 		RunDir:            runDir,
 		TargetDir:         targetDir,
-		LaunchMode:        adapter.ResolveLaunchMode(integration, targetDir),
 		AgentID:           bot.AgentID,
 		Session:           preallocatedSession(integration),
 		Generation:        0,
@@ -230,7 +236,7 @@ func (e *Engine) createThreadRecordLocked(bot protocol.Bot, title, kind string, 
 		UpdatedAt:         now,
 		LastActiveAt:      now,
 	}
-	if err := e.insertThreadLocked(thread); err != nil {
+	if err := e.insertThreadLocked(&thread); err != nil {
 		return protocol.Thread{}, err
 	}
 	return cloneThread(thread), nil

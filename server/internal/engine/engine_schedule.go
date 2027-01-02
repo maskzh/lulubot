@@ -62,7 +62,6 @@ func (e *Engine) createScheduleThreadRecordLocked(sched protocol.BotSchedule, bo
 		Kind:         protocol.ThreadKindSchedule,
 		Status:       protocol.ThreadStatusOpen,
 		RunDir:       filepath.Join(e.store.ThreadsDir(), threadID),
-		LaunchMode:   protocol.ThreadLaunchModeHosted,
 		AgentID:      agentID,
 		Session:      preallocatedSession(integration),
 		ScheduleID:   &schedID,
@@ -70,7 +69,7 @@ func (e *Engine) createScheduleThreadRecordLocked(sched protocol.BotSchedule, bo
 		UpdatedAt:    now,
 		LastActiveAt: now,
 	}
-	if err := e.insertThreadLocked(thread); err != nil {
+	if err := e.insertThreadLocked(&thread); err != nil {
 		return protocol.Thread{}, err
 	}
 	if _, exists := e.readCursors[threadID]; !exists {

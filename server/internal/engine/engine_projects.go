@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/maskzh/lulubot/server/internal/adapter"
 	"github.com/maskzh/lulubot/server/internal/protocol"
@@ -51,12 +52,12 @@ type createProjectParams struct {
 }
 
 type updateProjectParams struct {
-	ProjectID string          `json:"projectId"`
-	Name      *string         `json:"name,omitempty"`
-	Dir       *string         `json:"dir,omitempty"`
-	LeadBotID *string         `json:"leadBotId,omitempty"`
-	ClearDir  *bool           `json:"clearDir,omitempty"`
-	Auth      projectAuthFunc `json:"-"`
+	ProjectID    string          `json:"projectId"`
+	Name         *string         `json:"name,omitempty"`
+	Dir          *string         `json:"dir,omitempty"`
+	LeadBotID    *string         `json:"leadBotId,omitempty"`
+	Instructions *string         `json:"-"`
+	Auth         projectAuthFunc `json:"-"`
 }
 
 type projectMemberParams struct {
@@ -205,10 +206,13 @@ func (e *Engine) projectContextForThread(thread protocol.Thread, bot protocol.Bo
 		}
 	}
 	sort.Strings(names)
-	dir := ptrValue(project.Dir)
+	dir := ptrValue(thread.TargetDir)
+	if dir == "" {
+		dir = ptrValue(project.Dir)
+	}
 	ctx := adapter.ProjectContext{
 		ID: project.ID, Name: project.Name, LeadName: leadName, Members: names, Dir: dir,
-		DocsDir: e.store.ProjectDocsDir(project.ID), BoardPath: e.store.ProjectBoardPath(project.ID), FilesDir: e.store.ProjectFilesDir(project.ID),
+		InstructionsPath: e.store.ProjectInstructionsPath(project.ID), BoardPath: e.store.ProjectBoardPath(project.ID), FilesDir: e.store.ProjectFilesDir(project.ID),
 	}
 	if ptrValue(bot.ProjectID) == project.ID {
 		return &ctx, []string{project.MemoryNamespace(), bot.MemoryNamespace}
@@ -216,19 +220,52 @@ func (e *Engine) projectContextForThread(thread protocol.Thread, bot protocol.Bo
 	return &ctx, []string{bot.MemoryNamespace, project.MemoryNamespace()}
 }
 
-func (e *Engine) validateProjectDir(raw *string) (*string, error) {
-	return e.validateProjectDirWithAutoCreate(raw, false)
-}
-
-func (e *Engine) validateProjectDirForCreate(raw *string) (*string, error) {
-	return e.validateProjectDirWithAutoCreate(raw, true)
-}
-
-func (e *Engine) validateProjectDirWithAutoCreate(raw *string, autoCreate bool) (*string, error) {
-	if ptrValue(raw) == "" {
-		return nil, nil
+func (e *Engine) cleanupLegacyProjectDocs() {
+	for _, project := range e.projects {
+		dir := e.store.ProjectDir(project.ID)
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+			continue
+		}
+		path := filepath.Join(dir, "docs")
+		if info, err := os.Lstat(path); err == nil && info.IsDir() {
+			// 仅尝试删除空目录，非空时由文件系统拒绝。
+			if err := os.Remove(path); err != nil {
+				log.Printf("[project] 保留历史目录 %s：%v", path, err)
+			}
+		}
 	}
-	trimmed := strings.TrimSpace(*raw)
+}
+
+func defaultProjectDir(name string) (string, error) {
+	var last rune
+	cleaned := strings.Map(func(r rune) rune {
+		switch {
+		case strings.ContainsRune("/\\:\u2028\u2029", r), unicode.IsControl(r):
+			r = '-'
+		case unicode.IsSpace(r):
+			r = ' '
+		}
+		if r == last && (r == '-' || r == ' ') {
+			return -1
+		}
+		last = r
+		return r
+	}, name)
+	cleaned = strings.Trim(cleaned, ". -")
+	if cleaned == "" {
+		return "", fmt.Errorf("项目名无法生成默认目录")
+	}
+	root := defaultProjectRootDir()
+	if root == "" {
+		return "", fmt.Errorf("无法获取默认项目根目录")
+	}
+	return filepath.Join(root, cleaned), nil
+}
+
+func (e *Engine) validateProjectDir(trimmed string, autoCreate bool) (*string, error) {
+	if trimmed == "" {
+		return nil, fmt.Errorf("项目目录不能为空")
+	}
 	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			trimmed = filepath.Join(home, strings.TrimPrefix(trimmed, "~"))
@@ -348,9 +385,11 @@ func (e *Engine) createProject(params createProjectParams) (result protocol.Proj
 	if name == "" {
 		return result, fmt.Errorf("项目名称不能为空")
 	}
-	dir, err := e.validateProjectDirForCreate(params.Dir)
-	if err != nil {
-		return result, err
+	rawDir := ptrValue(params.Dir)
+	if rawDir == "" {
+		if rawDir, err = defaultProjectDir(name); err != nil {
+			return result, err
+		}
 	}
 	err = e.projectSync(func() error {
 		if err := params.Auth.check(protocol.Project{}, false); err != nil {
@@ -371,6 +410,10 @@ func (e *Engine) createProject(params createProjectParams) (result protocol.Proj
 		}
 		if svcErr := e.botStoppedErrLocked(lead); svcErr != nil {
 			return fmt.Errorf("Lead Bot「%s」已停服：%s", lead.Name, svcErr)
+		}
+		dir, err := e.validateProjectDir(rawDir, true)
+		if err != nil {
+			return err
 		}
 		id := newProjectID()
 		for slices.ContainsFunc(e.projects, func(p protocol.Project) bool { return p.ID == id }) {
@@ -402,15 +445,12 @@ func (e *Engine) updateProject(params updateProjectParams) (result protocol.Proj
 		return result, fmt.Errorf("缺少 projectId")
 	}
 	var newDir *string
-	clearDir := params.ClearDir != nil && *params.ClearDir
-	if clearDir {
-		empty := ""
-		newDir = &empty
-	} else if params.Dir != nil {
-		if newDir, err = e.validateProjectDir(params.Dir); err != nil {
+	if params.Dir != nil {
+		if newDir, err = e.validateProjectDir(ptrValue(params.Dir), false); err != nil {
 			return result, err
 		}
 	}
+	updateMetadata := params.Name != nil || newDir != nil || params.LeadBotID != nil
 	var pauseIDs []string
 	err = e.projectSync(func() error {
 		project, ok := e.findProjectLocked(projectID)
@@ -445,13 +485,23 @@ func (e *Engine) updateProject(params updateProjectParams) (result protocol.Proj
 			}
 			project.LeadBotID = lead.ID
 		}
-		if params.Dir != nil || clearDir {
-			if project.Dir = newDir; ptrValue(project.Dir) == "" {
-				project.Dir = nil
+		if newDir != nil {
+			project.Dir = newDir
+		}
+		if params.Instructions != nil {
+			path := e.store.ProjectInstructionsPath(project.ID)
+			if *params.Instructions == "" {
+				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+			} else if err := util.WriteFileAtomic(path, []byte(*params.Instructions), 0o644); err != nil {
+				return err
 			}
 		}
-		if err := e.saveProjectLocked(project); err != nil {
-			return err
+		if updateMetadata {
+			if err := e.saveProjectLocked(project); err != nil {
+				return err
+			}
 		}
 		if project.LeadBotID != oldLeadID {
 			oldLead, exists := e.findBotLocked(oldLeadID)
@@ -462,7 +512,7 @@ func (e *Engine) updateProject(params updateProjectParams) (result protocol.Proj
 		result = emptyProjectResult(project)
 		return nil
 	})
-	if err == nil {
+	if err == nil && updateMetadata {
 		if pauseErr := e.pauseSchedules(pauseIDs, "已不再是项目成员"); pauseErr != nil {
 			return result, pauseErr
 		}

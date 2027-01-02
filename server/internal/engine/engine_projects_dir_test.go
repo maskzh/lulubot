@@ -154,3 +154,66 @@ func TestCreateProjectRejectsMissingNonDefaultDir(t *testing.T) {
 		t.Fatalf("非默认目录不应被自动创建: %v", statErr)
 	}
 }
+
+// 所有省略目录的创建用例都应隔离到临时根，避免写入用户的 Documents。
+func TestMain(m *testing.M) {
+	root, err := os.MkdirTemp("", "lulubot-projects-")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(root)
+	defaultProjectRootDir = func() string { return root }
+	m.Run()
+}
+
+func TestProjectDefaultDirectoryFromName(t *testing.T) {
+	e, _ := newAuditEngine(t)
+	root := t.TempDir()
+	withDefaultProjectRoot(t, root)
+	lead := createProjectTestLead(t, e)
+	blank := "  "
+	for name, want := range map[string]string{
+		" ..-我的   项目-.. ": "我的 项目", "../evil": "evil",
+		"a-//--b\\c:d\n\te\x00f": "a-b-c-d-e-f", "a\u2028b": "a-b",
+		"...": "", " / : ": "", "\x01\x02": "",
+	} {
+		got, err := e.createProject(createProjectParams{Name: name, Dir: &blank, LeadBotID: &lead.ID})
+		if want == "" {
+			if err == nil || !strings.Contains(err.Error(), "项目名无法生成默认目录") {
+				t.Errorf("%q 应拒绝生成目录，得到 %v", name, err)
+			}
+			continue
+		}
+		path, statErr := filepath.EvalSymlinks(filepath.Join(root, want))
+		if err != nil || statErr != nil || ptrValue(got.Project.Dir) != path {
+			t.Errorf("%q 期望创建 %q，得到 %q (%v, %v)", name, want, ptrValue(got.Project.Dir), err, statErr)
+		}
+	}
+}
+
+func TestLegacyProjectThreadWithoutDirectory(t *testing.T) {
+	e, st := newAuditEngine(t)
+	lead := createProjectTestLead(t, e)
+	p := protocol.Project{ID: newProjectID(), Name: "历史项目", LeadBotID: lead.ID, Status: protocol.ProjectStatusActive, CreatedAt: protocol.NowTimestamp()}
+	if err := st.UpsertProject(p); err != nil {
+		t.Fatal(err)
+	}
+	e.doSync(func() { e.reloadProjectsLocked(false) })
+	th, err := e.createThread(lead.ID, "历史会话", nil, &p.ID)
+	if err != nil || th.TargetDir != nil || th.LaunchMode != protocol.ThreadLaunchModeHosted {
+		t.Fatalf("无目录项目应使用托管会话: %+v %v", th, err)
+	}
+}
+
+func TestProjectDeniedCreateLeavesNoDefaultDirectory(t *testing.T) {
+	e, _ := newAuditEngine(t)
+	root := t.TempDir()
+	withDefaultProjectRoot(t, root)
+	_, err := e.createProject(createProjectParams{Name: "未授权", Auth: func(protocol.Project, bool) error { return os.ErrPermission }})
+	if err != os.ErrPermission {
+		t.Fatalf("创建应被拒绝: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "未授权")); !os.IsNotExist(err) {
+		t.Fatalf("拒绝创建项目后不应留下默认目录: %v", err)
+	}
+}

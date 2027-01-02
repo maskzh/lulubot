@@ -900,6 +900,9 @@ func (e *Engine) sameTargetDirHintLocked(threadID string) string {
 	if !ok || th.TargetDir == nil || strings.TrimSpace(*th.TargetDir) == "" {
 		return ""
 	}
+	if project, ok := e.projectOfThreadLocked(th); ok && ptrValue(project.Dir) == *th.TargetDir {
+		return ""
+	}
 	target := normalizePathForMatch(*th.TargetDir)
 	if target == "" {
 		return ""

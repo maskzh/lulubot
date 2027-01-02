@@ -152,9 +152,9 @@ type SearchableMessage struct {
 }
 
 const (
-	ProjectsDirName     = "projects" // ProjectsDirName 项目数据子目录名。
-	ProjectDocsDirName  = "docs"     // ProjectDocsDirName 无外部目录时存放项目文档的子目录名。
-	ProjectFilesDirName = "files"    // ProjectFilesDirName 项目共享产物目录名（严禁写入状态或进度文件）。
+	ProjectsDirName             = "projects"        // ProjectsDirName 项目数据子目录名。
+	ProjectInstructionsFileName = "instructions.md" // 项目自定义协作指令文件名。
+	ProjectFilesDirName         = "files"           // ProjectFilesDirName 项目共享产物目录名（严禁写入状态或进度文件）。
 )
 
 func ValidateProjectID(projectID string) error { return ValidateBoardRootTaskID(projectID) }
@@ -202,7 +202,7 @@ type Store interface {
 	LoadProjects() ([]protocol.Project, error)
 	UpsertProject(project protocol.Project) error
 	ProjectDir(projectID string) string
-	ProjectDocsDir(projectID string) string
+	ProjectInstructionsPath(projectID string) string
 	ProjectFilesDir(projectID string) string
 	ProjectBoardPath(projectID string) string
 	EnsureProjectDirs(project protocol.Project) error
