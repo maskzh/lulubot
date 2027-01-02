@@ -192,7 +192,7 @@ public struct ProjectCreateForm: View {
         }
     }
 
-    /// 选中「新建负责人」后展开：名称与「基于」（从零创建在前作为默认项，已有 Bot 作模板在后）
+    /// 选中「新建负责人」后展开：名称与「基于」（「新建 Bot」按 Agent 在前作为默认项，「复制现有 Bot」在后）
     @ViewBuilder
     private var newLeadFields: some View {
         LabeledContent {
@@ -204,13 +204,13 @@ public struct ProjectCreateForm: View {
             Text(L("名称", "Name"))
         }
         Picker(L("基于", "Based on"), selection: $newLead.base) {
-            Section(L("从零创建", "Start from Scratch")) {
+            Section(L("新建 Bot", "New Bot")) {
                 ForEach(session.mirror.creatableAgents) { agent in
                     Text(agent.name)
                         .tag(NewProjectLeadDraft.Base?.some(.blank(agentId: agent.id)))
                 }
             }
-            Section(L("以现有 Bot 为模板", "Copy from Bot")) {
+            Section(L("复制现有 Bot", "Copy from Bot")) {
                 ForEach(session.mirror.newLeadTemplates) { bot in
                     Text(bot.name).tag(NewProjectLeadDraft.Base?.some(.template(botId: bot.id)))
                 }
