@@ -15,26 +15,18 @@ import (
 	"github.com/maskzh/lulubot/server/internal/store"
 )
 
-// newLeadFixture 带临时默认项目根目录的引擎与一个带人设 / Model / Effort 的模板 Bot。
+// newLeadFixture 带临时默认项目根目录的引擎与一个普通长期 Bot（非负责人）。
 func newLeadFixture(t *testing.T) (*Engine, *store.SQLStore, protocol.Bot) {
 	t.Helper()
 	e, st := newAuditEngine(t)
 	withDefaultProjectRoot(t, filepath.Join(t.TempDir(), "LuluBot"))
 	createProjectTestLead(t, e)
-	tpl, err := e.createBotRecord("模板Bot", nil, "claude-code", nil, "tpl-bot")
+	other, err := e.createBotRecord("普通Bot", nil, "claude-code", nil, "other-bot")
 	if err != nil {
-		t.Fatalf("创建模板 Bot 失败: %v", err)
-	}
-	model, effort := "model-x", "high"
-	tpl.Model, tpl.Effort = &model, &effort
-	if err := st.UpsertBot(tpl); err != nil {
-		t.Fatalf("写入模板 Bot 失败: %v", err)
-	}
-	if err := adapter.WriteCustomInstructions("模板人设", tpl); err != nil {
-		t.Fatalf("写入模板人设失败: %v", err)
+		t.Fatalf("创建普通 Bot 失败: %v", err)
 	}
 	e.doSync(func() { e.reloadLocked(true) })
-	return e, st, tpl
+	return e, st, other
 }
 
 // leadResidue 各类持久化实体的数量与目录清单，用于断言失败路径零残留。
@@ -93,11 +85,11 @@ func storedBotByName(t *testing.T, st *store.SQLStore, name string) protocol.Bot
 	return protocol.Bot{}
 }
 
-func TestCreateProjectNewLeadFromTemplate(t *testing.T) {
-	e, st, tpl := newLeadFixture(t)
+func TestCreateProjectNewLead(t *testing.T) {
+	e, st, other := newLeadFixture(t)
 	cursor := e.eventLog.Cursor()
 
-	res, err := e.createProject(createProjectParams{Name: "新负责人项目", NewLead: &newLeadParams{Name: "项目负责人", TemplateBotID: tpl.ID}})
+	res, err := e.createProject(createProjectParams{Name: "新负责人项目", NewLead: &newLeadParams{Name: "项目负责人", AgentID: "codex"}})
 	if err != nil {
 		t.Fatalf("新建项目与负责人失败: %v", err)
 	}
@@ -106,14 +98,11 @@ func TestCreateProjectNewLeadFromTemplate(t *testing.T) {
 	if project.LeadBotID != lead.ID || lead.ProjectID == nil || *lead.ProjectID != project.ID || lead.IsLead {
 		t.Fatalf("负责人与项目引用不符：project=%+v lead=%+v", project, lead)
 	}
-	if lead.AgentID != tpl.AgentID || ptrValue(lead.Model) != "model-x" || ptrValue(lead.Effort) != "high" {
-		t.Fatalf("Agent/Model/Effort 应复制模板：%+v", lead)
+	if lead.AgentID != "codex" || lead.Model != nil || lead.Effort != nil {
+		t.Fatalf("负责人应只带所选 Agent：%+v", lead)
 	}
-	if persona, _ := adapter.ReadCustomInstructions(lead); strings.TrimSpace(persona) != "模板人设" {
-		t.Fatalf("人设应复制模板，实际 %q", persona)
-	}
-	if lead.MemoryNamespace == tpl.MemoryNamespace || lead.WorkspacePath == tpl.WorkspacePath {
-		t.Fatalf("新 Bot 不应共用模板的记忆与工作目录：%+v", lead)
+	if persona, _ := adapter.ReadCustomInstructions(lead); strings.TrimSpace(persona) != "" {
+		t.Fatalf("负责人不应有自定义人设：%q", persona)
 	}
 
 	var inMemory bool
@@ -154,14 +143,14 @@ func TestCreateProjectNewLeadFromTemplate(t *testing.T) {
 		t.Fatalf("广播顺序应为 bots → projects → threads，实际 %v", order)
 	}
 
-	// 新负责人能创建项目角色，模板 Bot（非负责人）不能
+	// 新负责人能创建项目角色，普通 Bot（非负责人）不能
 	backend := &engineMCPBackend{eng: e}
 	roleParams := mcp.CreateBotParams{Name: "项目角色", AgentID: "claude-code", ProjectID: &project.ID}
 	if _, err := backend.CreateBot(context.Background(), mcp.Caller{Bot: lead, ThreadID: lead.ID}, roleParams); err != nil {
 		t.Fatalf("项目负责人应能创建项目角色: %v", err)
 	}
 	roleParams.Name = "越权角色"
-	if _, err := backend.CreateBot(context.Background(), mcp.Caller{Bot: tpl, ThreadID: tpl.ID}, roleParams); err == nil || !strings.Contains(err.Error(), "只有该项目 lead") {
+	if _, err := backend.CreateBot(context.Background(), mcp.Caller{Bot: other, ThreadID: other.ID}, roleParams); err == nil || !strings.Contains(err.Error(), "只有该项目 lead") {
 		t.Fatalf("非项目负责人应被拒绝: %v", err)
 	}
 
@@ -179,33 +168,8 @@ func TestCreateProjectNewLeadFromTemplate(t *testing.T) {
 	}
 }
 
-func TestCreateProjectNewLeadBlankAgent(t *testing.T) {
-	e, st, _ := newLeadFixture(t)
-	res, err := e.createProject(createProjectParams{Name: "空白负责人项目", NewLead: &newLeadParams{Name: "空白负责人", AgentID: "codex"}})
-	if err != nil {
-		t.Fatalf("空白 Agent 新建负责人失败: %v", err)
-	}
-	lead := storedBotByName(t, st, "空白负责人")
-	if lead.AgentID != "codex" || lead.Model != nil || lead.Effort != nil || res.Project.LeadBotID != lead.ID {
-		t.Fatalf("空白负责人应只带 Agent：%+v", lead)
-	}
-	if persona, _ := adapter.ReadCustomInstructions(lead); strings.TrimSpace(persona) != "" {
-		t.Fatalf("空白负责人不应有自定义人设：%q", persona)
-	}
-}
-
-func TestCreateProjectNewLeadExplicitAgentOverridesTemplate(t *testing.T) {
-	e, st, tpl := newLeadFixture(t)
-	if _, err := e.createProject(createProjectParams{Name: "覆盖项目", NewLead: &newLeadParams{Name: "覆盖负责人", AgentID: "codex", TemplateBotID: tpl.ID}}); err != nil {
-		t.Fatalf("创建失败: %v", err)
-	}
-	if lead := storedBotByName(t, st, "覆盖负责人"); lead.AgentID != "codex" {
-		t.Fatalf("显式 agentId 应优先于模板：%+v", lead)
-	}
-}
-
 func TestCreateProjectNewLeadRejectsInvalidInputWithoutResidue(t *testing.T) {
-	e, st, tpl := newLeadFixture(t)
+	e, st, other := newLeadFixture(t)
 	before := snapshotLeadResidue(t, e, st)
 	cases := []struct {
 		label string
@@ -213,10 +177,9 @@ func TestCreateProjectNewLeadRejectsInvalidInputWithoutResidue(t *testing.T) {
 		want  string
 	}{
 		{"名字为空", newLeadParams{Name: "  ", AgentID: "claude-code"}, "名字不能为空"},
-		{"与现有 Bot 重名", newLeadParams{Name: tpl.Name, AgentID: "claude-code"}, "已存在同名 Bot"},
-		{"缺 agent 与模板", newLeadParams{Name: "缺参负责人"}, "缺少参数 agent"},
+		{"与现有 Bot 重名", newLeadParams{Name: other.Name, AgentID: "claude-code"}, "已存在同名 Bot"},
+		{"缺 agent", newLeadParams{Name: "缺参负责人"}, "缺少参数 agent"},
 		{"Agent 不存在", newLeadParams{Name: "坏 Agent 负责人", AgentID: "no-such-agent"}, "未找到外部 Agent"},
-		{"模板不存在", newLeadParams{Name: "坏模板负责人", TemplateBotID: "no-such-bot"}, "模板 Bot 不存在"},
 	}
 	for _, tc := range cases {
 		lead := tc.lead

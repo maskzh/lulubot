@@ -54,9 +54,8 @@ type createProjectParams struct {
 
 // newLeadParams 新建项目时同步新建的项目负责人（项目角色），与 leadBotId 互斥。
 type newLeadParams struct {
-	Name          string `json:"name"`
-	AgentID       string `json:"agentId,omitempty"`
-	TemplateBotID string `json:"templateBotId,omitempty"`
+	Name    string `json:"name"`
+	AgentID string `json:"agentId"`
 }
 
 type updateProjectParams struct {
@@ -397,10 +396,9 @@ func (e *Engine) createProject(params createProjectParams) (result protocol.Proj
 		var lead protocol.Bot
 		if params.NewLead != nil {
 			spec, err := e.resolveBotSpecLocked(botRequest{
-				Name:        params.NewLead.Name,
-				AgentID:     params.NewLead.AgentID,
-				TemplateKey: params.NewLead.TemplateBotID,
-				ProjectID:   &id,
+				Name:      params.NewLead.Name,
+				AgentID:   params.NewLead.AgentID,
+				ProjectID: &id,
 			})
 			if err != nil {
 				return err

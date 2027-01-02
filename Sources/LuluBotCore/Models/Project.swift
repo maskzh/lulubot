@@ -82,16 +82,14 @@ public struct Project: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// 新建项目时同步新建的项目负责人（项目角色）：`agentId` 与 `templateBotId` 至少其一，显式 `agentId` 优先
+/// 新建项目时同步新建的项目负责人（项目角色）：名称与使用的 Agent
 public struct NewProjectLead: Codable, Equatable, Sendable {
     public let name: String
-    public let agentId: String?
-    public let templateBotId: String?
+    public let agentId: String
 
-    public init(name: String, agentId: String? = nil, templateBotId: String? = nil) {
+    public init(name: String, agentId: String) {
         self.name = name
         self.agentId = agentId
-        self.templateBotId = templateBotId
     }
 }
 

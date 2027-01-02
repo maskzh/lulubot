@@ -117,11 +117,10 @@ struct ProjectClientTests {
         #expect(result.archived == false)
     }
 
-    @Test("createProject 携带 newLead 时嵌套编码 name / agentId / templateBotId，往返解码一致")
+    @Test("createProject 携带 newLead 时嵌套编码 name / agentId，往返解码一致")
     func encodesCreateProjectNewLead() throws {
         let cases: [(NewProjectLead, [String: String])] = [
-            (NewProjectLead(name: "负责人", agentId: "codex"), ["name": "负责人", "agentId": "codex"]),
-            (NewProjectLead(name: "负责人", templateBotId: "bot-1"), ["name": "负责人", "templateBotId": "bot-1"])
+            (NewProjectLead(name: "负责人", agentId: "codex"), ["name": "负责人", "agentId": "codex"])
         ]
         for (newLead, expected) in cases {
             let data = try EngineProtocol.encode(EngineRequest.createProject(name: "新项目", newLead: newLead))

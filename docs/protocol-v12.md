@@ -281,7 +281,7 @@ Protocol 版本保持 `12`，以下为 P2-Step 1 在 v12 上补充的项目协�
 
 | `method` | `params` | 说明 |
 | --- | --- | --- |
-| `createProject` | `name: string`, `dir?: string`, `leadBotId?: string`, `newLead?: { name: string, agentId?: string, templateBotId?: string }` | 新建项目；`leadBotId` 缺省取全局 Lead；`dir` 校验真实路径仅作引用。`newLead` 同步新建项目角色（`Bot.projectId` = 新项目）并直接担任 Lead，与 `leadBotId` 互斥（同传返回 `InvalidParams`）；`agentId` 与 `templateBotId` 至少其一，语义同 MCP `bot_create`（显式 `agentId` 优先，模板复制人设与 Agent / Model / Effort，不复制记忆、历史、IM、凭据与 Lead 权限）；Bot、项目与默认会话同一事务落盘，任一步失败不留残余 |
+| `createProject` | `name: string`, `dir?: string`, `leadBotId?: string`, `newLead?: { name: string, agentId: string }` | 新建项目；`leadBotId` 缺省取全局 Lead；`dir` 校验真实路径仅作引用。`newLead` 同步新建项目角色（`Bot.projectId` = 新项目）并直接担任 Lead，与 `leadBotId` 互斥（同传返回 `InvalidParams`），只带所选 Agent（不复制现有 Bot）；Bot、项目与默认会话同一事务落盘，任一步失败不留残余 |
 | `updateProject` | `projectId: string`, `name?: string`, `dir?: string`, `clearDir?: bool`, `leadBotId?: string` | 更新项目元数据（仅保留 `projectId`，无 `id` 别名） |
 | `inviteProjectMember` | `projectId: string`, `botId: string` | 邀请长期角色加入 `memberBotIds`（项目角色不可受邀） |
 | `removeProjectMember` | `projectId: string`, `botId: string` | 移除受邀成员（不可移除 lead） |

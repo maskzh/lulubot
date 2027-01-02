@@ -33,7 +33,7 @@ public struct ProjectCreateForm: View {
     private var isLeadReady: Bool {
         switch leadChoice {
         case .existing: true
-        case .new: newLead.canSubmit(existingBots: session.mirror.bots)
+        case .new: newLead.agentId != nil
         case nil: false
         }
     }
@@ -57,8 +57,8 @@ public struct ProjectCreateForm: View {
             }
         }
         .onChange(of: leadChoice) { _, choice in
-            if choice == .new, newLead.base == nil {
-                newLead.base = session.mirror.defaultNewLeadBase
+            if choice == .new, newLead.agentId == nil {
+                newLead.agentId = session.mirror.creatableAgents.first?.id
             }
         }
     }
@@ -195,38 +195,25 @@ public struct ProjectCreateForm: View {
         }
     }
 
-    /// 选中「新建负责人」后展开：名称与「基于」（「新建 Bot」按 Agent 在前作为默认项，「复制现有 Bot」在后）
-    @ViewBuilder
+    /// 选中「新建负责人」后展开：只选 Agent（复用带品牌图标的 `AgentPicker`），名称自动生成
     private var newLeadFields: some View {
-        LabeledContent {
-            TextField(L("名称", "Name"), text: $newLead.name, prompt: promptText(L("必填", "Required")))
-                .multilineTextAlignment(.trailing)
-                .labelsHidden()
-                .onSubmit { submit() }
-        } label: {
-            Text(L("名称", "Name"))
-        }
-        Picker(L("基于", "Based on"), selection: $newLead.base) {
-            Section(L("新建 Bot", "New Bot")) {
-                ForEach(session.mirror.creatableAgents) { agent in
-                    Text(agent.name)
-                        .tag(NewProjectLeadDraft.Base?.some(.blank(agentId: agent.id)))
-                }
-            }
-            Section(L("复制现有 Bot", "Copy from Bot")) {
-                ForEach(session.mirror.newLeadTemplates) { bot in
-                    Text(bot.name).tag(NewProjectLeadDraft.Base?.some(.template(botId: bot.id)))
-                }
+        LabeledContent("Agent") {
+            AgentPicker(
+                agents: session.mirror.creatableAgents,
+                selectedId: newLead.agentId ?? "",
+                fallbackName: ""
+            ) { agent in
+                newLead.agentId = agent.id
             }
         }
     }
 
-    /// 负责人分组脚注：仅选中「新建负责人」且名称与已有 Bot 重名时给出校验提示
+    /// 负责人分组脚注：选中「新建负责人」且已填项目名时预告自动生成的名称
     @ViewBuilder
     private var leadFooter: some View {
-        if leadChoice == .new, newLead.isDuplicate(in: session.mirror.bots) {
-            Text(L("已存在同名 Bot", "A bot with this name already exists"))
-                .foregroundStyle(DS.StatusColor.error)
+        if leadChoice == .new, !trimmedName.isEmpty {
+            let leadName = NewProjectLeadDraft.defaultName(projectName: trimmedName)
+            Text(L("将新建「\(leadName)」，之后可在 Bot 详情中修改", "Creates \"\(leadName)\"; you can change it later in Bot details"))
         }
     }
 
@@ -237,7 +224,7 @@ public struct ProjectCreateForm: View {
         let leadId: String?, lead: NewProjectLead?
         switch leadChoice {
         case .existing(let id): (leadId, lead) = (id, nil)
-        default: (leadId, lead) = (nil, newLead.request)
+        default: (leadId, lead) = (nil, newLead.request(projectName: projectName))
         }
         Task { @MainActor in
             _ = await onSubmit(projectName, projectDir.isEmpty ? nil : projectDir, leadId, lead)
